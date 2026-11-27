@@ -7,16 +7,17 @@ use std::{
 };
 
 use anyhow::{anyhow, Context};
-use dfcompanion::{app::CompanionApp, user_events::UserEventLayer, web};
+use dfcompanion::{app::CompanionApp, notifications::Notifier, user_events::UserEventLayer, web};
 use tokio::net::TcpListener;
 use tracing_subscriber::{
-    self, fmt::format::FmtSpan, layer::SubscriberExt, registry::LookupSpan,
+    self, fmt::format::FmtSpan, fmt::MakeWriter, layer::SubscriberExt, registry::LookupSpan,
     util::SubscriberInitExt, EnvFilter, Layer,
 };
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Options {
     http_tracing: bool,
+    trace_to_conversation: bool,
     trace_file: Option<PathBuf>,
 }
 
@@ -26,14 +27,16 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> anyhow::Result<Opt
     while let Some(arg) = args.next() {
         if arg == "--trace-http" {
             options.http_tracing = true;
-        } else if arg == "--trace-file" {
+        } else if arg == "--trace-to-conversation" {
+            options.trace_to_conversation = true;
+        } else if arg == "--trace-to-file" {
             if options.trace_file.is_some() {
-                return Err(anyhow!("--trace-file may only be specified once"));
+                return Err(anyhow!("--trace-to-file may only be specified once"));
             }
             let path = args
                 .next()
                 .filter(|value| !value.is_empty() && !value.to_string_lossy().starts_with("--"))
-                .ok_or_else(|| anyhow!("--trace-file requires a file path"))?;
+                .ok_or_else(|| anyhow!("--trace-to-file requires a file path"))?;
             options.trace_file = Some(path.into());
         } else {
             return Err(anyhow!("Invalid argument: {}", arg.to_string_lossy()));
@@ -58,6 +61,29 @@ where
         .with_filter(filter)
 }
 
+fn console_trace_layer<S, W>(writer: W) -> impl Layer<S>
+where
+    S: tracing::Subscriber + for<'a> LookupSpan<'a>,
+    W: for<'a> MakeWriter<'a> + 'static,
+{
+    tracing_subscriber::fmt::layer()
+        .with_writer(writer)
+        .with_target(true)
+        .with_span_events(FmtSpan::NEW | FmtSpan::CLOSE)
+        .with_filter(tracing::level_filters::LevelFilter::WARN)
+}
+
+fn conversation_trace_layer<S>(
+    enabled: bool,
+    notifier: Notifier,
+    filter: EnvFilter,
+) -> Option<impl Layer<S>>
+where
+    S: tracing::Subscriber + for<'a> LookupSpan<'a>,
+{
+    enabled.then(|| UserEventLayer::new(notifier).with_filter(filter))
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let options = parse_options(std::env::args_os().skip(1))?;
@@ -71,11 +97,12 @@ async fn main() -> anyhow::Result<()> {
         .map(open_trace_file)
         .transpose()?;
     let file_layer = trace_file.map(|file| file_trace_layer(file, filter.clone()));
-    let fmt_layer = tracing_subscriber::fmt::layer()
-        .with_target(true)
-        .with_span_events(FmtSpan::NEW | FmtSpan::CLOSE)
-        .with_filter(filter);
-    let user_event_layer = UserEventLayer::new(app.notifier().clone());
+    let fmt_layer = console_trace_layer(std::io::stdout);
+    let user_event_layer = conversation_trace_layer(
+        options.trace_to_conversation,
+        app.notifier().clone(),
+        filter,
+    );
     tracing_subscriber::registry()
         .with(file_layer)
         .with(fmt_layer)
@@ -135,11 +162,16 @@ mod tests {
     use std::{io::Write, sync::Arc};
 
     #[test]
-    fn should_parse_trace_file_and_http_options() {
+    fn should_parse_tracing_options() {
         let options = parse_options(
-            ["--trace-http", "--trace-file", "trace output.log"]
-                .into_iter()
-                .map(OsString::from),
+            [
+                "--trace-http",
+                "--trace-to-conversation",
+                "--trace-to-file",
+                "trace output.log",
+            ]
+            .into_iter()
+            .map(OsString::from),
         )
         .unwrap();
 
@@ -147,6 +179,7 @@ mod tests {
             options,
             Options {
                 http_tracing: true,
+                trace_to_conversation: true,
                 trace_file: Some(PathBuf::from("trace output.log")),
             }
         );
@@ -155,9 +188,10 @@ mod tests {
     #[test]
     fn should_reject_missing_or_repeated_trace_file_paths() {
         for args in [
-            vec!["--trace-file"],
-            vec!["--trace-file", "--trace-http"],
-            vec!["--trace-file", "a", "--trace-file", "b"],
+            vec!["--trace-to-file"],
+            vec!["--trace-to-file", "--trace-http"],
+            vec!["--trace-to-file", "a", "--trace-to-file", "b"],
+            vec!["--trace-file", "a"],
         ] {
             assert!(parse_options(args.into_iter().map(OsString::from)).is_err());
         }
@@ -177,7 +211,7 @@ mod tests {
     }
 
     #[test]
-    fn should_duplicate_filtered_tracing_and_overwrite_the_existing_file() {
+    fn should_filter_file_and_console_independently_when_environment_filter_is_debug() {
         let path = std::env::temp_dir().join(format!(
             "dfcompanion-tracing-test-{}.log",
             std::process::id()
@@ -192,28 +226,85 @@ mod tests {
         let file = open_trace_file(&path).unwrap();
         let capture = Capture(Arc::new(Mutex::new(Vec::new())));
         let captured = capture.clone();
-        let filter = EnvFilter::new("info");
+        let filter = EnvFilter::new("debug");
         let subscriber = tracing_subscriber::registry()
-            .with(file_trace_layer(file, filter.clone()))
-            .with(
-                tracing_subscriber::fmt::layer()
-                    .with_ansi(false)
-                    .with_writer(move || capture.clone())
-                    .with_filter(filter),
-            );
+            .with(file_trace_layer(file, filter))
+            .with(console_trace_layer(move || capture.clone()));
         tracing::subscriber::with_default(subscriber, || {
-            tracing::info!("visible trace event");
-            tracing::debug!("filtered trace event");
+            tracing::debug!("debug trace event");
+            tracing::info!("info trace event");
+            tracing::warn!("warning trace event");
+            tracing::error!("error trace event");
         });
 
         let file_text = std::fs::read_to_string(&path).unwrap();
         let console_text = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
         std::fs::remove_file(path).unwrap();
 
-        for output in [file_text, console_text] {
-            assert!(output.contains("visible trace event"));
-            assert!(!output.contains("filtered trace event"));
-            assert!(!output.contains("old content"));
-        }
+        assert!(file_text.contains("debug trace event"));
+        assert!(file_text.contains("info trace event"));
+        assert!(file_text.contains("warning trace event"));
+        assert!(file_text.contains("error trace event"));
+        assert!(!file_text.contains("old content"));
+        assert!(!console_text.contains("debug trace event"));
+        assert!(!console_text.contains("info trace event"));
+        assert!(console_text.contains("warning trace event"));
+        assert!(console_text.contains("error trace event"));
+    }
+
+    #[test]
+    fn should_log_warnings_to_console_when_other_tracing_is_disabled() {
+        let capture = Capture(Arc::new(Mutex::new(Vec::new())));
+        let captured = capture.clone();
+        let subscriber = tracing_subscriber::registry()
+            .with(console_trace_layer(move || capture.clone()))
+            .with(conversation_trace_layer(
+                true,
+                Notifier::new(dfcompanion::notifications::NotificationHistory::new()),
+                EnvFilter::new("off"),
+            ));
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::warn!("visible warning");
+        });
+
+        let output = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+        assert!(output.contains("visible warning"));
+    }
+
+    #[test]
+    fn should_not_enqueue_tracing_when_conversation_tracing_is_disabled() {
+        let history = dfcompanion::notifications::NotificationHistory::new();
+        let subscriber = tracing_subscriber::registry().with(conversation_trace_layer(
+            false,
+            Notifier::new(history.clone()),
+            EnvFilter::new("debug"),
+        ));
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::warn!("conversation warning");
+        });
+
+        assert!(history.subscribe_from(None).backlog.is_empty());
+    }
+
+    #[test]
+    fn should_enqueue_only_matching_events_when_conversation_tracing_is_enabled() {
+        let history = dfcompanion::notifications::NotificationHistory::new();
+        let subscriber = tracing_subscriber::registry().with(conversation_trace_layer(
+            true,
+            Notifier::new(history.clone()),
+            EnvFilter::new("info,user-ai-usage=debug"),
+        ));
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::debug!(target: "user-ai-usage", "usage");
+            tracing::debug!(target: "other", "filtered");
+        });
+
+        let backlog = history.subscribe_from(None).backlog;
+        assert_eq!(backlog.len(), 1);
+        assert_eq!(
+            backlog[0].1.kind,
+            dfcompanion::notifications::DisplayMessageKind::AiUsage
+        );
+        assert_eq!(backlog[0].1.text, "usage");
     }
 }

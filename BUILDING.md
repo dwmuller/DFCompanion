@@ -116,16 +116,21 @@ After a Debug build:
 
 The HTTP UI and Lua event endpoint listen on `127.0.0.1:3000`.
 
-To also write tracing output to a file, specify `--trace-file <path>`. The file
-is created or overwritten at startup; console tracing is unchanged. Set
-`RUST_LOG` to enable the desired tracing targets, for example:
+Console tracing goes to stdout at WARN or ERROR, independently of `RUST_LOG`.
+To write tracing output to a file, specify `--trace-to-file <path>`; the file
+is created or overwritten at startup. To send tracing events to the conversation,
+specify `--trace-to-conversation`. Both optional destinations use `RUST_LOG`
+(default `info`), for example:
 
 ```powershell
-$env:RUST_LOG = "dfcompanion=debug"
-.\build\cargo\debug\dfcompanion.exe --trace-file .\dfcompanion-trace.log
+$env:RUST_LOG = "dfcompanion=debug,user-ai-usage=debug"
+.\build\cargo\debug\dfcompanion.exe --trace-to-file .\dfcompanion-trace.log --trace-to-conversation
 ```
 
-The file may contain sensitive diagnostic information; review it before sharing.
+AI usage messages are DEBUG events on the `user-ai-usage` target, so they appear
+in the conversation only when that target is enabled and `--trace-to-conversation`
+is set. Other matching tracing messages also enter the conversation. Trace output
+may contain sensitive diagnostic information; review it before sharing.
 
 ## VS Code
 

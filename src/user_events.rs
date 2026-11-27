@@ -83,7 +83,7 @@ pub fn emit(event: UserEvent) {
     }
 }
 
-/// Converts allowlisted `user-*` tracing targets into UI notifications.
+/// Converts tracing events into UI notifications.
 pub struct UserEventLayer {
     notifier: Notifier,
 }
@@ -104,7 +104,11 @@ where
             "user-status" => UserEventKind::Status,
             "user-warning" => UserEventKind::Warning,
             "user-diagnostic" => UserEventKind::Diagnostic,
-            _ => return,
+            _ => match *event.metadata().level() {
+                tracing::Level::ERROR | tracing::Level::WARN => UserEventKind::Warning,
+                tracing::Level::INFO => UserEventKind::Status,
+                tracing::Level::DEBUG | tracing::Level::TRACE => UserEventKind::Diagnostic,
+            },
         };
         let Some(message) = event_message(event) else {
             return;

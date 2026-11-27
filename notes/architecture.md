@@ -100,17 +100,18 @@ enabled/total sub-filter counts for accepted categories. These are observations
 of routing configuration, not a diagnosis of whether a specific job is
 currently satisfiable.
 
-User-visible diagnostic events use a dedicated tracing layer. `ChatSession`
-emits typed `UserEvent` effects without doing I/O; the application emits those
-through allowlisted `user-*` tracing targets, and the subscriber converts them
-into `DisplayMessage` entries in notification history. The subscriber is
-independent of the console `EnvFilter`, so categories such as AI usage remain
-visible when normal tracing is disabled. Arbitrary application tracing targets
-never enter the conversation UI.
+`ChatSession` emits typed `UserEvent` effects without doing I/O; the application
+emits those through `user-*` tracing targets. With `--trace-to-conversation`,
+a layer converts matching tracing events, including other targets, into
+`DisplayMessage` entries in notification history. This layer and the optional
+`--trace-to-file` layer use `RUST_LOG`; AI usage requires
+`user-ai-usage=debug`. Without the conversation option, these tracing-based
+user events are not delivered to notification history.
 
-For console diagnostics, set `RUST_LOG=dfcompanion=debug` before starting the
-service. Compaction traces report trigger thresholds, queue and history sizes,
-provider token usage, and summary limits without recording chat or note text.
+Console tracing on stdout is restricted to WARN and ERROR. To capture more
+diagnostics, set `RUST_LOG=dfcompanion=debug` and enable a tracing destination.
+Compaction traces report trigger thresholds, queue and history sizes, provider
+token usage, and summary limits without recording chat or note text.
 Save traces distinguish in-memory note changes from save requests, coalescing,
 and completion.
 

@@ -33,15 +33,49 @@ fn should_enqueue_allowlisted_user_events() {
 }
 
 #[test]
-fn should_ignore_non_user_targets() {
+fn should_enqueue_non_user_tracing_messages() {
     let (layer, history) = with_layer();
     let subscriber = tracing_subscriber::registry().with(layer);
 
     tracing::subscriber::with_default(subscriber, || {
-        tracing::debug!(target: "dfcompanion", message = "internal detail");
+        tracing::warn!(target: "dfcompanion", message = "visible warning");
     });
 
-    assert!(history.subscribe_from(None).backlog.is_empty());
+    assert_eq!(
+        history.subscribe_from(None).backlog[0].1,
+        DisplayMessage::new(DisplayMessageKind::Warning, "visible warning")
+    );
+}
+
+#[test]
+fn should_map_tracing_levels_to_notification_kinds() {
+    let (layer, history) = with_layer();
+    let subscriber = tracing_subscriber::registry().with(layer);
+
+    tracing::subscriber::with_default(subscriber, || {
+        tracing::trace!(target: "dfcompanion", message = "trace");
+        tracing::debug!(target: "dfcompanion", message = "debug");
+        tracing::info!(target: "dfcompanion", message = "info");
+        tracing::warn!(target: "dfcompanion", message = "warn");
+        tracing::error!(target: "dfcompanion", message = "error");
+    });
+
+    let kinds = history
+        .subscribe_from(None)
+        .backlog
+        .into_iter()
+        .map(|(_, message)| message.kind)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        kinds,
+        vec![
+            DisplayMessageKind::Diagnostic,
+            DisplayMessageKind::Diagnostic,
+            DisplayMessageKind::Status,
+            DisplayMessageKind::Warning,
+            DisplayMessageKind::Warning,
+        ]
+    );
 }
 
 #[test]

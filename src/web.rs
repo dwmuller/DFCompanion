@@ -109,7 +109,7 @@ struct PluginLifecycle {
     session_id: Option<String>,
 }
 
-/// Logs every HTTP request and response to stdout. Enabled by `--trace-http`.
+/// Emits INFO tracing for HTTP requests and responses when enabled by `--trace-http`.
 pub fn with_request_tracing(router: Router) -> Router {
     use tower_http::trace::{DefaultMakeSpan, DefaultOnRequest, DefaultOnResponse, TraceLayer};
     use tracing::Level;
