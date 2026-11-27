@@ -100,13 +100,14 @@ enabled/total sub-filter counts for accepted categories. These are observations
 of routing configuration, not a diagnosis of whether a specific job is
 currently satisfiable.
 
-`ChatSession` emits typed `UserEvent` effects without doing I/O; the application
-emits those through `user-*` tracing targets. With `--trace-to-conversation`,
-a layer converts matching tracing events, including other targets, into
-`DisplayMessage` entries in notification history. This layer and the optional
-`--trace-to-file` layer use `RUST_LOG`; AI usage requires
-`user-ai-usage=debug`. Without the conversation option, these tracing-based
-user events are not delivered to notification history.
+AI prompt estimates and each provider response's usage are emitted immediately
+as DEBUG tracing events on `dfcompanion::ai-usage`, even if a later request
+fails or is cancelled. With `--trace-to-conversation`, a layer converts matching
+tracing events, including other targets, into Tracing `DisplayMessage` entries
+in notification history, prefixed with their log level. This
+layer and the optional `--trace-to-file` layer use `RUST_LOG`; AI usage requires
+`dfcompanion::ai-usage=debug` (or `dfcompanion=debug`). Without the conversation
+option, these tracing-based user events are not delivered to notification history.
 
 Console tracing on stdout is restricted to WARN and ERROR. To capture more
 diagnostics, set `RUST_LOG=dfcompanion=debug` and enable a tracing destination.

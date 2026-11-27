@@ -17,7 +17,6 @@ use crate::game_state::{GameState, LifecycleSnapshot, LifecycleState, LifecycleS
 use crate::notifications::{
     DisplayMessage, DisplayMessageKind, InputState, NotificationHistory, NotificationId, Notifier,
 };
-use crate::user_events::emit;
 use crate::{ai, ai_config, ai_tools, chat_commands};
 
 pub use crate::chat_session::ChatState;
@@ -328,9 +327,6 @@ impl CompanionApp {
         match effect {
             ChatEffect::Notify(message) => {
                 self.notifier.notify(message);
-            }
-            ChatEffect::UserEvent(event) => {
-                emit(event);
             }
             ChatEffect::TransitionInputs { through, from, to } => {
                 self.notifier.transition_inputs(through, from, to);

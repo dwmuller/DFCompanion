@@ -41,6 +41,24 @@ mod tests {
 
         assert!(tools_tokens_estimate() > description_tokens);
     }
+
+    #[test]
+    fn should_format_usage_when_prompt_token_count_is_zero() {
+        let usage = AiTurnUsage {
+            prompt_tokens: Some(0),
+            cached_prompt_tokens: Some(0),
+            ..Default::default()
+        };
+        assert!(usage.summary().contains("[N/A%]"));
+    }
+
+    #[test]
+    fn should_format_missing_provider_usage_as_unavailable() {
+        let summary = AiTurnUsage::default().summary();
+        assert!(summary.contains("n/a input"));
+        assert!(summary.contains("n/a output"));
+        assert!(summary.contains("n/a total"));
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -75,12 +93,13 @@ impl AiTurnUsage {
         let na = || "n/a".to_string();
         let prompt_tokens = self.prompt_tokens.map_or(na(), |t| t.to_string());
         let cached_tokens = self.cached_prompt_tokens.map_or(na(), |t| t.to_string());
-        let pct_cached =
-            if let (Some(cached), Some(total)) = (self.cached_prompt_tokens, self.prompt_tokens) {
-                (cached * 100 / total).to_string()
-            } else {
-                "N/A".to_string()
-            };
+        let pct_cached = if let (Some(cached), Some(total @ 1..)) =
+            (self.cached_prompt_tokens, self.prompt_tokens)
+        {
+            (cached * 100 / total).to_string()
+        } else {
+            "N/A".to_string()
+        };
 
         format!(
             "Tokens for {}:\n  {:>6} input ({:>6} [{:>2}%] cached, {:>6} cache creation), {:>6} output, {:>7} total",

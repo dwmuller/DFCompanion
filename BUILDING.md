@@ -86,6 +86,13 @@ Run the Rust tests through CTest:
 ctest --test-dir build -C Debug --output-on-failure
 ```
 
+When Cargo is run from the repository root or a subdirectory, its configuration
+defaults the Rust test harness to one thread because tracing callsite interest
+is process-global. This serializes all tests in each test binary, including
+tests that emit tracing without installing a subscriber. An explicitly set
+`RUST_TEST_THREADS` or `--test-threads` overrides the default; running test
+binaries directly bypasses Cargo's configuration.
+
 ### Live-game tests
 
 `tests/live_game_tests.rs` talks to a real game through DFHack's remote interface. These tests are marked `#[ignore]`, so CTest and plain `cargo test` skip them. They are read-only and do not change the game.
@@ -123,13 +130,17 @@ specify `--trace-to-conversation`. Both optional destinations use `RUST_LOG`
 (default `info`), for example:
 
 ```powershell
-$env:RUST_LOG = "dfcompanion=debug,user-ai-usage=debug"
+$env:RUST_LOG = "info,dfcompanion::ai-usage=debug"
 .\build\cargo\debug\dfcompanion.exe --trace-to-file .\dfcompanion-trace.log --trace-to-conversation
 ```
 
-AI usage messages are DEBUG events on the `user-ai-usage` target, so they appear
-in the conversation only when that target is enabled and `--trace-to-conversation`
-is set. Other matching tracing messages also enter the conversation. Trace output
+AI usage messages are DEBUG events on the `dfcompanion::ai-usage` target, so
+they appear in the conversation only when that target is enabled and
+`--trace-to-conversation` is set. In the conversation they are Tracing messages
+prefixed with their log level, independent of the Diagnostic visibility filter.
+Prompt estimates and each provider response are logged as they become
+available, including for turns or compactions that later fail or are cancelled.
+Other matching tracing messages also enter the conversation. Trace output
 may contain sensitive diagnostic information; review it before sharing.
 
 ## VS Code

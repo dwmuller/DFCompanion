@@ -108,19 +108,6 @@ fn notified(effects: &[ChatEffect], kind: DisplayMessageKind) -> Vec<String> {
         .collect()
 }
 
-fn user_event_texts(
-    effects: &[ChatEffect],
-    kind: crate::user_events::UserEventKind,
-) -> Vec<String> {
-    effects
-        .iter()
-        .filter_map(|effect| match effect {
-            ChatEffect::UserEvent(event) if event.kind == kind => Some(event.text.clone()),
-            _ => None,
-        })
-        .collect()
-}
-
 fn persisted(effects: &[ChatEffect]) -> Vec<&History> {
     effects
         .iter()
@@ -135,7 +122,6 @@ fn answer(history: &History, prompt: &Prompt, text: &str) -> Result<TurnOutput, 
     Ok(TurnOutput {
         history: crate::ai::history_after_turn(history, prompt, text),
         answer: text.to_owned(),
-        usage: Vec::new(),
         notes: None,
     })
 }
@@ -445,46 +431,27 @@ fn cancelling_returns_the_inputs_to_pending_without_blocking() {
 }
 
 #[test]
-fn a_started_turn_emits_prompt_estimates_as_a_user_event() {
-    let now = Instant::now();
-    let mut session = ChatSession::new(now);
-    let effects = session.handle(&context(now), user("hello", 1));
+fn should_trace_prompt_estimates_when_a_turn_starts() {
+    use tracing_subscriber::prelude::*;
 
-    let usage = user_event_texts(&effects, crate::user_events::UserEventKind::AiUsage);
-    assert_eq!(usage.len(), 1);
-    assert!(usage[0].contains("Estimated prompt tokens"));
-}
-
-#[test]
-fn a_completed_turn_emits_reported_usage_as_a_user_event() {
-    let now = Instant::now();
-    let mut session = ChatSession::new(now);
-    let effects = session.handle(&context(now), user("hello", 1));
-    let (turn_id, prompt, history, _) = started_turn(&effects).unwrap();
-    let output = TurnOutput {
-        history: crate::ai::history_after_turn(&history, &prompt, "done"),
-        answer: "done".to_owned(),
-        usage: vec![crate::ai_usage::AiTurnUsage {
-            purpose: "test request".to_owned(),
-            prompt_tokens: Some(12),
-            completion_tokens: Some(3),
-            total_reported: Some(15),
-            ..Default::default()
-        }],
-        notes: None,
-    };
-
-    let effects = session.handle(
-        &context(now),
-        ChatEvent::TurnFinished {
-            turn_id,
-            result: Ok(output),
-        },
+    let history = crate::notifications::NotificationHistory::new();
+    let subscriber = tracing_subscriber::registry().with(
+        crate::user_events::UserEventLayer::new(crate::notifications::Notifier::new(
+            history.clone(),
+        ))
+        .with_filter(tracing_subscriber::EnvFilter::new(
+            "dfcompanion::ai-usage=debug",
+        )),
     );
+    let now = Instant::now();
+    let mut session = ChatSession::new(now);
+    tracing::subscriber::with_default(subscriber, || {
+        session.handle(&context(now), user("hello", 1));
+    });
 
-    let usage = user_event_texts(&effects, crate::user_events::UserEventKind::AiUsage);
-    assert_eq!(usage.len(), 1);
-    assert!(usage[0].contains("Tokens for test request"));
+    let messages = history.subscribe_from(None).backlog;
+    assert_eq!(messages.len(), 1);
+    assert!(messages[0].1.text.contains("Estimated prompt tokens"));
 }
 
 #[test]
@@ -1132,7 +1099,6 @@ fn started_compaction(effects: &[ChatEffect]) -> Option<(u64, History, Cancellat
 fn compacted(summary: &str, recent: &History) -> Result<CompactionOutput, TurnError> {
     Ok(CompactionOutput {
         history: History::with_test_summary(summary, recent),
-        usage: Vec::new(),
     })
 }
 

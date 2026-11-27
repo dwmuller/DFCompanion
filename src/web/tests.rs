@@ -51,7 +51,7 @@ async fn conversation_markdown_endpoint_uses_all_messages() {
         DisplayMessage::new(DisplayMessageKind::User, "Question"),
         DisplayMessage::new(DisplayMessageKind::GameEvent, "Arrival"),
         DisplayMessage::new(DisplayMessageKind::Diagnostic, "/tools"),
-        DisplayMessage::new(DisplayMessageKind::AiUsage, "2 requests"),
+        DisplayMessage::new(DisplayMessageKind::Tracing, "DEBUG: 2 requests"),
         DisplayMessage::new(DisplayMessageKind::Status, "Connected"),
         DisplayMessage::new(DisplayMessageKind::Warning, "Heads up"),
         DisplayMessage::new(DisplayMessageKind::Companion, "**Answer**"),
@@ -84,7 +84,7 @@ async fn conversation_markdown_endpoint_uses_all_messages() {
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     assert_eq!(
         String::from_utf8(body.to_vec()).unwrap(),
-        "**You:**\n\nQuestion\n\n**Game event:**\n\nArrival\n\n**Diagnostic:**\n\n/tools\n\n**AI usage:**\n\n2 requests\n\n**Status:**\n\nConnected\n\n**Warning:**\n\nHeads up\n\n**Companion:**\n\n**Answer**"
+        "**You:**\n\nQuestion\n\n**Game event:**\n\nArrival\n\n**Diagnostic:**\n\n/tools\n\n**Tracing:**\n\nDEBUG: 2 requests\n\n**Status:**\n\nConnected\n\n**Warning:**\n\nHeads up\n\n**Companion:**\n\n**Answer**"
     );
 }
 

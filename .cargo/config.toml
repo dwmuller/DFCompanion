@@ -1,0 +1,3 @@
+[env]
+# Tracing callsites and subscriber interest are shared across tests.
+RUST_TEST_THREADS = "1"

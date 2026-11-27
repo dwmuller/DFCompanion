@@ -58,4 +58,5 @@ if(BUILD_TESTING)
             --target-dir "${CARGO_TARGET_DIR}"
             "${CARGO_RELEASE_ARGUMENT}"
     )
+    set_tests_properties(rust-tests PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()

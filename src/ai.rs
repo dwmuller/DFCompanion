@@ -403,7 +403,6 @@ pub struct TurnOutput {
     /// if the turn is not to be remembered.
     pub history: History,
     pub answer: String,
-    pub usage: Vec<AiTurnUsage>,
     pub notes: Option<NoteWorkspace>,
 }
 
@@ -413,7 +412,6 @@ pub struct CompactionOutput {
     /// The history to use after compaction: the new summary plus the recent
     /// messages that were kept verbatim.
     pub history: History,
-    pub usage: Vec<AiTurnUsage>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -972,7 +970,6 @@ impl AiRuntime {
             );
             return Ok(CompactionOutput {
                 history: history.clone(),
-                usage: Vec::new(),
             });
         };
         tracing::debug!(
@@ -1043,7 +1040,6 @@ impl AiRuntime {
             options = options.with_reasoning_effort(effort);
         }
         let mut budget = crate::ai_tools::ToolBudget::new();
-        let mut usage: Vec<AiTurnUsage> = Vec::new();
         let mut purpose = "initial request".to_owned();
         let mut estimated_request_tokens = prompt.token_estimates.total_tokens;
         let mut max_tokens_recovery_attempted = false;
@@ -1074,7 +1070,11 @@ impl AiRuntime {
                 .usage
                 .completion_tokens
                 .map_or(0, |tokens| tokens as usize);
-            usage.push(AiTurnUsage::from_genai_usage(&response.usage, &purpose));
+            tracing::debug!(
+                target: "dfcompanion::ai-usage",
+                "{}",
+                AiTurnUsage::from_genai_usage(&response.usage, &purpose).summary()
+            );
 
             let tool_calls = response
                 .tool_calls()
@@ -1129,7 +1129,6 @@ impl AiRuntime {
                 return Ok(TurnOutput {
                     history: history_after_turn(history, prompt, &answer),
                     answer,
-                    usage,
                     notes: workspace,
                 });
             }
@@ -1239,7 +1238,6 @@ impl AiRuntime {
         let mut options = ChatOptions::default()
             .with_reasoning_effort(configuration.reasoning_mode.compaction_effort())
             .with_max_tokens(COMPACTION_MAX_OUTPUT_TOKENS.min(configuration.max_output_tokens));
-        let mut usage = Vec::new();
         let mut recovery_attempted = false;
         loop {
             if cancel.is_cancelled() {
@@ -1264,14 +1262,18 @@ impl AiRuntime {
                     configuration.interaction_method
                 ))
             })?;
-            usage.push(AiTurnUsage::from_genai_usage(
-                &response.usage,
-                if recovery_attempted {
-                    "history compaction recovery"
-                } else {
-                    "history compaction"
-                },
-            ));
+            tracing::debug!(
+                target: "dfcompanion::ai-usage",
+                "{}",
+                AiTurnUsage::from_genai_usage(
+                    &response.usage,
+                    if recovery_attempted {
+                        "history compaction recovery"
+                    } else {
+                        "history compaction"
+                    },
+                ).summary()
+            );
             let new_summary = response
                 .texts()
                 .iter()
@@ -1345,7 +1347,7 @@ impl AiRuntime {
                     "History compaction recovered after an output-limit retry"
                 );
             }
-            return Ok(CompactionOutput { history, usage });
+            return Ok(CompactionOutput { history });
         }
     }
 }

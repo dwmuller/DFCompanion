@@ -645,6 +645,126 @@ fn make_loaded_test_runtime() -> AiRuntime {
 }
 
 #[tokio::test]
+async fn should_trace_provider_usage_before_a_later_request_is_cancelled() {
+    use tracing::instrument::WithSubscriber;
+    use tracing_subscriber::prelude::*;
+
+    let history = NotificationHistory::new();
+    let subscriber = tracing_subscriber::registry().with(
+        crate::user_events::UserEventLayer::new(Notifier::new(history.clone())).with_filter(
+            tracing_subscriber::EnvFilter::new("dfcompanion::ai-usage=debug"),
+        ),
+    );
+    let (second_tx, mut second_rx) = tokio::sync::mpsc::unbounded_channel();
+    let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let app = Router::new().fallback(any(move || {
+        let count = count.clone();
+        let second_tx = second_tx.clone();
+        async move {
+            if count.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 0 {
+                axum::Json(json!({
+                    "id": "tool", "object": "chat.completion", "created": 1, "model": "model",
+                    "choices": [{"index": 0, "message": {"role": "assistant", "content": null,
+                        "tool_calls": [{"id": "one", "type": "function",
+                            "function": {"name": "unknown_test_tool", "arguments": "{}"}}]},
+                        "finish_reason": "tool_calls"}],
+                    "usage": {"prompt_tokens": 12, "completion_tokens": 3, "total_tokens": 15}
+                }))
+                .into_response()
+            } else {
+                second_tx.send(()).unwrap();
+                std::future::pending::<Response>().await
+            }
+        }
+    }));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut configuration = prompt_configuration();
+    configuration.url = format!("http://{}/v1/", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let runtime = make_test_runtime();
+    let prompt = test_prompt(PromptKind::UserRequest, "Use a tool");
+    let previous_history = History::default();
+    let cancel = CancellationToken::new();
+    let mut turn = Box::pin(
+        runtime
+            .run_turn_with_key(
+                &configuration,
+                "test-secret",
+                &previous_history,
+                &prompt,
+                &cancel,
+            )
+            .with_subscriber(subscriber),
+    );
+
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::select! {
+            _ = &mut turn => panic!("turn completed before the second request"),
+            request = second_rx.recv() => assert!(request.is_some()),
+        }
+    })
+    .await
+    .unwrap();
+    let messages = history.subscribe_from(None).backlog;
+    assert_eq!(messages.len(), 1);
+    assert_eq!(
+        messages[0].1.kind,
+        crate::notifications::DisplayMessageKind::Tracing
+    );
+    assert!(messages[0].1.text.contains("Tokens for initial request:"));
+    assert!(messages[0].1.text.contains("12 input"));
+    assert!(messages[0].1.text.contains("3 output"));
+    assert!(messages[0].1.text.contains("15 total"));
+
+    cancel.cancel();
+    assert!(matches!(turn.await, Err(TurnError::Cancelled)));
+    server.abort();
+}
+
+#[tokio::test]
+async fn should_trace_both_compaction_responses_when_recovery_fails() {
+    use tracing::instrument::WithSubscriber;
+    use tracing_subscriber::prelude::*;
+
+    let messages = NotificationHistory::new();
+    let subscriber = tracing_subscriber::registry().with(
+        crate::user_events::UserEventLayer::new(Notifier::new(messages.clone())).with_filter(
+            tracing_subscriber::EnvFilter::new("dfcompanion::ai-usage=debug"),
+        ),
+    );
+    let mut truncated = summary_response("partial");
+    truncated["choices"][0]["finish_reason"] = json!("length");
+    let (url, _, server) = start_mock_provider(vec![truncated.clone(), truncated]).await;
+    let configuration = compaction_configuration(url);
+    let history = long_history();
+    let (older, recent) = split_for_compaction(&history).unwrap();
+    let runtime = make_test_runtime();
+    let result = runtime
+        .compact_history_with_key(
+            &configuration,
+            "test-secret",
+            history.summary(),
+            older,
+            recent,
+            &CancellationToken::new(),
+        )
+        .with_subscriber(subscriber)
+        .await;
+    server.abort();
+
+    assert!(matches!(result, Err(TurnError::Failed(_))));
+    let usage = messages.subscribe_from(None).backlog;
+    assert_eq!(usage.len(), 2);
+    assert!(usage[0].1.text.contains("Tokens for history compaction:"));
+    assert!(usage[1]
+        .1
+        .text
+        .contains("Tokens for history compaction recovery:"));
+    assert!(usage[0].1.text.contains("10 input"));
+    assert!(usage[1].1.text.contains("5 output"));
+}
+
+#[tokio::test]
 async fn should_stage_note_tool_mutations_when_the_provider_completes_the_turn() {
     let runtime = make_loaded_test_runtime();
     let (url, mut requests, server) = start_mock_provider(vec![
@@ -735,6 +855,8 @@ async fn should_discard_a_mutation_when_its_tool_result_exceeds_the_budget() {
 #[tokio::test]
 async fn genai_dispatches_to_each_configured_protocol_and_url() {
     use genai::adapter::AdapterKind;
+    use tracing::instrument::WithSubscriber;
+    use tracing_subscriber::prelude::*;
 
     let runtime = make_test_runtime();
     let prompt = Prompt {
@@ -803,6 +925,13 @@ async fn genai_dispatches_to_each_configured_protocol_and_url() {
 
     for (method, response, expected_path, expected_auth_header) in responses {
         let (url, mut requests, server) = start_mock_provider(vec![response]).await;
+        let usage_history = NotificationHistory::new();
+        let subscriber = tracing_subscriber::registry().with(
+            crate::user_events::UserEventLayer::new(Notifier::new(usage_history.clone()))
+                .with_filter(tracing_subscriber::EnvFilter::new(
+                    "dfcompanion::ai-usage=debug",
+                )),
+        );
         let configuration = AiConfiguration {
             id: "test-config".to_owned(),
             name: "Test".to_owned(),
@@ -822,16 +951,18 @@ async fn genai_dispatches_to_each_configured_protocol_and_url() {
                 &prompt,
                 &CancellationToken::new(),
             )
+            .with_subscriber(subscriber)
             .await
             .unwrap();
         let (path, auth_header, authorization, request_body) = requests.recv().await.unwrap();
         server.abort();
 
         assert_eq!(result.answer, "pong");
-        assert_eq!(result.usage.len(), 1);
-        assert_eq!(result.usage[0].prompt_tokens, Some(1));
-        assert_eq!(result.usage[0].completion_tokens, Some(1));
-        assert_eq!(result.usage[0].total_reported, Some(2));
+        let usage = usage_history.subscribe_from(None).backlog;
+        assert_eq!(usage.len(), 1);
+        assert!(usage[0].1.text.contains("1 input"));
+        assert!(usage[0].1.text.contains("1 output"));
+        assert!(usage[0].1.text.contains("2 total"));
         assert_eq!(path, expected_path);
         assert_eq!(auth_header, expected_auth_header);
         assert!(authorization.contains("test-secret"));
@@ -908,13 +1039,6 @@ async fn anthropic_tool_results_share_one_message() {
     server.abort();
 
     assert_eq!(result.answer, "done");
-    assert!(result.usage.len() == 2);
-    assert_eq!(result.usage[0].prompt_tokens, Some(100));
-    assert_eq!(result.usage[0].completion_tokens, Some(10));
-    assert_eq!(result.usage[0].total_reported, Some(110));
-    assert_eq!(result.usage[1].prompt_tokens, Some(150));
-    assert_eq!(result.usage[1].completion_tokens, Some(20));
-    assert_eq!(result.usage[1].total_reported, Some(170));
     let messages = second_request["messages"].as_array().unwrap();
     assert_eq!(messages.len(), 3, "{second_request}");
     let results = messages[2]["content"].as_array().unwrap();
@@ -997,10 +1121,6 @@ async fn genai_tool_calls_are_dispatched_and_returned_to_the_model() {
     server.abort();
 
     assert_eq!(result.answer, "tool result received");
-    assert_eq!(result.usage.len(), 2);
-    assert_eq!(result.usage[0].prompt_tokens, None);
-    assert_eq!(result.usage[0].completion_tokens, None);
-    assert_eq!(result.usage[0].total_reported, None);
     assert!(second_request
         .to_string()
         .contains("Unknown tool: unknown_test_tool"));
@@ -1187,8 +1307,6 @@ async fn compaction_summarizes_older_messages_and_keeps_recent_ones() {
 
     assert_eq!(result.history.summary(), "SUMMARY TEXT");
     assert_eq!(result.history.len(), COMPACTION_KEEP_RECENT_MESSAGES);
-    assert_eq!(result.usage.len(), 1);
-    assert_eq!(result.usage[0].prompt_tokens, Some(10));
     // The compaction system text is used instead of the configured one, and
     // the older messages are included in the request.
     let body = request_body.to_string();
@@ -1252,8 +1370,6 @@ async fn should_retry_compaction_without_reasoning_when_output_limit_produces_no
 
     assert_eq!(result.history.summary(), "Recovered summary.");
     assert_eq!(result.history.messages(), recent);
-    assert_eq!(result.usage.len(), 2);
-    assert_eq!(result.usage[1].purpose, "history compaction recovery");
     assert_eq!(initial_request["input"], recovery_request["input"]);
     assert_eq!(recovery_request["reasoning"]["effort"], "none");
     assert_eq!(

@@ -9,26 +9,33 @@ fn with_layer() -> (UserEventLayer, NotificationHistory) {
     (layer, history)
 }
 
-fn attached_history() -> NotificationHistory {
+#[test]
+fn should_enqueue_ai_usage_events_as_tracing() {
     let (layer, history) = with_layer();
     let subscriber = tracing_subscriber::registry().with(layer);
     tracing::subscriber::with_default(subscriber, || {
-        emit(UserEvent::new(UserEventKind::AiUsage, "usage").with_beep(true));
+        tracing::debug!(target: "dfcompanion::ai-usage", message = "debug");
+        tracing::info!(target: "dfcompanion::ai-usage", message = "info");
+        tracing::warn!(target: "dfcompanion::ai-usage", message = "warning");
     });
-    history
-}
-
-#[test]
-fn should_enqueue_allowlisted_user_events() {
-    let history = attached_history();
     let subscription = history.subscribe_from(None);
 
     assert_eq!(
         subscription.backlog,
-        vec![(
-            1,
-            DisplayMessage::new(DisplayMessageKind::AiUsage, "usage").with_beep(true)
-        )]
+        vec![
+            (
+                1,
+                DisplayMessage::new(DisplayMessageKind::Tracing, "DEBUG: debug")
+            ),
+            (
+                2,
+                DisplayMessage::new(DisplayMessageKind::Tracing, "INFO: info")
+            ),
+            (
+                3,
+                DisplayMessage::new(DisplayMessageKind::Tracing, "WARN: warning")
+            ),
+        ]
     );
 }
 
@@ -43,12 +50,12 @@ fn should_enqueue_non_user_tracing_messages() {
 
     assert_eq!(
         history.subscribe_from(None).backlog[0].1,
-        DisplayMessage::new(DisplayMessageKind::Warning, "visible warning")
+        DisplayMessage::new(DisplayMessageKind::Tracing, "WARN: visible warning")
     );
 }
 
 #[test]
-fn should_map_tracing_levels_to_notification_kinds() {
+fn should_prefix_tracing_messages_with_their_levels() {
     let (layer, history) = with_layer();
     let subscriber = tracing_subscriber::registry().with(layer);
 
@@ -60,20 +67,20 @@ fn should_map_tracing_levels_to_notification_kinds() {
         tracing::error!(target: "dfcompanion", message = "error");
     });
 
-    let kinds = history
+    let messages = history
         .subscribe_from(None)
         .backlog
         .into_iter()
-        .map(|(_, message)| message.kind)
+        .map(|(_, message)| message)
         .collect::<Vec<_>>();
     assert_eq!(
-        kinds,
+        messages,
         vec![
-            DisplayMessageKind::Diagnostic,
-            DisplayMessageKind::Diagnostic,
-            DisplayMessageKind::Status,
-            DisplayMessageKind::Warning,
-            DisplayMessageKind::Warning,
+            DisplayMessage::new(DisplayMessageKind::Tracing, "TRACE: trace"),
+            DisplayMessage::new(DisplayMessageKind::Tracing, "DEBUG: debug"),
+            DisplayMessage::new(DisplayMessageKind::Tracing, "INFO: info"),
+            DisplayMessage::new(DisplayMessageKind::Tracing, "WARN: warn"),
+            DisplayMessage::new(DisplayMessageKind::Tracing, "ERROR: error"),
         ]
     );
 }
@@ -87,22 +94,22 @@ fn should_enqueue_user_events_when_console_filter_is_none() {
     let subscriber = tracing_subscriber::registry().with(console).with(layer);
 
     tracing::subscriber::with_default(subscriber, || {
-        emit(UserEvent::new(UserEventKind::AiUsage, "visible"));
+        tracing::debug!(target: "dfcompanion::ai-usage", message = "visible");
     });
 
     assert_eq!(
         history.subscribe_from(None).backlog[0].1.kind,
-        DisplayMessageKind::AiUsage
+        DisplayMessageKind::Tracing
     );
 }
 
 #[test]
-fn should_ignore_allowlisted_events_without_a_message() {
+fn should_ignore_events_without_a_message() {
     let (layer, history) = with_layer();
     let subscriber = tracing_subscriber::registry().with(layer);
 
     tracing::subscriber::with_default(subscriber, || {
-        tracing::debug!(target: "user-status", beep = false);
+        tracing::debug!(target: "dfcompanion", count = 1);
     });
 
     assert!(history.subscribe_from(None).backlog.is_empty());
@@ -114,8 +121,8 @@ fn notification_ids_remain_sequential_for_user_events() {
     let subscriber = tracing_subscriber::registry().with(layer);
 
     tracing::subscriber::with_default(subscriber, || {
-        emit(UserEvent::new(UserEventKind::Status, "one"));
-        emit(UserEvent::new(UserEventKind::Warning, "two"));
+        tracing::info!(target: "dfcompanion", message = "one");
+        tracing::warn!(target: "dfcompanion", message = "two");
     });
 
     let ids = history

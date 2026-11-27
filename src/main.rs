@@ -292,10 +292,10 @@ mod tests {
         let subscriber = tracing_subscriber::registry().with(conversation_trace_layer(
             true,
             Notifier::new(history.clone()),
-            EnvFilter::new("info,user-ai-usage=debug"),
+            EnvFilter::new("info,dfcompanion::ai-usage=debug"),
         ));
         tracing::subscriber::with_default(subscriber, || {
-            tracing::debug!(target: "user-ai-usage", "usage");
+            tracing::debug!(target: "dfcompanion::ai-usage", "usage");
             tracing::debug!(target: "other", "filtered");
         });
 
@@ -303,8 +303,8 @@ mod tests {
         assert_eq!(backlog.len(), 1);
         assert_eq!(
             backlog[0].1.kind,
-            dfcompanion::notifications::DisplayMessageKind::AiUsage
+            dfcompanion::notifications::DisplayMessageKind::Tracing
         );
-        assert_eq!(backlog[0].1.text, "usage");
+        assert_eq!(backlog[0].1.text, "DEBUG: usage");
     }
 }

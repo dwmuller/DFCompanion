@@ -818,10 +818,10 @@ mod test {
     fn all_categories_render_standard_headers_and_escape_plain_text() {
         let cases = [
             (DisplayMessageKind::GameEvent, "Game event", "game-event"),
-            (DisplayMessageKind::AiUsage, "AI usage", "ai-usage"),
             (DisplayMessageKind::Status, "Status", "status"),
             (DisplayMessageKind::Warning, "Warning", "warning"),
             (DisplayMessageKind::Diagnostic, "Diagnostic", "diagnostic"),
+            (DisplayMessageKind::Tracing, "Tracing", "tracing"),
         ];
         for (kind, label, key) in cases {
             let rendered = render_notification(4, &DisplayMessage::new(kind, "a < b"), false)

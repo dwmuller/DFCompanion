@@ -6,10 +6,10 @@ pub enum DisplayMessageKind {
     User,
     Companion,
     GameEvent,
-    AiUsage,
     Status,
     Warning,
     Diagnostic,
+    Tracing,
 }
 
 impl DisplayMessageKind {
@@ -18,10 +18,10 @@ impl DisplayMessageKind {
             Self::User => "You",
             Self::Companion => "Companion",
             Self::GameEvent => "Game event",
-            Self::AiUsage => "AI usage",
             Self::Status => "Status",
             Self::Warning => "Warning",
             Self::Diagnostic => "Diagnostic",
+            Self::Tracing => "Tracing",
         }
     }
 
@@ -30,10 +30,10 @@ impl DisplayMessageKind {
             Self::User => "user",
             Self::Companion => "companion",
             Self::GameEvent => "game-event",
-            Self::AiUsage => "ai-usage",
             Self::Status => "status",
             Self::Warning => "warning",
             Self::Diagnostic => "diagnostic",
+            Self::Tracing => "tracing",
         }
     }
 

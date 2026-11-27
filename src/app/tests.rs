@@ -500,26 +500,6 @@ fn should_reject_invalid_saved_history_without_starting_a_fresh_session() {
     assert_eq!(app.pending_user_message_count(), 0);
 }
 
-#[test]
-fn user_event_effects_reach_notification_history() {
-    use tracing_subscriber::prelude::*;
-
-    let (app, _queue_rx) = CompanionApp::new();
-    let layer = crate::user_events::UserEventLayer::new(app.notifier().clone());
-    let subscriber = tracing_subscriber::registry().with(layer);
-
-    tracing::subscriber::with_default(subscriber, || {
-        app.perform(ChatEffect::UserEvent(crate::user_events::UserEvent::new(
-            crate::user_events::UserEventKind::Diagnostic,
-            "from tracing",
-        )));
-    });
-
-    let message = &app.history.subscribe_from(None).backlog[0].1;
-    assert_eq!(message.kind, DisplayMessageKind::Diagnostic);
-    assert_eq!(message.text, "from tracing");
-}
-
 #[tokio::test]
 async fn notification_history_replays_then_streams_live() {
     let (app, _queue_rx) = CompanionApp::new();
@@ -1232,7 +1212,7 @@ async fn main_page_prevents_caching_and_offers_the_event_toggle() {
     let html = String::from_utf8(body.to_vec()).unwrap();
     assert!(html.contains("enable dfcompanion"));
     assert!(html.contains("show-game-events"));
-    assert!(html.contains("show-ai-usage"));
+    assert!(!html.contains("show-ai-usage"));
     assert!(html.contains("show-status"));
     assert!(html.contains("show-diagnostic"));
     assert!(html.contains("hx-sse:connect=\"/events\""));

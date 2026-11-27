@@ -11,7 +11,6 @@
 
 use std::{collections::VecDeque, time::Duration};
 
-use itertools::Itertools;
 use name_variant::NamedVariant;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -28,7 +27,6 @@ use crate::{
     events::GameEvent,
     notes::{Note, NoteSource, Notes},
     notifications::{DisplayMessage, DisplayMessageKind, InputState, NotificationId},
-    user_events::{UserEvent, UserEventKind},
 };
 
 /// How often the AI gets a turn on its own while the game is running.
@@ -131,8 +129,6 @@ pub enum ChatEvent {
 #[derive(Debug)]
 pub enum ChatEffect {
     Notify(DisplayMessage),
-    /// Emit an event through the user-visible tracing subscriber.
-    UserEvent(UserEvent),
     /// Change the state of the inputs up to and including `through`.
     TransitionInputs {
         through: NotificationId,
@@ -639,10 +635,7 @@ impl ChatSession {
                 to: InputState::Processing,
             });
         }
-        effects.push(ChatEffect::UserEvent(UserEvent::new(
-            UserEventKind::AiUsage,
-            prompt.token_estimates_summary(),
-        )));
+        tracing::debug!(target: "dfcompanion::ai-usage", "{}", prompt.token_estimates_summary());
         let cancel = CancellationToken::new();
         self.in_flight = Some(InFlight {
             turn_id,
@@ -714,7 +707,6 @@ impl ChatSession {
             Ok(TurnOutput {
                 history,
                 answer,
-                usage,
                 notes,
             }) => {
                 let notes_changed = notes.as_ref().is_some_and(|notes| notes.has_changes());
@@ -776,10 +768,6 @@ impl ChatSession {
                     user_interaction = is_user_interaction,
                     "AI companion turn completed"
                 );
-                effects.push(ChatEffect::UserEvent(UserEvent::new(
-                    UserEventKind::AiUsage,
-                    usage.iter().map(|u| u.summary()).join("\n"),
-                )));
                 effects.extend(finish_inputs(InputState::Done));
                 let state = self.persisted_state(context.next_note_id);
                 if (is_user_interaction || notes_changed) && !state.exceeds_snapshot_limit() {
@@ -840,12 +828,6 @@ impl ChatSession {
                 );
                 self.history = output.history;
                 self.compaction_cooldown_turns = COMPACTION_COOLDOWN_TURNS;
-                if !output.usage.is_empty() {
-                    effects.push(ChatEffect::UserEvent(UserEvent::new(
-                        UserEventKind::AiUsage,
-                        output.usage.iter().map(|u| u.summary()).join("\n"),
-                    )));
-                }
                 effects.push(ChatEffect::Notify(DisplayMessage::new(
                     DisplayMessageKind::Status,
                     "Conversation history was compacted to stay within the AI context budget.",
