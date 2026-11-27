@@ -21,7 +21,29 @@ Usage
 
     enable dfcompanion
     disable dfcompanion
+    dfcompanion
     dfcompanion status
+    dfcompanion clear-history
+    dfcompanion clear-notes
+    dfcompanion clear-all
+
+With no arguments, ``dfcompanion`` is the same as ``dfcompanion status``: it
+reports whether forwarding is enabled and the stored sizes of the saved chat
+history and chat notes.
+
+The ``clear-`` commands are recovery tools for a fortress whose saved chat data
+cannot be restored (for example, because it exceeds a size limit):
+
+- ``clear-history`` deletes the saved chat history, keeping the notes.
+- ``clear-notes`` deletes the saved chat notes, keeping the history.
+- ``clear-all`` deletes all of DFCompanion's saved data for the fortress,
+  including its enabled/disabled setting.
+
+These commands require confirmation and cannot be undone. Chat data saved by
+older versions stores history and notes together, so neither can be cleared
+separately until DFCompanion saves it in the new format. Stop DFCompanion
+before clearing so that it does not write its in-memory copy back, then restart
+it after clearing.
 ]====]
 
 local json = require('json')
@@ -491,13 +513,50 @@ if dfhack_flags and dfhack_flags.enable then
     else
         disable()
     end
-elseif args[1] == 'status' then
+elseif args[1] == 'status' or #args == 0 then
     local state = enabled == nil and 'unconfigured' or (enabled and 'enabled' or 'disabled')
     print(('DFCompanion Lua script is %s.'):format(state))
+    if dfhack.world.isFortressMode() and dfhack.isSiteLoaded() then
+        print(lifecycle.chat_data_summary())
+    end
+elseif args[1] == 'enable' then
+    enable()
 elseif args[1] == 'disable' then
     disable()
-elseif args[1] == 'enable' or #args == 0 then
-    enable()
+elseif args[1] == 'clear-history' or args[1] == 'clear-notes' or args[1] == 'clear-all' then
+    if not dfhack.world.isFortressMode() or not dfhack.isSiteLoaded() then
+        qerror('DFCompanion requires a loaded fortress site.')
+    end
+    local what = args[1]:sub(7)
+    local session = lifecycle.current_session()
+    local description = ({
+        history = 'the saved chat history',
+        notes = 'the saved chat notes',
+        all = 'ALL DFCompanion site data, including the enabled setting',
+    })[what]
+    require('gui.dialogs').showYesNoPrompt('Clear DFCompanion data?',
+        ('Permanently delete %s?\n\n' ..
+        'This operation cannot be undone.\n' ..
+        'Stop DFCompanion first to prevent its in-memory data from being saved again.'):format(description),
+        COLOR_LIGHTRED, function()
+            local ok, result = pcall(function()
+                lifecycle.require_session(session)
+                return lifecycle.clear_chat_data(what)
+            end)
+            if not ok then
+                dfhack.printerr(MESSAGE_PREFIX .. ' could not clear site data: ' .. tostring(result))
+                return
+            end
+            print(result)
+            if what == 'all' then
+                pending_event = nil
+                enabled = nil
+                site_state_loaded = true
+                start_forwarding()
+            end
+            print('Restart DFCompanion (or reload the fortress) to use the cleared data.')
+        end)
 else
-    qerror('Usage: dfcompanion | dfcompanion status | enable dfcompanion | disable dfcompanion')
+    qerror('Usage: dfcompanion [status] | enable dfcompanion | disable dfcompanion | ' ..
+        'dfcompanion clear-history | clear-notes | clear-all')
 end

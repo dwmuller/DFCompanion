@@ -308,8 +308,19 @@ when a different fortress activation begins.
 
 Durable companion chat state is stored in DFHack persistent site data, so it
 travels with the Dwarf Fortress save for that fortress. A versioned Lua table
-stores a JSON snapshot compressed with Zstandard and encoded as base64 for the
-string-only RPC. Snapshot version 2 contains the save-time game date, rolling
+(version 3) holds the game date of the last save plus two separately
+compressed entries, `chat_history` and `chat_notes`, each a Zstandard-compressed
+base64 string of JSON for the string-only RPC. Rust splits the snapshot
+(history: version, game date, summary, messages; notes: the notebook and its
+next note ID) on save and merges the parts on load, so either can be deleted
+independently: the plugin's `clear-history`, `clear-notes` and `clear-all`
+commands are recovery paths for data that cannot be restored, and `status`
+reports each entry's stored size. Version 2 stored the whole snapshot in one
+`chat_history` entry (and version 1 as uncompressed JSON); those are still read
+and are rewritten as version 3 on the next save. A legacy combined entry cannot
+be split by Lua, so both selective clear commands are refused; `clear-all`
+remains available. Clear commands require confirmation and cannot be undone.
+The snapshot JSON itself is version 2, which contains the save-time game date, rolling
 summary, retained recent user/assistant messages, the player notebook, and its
 next note ID. Version-1 history snapshots migrate to version 2 with an empty
 notebook. Snapshots saved by earlier versions also carry a `site_id`, which is

@@ -1,0 +1,128 @@
+local root, installed_root = ...
+assert(root)
+local lifecycle_path = installed_root
+    and installed_root .. '\\hack\\lua\\dfcompanion\\internal\\lifecycle.lua'
+    or root .. '\\lua\\dfcompanion\\internal\\lifecycle.lua'
+local plugin_path = installed_root
+    and installed_root .. '\\hack\\scripts\\dfcompanion.lua'
+    or root .. '\\lua\\plugin\\dfcompanion.lua'
+local json = require('json')
+local raw
+local session = 'first'
+local writes = 0
+local messages = {}
+local fake_dfhack = {
+    random = {new = function() return {random = function() return 1 end} end},
+    world = {
+        isFortressMode = function() return true end,
+        getCurrentSite = function() return {id = 1} end,
+    },
+    isSiteLoaded = function() return true end,
+    isMapLoaded = function() return true end,
+    persistent = {
+        getSiteDataString = function() return raw end,
+        saveSiteData = function(_, state)
+            raw = json.encode(state, {pretty = false})
+            writes = writes + 1
+        end,
+        deleteSiteData = function() raw = nil; writes = writes + 1 end,
+    },
+    onStateChange = {},
+    printerr = function(message) table.insert(messages, message) end,
+}
+
+local function load_with_env(path, env, ...)
+    setmetatable(env, {__index = _G})
+    return assert(loadfile(path, 't', env))(...)
+end
+
+local lifecycle = load_with_env(lifecycle_path, {
+    dfhack = fake_dfhack,
+    require = function(name)
+        assert(name == 'dfcompanion.internal.common')
+        return {json = json}
+    end,
+})
+
+for _, version in ipairs{1, 2, 4} do
+    for _, what in ipairs{'history', 'notes'} do
+        raw = json.encode({version = version, chat_history = 'combined'})
+        local before, count = raw, writes
+        local ok, err = pcall(lifecycle.clear_chat_data, what)
+        assert(not ok and tostring(err):find('cannot be cleared separately', 1, true))
+        assert(raw == before and writes == count)
+    end
+end
+
+for _, what in ipairs{'history', 'notes'} do
+    raw = json.encode({version = 3, enabled = false, game_date = '250-01-01:0',
+        chat_history = 'history', chat_notes = 'notes'})
+    lifecycle.clear_chat_data(what)
+    local state = json.decode(raw)
+    assert(state.enabled == false)
+    assert(state[what == 'history' and 'chat_history' or 'chat_notes'] == nil)
+    assert(state[what == 'history' and 'chat_notes' or 'chat_history'] ~= nil)
+end
+
+local prompt
+local plugin_lifecycle = setmetatable({
+    current_session = function() return session end,
+    require_session = function(expected)
+        assert(expected == session, 'session mismatch')
+    end,
+    save_enabled_state = function() end,
+}, {__index = lifecycle})
+local eventful = {onReport = {}, eventType = {REPORT = 1}, enableEvent = function() end}
+local env = {
+    dfhack = fake_dfhack,
+    dfhack_flags = {},
+    enabled = false,
+    COLOR_LIGHTRED = 12,
+    require = function(name)
+        if name == 'json' then return json end
+        if name == 'plugins.luasocket' then return {} end
+        if name == 'plugins.eventful' then return eventful end
+        if name == 'rpc.dfcompanion' then return {} end
+        if name == 'dfcompanion.internal.lifecycle' then return plugin_lifecycle end
+        if name == 'gui.dialogs' then
+            return {showYesNoPrompt = function(title, text, color, accept)
+                prompt = {title = title, text = text, color = color, accept = accept}
+            end}
+        end
+        error('Unexpected module: ' .. name)
+    end,
+}
+local function run_command(command)
+    prompt = nil
+    env.enabled = false
+    load_with_env(plugin_path, env, command)
+    assert(prompt and prompt.text:find('cannot be undone', 1, true))
+end
+
+for _, command in ipairs{'clear-history', 'clear-notes', 'clear-all'} do
+    raw = json.encode({version = 3, game_date = '250-01-01:0',
+        chat_history = 'history', chat_notes = 'notes'})
+    local before, count = raw, writes
+    run_command(command)
+    assert(raw == before and writes == count) -- cancelling does not call accept
+    prompt.accept()
+    assert(writes == count + 1)
+    if command == 'clear-all' then assert(raw == nil) end
+end
+
+raw = json.encode({version = 2, chat_history = 'combined'})
+local legacy, legacy_writes = raw, writes
+run_command('clear-history')
+prompt.accept()
+assert(raw == legacy and writes == legacy_writes)
+assert(messages[#messages]:find('cannot be cleared separately', 1, true))
+
+raw = json.encode({version = 3, chat_history = 'history'})
+local before, count = raw, writes
+run_command('clear-all')
+session = 'second'
+prompt.accept()
+assert(raw == before and writes == count)
+assert(messages[#messages]:find('session mismatch', 1, true))
+
+print('Chat-data recovery tests passed.')

@@ -23,6 +23,40 @@ fn should_restore_legacy_chat_state_without_compression() {
 }
 
 #[test]
+fn should_round_trip_chat_state_when_split_into_history_and_notes() {
+    let state = r#"{"version":2,"game_date":"255-02-12:610","summary":"s","messages":[],"notes":[],"next_note_id":3}"#;
+    let split = split_chat_state(state).unwrap();
+    assert!(!split.history.contains("notes"));
+    assert!(split.notes.contains("next_note_id"));
+    let merged =
+        merge_chat_state(&split.game_date, Some(&split.history), Some(&split.notes)).unwrap();
+    let expected: serde_json::Value = serde_json::from_str(state).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&merged).unwrap(),
+        expected
+    );
+}
+
+#[test]
+fn should_restore_empty_history_when_only_notes_are_saved() {
+    let notes = r#"{"notes":[],"next_note_id":4}"#;
+    let merged: serde_json::Value =
+        serde_json::from_str(&merge_chat_state("255-02-12:610", None, Some(notes)).unwrap())
+            .unwrap();
+    assert_eq!(merged["messages"], serde_json::json!([]));
+    assert_eq!(merged["game_date"], "255-02-12:610");
+    assert_eq!(merged["next_note_id"], 4);
+}
+
+#[test]
+fn should_report_no_chat_state_when_split_reply_has_no_parts() {
+    assert_eq!(
+        decode_chat_state(r#"split:{"game_date":"255-02-12:610"}"#).unwrap(),
+        None
+    );
+}
+
+#[test]
 fn should_report_no_chat_state_when_reply_is_empty() {
     assert_eq!(decode_chat_state("").unwrap(), None);
 }

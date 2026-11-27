@@ -8,7 +8,10 @@ dfhack.dfcompanion_session_state = dfhack.dfcompanion_session_state
     or {rng = dfhack.random.new()}
 local session_state = dfhack.dfcompanion_session_state
 local CHAT_STATE_KEY = 'dfcompanion/chat'
-local SAVED_STATE_VERSION = 2
+-- Saved state is one site-data table. Version 3 stores `game_date` (of the last
+-- save), `chat_history` and `chat_notes` as separately compressed entries.
+-- Versions 1 and 2 stored history and notes together in one entry.
+local SAVED_STATE_VERSION = 3
 local MAX_ENCODED_CHAT_BYTES = 2 * 1024 * 1024
 
 local function start_session()
@@ -122,17 +125,34 @@ local function read_saved_state()
     if state.version == 1 then
         return state, raw
     end
-    if state.version ~= SAVED_STATE_VERSION then
+    if state.version ~= SAVED_STATE_VERSION and state.version ~= 2 then
         error('Saved companion state has an unsupported version: ' .. tostring(state.version))
     end
-    if state.chat_history == nil and state.enabled ~= nil then
+    if state.version == 2 then
+        if state.chat_history == nil and state.enabled ~= nil then
+            return state
+        end
+        if type(state.chat_history) ~= 'string' or state.chat_history == '' then
+            error('Saved companion state has invalid chat history.')
+        end
+        if #state.chat_history > MAX_ENCODED_CHAT_BYTES then
+            error('Saved encoded chat state exceeds the supported size limit.')
+        end
         return state
     end
-    if type(state.chat_history) ~= 'string' or state.chat_history == '' then
-        error('Saved companion state has invalid chat history.')
+    for _, field in ipairs{'chat_history', 'chat_notes'} do
+        local value = state[field]
+        if value ~= nil and (type(value) ~= 'string' or value == '') then
+            error('Saved companion state has invalid ' .. field .. '.')
+        end
+        if value and #value > MAX_ENCODED_CHAT_BYTES then
+            error('Saved encoded ' .. field .. ' exceeds the supported size limit.')
+        end
     end
-    if #state.chat_history > MAX_ENCODED_CHAT_BYTES then
-        error('Saved encoded chat state exceeds the supported size limit.')
+    if state.chat_history or state.chat_notes then
+        if type(state.game_date) ~= 'string' or state.game_date == '' then
+            error('Saved companion state has an invalid game date.')
+        end
     end
     return state
 end
@@ -146,8 +166,16 @@ local function load_chat_state(expected_session)
         state.enabled = nil
         return 'json:' .. json.encode(state, {pretty = false})
     end
-    if state.chat_history == nil then return '' end
-    return 'zstd:' .. state.chat_history
+    if state.version == 2 then
+        if state.chat_history == nil then return '' end
+        return 'zstd:' .. state.chat_history
+    end
+    if state.chat_history == nil and state.chat_notes == nil then return '' end
+    return 'split:' .. json.encode({
+        game_date = state.game_date,
+        chat_history = state.chat_history,
+        chat_notes = state.chat_notes,
+    }, {pretty = false})
 end
 
 local function load_enabled_state()
@@ -168,23 +196,95 @@ local function save_enabled_state(enabled)
     dfhack.persistent.saveSiteData(CHAT_STATE_KEY, saved)
 end
 
-local function save_chat_state(expected_session, state)
+local function save_chat_state(expected_session, game_date, history, notes)
     require_chat_site(expected_session or '')
-    if type(state) ~= 'string' or state:sub(1, 5) ~= 'zstd:' then
-        error('Chat state must use the zstd encoding.')
+    if type(game_date) ~= 'string' or game_date == '' then
+        error('Chat state must include a game date.')
     end
-    state = state:sub(6)
-    if state == '' then error('Encoded chat state must not be empty.') end
-    if #state > MAX_ENCODED_CHAT_BYTES then
-        error('Encoded chat state exceeds the supported size limit.')
+    for _, part in ipairs{history, notes} do
+        if type(part) ~= 'string' or part == '' then
+            error('Encoded chat state must not be empty.')
+        end
+        if #part > MAX_ENCODED_CHAT_BYTES then
+            error('Encoded chat state exceeds the supported size limit.')
+        end
     end
-    local saved, legacy = read_saved_state()
-    if not saved or legacy then
-        saved = {version = SAVED_STATE_VERSION, enabled = saved and saved.enabled}
-    end
-    saved.chat_history = state
+    local saved = read_saved_state()
+    saved = {
+        version = SAVED_STATE_VERSION,
+        enabled = saved and saved.enabled,
+        game_date = game_date,
+        chat_history = history,
+        chat_notes = notes,
+    }
     dfhack.persistent.saveSiteData(CHAT_STATE_KEY, saved)
     return 'true'
+end
+
+-- Reads the saved table without validating the chat data, so that the
+-- recovery commands work on state that load_chat_state rejects. Returns nil if
+-- nothing is saved or the data cannot be parsed.
+local function read_saved_state_leniently()
+    local raw = dfhack.persistent.getSiteDataString(CHAT_STATE_KEY)
+    if not raw then return nil end
+    local ok, state = pcall(json.decode, raw)
+    if not ok or type(state) ~= 'table' then return nil, raw end
+    return state, raw
+end
+
+local function describe_size(bytes)
+    return ('%.1f KiB'):format(bytes / 1024)
+end
+
+-- Returns a one-line summary of the stored chat history and chat notes sizes
+-- (encoded, as stored in the save).
+local function chat_data_summary()
+    require_chat_site()
+    local state, raw = read_saved_state_leniently()
+    if not raw then return 'No chat history or chat notes are saved.' end
+    if not state then
+        return ('Saved chat data is unreadable (%s).'):format(describe_size(#raw))
+    end
+    if state.version == 3 then
+        return ('Chat history: %s; chat notes: %s.'):format(
+            state.chat_history and describe_size(#state.chat_history) or 'none',
+            state.chat_notes and describe_size(#state.chat_notes) or 'none')
+    end
+    local combined = state.version == 1 and #raw
+        or type(state.chat_history) == 'string' and #state.chat_history
+    if not combined then return 'No chat history or chat notes are saved.' end
+    return ('Chat history and notes: %s (stored together by an older version; saved '
+        .. 'separately on the next save).'):format(describe_size(combined))
+end
+
+-- Deletes saved chat data. `what` is 'history', 'notes' or 'all' (all of the
+-- plugin's site data, including the enabled flag). Returns a message. State
+-- saved together by older versions cannot be cleared selectively.
+local function clear_chat_data(what)
+    require_chat_site()
+    if what == 'all' then
+        dfhack.persistent.deleteSiteData(CHAT_STATE_KEY)
+        return 'Deleted all DFCompanion site data.'
+    end
+    if what ~= 'history' and what ~= 'notes' then
+        error('Unknown chat data: ' .. tostring(what))
+    end
+    local state = read_saved_state_leniently()
+    if not state then
+        if dfhack.persistent.getSiteDataString(CHAT_STATE_KEY) then
+            error('Saved data is unreadable; use "dfcompanion clear-all".')
+        end
+        return 'Nothing to clear.'
+    end
+    if state.version ~= SAVED_STATE_VERSION then
+        error('Chat history and notes are stored together or use an unsupported format ' ..
+            'and cannot be cleared separately. Let DFCompanion save once to separate them, ' ..
+            'or use "dfcompanion clear-all" to delete all site data.')
+    end
+    if what == 'history' then state.chat_history = nil else state.chat_notes = nil end
+    if not state.chat_history and not state.chat_notes then state.game_date = nil end
+    dfhack.persistent.saveSiteData(CHAT_STATE_KEY, state)
+    return 'Cleared chat ' .. what .. '.'
 end
 
 local function lifecycle_state()
@@ -222,6 +322,8 @@ return {
     fortress_name = fortress_name,
     load_chat_state = load_chat_state,
     save_chat_state = save_chat_state,
+    chat_data_summary = chat_data_summary,
+    clear_chat_data = clear_chat_data,
     load_enabled_state = load_enabled_state,
     save_enabled_state = save_enabled_state,
     lifecycle_state = lifecycle_state,

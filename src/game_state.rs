@@ -55,9 +55,101 @@ fn encode_chat_state(state: &str) -> Result<String, String> {
     Ok(encoded)
 }
 
+/// The parts of a chat snapshot that are compressed and stored separately so
+/// that either can be discarded without the other.
+struct SplitChatState {
+    game_date: String,
+    history: String,
+    notes: String,
+}
+
+/// Splits a snapshot's JSON into its history and its notebook (notes and the
+/// next note ID). Each part is a JSON object.
+fn split_chat_state(state: &str) -> Result<SplitChatState, String> {
+    let mut history: serde_json::Map<String, serde_json::Value> = serde_json::from_str(state)
+        .map_err(|error| format!("Chat history snapshot is not a JSON object: {error}"))?;
+    let game_date = history
+        .get("game_date")
+        .and_then(|date| date.as_str())
+        .ok_or_else(|| "Chat history snapshot has no game date.".to_owned())?
+        .to_owned();
+    let mut notes = serde_json::Map::new();
+    for key in ["notes", "next_note_id"] {
+        if let Some(value) = history.remove(key) {
+            notes.insert(key.to_owned(), value);
+        }
+    }
+    Ok(SplitChatState {
+        game_date,
+        history: serde_json::Value::Object(history).to_string(),
+        notes: serde_json::Value::Object(notes).to_string(),
+    })
+}
+
+/// Rebuilds a snapshot's JSON from separately stored parts. A missing history
+/// restores as empty and a missing notebook as an empty notebook.
+fn merge_chat_state(
+    game_date: &str,
+    history: Option<&str>,
+    notes: Option<&str>,
+) -> Result<String, String> {
+    let parse =
+        |json: &str, what: &str| -> Result<serde_json::Map<String, serde_json::Value>, String> {
+            serde_json::from_str(json)
+                .map_err(|error| format!("Saved chat {what} is not a JSON object: {error}"))
+        };
+    let mut merged = match history {
+        Some(history) => parse(history, "history")?,
+        None => parse(
+            &serde_json::json!({
+                "version": crate::ai::CHAT_HISTORY_SNAPSHOT_VERSION,
+                "game_date": game_date,
+                "summary": "",
+                "messages": [],
+            })
+            .to_string(),
+            "history",
+        )?,
+    };
+    if let Some(notes) = notes {
+        for (key, value) in parse(notes, "notes")? {
+            if key != "notes" && key != "next_note_id" {
+                return Err(format!("Saved chat notes contain an unknown field: {key}"));
+            }
+            merged.insert(key, value);
+        }
+    }
+    Ok(serde_json::Value::Object(merged).to_string())
+}
+
+/// Decodes the reply of the Lua `load_chat_state`: empty (nothing saved),
+/// `json:`/`zstd:` (a whole legacy snapshot), or `split:` followed by a JSON
+/// object with `game_date` and optional `chat_history` and `chat_notes`.
 fn decode_chat_state(reply: &str) -> Result<Option<String>, String> {
     if reply.is_empty() {
         return Ok(None);
+    }
+    if let Some(split) = reply.strip_prefix("split:") {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Parts {
+            game_date: String,
+            chat_history: Option<String>,
+            chat_notes: Option<String>,
+        }
+        let parts: Parts = serde_json::from_str(split)
+            .map_err(|error| format!("Saved chat state is malformed: {error}"))?;
+        let decode = |encoded: Option<String>| -> Result<Option<String>, String> {
+            encoded
+                .map(|encoded| decode_zstd_base64(&encoded))
+                .transpose()
+        };
+        let history = decode(parts.chat_history)?;
+        let notes = decode(parts.chat_notes)?;
+        if history.is_none() && notes.is_none() {
+            return Ok(None);
+        }
+        return merge_chat_state(&parts.game_date, history.as_deref(), notes.as_deref()).map(Some);
     }
     if let Some(json) = reply.strip_prefix("json:") {
         if json.len() > crate::ai::MAX_SNAPSHOT_BYTES {
@@ -68,6 +160,10 @@ fn decode_chat_state(reply: &str) -> Result<Option<String>, String> {
     let encoded = reply
         .strip_prefix("zstd:")
         .ok_or_else(|| "Saved chat history has an unsupported encoding.".to_owned())?;
+    decode_zstd_base64(encoded).map(Some)
+}
+
+fn decode_zstd_base64(encoded: &str) -> Result<String, String> {
     if encoded.len() > MAX_ENCODED_CHAT_BYTES {
         return Err("Encoded chat history exceeds the supported size limit.".to_owned());
     }
@@ -84,9 +180,7 @@ fn decode_chat_state(reply: &str) -> Result<Option<String>, String> {
     if bytes.len() > crate::ai::MAX_SNAPSHOT_BYTES {
         return Err("Saved chat history exceeds the supported size limit.".to_owned());
     }
-    String::from_utf8(bytes)
-        .map(Some)
-        .map_err(|error| format!("Saved chat history is not UTF-8: {error}"))
+    String::from_utf8(bytes).map_err(|error| format!("Saved chat history is not UTF-8: {error}"))
 }
 
 /// Filters for `find_candidates`; all are optional and combined with AND.
@@ -720,13 +814,23 @@ impl GameState {
         err
     )]
     pub fn save_chat_state(&self, session_id: &str, state: &str) -> Result<(), String> {
-        let state = format!("zstd:{}", encode_chat_state(state)?);
+        if state.len() > crate::ai::MAX_SNAPSHOT_BYTES {
+            return Err("Chat history snapshot exceeds the supported size limit.".to_owned());
+        }
+        let split = split_chat_state(state)?;
+        let history = encode_chat_state(&split.history)?;
+        let notes = encode_chat_state(&split.notes)?;
         let result = self
             .with_client("Could not save chat history", |client| {
                 client.core().run_lua(CoreRunLuaRequest {
                     module: LUA_MODULE.to_owned(),
                     function: "save_chat_state".to_owned(),
-                    arguments: vec![session_id.to_owned(), state.clone()],
+                    arguments: vec![
+                        session_id.to_owned(),
+                        split.game_date.clone(),
+                        history.clone(),
+                        notes.clone(),
+                    ],
                 })
             })?
             .reply
