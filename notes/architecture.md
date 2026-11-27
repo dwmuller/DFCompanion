@@ -109,6 +109,11 @@ layer and the optional `--trace-to-file` layer use `RUST_LOG`; AI usage requires
 `dfcompanion::ai-usage=debug` (or `dfcompanion=debug`). Without the conversation
 option, these tracing-based user events are not delivered to notification history.
 
+The conversation window retains the same maximum of 500 notifications as the
+service history, including hidden notifications. Browser-local filters hide
+categories and group consecutive visible messages by kind; the Markdown copy
+request passes those filters to the service, which applies the same grouping.
+
 Console tracing on stdout is restricted to WARN and ERROR. To capture more
 diagnostics, set `RUST_LOG=dfcompanion=debug` and enable a tracing destination.
 Compaction traces report trigger thresholds, queue and history sizes, provider

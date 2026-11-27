@@ -10,7 +10,7 @@ use crate::{
     ai_providers::Provider,
     app::ChatState,
     game_state::{LifecycleState, LifecycleStatus},
-    notifications::{DisplayMessage, InputState},
+    notifications::{DisplayMessage, InputState, NOTIFICATION_HISTORY_LIMIT},
 };
 
 #[derive(Debug)]
@@ -184,6 +184,7 @@ struct IndexTemplate<'a> {
     oob: bool,
     value: &'a str,
     error: &'a str,
+    notification_history_limit: usize,
 }
 
 #[derive(Template)]
@@ -412,6 +413,7 @@ pub fn render_index(
     Ok(IndexTemplate {
         configurations,
         active_id,
+        notification_history_limit: NOTIFICATION_HISTORY_LIMIT,
         chat_state_message,
         chat_state_blocked,
         lifecycle: LifecycleStateView::new(lifecycle),
@@ -725,10 +727,12 @@ mod test {
         assert!(index.contains("value=\"one\" checked"));
         assert!(index.contains("htmx-config"));
         assert!(index.contains("name=\"message\""));
-        assert!(index.contains("<div id=\"notifications\""));
+        assert!(index.contains(&format!(
+            "<div id=\"notifications\" data-history-limit=\"{NOTIFICATION_HISTORY_LIMIT}\""
+        )));
         assert!(!index.contains("<ol id=\"notifications\""));
         assert!(index.contains("id=\"copy-conversation\""));
-        assert!(index.contains("Copy conversation as Markdown"));
+        assert!(index.contains("Copy visible conversation as Markdown"));
         assert!(index.contains("id=\"copy-conversation-status\" role=\"status\""));
         assert!(index.contains("id=\"chat-state\""));
         assert!(index.contains("id=\"lifecycle-state\""));

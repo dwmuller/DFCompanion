@@ -1,6 +1,30 @@
 const notifications = document.getElementById("notifications");
+const notificationLimit = Number(notifications.dataset.historyLimit);
 const bottomTolerance = 4;
 let followIncoming = false;
+
+const notificationFilters = {
+  "game-event": document.getElementById("show-game-events"),
+  status: document.getElementById("show-status"),
+  diagnostic: document.getElementById("show-diagnostic"),
+  tracing: document.getElementById("show-tracing"),
+};
+
+function updateNotifications() {
+  const entries = notifications.querySelectorAll(".notification");
+  for (let i = 0; i < entries.length - notificationLimit; i++) {
+    entries[i].remove();
+  }
+  let previousKind = null;
+  for (const entry of notifications.querySelectorAll(".notification")) {
+    const kind = entry.dataset.kind;
+    if (notificationFilters[kind] && !notificationFilters[kind].checked) {
+      continue;
+    }
+    entry.querySelector(".notification-header").classList.toggle("repeated", kind === previousKind);
+    previousKind = kind;
+  }
+}
 
 notifications.addEventListener("htmx:sse:before:message", (event) => {
   if (!event.detail.message.event) {
@@ -10,18 +34,22 @@ notifications.addEventListener("htmx:sse:before:message", (event) => {
 });
 
 notifications.addEventListener("htmx:sse:after:message", (event) => {
-  if (!event.detail.message.event && followIncoming) {
-    notifications.scrollTop = notifications.scrollHeight;
+  if (!event.detail.message.event) {
+    updateNotifications();
+    if (followIncoming) {
+      notifications.scrollTop = notifications.scrollHeight;
+    }
   }
 });
 
 // Hidden notification kinds are filtered by CSS from these checkboxes; the
-// choices are remembered. These kinds are hidden by default.
-for (const id of ["show-game-events", "show-status", "show-diagnostic"]) {
-  const checkbox = document.getElementById(id);
-  checkbox.checked = localStorage.getItem(id) === "true";
+// choices are remembered; the initial defaults come from the checkboxes.
+for (const checkbox of Object.values(notificationFilters)) {
+  const saved = localStorage.getItem(checkbox.id);
+  checkbox.checked = saved === null ? checkbox.defaultChecked : saved === "true";
   checkbox.addEventListener("change", () => {
-    localStorage.setItem(id, checkbox.checked);
+    localStorage.setItem(checkbox.id, checkbox.checked);
+    updateNotifications();
     notifications.scrollTop = notifications.scrollHeight;
   });
 }
@@ -104,7 +132,13 @@ document.getElementById("copy-dfhack-command").addEventListener("click", async (
 document.getElementById("copy-conversation").addEventListener("click", async () => {
   const status = document.getElementById("copy-conversation-status");
   try {
-    const response = await fetch("/conversation.md");
+    const filters = new URLSearchParams({
+      game_events: notificationFilters["game-event"].checked,
+      status: notificationFilters.status.checked,
+      diagnostic: notificationFilters.diagnostic.checked,
+      tracing: notificationFilters.tracing.checked,
+    });
+    const response = await fetch(`/conversation.md?${filters}`);
     if (!response.ok) {
       throw new Error(`Request failed with status ${response.status}`);
     }

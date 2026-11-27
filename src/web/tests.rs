@@ -68,7 +68,7 @@ async fn conversation_markdown_endpoint_uses_all_messages() {
     let response = router(app)
         .oneshot(
             Request::builder()
-                .uri("/conversation.md")
+                .uri("/conversation.md?game_events=true&status=true&diagnostic=true&tracing=true")
                 .header(header::HOST, HTTP_HOST)
                 .body(Body::empty())
                 .unwrap(),
@@ -85,6 +85,121 @@ async fn conversation_markdown_endpoint_uses_all_messages() {
     assert_eq!(
         String::from_utf8(body.to_vec()).unwrap(),
         "**You:**\n\nQuestion\n\n**Game event:**\n\nArrival\n\n**Diagnostic:**\n\n/tools\n\n**Tracing:**\n\nDEBUG: 2 requests\n\n**Status:**\n\nConnected\n\n**Warning:**\n\nHeads up\n\n**Companion:**\n\n**Answer**"
+    );
+}
+
+#[tokio::test]
+async fn should_filter_and_group_copied_notifications_when_kinds_are_hidden() {
+    let (app, _) = CompanionApp::new();
+    for (kind, text) in [
+        (DisplayMessageKind::User, "first"),
+        (DisplayMessageKind::Status, "hidden"),
+        (DisplayMessageKind::User, "second"),
+        (DisplayMessageKind::Warning, "warning"),
+        (DisplayMessageKind::User, "third"),
+    ] {
+        app.notifier().notify(DisplayMessage::new(kind, text));
+    }
+
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .uri("/conversation.md?game_events=false&status=false&diagnostic=false")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(
+        String::from_utf8(body.to_vec()).unwrap(),
+        "**You:**\n\nfirst\n\nsecond\n\n**Warning:**\n\nwarning\n\n**You:**\n\nthird"
+    );
+}
+
+#[tokio::test]
+async fn should_show_a_new_group_in_copied_notifications_when_a_filter_is_enabled() {
+    let (app, _) = CompanionApp::new();
+    for (kind, text) in [
+        (DisplayMessageKind::User, "first"),
+        (DisplayMessageKind::Status, "status"),
+        (DisplayMessageKind::User, "second"),
+    ] {
+        app.notifier().notify(DisplayMessage::new(kind, text));
+    }
+
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .uri("/conversation.md?status=true")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(
+        String::from_utf8(body.to_vec()).unwrap(),
+        "**You:**\n\nfirst\n\n**Status:**\n\nstatus\n\n**You:**\n\nsecond"
+    );
+}
+
+#[tokio::test]
+async fn should_exclude_tracing_and_join_visible_groups_when_tracing_is_hidden() {
+    let (app, _) = CompanionApp::new();
+    for (kind, text) in [
+        (DisplayMessageKind::User, "first"),
+        (DisplayMessageKind::Tracing, "DEBUG: trace"),
+        (DisplayMessageKind::User, "second"),
+    ] {
+        app.notifier().notify(DisplayMessage::new(kind, text));
+    }
+
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .uri("/conversation.md")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(
+        String::from_utf8(body.to_vec()).unwrap(),
+        "**You:**\n\nfirst\n\nsecond"
+    );
+}
+
+#[tokio::test]
+async fn should_include_tracing_in_copied_notifications_when_tracing_is_enabled() {
+    let (app, _) = CompanionApp::new();
+    app.notifier().notify(DisplayMessage::new(
+        DisplayMessageKind::Tracing,
+        "DEBUG: trace",
+    ));
+
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .uri("/conversation.md?tracing=true")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(
+        String::from_utf8(body.to_vec()).unwrap(),
+        "**Tracing:**\n\nDEBUG: trace"
     );
 }
 
@@ -465,6 +580,46 @@ async fn reconnecting_with_a_stale_epoch_gets_a_reset_then_the_full_backlog() {
         .expect("the full backlog should replay after the reset");
     assert!(reset_at < backlog_at);
     assert!(body.contains("id: 1:"));
+}
+
+#[tokio::test]
+async fn should_replay_retained_notifications_once_when_the_live_stream_lags() {
+    let (app, _) = CompanionApp::new();
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .uri("/events")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let mut stream = response.into_body().into_data_stream();
+
+    for i in 1..=150 {
+        app.notifier().notify(DisplayMessage::new(
+            DisplayMessageKind::Status,
+            format!("message {i}"),
+        ));
+    }
+
+    let mut body = String::new();
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while !body.contains("id: 0:150\n") {
+            let chunk = stream.next().await.unwrap().unwrap();
+            body.push_str(&String::from_utf8_lossy(&chunk));
+        }
+    })
+    .await
+    .unwrap();
+    assert!(body.starts_with("event: reset"));
+    assert_eq!(body.matches("id: 0:").count(), 150);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), stream.next())
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]

@@ -50,6 +50,10 @@
           <input type="checkbox" id="show-diagnostic">
           <label for="show-diagnostic">Diagnostic messages</label>
         </p>
+        <p>
+          <input type="checkbox" id="show-tracing">
+          <label for="show-tracing">Tracing messages</label>
+        </p>
         </div>
       </details>
       <details id="automatic-turns">
@@ -75,11 +79,11 @@
     <div class="conversation-heading">
       <h2>Conversation and notifications</h2>
       <div>
-        <button id="copy-conversation" type="button" aria-label="Copy conversation as Markdown">Copy session as Markdown</button>
+        <button id="copy-conversation" type="button" aria-label="Copy visible conversation as Markdown">Copy visible session as Markdown</button>
         <span id="copy-conversation-status" role="status" aria-live="polite"></span>
       </div>
     </div>
-    <div id="notifications" aria-live="polite" hx-sse:connect="/events" hx-swap="beforeend" hx-config="sse.pauseOnBackground:false"></div>
+    <div id="notifications" data-history-limit="{{ notification_history_limit }}" aria-live="polite" hx-sse:connect="/events" hx-swap="beforeend" hx-config="sse.pauseOnBackground:false"></div>
     <div class="chat-heading">
       <h2>Chat</h2>
       <div id="chat-state" role="status" aria-live="polite" hx-sse:connect="/chat-state" hx-swap="innerHTML">

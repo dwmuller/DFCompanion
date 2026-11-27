@@ -4,7 +4,7 @@ use std::{convert::Infallible, sync::Arc};
 
 use axum::{
     body::Body,
-    extract::{DefaultBodyLimit, Form, Path, State},
+    extract::{DefaultBodyLimit, Form, Path, Query, State},
     http::{header, HeaderMap, HeaderValue, Request, StatusCode},
     middleware::{self, Next},
     response::{
@@ -16,7 +16,7 @@ use axum::{
 };
 use futures_util::StreamExt as _;
 use serde::{Deserialize, Serialize};
-use tokio_stream::wrappers::BroadcastStream;
+use tokio::sync::broadcast::error::RecvError;
 
 use crate::ai_config::{ModelProfileInput, TokenBudget};
 use crate::{
@@ -317,12 +317,13 @@ async fn plugin_event(
         event,
     }) {
         Ok(()) => {
-            tracing::info!(
-                date = event_date,
-                category = event_category,
-                remaining = app.event_queue().capacity_remaining(),
-                "accepted DFHack report"
-            );
+            // Disabled for a cleaner Conversation window when tracing there.
+            // tracing::info!(
+            //     date = event_date,
+            //     category = event_category,
+            //     remaining = app.event_queue().capacity_remaining(),
+            //     "accepted DFHack report"
+            // );
             plugin_event_response(StatusCode::OK, "accepted", "Event accepted.")
         }
         Err(message) => {
@@ -1191,61 +1192,87 @@ async fn events(
     );
     let backlog = tokio_stream::iter(backlog_events);
 
-    // Tracks the epoch across the live stream, since a `Reset` partway
-    // through changes which epoch subsequent `Added` ids belong to.
-    let epoch_cell = std::cell::Cell::new(epoch);
-    let live_app = app.clone();
-    let live = BroadcastStream::new(subscription.receiver).flat_map(move |notification| {
-        let events = match notification {
-            Ok(HistoryEvent::Added(id, message)) => {
-                let eligible = rollback_eligible(&message, id, live_app.rollback_floor());
-                notification_events(epoch_cell.get(), id, &message, true, eligible)
-            }
-            Ok(HistoryEvent::StateChanged(id, state)) => state_change_events(id, state),
-            Ok(HistoryEvent::Reset(new_epoch)) => {
-                epoch_cell.set(new_epoch);
-                // A truncation removed the tail of the log, not all of it. Tell
-                // the browser to drop what it has, then resend the surviving
-                // backlog so it can rebuild.
-                let floor = live_app.rollback_floor();
-                let mut events = vec![Event::default().event("reset").data("")];
-                let (backlog, _) = live_app.history.subscribe(None);
-                events.extend(backlog.into_iter().flat_map(|(id, message)| {
-                    let eligible = rollback_eligible(&message, id, floor);
-                    notification_events(new_epoch, id, &message, false, eligible)
-                }));
-                events
-            }
-            Err(tokio_stream::wrappers::errors::BroadcastStreamRecvError::Lagged(count)) => {
-                vec![Event::default().data(
-                    templates::render_notification(
-                        0,
-                        &DisplayMessage::new(
-                            DisplayMessageKind::Warning,
-                            format!(
-                                "{count} UI notifications were missed while the browser was disconnected."
-                            ),
-                        ),
-                        false,
+    let live = futures_util::stream::unfold(
+        (subscription.receiver, epoch, app.clone()),
+        |(mut receiver, epoch, app)| async move {
+            let notification = receiver.recv().await;
+            let (events, epoch) = match notification {
+                Ok(HistoryEvent::Added(id, message)) => {
+                    let eligible = rollback_eligible(&message, id, app.rollback_floor());
+                    (
+                        notification_events(epoch, id, &message, true, eligible),
+                        epoch,
                     )
-                    .unwrap_or_default(),
-                )]
-            }
-        };
-        tokio_stream::iter(events.into_iter().map(Ok))
-    });
+                }
+                Ok(HistoryEvent::StateChanged(id, state)) => {
+                    (state_change_events(id, state), epoch)
+                }
+                Ok(HistoryEvent::Reset(_)) | Err(RecvError::Lagged(_)) => {
+                    if let Err(RecvError::Lagged(count)) = notification {
+                        tracing::warn!(
+                            count,
+                            "Notification stream lagged; rebuilding from retained history"
+                        );
+                    }
+                    // Subscribe atomically with the snapshot so events arriving
+                    // during replay are delivered once, after the snapshot.
+                    let subscription = app.history.subscribe_from(None);
+                    let epoch = subscription.epoch;
+                    receiver = subscription.receiver;
+                    let floor = app.rollback_floor();
+                    let mut events = vec![Event::default().event("reset").data("")];
+                    events.extend(subscription.backlog.into_iter().flat_map(|(id, message)| {
+                        let eligible = rollback_eligible(&message, id, floor);
+                        notification_events(epoch, id, &message, false, eligible)
+                    }));
+                    (events, epoch)
+                }
+                Err(RecvError::Closed) => return None,
+            };
+            Some((
+                tokio_stream::iter(events.into_iter().map(Ok)),
+                (receiver, epoch, app),
+            ))
+        },
+    )
+    .flatten();
 
     Sse::new(backlog.chain(live)).keep_alive(KeepAlive::default())
 }
 
-/// Serves the user/companion transcript from typed message history, not rendered DOM.
-async fn copy_conversation(State(app): State<Arc<CompanionApp>>) -> Response {
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct NotificationFilters {
+    game_events: bool,
+    status: bool,
+    diagnostic: bool,
+    tracing: bool,
+}
+
+impl NotificationFilters {
+    fn visible(&self, kind: DisplayMessageKind) -> bool {
+        match kind {
+            DisplayMessageKind::GameEvent => self.game_events,
+            DisplayMessageKind::Status => self.status,
+            DisplayMessageKind::Diagnostic => self.diagnostic,
+            DisplayMessageKind::Tracing => self.tracing,
+            _ => true,
+        }
+    }
+}
+
+/// Serves the visible notification history, grouped by kind.
+async fn copy_conversation(
+    State(app): State<Arc<CompanionApp>>,
+    Query(filters): Query<NotificationFilters>,
+) -> Response {
     (
         [
             (header::CONTENT_TYPE, "text/markdown; charset=utf-8"),
             (header::CACHE_CONTROL, "no-store"),
         ],
-        app.history.display_history_markdown(),
+        app.history
+            .display_history_markdown(|kind| filters.visible(kind)),
     )
         .into_response()
 }

@@ -524,7 +524,7 @@ async fn notification_history_replays_then_streams_live() {
     assert_eq!(backlog[2].1.kind, DisplayMessageKind::Diagnostic);
     assert_eq!(backlog[3].1.kind, DisplayMessageKind::Companion);
     assert_eq!(
-        app.history.display_history_markdown(),
+        app.history.display_history_markdown(|_| true),
         "**Status:**\n\nfirst\n\n**You:**\n\nhello\n\n**Diagnostic:**\n\n/tools\n\n**Companion:**\n\n**hi**"
     );
     notifier.notify(DisplayMessage::new(DisplayMessageKind::Warning, "third"));
@@ -1215,6 +1215,7 @@ async fn main_page_prevents_caching_and_offers_the_event_toggle() {
     assert!(!html.contains("show-ai-usage"));
     assert!(html.contains("show-status"));
     assert!(html.contains("show-diagnostic"));
+    assert!(html.contains("id=\"show-tracing\">"));
     assert!(html.contains("hx-sse:connect=\"/events\""));
     assert!(html.contains("/assets/hx-sse.min.js"));
     assert!(!html.contains("marked") && !html.contains("purify"));

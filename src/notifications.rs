@@ -157,7 +157,7 @@ struct HistoryState {
     epoch: u64,
 }
 
-const NOTIFICATION_HISTORY_LIMIT: usize = 500;
+pub const NOTIFICATION_HISTORY_LIMIT: usize = 500;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct NotificationId(pub u64);
@@ -288,18 +288,23 @@ impl NotificationHistory {
         (backlog, self.live_tx.subscribe())
     }
 
-    /// Like [`Self::subscribe`], but takes the caller's last-known `(epoch,
-    /// id)` cursor. When the epoch no longer matches the current one (or the
-    /// caller has none, meaning a fresh connection), the full backlog is
-    /// returned and `reset` is `true`: the ids the caller remembers may no
-    /// longer exist, so nothing can be resumed from them. The epoch check and
-    /// backlog read happen under the same lock as pushes and truncations, so
-    /// a truncation can never be missed between the two.
+    /// Like [`Self::subscribe`], but resets stale cursors when the epoch changes
+    /// or history has been trimmed past them. A fresh connection gets the full
+    /// backlog without a reset. The epoch check and backlog read are atomic
+    /// with pushes and truncations.
     pub fn subscribe_from(&self, cursor: Option<(u64, u64)>) -> Subscription {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let epoch = inner.epoch;
         let after = match cursor {
-            Some((client_epoch, id)) if client_epoch == epoch => Some(id),
+            Some((client_epoch, id))
+                if client_epoch == epoch
+                    && inner
+                        .entries
+                        .front()
+                        .is_none_or(|(first_id, _)| id >= first_id.saturating_sub(1)) =>
+            {
+                Some(id)
+            }
             _ => None,
         };
         let reset = after.is_none() && cursor.is_some();
@@ -317,14 +322,21 @@ impl NotificationHistory {
         }
     }
 
-    pub fn display_history_markdown(&self) -> String {
+    pub fn display_history_markdown(&self, visible: impl Fn(DisplayMessageKind) -> bool) -> String {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut previous_kind = None;
         inner
             .entries
             .iter()
+            .filter(|(_, message)| visible(message.kind))
             .map(|(_, message)| {
-                let label = message.kind.label();
-                format!("**{label}:**\n\n{}", message.text)
+                let text = if previous_kind == Some(message.kind) {
+                    message.text.clone()
+                } else {
+                    format!("**{}:**\n\n{}", message.kind.label(), message.text)
+                };
+                previous_kind = Some(message.kind);
+                text
             })
             .collect::<Vec<_>>()
             .join("\n\n")
@@ -511,6 +523,21 @@ mod tests {
         assert_eq!(subscription.epoch, 0);
         assert_eq!(subscription.backlog.len(), 1);
         assert_eq!(subscription.backlog[0].0, b.0);
+    }
+
+    #[test]
+    fn should_reset_when_a_reconnect_cursor_precedes_retained_history() {
+        let history = NotificationHistory::new();
+        let first = input(&history, "first");
+        for _ in 0..=NOTIFICATION_HISTORY_LIMIT {
+            input(&history, "later");
+        }
+
+        let subscription = history.subscribe_from(Some((0, first.0)));
+
+        assert!(subscription.reset);
+        assert_eq!(subscription.backlog.len(), NOTIFICATION_HISTORY_LIMIT);
+        assert_eq!(subscription.backlog[0].0, first.0 + 2);
     }
 
     #[test]

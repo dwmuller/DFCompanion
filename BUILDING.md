@@ -122,6 +122,9 @@ After a Debug build:
 ```
 
 The HTTP UI and Lua event endpoint listen on `127.0.0.1:3000`.
+The conversation window and Markdown copy retain the latest 500 notifications,
+including hidden categories. The copy reflects the selected visibility filters
+and groups consecutive visible messages of the same kind.
 
 Console tracing goes to stdout at WARN or ERROR, independently of `RUST_LOG`.
 To write tracing output to a file, specify `--trace-to-file <path>`; the file
@@ -137,7 +140,8 @@ $env:RUST_LOG = "info,dfcompanion::ai-usage=debug"
 AI usage messages are DEBUG events on the `dfcompanion::ai-usage` target, so
 they appear in the conversation only when that target is enabled and
 `--trace-to-conversation` is set. In the conversation they are Tracing messages
-prefixed with their log level, independent of the Diagnostic visibility filter.
+prefixed with their log level. The Tracing visibility filter is off by default;
+enable it to show these messages in the window and Markdown copy.
 Prompt estimates and each provider response are logged as they become
 available, including for turns or compactions that later fail or are cancelled.
 Other matching tracing messages also enter the conversation. Trace output
