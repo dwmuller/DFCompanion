@@ -4,6 +4,87 @@ use crate::game_state::LifecycleState;
 use axum::body::to_bytes;
 use tower::ServiceExt;
 
+#[tokio::test]
+async fn should_require_confirmation_before_queueing_clear() {
+    let (app, mut queue) = CompanionApp::new();
+    app.update_lifecycle(true, true, None, Some("session-1".to_owned()));
+    let service = router(app.clone());
+    let request = |uri: &str, body: &str| {
+        Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header(header::HOST, HTTP_HOST)
+            .header(header::ORIGIN, HTTP_ORIGIN)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(body.to_owned()))
+            .unwrap()
+    };
+    let response = service
+        .clone()
+        .oneshot(request("/chat", "message=%2Fclear-history"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("cannot be undone"));
+    assert!(html.contains("session-1"));
+    assert!(queue.is_empty());
+    let response = service
+        .oneshot(request(
+            "/chat/clear",
+            "target=history&session_id=session-1",
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        queue.recv().await,
+        Some(ExternalEvent::ClearChatData {
+            session_id: "session-1".to_owned(),
+            target: crate::chat_commands::ClearTarget::History,
+        })
+    );
+}
+
+#[tokio::test]
+async fn should_show_help_in_chat_when_using_either_alias() {
+    let (app, queue) = CompanionApp::new();
+    let service = router(app);
+    for message in ["%2Fhelp", "%2F%3F"] {
+        let response = service
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/chat")
+                    .header(header::HOST, HTTP_HOST)
+                    .header(header::ORIGIN, HTTP_ORIGIN)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from(format!("message={message}")))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let html = String::from_utf8(
+            to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(html.contains("/clear-history"));
+        assert!(html.contains("/clear-notes"));
+        assert!(html.contains("/clear-all"));
+    }
+    assert!(queue.is_empty());
+}
+
 #[test]
 fn list_items_maps_summaries_and_marks_the_active_configuration() {
     let items = vec![

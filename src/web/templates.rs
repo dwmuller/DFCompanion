@@ -167,6 +167,43 @@ struct ChatSentTemplate<'a> {
 }
 
 #[derive(Template)]
+#[template(path = "chat-clear-confirmation.html")]
+struct ChatClearConfirmationTemplate<'a> {
+    description: &'a str,
+    target: &'a str,
+    session_id: &'a str,
+}
+
+#[derive(Template)]
+#[template(path = "chat-help.html")]
+struct ChatHelpTemplate<'a> {
+    help: &'a str,
+    oob: bool,
+    value: &'a str,
+}
+
+pub fn render_chat_help() -> Result<String, RenderError> {
+    Ok(ChatHelpTemplate {
+        help: crate::chat_commands::HELP,
+        oob: true,
+        value: "",
+    }
+    .render()?)
+}
+
+pub fn render_chat_clear_confirmation(
+    target: crate::chat_commands::ClearTarget,
+    session_id: &str,
+) -> Result<String, RenderError> {
+    Ok(ChatClearConfirmationTemplate {
+        description: target.description(),
+        target: target.name(),
+        session_id,
+    }
+    .render()?)
+}
+
+#[derive(Template)]
 #[template(path = "rollback-reply.html")]
 struct RollbackReplyTemplate<'a> {
     oob: bool,

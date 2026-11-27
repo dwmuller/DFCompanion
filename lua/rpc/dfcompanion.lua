@@ -91,4 +91,9 @@ function lifecycle_state()
     return state
 end
 
+function clear_chat_data(expected_session, what)
+    modules.lifecycle.require_session(expected_session)
+    return reqscript('dfcompanion').clearCompanionData(what)
+end
+
 return _ENV

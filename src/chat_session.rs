@@ -24,6 +24,7 @@ use crate::{
         TurnError, TurnOutput,
     },
     ai_config::AiConfiguration,
+    chat_commands::ClearTarget,
     events::GameEvent,
     notes::{Note, NoteSource, Notes},
     notifications::{DisplayMessage, DisplayMessageKind, InputState, NotificationId},
@@ -110,9 +111,19 @@ pub enum ChatEvent {
     /// The player asked to resume after processing was blocked.
     Resume,
     /// The player is adding a note through `/remember`.
-    RememberNote { id: String, text: String },
+    RememberNote {
+        id: String,
+        text: String,
+    },
     /// The player is deleting a note through `/forget`.
-    ForgetNote { id: String },
+    ForgetNote {
+        id: String,
+    },
+    BeginClear,
+    FinishClear {
+        target: Option<ClearTarget>,
+    },
+    RestartPending,
     /// Roll the conversation back to just before the turn containing `target`.
     /// The AI's history is restored to what it was before that turn, every
     /// input from that turn onward (user requests and game reports, processed or
@@ -236,6 +247,7 @@ pub struct ChatSession {
     /// threshold again. Hard exhaustion overrides this.
     compaction_cooldown_turns: usize,
     blocked: bool,
+    clearing: bool,
     /// Whether the next turn should carry the "the conversation was rolled
     /// back" note. Cleared once a turn that included it succeeds.
     rolled_back_note_due: bool,
@@ -270,6 +282,7 @@ impl ChatSession {
             in_flight_compaction: None,
             compaction_cooldown_turns: 0,
             blocked: false,
+            clearing: false,
             rolled_back_note_due: false,
             restoration_note_dates: None,
             next_turn_id: 0,
@@ -476,7 +489,48 @@ impl ChatSession {
                 }
             }
             ChatEvent::Resume => {
-                self.blocked = false;
+                if !self.clearing {
+                    self.blocked = false;
+                }
+            }
+            ChatEvent::BeginClear => {
+                self.clearing = true;
+                if let Some(in_flight) = self.in_flight.take() {
+                    in_flight.cancel.cancel();
+                    if let Some(through) = in_flight.prompt.through {
+                        effects.push(ChatEffect::TransitionInputs {
+                            through,
+                            from: InputState::Processing,
+                            to: InputState::Pending,
+                        });
+                    }
+                }
+                if let Some(compaction) = self.in_flight_compaction.take() {
+                    compaction.cancel.cancel();
+                }
+            }
+            ChatEvent::FinishClear { target } => {
+                self.clearing = false;
+                if let Some(target) = target {
+                    if matches!(target, ClearTarget::History | ClearTarget::All) {
+                        self.history = History::default();
+                        self.restoration_note_dates = None;
+                        self.compaction_cooldown_turns = 0;
+                    }
+                    if matches!(target, ClearTarget::Notes | ClearTarget::All) {
+                        self.notes = Notes::default();
+                    }
+                    self.records.clear();
+                    self.rolled_back_note_due = false;
+                    self.blocked = false;
+                } else {
+                    self.blocked = true;
+                }
+            }
+            ChatEvent::RestartPending => {
+                if self.pending_user_message_count() > 0 {
+                    self.try_start_turn(context, effects);
+                }
             }
             ChatEvent::RememberNote { id, text } => {
                 tracing::debug!(note_id = %id, note_bytes = text.len(), "Processing player note creation");
@@ -552,6 +606,12 @@ impl ChatSession {
                 target,
                 editor_text,
             } => {
+                if self.clearing {
+                    effects.push(ChatEffect::ReplyEditorText(Err(
+                        "Cannot roll back while chat data is being cleared.".to_owned(),
+                    )));
+                    return;
+                }
                 tracing::trace!(?target, "Handling rollback event");
                 self.rollback(context, target, editor_text, effects);
             }
@@ -571,7 +631,11 @@ impl ChatSession {
     /// Starts a turn if nothing prevents it: processing is not blocked, no turn
     /// is in flight, and there is something to send.
     fn try_start_turn(&mut self, context: &Context, effects: &mut Vec<ChatEffect>) {
-        if self.blocked || self.in_flight.is_some() || self.in_flight_compaction.is_some() {
+        if self.clearing
+            || self.blocked
+            || self.in_flight.is_some()
+            || self.in_flight_compaction.is_some()
+        {
             return;
         }
         let configuration = match &context.configuration {

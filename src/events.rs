@@ -3,6 +3,7 @@ use tokio::sync::mpsc::{self, error::TryRecvError, error::TrySendError};
 
 use crate::{
     ai::PersistedChatState,
+    chat_commands::ClearTarget,
     game_state::{validate_game_date, LifecycleSnapshot},
 };
 
@@ -44,6 +45,16 @@ impl GameEvent {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ExternalEvent {
     UserInput(String),
+    ClearChatData {
+        session_id: String,
+        target: ClearTarget,
+    },
+    ChatDataCleared {
+        generation: u64,
+        session_id: String,
+        target: ClearTarget,
+        result: Result<String, String>,
+    },
     /// An AI configuration was just selected: give the AI a turn to look around.
     Orient,
     GameEvent(GameEvent),
@@ -165,6 +176,8 @@ impl EventQueue {
         match item {
             ExternalEvent::Lifecycle(event) => self.try_send_lifecycle(event),
             item @ (ExternalEvent::ChatStateLoaded { .. }
+            | ExternalEvent::ClearChatData { .. }
+            | ExternalEvent::ChatDataCleared { .. }
             | ExternalEvent::ChatRestoreLifecycle { .. }
             | ExternalEvent::ChatStateSaveRequested(_)
             | ExternalEvent::ChatStateSaved { .. }) => self.try_send_priority(item),

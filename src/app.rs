@@ -36,6 +36,12 @@ struct PendingChatRestore {
     warned: bool,
 }
 
+struct PendingChatClear {
+    generation: u64,
+    session_id: String,
+    target: chat_commands::ClearTarget,
+}
+
 /// Main companion application structure, managing the AI, game state, and event
 /// queue.
 pub struct CompanionApp {
@@ -492,6 +498,7 @@ impl CompanionApp {
         let mut next_save_id = 0;
         let mut save_in_flight: Option<u64> = None;
         let mut pending_save: Option<ChatSaveRequest> = None;
+        let mut clearing: Option<PendingChatClear> = None;
         loop {
             let (flush_at, check_at) = {
                 let session = self.session.lock().unwrap();
@@ -530,7 +537,95 @@ impl CompanionApp {
                             pending_save = None;
                         }
                         match item {
+                            ExternalEvent::ClearChatData { session_id, target } => {
+                                let lifecycle = self.lifecycle.borrow().clone();
+                                if clearing.is_some() || save_in_flight.is_some() {
+                                    self.notifier.notify(DisplayMessage::new(DisplayMessageKind::Warning,
+                                        "Chat data is busy saving or being cleared. Please try again."));
+                                    continue;
+                                }
+                                if lifecycle.state != LifecycleState::MapLoaded
+                                    || lifecycle.session_id.as_deref() != Some(&session_id) {
+                                    self.notifier.notify(DisplayMessage::new(DisplayMessageKind::Warning,
+                                        "The fortress session changed; chat data was not cleared."));
+                                    continue;
+                                }
+                                self.dispatch(chat_session::ChatEvent::BeginClear);
+                                let generation = self.lifecycle_generation.fetch_add(1, Ordering::Relaxed) + 1;
+                                clearing = Some(PendingChatClear { generation, session_id: session_id.clone(), target });
+                                let this = self.clone();
+                                tokio::spawn(async move {
+                                    let query_session = session_id.clone();
+                                    let result = this.game_state.run(move |game|
+                                        game.clear_chat_data(&query_session, target)).await;
+                                    if let Err(error) = this.queue_tx.try_send(ExternalEvent::ChatDataCleared {
+                                        generation, session_id, target, result,
+                                    }) {
+                                        tracing::error!("Could not report chat data clear result: {error}");
+                                    }
+                                });
+                            }
+                            ExternalEvent::ChatDataCleared { generation, session_id, target, result } => {
+                                if !clearing.as_ref().is_some_and(|clear|
+                                    clear.generation == generation && clear.session_id == session_id && clear.target == target
+                                ) { continue; }
+                                clearing = None;
+                                let current = self.lifecycle_generation.load(Ordering::Relaxed) == generation
+                                    && self.lifecycle.borrow().state == LifecycleState::MapLoaded
+                                    && self.lifecycle.borrow().session_id.as_deref() == Some(&session_id);
+                                if !current {
+                                    pending_save = None;
+                                    self.notifier.notify(DisplayMessage::new(DisplayMessageKind::Warning,
+                                        "The fortress session changed or became unreachable while chat data was being cleared; its saved state may have changed."));
+                                    if self.lifecycle_generation.load(Ordering::Relaxed) == generation
+                                        && self.lifecycle.borrow().session_id.as_deref() == Some(&session_id) {
+                                        self.dispatch(chat_session::ChatEvent::FinishClear {
+                                            target: None,
+                                        });
+                                    }
+                                    if let Some(restore) = restoring_chat.as_mut() {
+                                        if restore.session_id == session_id
+                                            && self.lifecycle_generation.load(Ordering::Relaxed) == generation {
+                                            restore.generation = generation;
+                                        }
+                                        restore.retry_at = None;
+                                        self.start_chat_restore(restore.generation, restore.session_id.clone());
+                                    }
+                                    continue;
+                                }
+                                let success = result.is_ok();
+                                if success && matches!(target, chat_commands::ClearTarget::Notes | chat_commands::ClearTarget::All) {
+                                    *self.next_note_id.lock().unwrap() = Arc::new(AtomicU64::new(1));
+                                }
+                                self.dispatch(chat_session::ChatEvent::FinishClear {
+                                    target: success.then_some(target),
+                                });
+                                match result {
+                                    Ok(message) => {
+                                        pending_save = None;
+                                        self.notifier.notify(DisplayMessage::new(DisplayMessageKind::Command,
+                                            format!("{message} Pending inputs were retained.")));
+                                    }
+                                    Err(error) => {
+                                        pending_save = None;
+                                        self.notifier.notify(DisplayMessage::new(DisplayMessageKind::Warning,
+                                            format!("Could not confirm whether saved chat data was cleared: {error} \
+                                                AI processing is paused to prevent an old snapshot being saved. \
+                                                Unsaved changes remain in memory. Retry the clear or resume \
+                                                processing after checking the saved data.")));
+                                    }
+                                }
+                                if let Some(restore) = restoring_chat.as_mut() {
+                                    restore.generation = generation;
+                                    restore.retry_at = None;
+                                    self.start_chat_restore(generation, session_id);
+                                }
+                                if success && restoring_chat.is_none() {
+                                    self.dispatch(chat_session::ChatEvent::RestartPending);
+                                }
+                            }
                             ExternalEvent::ChatStateLoaded { generation, session_id, result } => {
+                                if clearing.is_some() { continue; }
                                 if let Some(restore) = restoring_chat.as_mut().filter(|restore|
                                     restore.generation == generation && restore.session_id == session_id
                                 ) {
@@ -547,6 +642,12 @@ impl CompanionApp {
                                 }
                             }
                             ExternalEvent::ChatStateSaveRequested(request) => {
+                                if let Some(clear) = &clearing {
+                                    if request.session_id == clear.session_id {
+                                        pending_save = Some(request);
+                                    }
+                                    continue;
+                                }
                                 if restoring_chat.is_some() && self.chat_save_request_is_current(&request) {
                                     self.notifier.notify(DisplayMessage::new(
                                         DisplayMessageKind::Warning,
@@ -612,18 +713,18 @@ impl CompanionApp {
                     },
                     None => break,
                 },
-                item = queue_rx.normal.recv(), if restoring_chat.is_none() => match item {
+                item = queue_rx.normal.recv(), if restoring_chat.is_none() && clearing.is_none() => match item {
                     Some(item) => self.handle_external_event(item).await,
                     None => break,
                 },
-                _ = sleep_until(flush_at.unwrap_or(check_at)), if restoring_chat.is_none() && flush_at.is_some() => {
+                _ = sleep_until(flush_at.unwrap_or(check_at)), if restoring_chat.is_none() && clearing.is_none() && flush_at.is_some() => {
                     self.dispatch(chat_session::ChatEvent::FlushDue);
                 }
-                _ = sleep_until(check_at), if restoring_chat.is_none() => {
+                _ = sleep_until(check_at), if restoring_chat.is_none() && clearing.is_none() => {
                     self.dispatch(chat_session::ChatEvent::CheckDue);
                 }
                 _ = sleep_until(restoring_chat.as_ref().and_then(|restore| restore.retry_at).unwrap_or(check_at)),
-                    if restoring_chat.as_ref().is_some_and(|restore| restore.retry_at.is_some()) => {
+                    if clearing.is_none() && restoring_chat.as_ref().is_some_and(|restore| restore.retry_at.is_some()) => {
                     if let Some(restore) = restoring_chat.as_mut() {
                         let lifecycle = self.lifecycle.borrow();
                         if lifecycle.state == LifecycleState::MapLoaded && lifecycle.session_id.as_deref() == Some(&restore.session_id) {
@@ -730,7 +831,10 @@ impl CompanionApp {
                     tracing::warn!("Discarded a game report from an obsolete fortress session.");
                 }
             }
-            ExternalEvent::ChatStateSaveRequested(_) | ExternalEvent::ChatStateSaved { .. } => {
+            ExternalEvent::ChatStateSaveRequested(_)
+            | ExternalEvent::ChatStateSaved { .. }
+            | ExternalEvent::ClearChatData { .. }
+            | ExternalEvent::ChatDataCleared { .. } => {
                 unreachable!("chat save events are coordinated by the worker loop")
             }
         }
@@ -1015,6 +1119,18 @@ async fn run_chat_command(
     command: Result<chat_commands::ChatCommand, String>,
 ) {
     match command {
+        Ok(chat_commands::ChatCommand::Help) => {
+            state.notifier.notify(DisplayMessage::new(
+                DisplayMessageKind::Status,
+                chat_commands::HELP,
+            ));
+        }
+        Ok(chat_commands::ChatCommand::Clear(_)) => {
+            state.notifier.notify(DisplayMessage::new(
+                DisplayMessageKind::Warning,
+                "Clearing chat data requires confirmation in the chat interface.",
+            ));
+        }
         Ok(chat_commands::ChatCommand::CallTool { name, arguments }) => {
             let result = state.ai.call_tool(&name, arguments).await;
             state.notifier.notify(DisplayMessage::new(

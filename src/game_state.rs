@@ -817,6 +817,7 @@ impl GameState {
         if state.len() > crate::ai::MAX_SNAPSHOT_BYTES {
             return Err("Chat history snapshot exceeds the supported size limit.".to_owned());
         }
+
         let split = split_chat_state(state)?;
         let history = encode_chat_state(&split.history)?;
         let notes = encode_chat_state(&split.notes)?;
@@ -841,6 +842,28 @@ impl GameState {
                 .then_some(())
                 .ok_or_else(|| "DFHack reported that chat history was not saved.".to_owned())
         })
+    }
+
+    pub fn clear_chat_data(
+        &self,
+        session_id: &str,
+        target: crate::chat_commands::ClearTarget,
+    ) -> Result<String, String> {
+        let reply = self
+            .with_client("Could not clear saved chat data", |client| {
+                client.core().run_lua(CoreRunLuaRequest {
+                    module: LUA_MODULE.to_owned(),
+                    function: "clear_chat_data".to_owned(),
+                    arguments: vec![session_id.to_owned(), target.name().to_owned()],
+                })
+            })?
+            .reply
+            .value
+            .concat();
+        if reply.is_empty() {
+            return Err("DFHack did not report the outcome of clearing chat data.".to_owned());
+        }
+        Ok(reply)
     }
 
     /// Prepends the cached fortress session to the arguments of a

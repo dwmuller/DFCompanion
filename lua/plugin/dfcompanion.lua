@@ -401,6 +401,17 @@ function onCompanionContact()
     on_companion_contact()
 end
 
+function clearCompanionData(what)
+    local result = lifecycle.clear_chat_data(what)
+    if what == 'all' then
+        pending_event = nil
+        enabled = nil
+        site_state_loaded = true
+        start_forwarding()
+    end
+    return result
+end
+
 local function restore_enabled_state()
     if not dfhack.world.isFortressMode() or not dfhack.isSiteLoaded() then
         return
@@ -541,19 +552,13 @@ elseif args[1] == 'clear-history' or args[1] == 'clear-notes' or args[1] == 'cle
         COLOR_LIGHTRED, function()
             local ok, result = pcall(function()
                 lifecycle.require_session(session)
-                return lifecycle.clear_chat_data(what)
+                return clearCompanionData(what)
             end)
             if not ok then
                 dfhack.printerr(MESSAGE_PREFIX .. ' could not clear site data: ' .. tostring(result))
                 return
             end
             print(result)
-            if what == 'all' then
-                pending_event = nil
-                enabled = nil
-                site_state_loaded = true
-                start_forwarding()
-            end
             print('Restart DFCompanion (or reload the fortress) to use the cleared data.')
         end)
 else

@@ -9,6 +9,7 @@ pub enum DisplayMessageKind {
     Status,
     Warning,
     Diagnostic,
+    Command,
     Tracing,
 }
 
@@ -21,6 +22,7 @@ impl DisplayMessageKind {
             Self::Status => "Status",
             Self::Warning => "Warning",
             Self::Diagnostic => "Diagnostic",
+            Self::Command => "Command",
             Self::Tracing => "Tracing",
         }
     }
@@ -33,6 +35,7 @@ impl DisplayMessageKind {
             Self::Status => "status",
             Self::Warning => "warning",
             Self::Diagnostic => "diagnostic",
+            Self::Command => "command",
             Self::Tracing => "tracing",
         }
     }

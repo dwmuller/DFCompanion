@@ -320,6 +320,11 @@ reports each entry's stored size. Version 2 stored the whole snapshot in one
 and are rewritten as version 3 on the next save. A legacy combined entry cannot
 be split by Lua, so both selective clear commands are refused; `clear-all`
 remains available. Clear commands require confirmation and cannot be undone.
+The chat commands `/clear-history`, `/clear-notes`, and `/clear-all` also
+require confirmation and clear both saved and in-memory state. They cancel
+in-flight AI work while retaining pending inputs, invalidate rollback
+checkpoints, and reject a busy save or a changed fortress session. `/help` and
+`/?` list chat commands.
 The snapshot JSON itself is version 2, which contains the save-time game date, rolling
 summary, retained recent user/assistant messages, the player notebook, and its
 next note ID. Version-1 history snapshots migrate to version 2 with an empty

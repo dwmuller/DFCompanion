@@ -1,0 +1,11 @@
+<dialog open aria-labelledby="clear-title">
+  <h3 id="clear-title">Permanently clear {{ description }}?</h3>
+  <p>Saved and in-memory data will be cleared. This operation cannot be undone.
+    Pending inputs will be retained; rollback checkpoints will be discarded.</p>
+  <form hx-post="/chat/clear" hx-target="#chat-status">
+    <input type="hidden" name="target" value="{{ target }}">
+    <input type="hidden" name="session_id" value="{{ session_id }}">
+    <button type="submit">Permanently clear</button>
+    <button type="button" hx-get="/chat/clear/cancel" hx-target="#chat-status">Cancel</button>
+  </form>
+</dialog>
