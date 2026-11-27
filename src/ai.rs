@@ -783,6 +783,21 @@ pub(crate) fn trace_compaction_decision(
     let soft_limit = history_budget * COMPACTION_HISTORY_FRACTION_NUMERATOR
         / COMPACTION_HISTORY_FRACTION_DENOMINATOR;
     let snapshot_bytes = history.snapshot_size_bytes();
+    let over_soft_token_limit = history_tokens > soft_limit;
+    let over_history_byte_budget = snapshot_bytes > HISTORY_SNAPSHOT_BUDGET;
+    if over_soft_token_limit || over_history_byte_budget || combined_snapshot_over_limit {
+        tracing::warn!(
+            history_messages = history.len(),
+            history_tokens,
+            history_soft_limit = soft_limit,
+            history_snapshot_bytes = snapshot_bytes,
+            history_snapshot_budget = HISTORY_SNAPSHOT_BUDGET,
+            over_soft_token_limit,
+            over_history_byte_budget,
+            combined_snapshot_over_limit,
+            "History is approaching or crossing its compaction budget"
+        );
+    }
     tracing::debug!(
         history_messages = history.len(),
         history_tokens,
@@ -1105,6 +1120,12 @@ impl AiRuntime {
                         configuration.interaction_method
                     )));
                 }
+                if max_tokens_recovery_attempted {
+                    tracing::warn!(
+                        model_id = configuration.model_id,
+                        "AI provider output recovery succeeded"
+                    );
+                }
                 return Ok(TurnOutput {
                     history: history_after_turn(history, prompt, &answer),
                     answer,
@@ -1317,6 +1338,12 @@ impl AiRuntime {
                 return Err(TurnError::Failed(format!(
                     "Compaction failed: resulting snapshot exceeds the {MAX_SNAPSHOT_BYTES}-byte limit."
                 )));
+            }
+            if recovery_attempted {
+                tracing::warn!(
+                    model_id = configuration.model_id,
+                    "History compaction recovered after an output-limit retry"
+                );
             }
             return Ok(CompactionOutput { history, usage });
         }

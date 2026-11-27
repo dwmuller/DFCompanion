@@ -248,6 +248,11 @@ async fn validate_plugin_session(
         ),
         Some(actual) if actual != expected => {
             app.request_lifecycle_resync();
+            tracing::warn!(
+                actual_session_id = actual,
+                expected_session_id = expected,
+                "DFHack plugin session mismatch"
+            );
             plugin_event_response(
                 StatusCode::CONFLICT,
                 "session_mismatch",
@@ -261,7 +266,7 @@ async fn validate_plugin_session(
             response.headers_mut().insert(PLUGIN_SESSION_HEADER, value);
         }
         Err(error) => {
-            tracing::error!("Invalid current plugin session header: {error}");
+            tracing::error!(error = %error, "Invalid current plugin session header");
             return plugin_event_response(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "unavailable",
@@ -312,7 +317,7 @@ async fn plugin_event(
         event,
     }) {
         Ok(()) => {
-            tracing::debug!(
+            tracing::info!(
                 date = event_date,
                 category = event_category,
                 remaining = app.event_queue().capacity_remaining(),

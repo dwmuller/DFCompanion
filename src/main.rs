@@ -64,7 +64,7 @@ async fn main() -> anyhow::Result<()> {
     let http_address: SocketAddr = "127.0.0.1:3000".parse()?;
 
     let (app, queue_rx) = CompanionApp::load().map_err(std::io::Error::other)?;
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("none"));
+    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     let trace_file = options
         .trace_file
         .as_deref()
@@ -81,11 +81,21 @@ async fn main() -> anyhow::Result<()> {
         .with(fmt_layer)
         .with(user_event_layer)
         .init();
-    tracing::info!("Starting DFCompanion");
+    tracing::info!(http_address = %http_address, "Starting DFCompanion");
 
     let worker = tokio::spawn(app.clone().run_companion_worker(queue_rx));
     let lifecycle_poller = tokio::spawn(app.clone().run_lifecycle_poller());
-    let http_listener = TcpListener::bind(http_address).await?;
+    let http_listener = match TcpListener::bind(http_address).await {
+        Ok(listener) => listener,
+        Err(error) => {
+            tracing::error!(
+                http_address = %http_address,
+                error = %error,
+                "Could not bind the localhost HTTP listener"
+            );
+            return Err(error.into());
+        }
+    };
     let http_service = if options.http_tracing {
         web::with_request_tracing(web::router(app.clone()))
     } else {
@@ -95,10 +105,24 @@ async fn main() -> anyhow::Result<()> {
 
     println!("DFCompanion web UI listening on http://{http_address}");
 
-    tokio::select! {
-        result = http_server => result.map_err(|e| anyhow!("HTTP server stopped: {e:?}"))?,
-        result = tokio::signal::ctrl_c() => result?,
-    }
+    let outcome = tokio::select! {
+        result = http_server => match result {
+            Ok(()) => {
+                tracing::error!("HTTP server stopped unexpectedly");
+                Ok(())
+            }
+            Err(error) => {
+                tracing::error!(error = %error, "HTTP server stopped with an error");
+                Err(error).map_err(|error| anyhow!("HTTP server stopped: {error:?}"))
+            }
+        },
+        result = tokio::signal::ctrl_c() => {
+            result?;
+            tracing::info!("Shutdown requested");
+            Ok(())
+        },
+    };
+    outcome?;
 
     worker.abort();
     lifecycle_poller.abort();

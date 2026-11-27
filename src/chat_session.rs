@@ -400,13 +400,13 @@ impl ChatSession {
         effects
     }
 
-    #[instrument(level = "debug", skip_all, fields(event = event.variant_name()))]
+    #[instrument(level = "trace", skip_all, fields(event = event.variant_name()))]
     fn step(&mut self, context: &Context, event: ChatEvent, effects: &mut Vec<ChatEffect>) {
         match event {
             ChatEvent::UserRequest { text, id } => {
                 tracing::trace!(
-                    "Handling user request with id {}",
-                    id.map_or("<none>".to_string(), |id| id.to_string())
+                    user_request_id = ?id,
+                    "Handling user request"
                 );
                 self.queue.push_back(AiInput::UserRequest { text, id });
                 self.flush_at = None;
@@ -415,8 +415,8 @@ impl ChatSession {
             }
             ChatEvent::Report { event, id } => {
                 tracing::trace!(
-                    "Handling game report with id {}",
-                    id.map_or("<none>".to_string(), |id| id.to_string())
+                    notification_id = ?id,
+                    "Handling game report"
                 );
                 self.queue.push_back(AiInput::GameReport { event, id });
                 self.flush_at.get_or_insert(context.now + EVENT_FLUSH_DELAY);
@@ -435,7 +435,7 @@ impl ChatSession {
                 }
             }
             ChatEvent::GameRunning(running) => {
-                tracing::trace!("Handling game running event: {running:?}");
+                tracing::trace!(?running, "Handling game running event");
                 if running == Some(true)
                     && context.periodic_turns
                     && !self.blocked
@@ -446,7 +446,11 @@ impl ChatSession {
                 }
             }
             ChatEvent::TurnFinished { turn_id, result } => {
-                tracing::trace!("Handling turn finished event: {turn_id:?}");
+                tracing::trace!(
+                    turn_id,
+                    successful = result.is_ok(),
+                    "Handling turn finished event"
+                );
                 self.finish_turn(context, turn_id, result, effects)
             }
             ChatEvent::CompactionFinished {
@@ -552,7 +556,7 @@ impl ChatSession {
                 target,
                 editor_text,
             } => {
-                tracing::trace!("Handling rollback event: {target:?}");
+                tracing::trace!(?target, "Handling rollback event");
                 self.rollback(context, target, editor_text, effects);
             }
         }
@@ -765,6 +769,13 @@ impl ChatSession {
                             .with_beep(!is_user_interaction),
                     ));
                 }
+                tracing::info!(
+                    turn_id,
+                    history_messages = self.history.len(),
+                    notes_changed,
+                    user_interaction = is_user_interaction,
+                    "AI companion turn completed"
+                );
                 effects.push(ChatEffect::UserEvent(UserEvent::new(
                     UserEventKind::AiUsage,
                     usage.iter().map(|u| u.summary()).join("\n"),
@@ -789,6 +800,7 @@ impl ChatSession {
                 }
             }
             Err(TurnError::Failed(error)) => {
+                tracing::error!(turn_id, error = %error, "AI turn failed");
                 effects.extend(finish_inputs(InputState::Pending));
                 self.block(failure_message(&error), effects);
             }
@@ -820,7 +832,7 @@ impl ChatSession {
         };
         match result {
             Ok(output) => {
-                tracing::debug!(
+                tracing::info!(
                     compaction_id,
                     history_messages = output.history.len(),
                     summary_bytes = output.history.summary().len(),
@@ -864,7 +876,7 @@ impl ChatSession {
                 self.try_start_turn(context, effects);
             }
             Err(TurnError::Failed(error)) => {
-                tracing::debug!(compaction_id, "History compaction failed");
+                tracing::error!(compaction_id, error = %error, "History compaction failed");
                 self.block(format!("AI history compaction failed. {error}"), effects);
             }
             Err(TurnError::Cancelled) => {

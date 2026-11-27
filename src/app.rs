@@ -189,7 +189,10 @@ impl CompanionApp {
     ) {
         // Only touch the watch value when something actually changed, so
         // subscribers are not woken by every poll that sees the same state.
-        let name = fortress_name.filter(|name| !name.is_empty());
+        let name = fortress_name
+            .as_ref()
+            .filter(|name| !name.is_empty())
+            .cloned();
         let mut lifecycle_changed = false;
         self.lifecycle.send_if_modified(|status| {
             let state_changed = status.state != state;
@@ -212,6 +215,19 @@ impl CompanionApp {
             lifecycle_changed
         });
         if lifecycle_changed {
+            if state == LifecycleState::Unreachable {
+                tracing::warn!(
+                    fortress_name = ?fortress_name,
+                    "Lost contact with DFHack"
+                );
+            } else {
+                tracing::info!(
+                    ?state,
+                    fortress_name = ?fortress_name,
+                    session_id = ?session_id,
+                    "Dwarf Fortress lifecycle changed"
+                );
+            }
             let message = match state {
                 LifecycleState::MapLoaded => match self.lifecycle.borrow().fortress_name.as_deref()
                 {
@@ -262,10 +278,10 @@ impl CompanionApp {
                         .queue_tx
                         .try_send_lifecycle(LifecycleEvent::Snapshot(snapshot))
                     {
-                        tracing::warn!("Could not report resynchronized lifecycle: {error}");
+                        tracing::warn!(error = %error, "Could not report resynchronized lifecycle");
                     }
                 }
-                Err(error) => tracing::warn!("Could not resynchronize lifecycle: {error}"),
+                Err(error) => tracing::warn!(error = %error, "Could not resynchronize lifecycle"),
             }
             this.lifecycle_resync_in_flight
                 .store(false, Ordering::Release);
@@ -321,7 +337,7 @@ impl CompanionApp {
             }
             ChatEffect::PublishChatState(state) => {
                 let previous = self.chat_state.send_replace(state);
-                debug!("chat state: {:?} -> {:?}", previous, state);
+                debug!(previous = ?previous, current = ?state, "Published chat state");
             }
             ChatEffect::PublishRollbackFloor(floor) => {
                 self.rollback_floor.send_replace(floor);
@@ -351,7 +367,7 @@ impl CompanionApp {
                     state,
                 };
                 if let Err(error) = self.queue_tx.try_send_chat_state_save_requested(request) {
-                    tracing::warn!("{error}");
+                    tracing::warn!(error = %error, "Could not queue chat state save");
                 }
             }
             ChatEffect::StartTurn {
@@ -435,7 +451,7 @@ impl CompanionApp {
     pub async fn pause_for_ai_block(&self, reason: &str) -> Result<bool, String> {
         // If this triggers we might have to move a test to live tests, or find
         // another way to simulate AI blocking.
-        debug!("Pausing for AI block: {}", reason);
+        debug!(%reason, "Pausing for AI block");
         let reason = reason.to_owned();
         if cfg!(test) {
             return Ok(false);
@@ -507,7 +523,7 @@ impl CompanionApp {
                             let session_id = snapshot.session_id.clone().expect("new fortress has a session ID");
                             if !restoring_chat.as_ref().is_some_and(|restore| restore.session_id == session_id) {
                                 let dropped = queue_rx.drain_normal();
-                                debug!("Dropped {dropped} queued external events for a new fortress.");
+                                debug!(dropped, "Dropped queued external events for a new fortress");
                             }
                             restoring_chat = Some(PendingChatRestore {
                                 generation: self.lifecycle_generation.load(Ordering::Relaxed) + 1,
@@ -562,7 +578,7 @@ impl CompanionApp {
                                 result,
                             } => {
                                 if save_in_flight != Some(save_id) {
-                                    debug!("Ignoring unexpected chat save completion {save_id}.");
+                                    debug!(save_id, "Ignoring unexpected chat save completion");
                                     continue;
                                 }
                                 save_in_flight = None;
@@ -846,6 +862,11 @@ impl CompanionApp {
 
         let result = match result {
             Ok(None) => {
+                tracing::info!(
+                    generation,
+                    session_id,
+                    "No saved companion chat state was found for fortress"
+                );
                 self.notifier.notify(DisplayMessage::new(
                     DisplayMessageKind::Status,
                     "No saved companion chat state was found for this fortress.",
@@ -854,7 +875,7 @@ impl CompanionApp {
             }
             Ok(Some(saved)) => match ai::PersistedChatState::from_snapshot_json(&saved.state) {
                 Ok((state, saved_game_date)) => {
-                    debug!(
+                    tracing::info!(
                         generation,
                         history_messages = state.history.len(),
                         summary_bytes = state.history.summary().len(),
@@ -891,7 +912,7 @@ impl CompanionApp {
             )),
         };
         if let Err(error) = result {
-            tracing::warn!("{error}");
+            tracing::warn!(error = %error, "Could not restore chat state");
             if notify_failure {
                 self.notifier.notify(DisplayMessage::new(
                     DisplayMessageKind::Warning,
