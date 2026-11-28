@@ -71,6 +71,8 @@ Lua RPC and plugin scripts.
   prerequisites have noteworthy requirements.
 - When uncertain about something, ask for direction.
 - Do not commit changes without an explicit request to do so.
+- It is OK to use genai data types in your code. In fact, prefer them over
+  custom types when possible.
 
 ## Design resources
 
