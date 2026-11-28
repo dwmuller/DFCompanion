@@ -1,6 +1,6 @@
 use super::*;
 use crate::ai::{build_prompt, history_exceeds_hard_limit, should_compact};
-use crate::ai::{COMPACTION_KEEP_RECENT_MESSAGES, DEFAULT_SYSTEM_TEXT, MAX_HISTORY_MESSAGES};
+use crate::ai::{COMPACTION_KEEP_RECENT_MESSAGES, MAX_HISTORY_MESSAGES};
 use crate::notes::{Note, NoteSource, Notes};
 use genai::adapter::AdapterKind;
 
@@ -11,7 +11,7 @@ fn configuration() -> AiConfiguration {
         interaction_method: AdapterKind::OpenAI,
         model_id: "model".to_owned(),
         url: "http://localhost/".to_owned(),
-        system_text: DEFAULT_SYSTEM_TEXT.to_owned(),
+        persona_text: String::new(),
         context_window_tokens: crate::ai_config::DEFAULT_CONTEXT_WINDOW_TOKENS,
         max_output_tokens: crate::ai_config::DEFAULT_MAX_OUTPUT_TOKENS,
         reasoning_mode: crate::ai_config::ReasoningMode::Default,

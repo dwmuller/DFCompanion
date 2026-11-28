@@ -809,7 +809,7 @@ mod test {
             interaction_method: genai::adapter::AdapterKind::OpenAI,
             model_id: "model".to_owned(),
             url: "https://api.openai.com/v1/".to_owned(),
-            system_text: "System".to_owned(),
+            persona_text: "System".to_owned(),
             context_window_tokens: crate::ai_config::DEFAULT_CONTEXT_WINDOW_TOKENS,
             max_output_tokens: crate::ai_config::DEFAULT_MAX_OUTPUT_TOKENS,
             reasoning_mode: crate::ai_config::ReasoningMode::Default,
@@ -887,7 +887,7 @@ mod test {
                 interaction_method: genai::adapter::AdapterKind::OpenAI,
                 model_id: "m".to_owned(),
                 url: "https://api.openai.com/v1/".to_owned(),
-                system_text: "s".to_owned(),
+                persona_text: "s".to_owned(),
                 context_window_tokens: crate::ai_config::DEFAULT_CONTEXT_WINDOW_TOKENS,
                 max_output_tokens: crate::ai_config::DEFAULT_MAX_OUTPUT_TOKENS,
                 reasoning_mode: ReasoningMode::Default,
@@ -934,13 +934,13 @@ mod test {
             PersonaSummary {
                 id: "builtin-default".to_owned(),
                 name: "Default".to_owned(),
-                system_text: "Default instructions.".to_owned(),
+                persona_text: "Default instructions.".to_owned(),
                 built_in: true,
             },
             PersonaSummary {
                 id: "persona-1".to_owned(),
                 name: "Chronicler".to_owned(),
-                system_text: "Write carefully.".to_owned(),
+                persona_text: "Write carefully.".to_owned(),
                 built_in: false,
             },
         ];
@@ -955,6 +955,8 @@ mod test {
         )
         .unwrap();
 
+        assert!(rendered.contains("name=\"persona_text\""));
+        assert!(!rendered.contains("name=\"system_text\""));
         assert!(rendered.contains("This fortress references a Persona that no longer exists"));
         assert!(rendered.contains("Use global Persona"));
         assert!(rendered.contains("Chronicler"));

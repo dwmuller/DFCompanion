@@ -57,8 +57,8 @@
             <form method="post" action="/ai-personas/{{ persona.id }}">
               <label for="persona-name-{{ persona.id }}">Name</label>
               <input id="persona-name-{{ persona.id }}" name="name" value="{{ persona.name }}" maxlength="128" required>
-              <label for="persona-text-{{ persona.id }}">System instructions</label>
-              <textarea id="persona-text-{{ persona.id }}" name="system_text" maxlength="16384" required>{{ persona.system_text }}</textarea>
+              <label for="persona-text-{{ persona.id }}">Persona instructions</label>
+              <textarea id="persona-text-{{ persona.id }}" name="persona_text" maxlength="16384" required>{{ persona.persona_text }}</textarea>
               <button type="submit">Save Persona</button>
             </form>
             <form method="post" action="/ai-personas/{{ persona.id }}/delete">
@@ -74,8 +74,8 @@
       <form method="post" action="/ai-personas">
         <label for="new-persona-name">Name</label>
         <input id="new-persona-name" name="name" maxlength="128" required>
-        <label for="new-persona-text">System instructions</label>
-        <textarea id="new-persona-text" name="system_text" maxlength="16384" required></textarea>
+        <label for="new-persona-text">Persona instructions</label>
+        <textarea id="new-persona-text" name="persona_text" maxlength="16384" required></textarea>
         <button type="submit">Create Persona</button>
       </form>
     </section>

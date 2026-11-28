@@ -2,7 +2,7 @@ use super::*;
 use genai::adapter::AdapterKind;
 use std::{collections::HashMap, sync::Mutex};
 
-const SYSTEM_TEXT: &str = "Answer carefully.";
+const PERSONA_TEXT: &str = "Answer carefully.";
 
 #[derive(Default)]
 struct TestVault(Mutex<HashMap<String, String>>);
@@ -36,7 +36,7 @@ fn create(repository: &ConfigurationRepository, name: &str) -> AiConfiguration {
             AdapterKind::OpenAI,
             "test-model",
             "https://api.openai.com/v1/",
-            SYSTEM_TEXT,
+            PERSONA_TEXT,
         )
         .unwrap()
 }
@@ -116,7 +116,7 @@ fn configuration_names_and_connection_data_are_validated() {
         AdapterKind::Anthropic,
         "model",
         "https://api.anthropic.com/",
-        SYSTEM_TEXT,
+        PERSONA_TEXT,
     );
     assert!(duplicate.unwrap_err().contains("already exists"));
 
@@ -159,7 +159,8 @@ fn persisted_configuration_metadata_never_contains_api_keys() {
 
     assert!(contents.contains(&configuration.id));
     assert!(contents.contains("Updated"));
-    assert!(contents.contains("system_text"));
+    assert!(contents.contains("persona_text"));
+    assert!(!contents.contains("system_text"));
     assert!(!contents.contains("api_key"));
     assert!(!contents.contains("secret"));
 
@@ -1026,9 +1027,16 @@ fn should_resolve_fortress_personas_independently_of_the_global_persona() {
         .unwrap()
         .unwrap();
 
-    assert_eq!(global.system_text, DEFAULT_PERSONA_SYSTEM_TEXT);
-    assert_eq!(fortress.system_text, "Speak as a careful chronicler.");
+    assert!(global.persona_text.is_empty());
+    assert_eq!(fortress.persona_text, "Speak as a careful chronicler.");
     assert_eq!(fortress.id, profile.id);
+    let (personas, _) = repository.list_personas().unwrap();
+    assert!(personas
+        .iter()
+        .find(|persona| persona.built_in)
+        .unwrap()
+        .persona_text
+        .is_empty());
 }
 
 #[test]
@@ -1048,7 +1056,7 @@ fn should_allow_a_fortress_to_select_the_default_over_a_custom_global_persona() 
         .unwrap();
 
     assert_eq!(fortress.id, profile.id);
-    assert_eq!(fortress.system_text, DEFAULT_PERSONA_SYSTEM_TEXT);
+    assert!(fortress.persona_text.is_empty());
 }
 
 #[test]
@@ -1065,6 +1073,40 @@ fn should_require_a_replacement_for_a_missing_fortress_persona() {
 }
 
 #[test]
+fn should_reject_a_persona_without_instructions_when_created() {
+    let repository = test_repository();
+
+    let error = repository
+        .create_persona("Empty instructions", " \n ")
+        .unwrap_err();
+
+    assert!(error.contains("Persona instructions"));
+}
+
+#[test]
+fn should_reject_empty_instructions_when_updating_a_persona() {
+    let repository = test_repository();
+    let id = repository
+        .create_persona("Chronicler", "Write carefully.")
+        .unwrap();
+
+    let error = repository
+        .update_persona(&id, "Chronicler", "  ")
+        .unwrap_err();
+
+    assert!(error.contains("Persona instructions"));
+    let (personas, _) = repository.list_personas().unwrap();
+    assert_eq!(
+        personas
+            .iter()
+            .find(|persona| persona.id == id)
+            .unwrap()
+            .persona_text,
+        "Write carefully."
+    );
+}
+
+#[test]
 fn should_persist_personas_separately_from_model_profiles() {
     let path = std::env::temp_dir().join(format!(
         "dfcompanion-persona-config-test-{}.json",
@@ -1075,15 +1117,31 @@ fn should_persist_personas_separately_from_model_profiles() {
     let contents = fs::read_to_string(&path).unwrap();
     let saved: serde_json::Value = serde_json::from_str(&contents).unwrap();
 
-    assert_eq!(saved["personas"][0]["system_text"], SYSTEM_TEXT);
+    assert_eq!(saved["personas"][0]["persona_text"], PERSONA_TEXT);
+    assert!(saved["personas"][0].get("system_text").is_none());
     assert!(saved["configurations"][0].get("system_text").is_none());
     assert_eq!(
-        repository.active().unwrap().unwrap().system_text,
-        SYSTEM_TEXT
+        repository.active().unwrap().unwrap().persona_text,
+        PERSONA_TEXT
     );
     assert!(repository.try_get(&profile.id).unwrap().is_some());
 
     fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn should_load_legacy_persona_text_from_the_system_text_key() {
+    let persona: Persona = serde_json::from_value(serde_json::json!({
+        "id": "legacy-persona",
+        "name": "Legacy",
+        "system_text": PERSONA_TEXT
+    }))
+    .unwrap();
+
+    assert_eq!(persona.persona_text, PERSONA_TEXT);
+    let saved = serde_json::to_value(persona).unwrap();
+    assert_eq!(saved["persona_text"], PERSONA_TEXT);
+    assert!(saved.get("system_text").is_none());
 }
 
 #[test]

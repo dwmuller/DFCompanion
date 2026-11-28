@@ -67,7 +67,7 @@ struct ModelSettingsForm {
 #[derive(Deserialize)]
 struct PersonaForm {
     name: String,
-    system_text: String,
+    persona_text: String,
 }
 
 #[derive(Deserialize)]
@@ -596,7 +596,7 @@ async fn create_persona(
     if let Err(error) = app
         .ai
         .configurations
-        .create_persona(&form.name, &form.system_text)
+        .create_persona(&form.name, &form.persona_text)
     {
         return personas_page_response(&app, StatusCode::BAD_REQUEST, &error);
     }
@@ -615,7 +615,7 @@ async fn update_persona(
     if let Err(error) = app
         .ai
         .configurations
-        .update_persona(&id, &form.name, &form.system_text)
+        .update_persona(&id, &form.name, &form.persona_text)
     {
         return personas_page_response(&app, StatusCode::BAD_REQUEST, &error);
     }

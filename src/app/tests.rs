@@ -328,7 +328,7 @@ fn an_unloaded_site_restore_does_not_start_an_orientation_turn() {
             genai::adapter::AdapterKind::OpenAI,
             "test-model",
             "http://localhost/",
-            crate::ai::DEFAULT_SYSTEM_TEXT,
+            "Test Persona instructions.",
         )
         .unwrap();
     app.ai
@@ -1075,7 +1075,7 @@ async fn chat_without_api_key_retains_pending_context_after_failure() {
             genai::adapter::AdapterKind::OpenAI,
             "test-model",
             "https://api.openai.com/v1/",
-            crate::ai::DEFAULT_SYSTEM_TEXT,
+            "Test Persona instructions.",
         )
         .unwrap();
     app.ai.configurations.set_active(Some(&config.id)).unwrap();
@@ -1130,7 +1130,7 @@ async fn events_trigger_an_ai_turn_after_the_flush_delay_then_pause_automatic_tu
             genai::adapter::AdapterKind::OpenAI,
             "test-model",
             "https://api.openai.com/v1/",
-            crate::ai::DEFAULT_SYSTEM_TEXT,
+            "Test Persona instructions.",
         )
         .unwrap();
     app.ai.configurations.set_active(Some(&config.id)).unwrap();
@@ -1163,7 +1163,7 @@ async fn automatic_turns_are_off_by_default() {
             genai::adapter::AdapterKind::OpenAI,
             "test-model",
             "https://api.openai.com/v1/",
-            crate::ai::DEFAULT_SYSTEM_TEXT,
+            "Test Persona instructions.",
         )
         .unwrap();
     let mut notifications = app.history.subscribe(None).1;

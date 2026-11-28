@@ -103,6 +103,32 @@ async fn should_select_a_global_persona_via_http() {
 }
 
 #[tokio::test]
+async fn should_create_a_persona_from_the_persona_text_form_field() {
+    let (app, _) = CompanionApp::new();
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/ai-personas")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(
+                    "name=Chronicler&persona_text=Write+as+a+careful+chronicler.",
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let personas = app.ai.configurations.list_personas().unwrap().0;
+    assert!(personas.iter().any(|persona| {
+        persona.name == "Chronicler" && persona.persona_text == "Write as a careful chronicler."
+    }));
+}
+
+#[tokio::test]
 async fn should_create_a_model_for_an_account_via_http() {
     let (app, _) = CompanionApp::new();
     let id = app
@@ -154,7 +180,7 @@ async fn should_create_a_model_with_selected_account_and_token_settings() {
                 .header(header::HOST, HTTP_HOST)
                 .header(header::ORIGIN, HTTP_ORIGIN)
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from(format!("account_id={id}&name=Profile&model_id=test-model&system_text=Be+helpful&context_window_tokens=16384&max_output_tokens=2048&reasoning_mode=low")))
+                .body(Body::from(format!("account_id={id}&name=Profile&model_id=test-model&context_window_tokens=16384&max_output_tokens=2048&reasoning_mode=low")))
                 .unwrap(),
         )
         .await
@@ -569,7 +595,7 @@ fn list_items_maps_summaries_and_marks_the_active_configuration() {
             interaction_method: genai::adapter::AdapterKind::OpenAIResp,
             model_id: String::new(),
             url: String::new(),
-            system_text: String::new(),
+            persona_text: String::new(),
             context_window_tokens: crate::ai_config::DEFAULT_CONTEXT_WINDOW_TOKENS,
             max_output_tokens: crate::ai_config::DEFAULT_MAX_OUTPUT_TOKENS,
             reasoning_mode: crate::ai_config::ReasoningMode::Default,
@@ -580,7 +606,7 @@ fn list_items_maps_summaries_and_marks_the_active_configuration() {
             interaction_method: genai::adapter::AdapterKind::OpenAIResp,
             model_id: String::new(),
             url: String::new(),
-            system_text: String::new(),
+            persona_text: String::new(),
             context_window_tokens: crate::ai_config::DEFAULT_CONTEXT_WINDOW_TOKENS,
             max_output_tokens: crate::ai_config::DEFAULT_MAX_OUTPUT_TOKENS,
             reasoning_mode: crate::ai_config::ReasoningMode::Default,
@@ -1192,7 +1218,7 @@ async fn a_live_input_state_change_is_sent_as_an_out_of_band_swap() {
             genai::adapter::AdapterKind::OpenAI,
             "test-model",
             "https://api.openai.com/v1/",
-            crate::ai::DEFAULT_SYSTEM_TEXT,
+            "Test Persona instructions.",
         )
         .unwrap();
     app.ai.configurations.set_active(Some(&config.id)).unwrap();
