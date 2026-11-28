@@ -246,9 +246,10 @@ struct ChatHelpTemplate<'a> {
     value: &'a str,
 }
 
-pub fn render_chat_help() -> Result<String, RenderError> {
+/// Renders help-style command output shown below the conversation.
+pub fn render_chat_help(help: &str) -> Result<String, RenderError> {
     Ok(ChatHelpTemplate {
-        help: crate::chat_commands::HELP,
+        help,
         oob: true,
         value: "",
     }

@@ -1662,8 +1662,24 @@ async fn chat(
     };
 
     let command = crate::chat_commands::ChatCommand::parse(message);
-    if matches!(&command, Some(Ok(crate::chat_commands::ChatCommand::Help))) {
-        return fragment_response(StatusCode::OK, templates::render_chat_help(), "chat help");
+    let help_text = match &command {
+        Some(Ok(crate::chat_commands::ChatCommand::Help)) => {
+            Some(crate::chat_commands::HELP.to_owned())
+        }
+        Some(Ok(crate::chat_commands::ChatCommand::ListTools)) => {
+            Some(crate::ai_tools::describe_tools())
+        }
+        Some(Ok(crate::chat_commands::ChatCommand::DescribeTool { name })) => {
+            Some(crate::ai_tools::describe_tool(name).unwrap_or_else(|error| error))
+        }
+        _ => None,
+    };
+    if let Some(help_text) = help_text {
+        return fragment_response(
+            StatusCode::OK,
+            templates::render_chat_help(&help_text),
+            "chat help",
+        );
     }
     if let Some(Ok(crate::chat_commands::ChatCommand::Clear(target))) = command {
         let lifecycle = app.lifecycle();

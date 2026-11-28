@@ -633,6 +633,41 @@ async fn should_show_help_in_chat_when_using_either_alias() {
     assert!(queue.is_empty());
 }
 
+#[tokio::test]
+async fn should_show_tool_listings_as_help_output_without_queueing() {
+    let (app, queue) = CompanionApp::new();
+    let service = router(app);
+    for (message, expected) in [
+        ("%2Ftools", "Available tools"),
+        ("%2Ftool+tool_help", "Get detailed semantics"),
+        ("%2Ftool+nonexistent", "Unknown tool"),
+    ] {
+        let response = service
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/chat")
+                    .header(header::HOST, HTTP_HOST)
+                    .header(header::ORIGIN, HTTP_ORIGIN)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from(format!("message={message}")))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let html = String::from_utf8(
+            to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(html.contains(expected), "{message}: {html}");
+    }
+    assert!(queue.is_empty());
+}
+
 #[test]
 fn list_items_maps_summaries_and_marks_the_active_configuration() {
     let items = vec![
