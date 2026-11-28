@@ -3,7 +3,7 @@ use genai::{
         ChatMessage as GenaiMessage, ChatOptions, ChatRequest, ReasoningEffort, ToolChoice,
         ToolResponse,
     },
-    resolver::{AuthData, Endpoint, ServiceTargetResolver},
+    resolver::{AuthData, Endpoint},
     Client, ModelIden, ServiceTarget,
 };
 use itertools::Itertools;
@@ -858,24 +858,16 @@ fn compaction_request_text(summary: &str, older_messages: &[ChatMessage]) -> Str
     text
 }
 
-/// Builds a `genai` client aimed at `configuration`, authenticated with `key`.
-fn build_client(configuration: &AiConfiguration, key: &str) -> Result<Client, String> {
-    let adapter_kind = configuration.interaction_method;
-    let endpoint = Endpoint::from_owned(configuration.url.clone());
-    let auth = AuthData::from_single(key.to_owned());
-    let resolver = ServiceTargetResolver::from_resolver_fn(
-        move |target: ServiceTarget| -> Result<ServiceTarget, genai::resolver::Error> {
-            Ok(ServiceTarget {
-                model: ModelIden::new(adapter_kind, target.model.model_name),
-                endpoint: endpoint.clone(),
-                auth: auth.clone(),
-            })
-        },
-    );
-    Client::builder()
-        .with_service_target_resolver(resolver)
-        .build()
-        .map_err(|error| format!("Could not initialize the AI client: {error}"))
+/// Resolves the selected model and connection without inferring either from the model name.
+fn service_target(configuration: &AiConfiguration, key: &str) -> ServiceTarget {
+    ServiceTarget {
+        model: ModelIden::new(
+            configuration.interaction_method,
+            configuration.model_id.clone(),
+        ),
+        endpoint: Endpoint::from_owned(configuration.url.clone()),
+        auth: AuthData::from_single(key.to_owned()),
+    }
 }
 
 /// The AI engine: the configurations, and the means to run a turn with one of
@@ -1011,7 +1003,9 @@ impl AiRuntime {
         cancel: &CancellationToken,
         mut workspace: Option<NoteWorkspace>,
     ) -> Result<TurnOutput, TurnError> {
-        let client = build_client(configuration, key)?;
+        let client = Client::new()
+            .map_err(|error| format!("Could not initialize the AI client: {error}"))?;
+        let target = service_target(configuration, key);
         let mut messages = Vec::with_capacity(history.messages().len() + 2);
         if !history.summary().is_empty() {
             // The summary stands in for turns compaction already folded away; it
@@ -1052,7 +1046,7 @@ impl AiRuntime {
                 _ = cancel.cancelled() => return Err(TurnError::Cancelled),
                 response = tokio::time::timeout(
                     std::time::Duration::from_secs(60),
-                    client.exec_chat(&configuration.model_id, request.clone(), Some(&options)),
+                    client.exec_chat(target.clone(), request.clone(), Some(&options)),
                 ) => response,
             }
             .map_err(|_| "AI request timed out after 60 seconds.".to_owned())?
@@ -1214,7 +1208,9 @@ impl AiRuntime {
         recent: &[ChatMessage],
         cancel: &CancellationToken,
     ) -> Result<CompactionOutput, TurnError> {
-        let client = build_client(configuration, key)?;
+        let client = Client::new()
+            .map_err(|error| format!("Could not initialize the AI client: {error}"))?;
+        let target = service_target(configuration, key);
         let request_text = compaction_request_text(summary, older);
         let estimated_input_tokens =
             estimate_token_count(COMPACTION_SYSTEM_TEXT) + estimate_token_count(&request_text);
@@ -1248,7 +1244,7 @@ impl AiRuntime {
                 _ = cancel.cancelled() => return Err(TurnError::Cancelled),
                 response = tokio::time::timeout(
                     std::time::Duration::from_secs(60),
-                    client.exec_chat(&configuration.model_id, request.clone(), Some(&options)),
+                    client.exec_chat(target.clone(), request.clone(), Some(&options)),
                 ) => response,
             }
             .map_err(|_| {

@@ -853,6 +853,78 @@ async fn should_discard_a_mutation_when_its_tool_result_exceeds_the_budget() {
 }
 
 #[tokio::test]
+async fn should_use_configured_anthropic_route_for_a_deepseek_model() {
+    let response = json!({
+        "id": "msg_test",
+        "type": "message",
+        "role": "assistant",
+        "model": "deepseek-flash",
+        "content": [{"type": "text", "text": "pong"}],
+        "stop_reason": "end_turn",
+        "usage": {"input_tokens": 1, "output_tokens": 1}
+    });
+    let (url, mut requests, server) = start_mock_provider(vec![response]).await;
+    let mut configuration = prompt_configuration();
+    configuration.interaction_method = genai::adapter::AdapterKind::Anthropic;
+    configuration.model_id = "deepseek-flash".to_owned();
+    configuration.url = url;
+    let output = make_test_runtime()
+        .run_turn_with_key(
+            &configuration,
+            "test-secret",
+            &History::default(),
+            &test_prompt(PromptKind::UserRequest, "Hello"),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let (path, header, _, body) = requests.recv().await.unwrap();
+    server.abort();
+
+    assert_eq!(output.answer, "pong");
+    assert_eq!(path, "/v1/messages");
+    assert_eq!(header, "x-api-key");
+    assert_eq!(body["model"], "deepseek-flash");
+}
+
+#[tokio::test]
+async fn should_use_configured_anthropic_route_for_compaction() {
+    let response = json!({
+        "id": "msg_summary",
+        "type": "message",
+        "role": "assistant",
+        "model": "deepseek-flash",
+        "content": [{"type": "text", "text": "A concise summary."}],
+        "stop_reason": "end_turn",
+        "usage": {"input_tokens": 10, "output_tokens": 5}
+    });
+    let (url, mut requests, server) = start_mock_provider(vec![response]).await;
+    let mut configuration = compaction_configuration(url);
+    configuration.interaction_method = genai::adapter::AdapterKind::Anthropic;
+    configuration.model_id = "deepseek-flash".to_owned();
+    let history = long_history();
+    let (older, recent) = split_for_compaction(&history).unwrap();
+    let output = make_test_runtime()
+        .compact_history_with_key(
+            &configuration,
+            "test-secret",
+            history.summary(),
+            older,
+            recent,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let (path, header, _, body) = requests.recv().await.unwrap();
+    server.abort();
+
+    assert_eq!(output.history.summary(), "A concise summary.");
+    assert_eq!(path, "/v1/messages");
+    assert_eq!(header, "x-api-key");
+    assert_eq!(body["model"], "deepseek-flash");
+}
+
+#[tokio::test]
 async fn genai_dispatches_to_each_configured_protocol_and_url() {
     use genai::adapter::AdapterKind;
     use tracing::instrument::WithSubscriber;

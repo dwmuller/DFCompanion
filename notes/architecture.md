@@ -203,6 +203,15 @@ Provider portability is implemented with the provider-neutral `genai` Rust
 library, using its adapters. The library also handles normalized tool-call exchange;
 application-owned tool implementations live separately from request
 orchestration.
+Chat and compaction requests pass an explicit genai service target containing
+the selected model, adapter, endpoint, and vault credential, rather than relying
+on model-name inference to choose a provider.
+
+The configuration repository persists provider accounts separately from model
+profiles; each profile currently has its own account. Older combined profiles
+are loaded as one account per profile, retaining the existing ID for vault
+access. The split format is written on the next configuration change. Account
+sharing and independent Persona management are not yet exposed.
 
 Model profiles can optionally query the selected route's model-list endpoint
 through `genai`. Discovery is an explicit editor action, merges provider

@@ -211,8 +211,100 @@ where
 #[derive(Clone, Debug, Deserialize, Serialize, Default)]
 #[serde(deny_unknown_fields)]
 struct ConfigurationFile {
+    accounts: Vec<ProviderAccount>,
+    configurations: Vec<ModelProfile>,
+    active_id: Option<String>,
+}
+
+/// Persisted connection details; credentials remain in the OS vault under `id`.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ProviderAccount {
+    id: String,
+    name: String,
+    #[serde(deserialize_with = "deserialize_interaction_method")]
+    interaction_method: AdapterKind,
+    url: String,
+}
+
+/// Persisted model and behavior settings referencing a provider account.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ModelProfile {
+    id: String,
+    name: String,
+    account_id: String,
+    model_id: String,
+    system_text: String,
+    context_window_tokens: u32,
+    max_output_tokens: u32,
+    reasoning_mode: ReasoningMode,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyConfigurationFile {
     configurations: Vec<AiConfiguration>,
     active_id: Option<String>,
+}
+
+impl From<LegacyConfigurationFile> for ConfigurationFile {
+    fn from(legacy: LegacyConfigurationFile) -> Self {
+        let mut accounts = Vec::with_capacity(legacy.configurations.len());
+        let mut configurations = Vec::with_capacity(legacy.configurations.len());
+        for configuration in legacy.configurations {
+            accounts.push(ProviderAccount {
+                id: configuration.id.clone(),
+                name: configuration.name.clone(),
+                interaction_method: configuration.interaction_method,
+                url: configuration.url,
+            });
+            configurations.push(ModelProfile {
+                account_id: configuration.id.clone(),
+                id: configuration.id,
+                name: configuration.name,
+                model_id: configuration.model_id,
+                system_text: configuration.system_text,
+                context_window_tokens: configuration.context_window_tokens,
+                max_output_tokens: configuration.max_output_tokens,
+                reasoning_mode: configuration.reasoning_mode,
+            });
+        }
+        Self {
+            accounts,
+            configurations,
+            active_id: legacy.active_id,
+        }
+    }
+}
+
+impl ConfigurationFile {
+    fn resolved(&self, profile: &ModelProfile) -> Result<AiConfiguration, String> {
+        let account = self
+            .accounts
+            .iter()
+            .find(|account| account.id == profile.account_id)
+            .ok_or_else(|| "AI model profile refers to a missing provider account.".to_owned())?;
+        Ok(AiConfiguration {
+            id: profile.id.clone(),
+            name: profile.name.clone(),
+            interaction_method: account.interaction_method,
+            model_id: profile.model_id.clone(),
+            url: account.url.clone(),
+            system_text: profile.system_text.clone(),
+            context_window_tokens: profile.context_window_tokens,
+            max_output_tokens: profile.max_output_tokens,
+            reasoning_mode: profile.reasoning_mode,
+        })
+    }
+
+    fn account_id_for_profile(&self, id: &str) -> Result<&str, String> {
+        self.configurations
+            .iter()
+            .find(|profile| profile.id == id)
+            .map(|profile| profile.account_id.as_str())
+            .ok_or_else(|| "AI configuration was not found.".to_owned())
+    }
 }
 
 pub struct ConfigurationRepository {
@@ -234,8 +326,18 @@ impl ConfigurationRepository {
 
     fn load(path: PathBuf) -> Result<Self, String> {
         let configurations = match fs::read(&path) {
-            Ok(contents) => serde_json::from_slice::<ConfigurationFile>(&contents)
-                .map_err(|error| format!("Could not read AI configurations: {error}"))?,
+            Ok(contents) => {
+                let value: serde_json::Value = serde_json::from_slice(&contents)
+                    .map_err(|error| format!("Could not read AI configurations: {error}"))?;
+                if value.get("accounts").is_some() {
+                    serde_json::from_value::<ConfigurationFile>(value)
+                        .map_err(|error| format!("Could not read AI configurations: {error}"))?
+                } else {
+                    let legacy: LegacyConfigurationFile = serde_json::from_value(value)
+                        .map_err(|error| format!("Could not read AI configurations: {error}"))?;
+                    legacy.into()
+                }
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 ConfigurationFile::default()
             }
@@ -250,19 +352,22 @@ impl ConfigurationRepository {
 
     pub fn list(&self) -> Result<(Vec<AiConfiguration>, Option<String>), String> {
         let configurations = self.read()?;
-        Ok((
-            configurations.configurations.clone(),
-            configurations.active_id.clone(),
-        ))
+        let profiles = configurations
+            .configurations
+            .iter()
+            .map(|profile| configurations.resolved(profile))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok((profiles, configurations.active_id.clone()))
     }
 
     pub fn try_get(&self, id: &str) -> Result<Option<AiConfiguration>, String> {
-        Ok(self
-            .read()?
+        let configurations = self.read()?;
+        configurations
             .configurations
             .iter()
             .find(|configuration| configuration.id == id)
-            .cloned())
+            .map(|profile| configurations.resolved(profile))
+            .transpose()
     }
 
     pub fn active(&self) -> Result<Option<AiConfiguration>, String> {
@@ -275,8 +380,8 @@ impl ConfigurationRepository {
                     .configurations
                     .iter()
                     .find(|configuration| configuration.id == id)
-                    .cloned()
                     .ok_or_else(|| "The active AI configuration was not found.".to_owned())
+                    .and_then(|profile| configurations.resolved(profile))
             })
             .transpose()
     }
@@ -318,22 +423,29 @@ impl ConfigurationRepository {
         let mut current = self.write()?;
         ensure_unique_name(&current.configurations, input.name, None)?;
         let id = new_configuration_id()?;
-        let configuration = AiConfiguration {
-            id,
+        let account = ProviderAccount {
+            id: id.clone(),
             name: input.name.trim().to_owned(),
             interaction_method: input.interaction_method,
-            model_id: input.model_id.trim().to_owned(),
             url: normalize_url(input.url)?,
+        };
+        let configuration = ModelProfile {
+            account_id: id.clone(),
+            id,
+            name: input.name.trim().to_owned(),
+            model_id: input.model_id.trim().to_owned(),
             system_text: input.system_text.trim().to_owned(),
             context_window_tokens: input.token_budget.context_window_tokens,
             max_output_tokens: input.token_budget.max_output_tokens,
             reasoning_mode: input.reasoning_mode,
         };
         let mut next = current.clone();
+        next.accounts.push(account);
         next.configurations.push(configuration.clone());
+        let resolved = next.resolved(&configuration)?;
         self.persist(&next)?;
         *current = next;
-        Ok(configuration)
+        Ok(resolved)
     }
 
     pub fn update(
@@ -384,22 +496,31 @@ impl ConfigurationRepository {
             .find(|configuration| configuration.id == id)
             .ok_or_else(|| "AI configuration was not found.".to_owned())?;
         configuration.name = input.name.trim().to_owned();
-        configuration.interaction_method = input.interaction_method;
         configuration.model_id = input.model_id.trim().to_owned();
-        configuration.url = normalize_url(input.url)?;
         configuration.system_text = input.system_text.trim().to_owned();
         configuration.context_window_tokens = input.token_budget.context_window_tokens;
         configuration.max_output_tokens = input.token_budget.max_output_tokens;
         configuration.reasoning_mode = input.reasoning_mode;
+        let account_id = configuration.account_id.clone();
         let updated = configuration.clone();
+        let account = next
+            .accounts
+            .iter_mut()
+            .find(|account| account.id == account_id)
+            .ok_or_else(|| "AI model profile refers to a missing provider account.".to_owned())?;
+        account.name = input.name.trim().to_owned();
+        account.interaction_method = input.interaction_method;
+        account.url = normalize_url(input.url)?;
+        let resolved = next.resolved(&updated)?;
         self.persist(&next)?;
         *current = next;
-        Ok(updated)
+        Ok(resolved)
     }
 
     pub fn delete(&self, id: &str) -> Result<bool, String> {
         let mut current = self.write()?;
         let mut next = current.clone();
+        let account_id = next.account_id_for_profile(id)?.to_owned();
         let original_len = next.configurations.len();
         next.configurations
             .retain(|configuration| configuration.id != id);
@@ -409,6 +530,13 @@ impl ConfigurationRepository {
         let was_active = next.active_id.as_deref() == Some(id);
         if was_active {
             next.active_id = None;
+        }
+        if !next
+            .configurations
+            .iter()
+            .any(|profile| profile.account_id == account_id)
+        {
+            next.accounts.retain(|account| account.id != account_id);
         }
         self.persist(&next)?;
         *current = next;
@@ -433,7 +561,8 @@ impl ConfigurationRepository {
     }
 
     pub fn has_api_key(&self, id: &str) -> Result<bool, String> {
-        match credential_entry(id)?.get_password() {
+        let account_id = self.read()?.account_id_for_profile(id)?.to_owned();
+        match credential_entry(&account_id)?.get_password() {
             Ok(_) => Ok(true),
             Err(keyring::Error::NoEntry) => Ok(false),
             Err(_) => Err("The operating system credential vault is unavailable.".to_owned()),
@@ -441,7 +570,8 @@ impl ConfigurationRepository {
     }
 
     pub fn get_api_key(&self, id: &str) -> Result<String, String> {
-        match credential_entry(id)?.get_password() {
+        let account_id = self.read()?.account_id_for_profile(id)?.to_owned();
+        match credential_entry(&account_id)?.get_password() {
             Ok(key) => Ok(key),
             Err(keyring::Error::NoEntry) => {
                 Err("No API key is saved for this AI configuration.".to_owned())
@@ -457,13 +587,17 @@ impl ConfigurationRepository {
         if key.len() > MAX_API_KEY_BYTES {
             return Err("API key is too long.".to_owned());
         }
-        credential_entry(id)?.set_password(key.trim()).map_err(|_| {
-            "Could not save the API key to the operating system credential vault.".to_owned()
-        })
+        let account_id = self.read()?.account_id_for_profile(id)?.to_owned();
+        credential_entry(&account_id)?
+            .set_password(key.trim())
+            .map_err(|_| {
+                "Could not save the API key to the operating system credential vault.".to_owned()
+            })
     }
 
     pub fn forget_api_key(&self, id: &str) -> Result<(), String> {
-        match credential_entry(id)?.delete_credential() {
+        let account_id = self.read()?.account_id_for_profile(id)?.to_owned();
+        match credential_entry(&account_id)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(_) => Err(
                 "Could not remove the API key from the operating system credential vault."
@@ -504,12 +638,35 @@ impl ConfigurationRepository {
 }
 
 fn validate_file(file: &ConfigurationFile) -> Result<(), String> {
+    let mut account_ids = std::collections::HashSet::new();
+    for account in &file.accounts {
+        if account.id.is_empty() || !account_ids.insert(account.id.as_str()) {
+            return Err(
+                "AI configuration file contains an invalid or duplicate account ID.".to_owned(),
+            );
+        }
+        if account.name.trim().is_empty() || account.name.trim().len() > MAX_NAME_BYTES {
+            return Err("AI configuration file contains an invalid account name.".to_owned());
+        }
+        if !is_supported_interaction_method(account.interaction_method) {
+            return Err("Unsupported AI interaction method.".to_owned());
+        }
+        normalize_url(&account.url)?;
+    }
     let mut ids = std::collections::HashSet::new();
     let mut names = std::collections::HashSet::new();
-    for configuration in &file.configurations {
-        if configuration.id.is_empty() || !ids.insert(configuration.id.as_str()) {
+    let mut profile_account_ids = std::collections::HashSet::new();
+    for profile in &file.configurations {
+        if profile.id.is_empty() || !ids.insert(profile.id.as_str()) {
             return Err("AI configuration file contains an invalid or duplicate ID.".to_owned());
         }
+        if !profile_account_ids.insert(profile.account_id.as_str()) {
+            return Err(
+                "Sharing a provider account between model profiles is not supported yet."
+                    .to_owned(),
+            );
+        }
+        let configuration = file.resolved(profile)?;
         validate_fields(
             configuration.interaction_method,
             &configuration.name,
@@ -613,7 +770,7 @@ pub(crate) fn normalize_url(url: &str) -> Result<String, String> {
 }
 
 fn ensure_unique_name(
-    configurations: &[AiConfiguration],
+    configurations: &[ModelProfile],
     name: &str,
     except_id: Option<&str>,
 ) -> Result<(), String> {
@@ -764,7 +921,7 @@ mod tests {
 
     #[test]
     fn should_supply_default_token_budgets_when_loading_older_configuration() {
-        let file: ConfigurationFile = serde_json::from_value(serde_json::json!({
+        let legacy: LegacyConfigurationFile = serde_json::from_value(serde_json::json!({
             "configurations": [{
                 "id": "old",
                 "name": "Older profile",
@@ -777,7 +934,8 @@ mod tests {
         }))
         .unwrap();
 
-        let configuration = &file.configurations[0];
+        let file = ConfigurationFile::from(legacy);
+        let configuration = file.resolved(&file.configurations[0]).unwrap();
         assert_eq!(
             (
                 configuration.context_window_tokens,
@@ -790,6 +948,112 @@ mod tests {
                 (DEFAULT_CONTEXT_WINDOW_TOKENS - DEFAULT_MAX_OUTPUT_TOKENS) as usize
             )
         );
+    }
+
+    #[test]
+    fn should_preserve_credential_identity_when_splitting_legacy_profiles() {
+        let legacy: LegacyConfigurationFile = serde_json::from_value(serde_json::json!({
+            "configurations": [{
+                "id": "existing",
+                "name": "DeepSeek",
+                "interaction_method": "Anthropic",
+                "model_id": "deepseek-flash",
+                "url": "https://api.deepseek.com/anthropic",
+                "system_text": "Answer carefully."
+            }],
+            "active_id": "existing"
+        }))
+        .unwrap();
+        let file = ConfigurationFile::from(legacy);
+
+        assert_eq!(file.account_id_for_profile("existing").unwrap(), "existing");
+        assert_eq!(file.active_id.as_deref(), Some("existing"));
+        let resolved = file.resolved(&file.configurations[0]).unwrap();
+        assert_eq!(resolved.interaction_method, AdapterKind::Anthropic);
+        assert_eq!(resolved.model_id, "deepseek-flash");
+        assert_eq!(resolved.url, "https://api.deepseek.com/anthropic");
+    }
+
+    #[test]
+    fn should_persist_split_accounts_when_an_existing_profile_is_saved() {
+        let path = std::env::temp_dir().join(format!(
+            "dfcompanion-config-split-test-{}.json",
+            std::process::id()
+        ));
+        let legacy = serde_json::json!({
+            "configurations": [{
+                "id": "existing",
+                "name": "DeepSeek",
+                "interaction_method": "Anthropic",
+                "model_id": "deepseek-flash",
+                "url": "https://api.deepseek.com/anthropic",
+                "system_text": "Answer carefully."
+            }],
+            "active_id": "existing"
+        });
+        fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+
+        let repository = ConfigurationRepository::load(path.clone()).unwrap();
+        repository.set_active(Some("existing")).unwrap();
+        let persisted: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let reloaded = ConfigurationRepository::load(path.clone()).unwrap();
+        let active = reloaded.active().unwrap().unwrap();
+
+        assert_eq!(persisted["accounts"][0]["id"], "existing");
+        assert_eq!(persisted["configurations"][0]["account_id"], "existing");
+        assert!(persisted["configurations"][0].get("url").is_none());
+        assert_eq!(active.interaction_method, AdapterKind::Anthropic);
+        assert_eq!(active.model_id, "deepseek-flash");
+        assert_eq!(active.url, "https://api.deepseek.com/anthropic");
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn should_reject_a_model_profile_with_a_missing_provider_account() {
+        let legacy: LegacyConfigurationFile = serde_json::from_value(serde_json::json!({
+            "configurations": [{
+                "id": "existing",
+                "name": "Test",
+                "interaction_method": "OpenAI",
+                "model_id": "model",
+                "url": "https://api.openai.com/v1/",
+                "system_text": "Answer carefully."
+            }],
+            "active_id": null
+        }))
+        .unwrap();
+        let mut file = ConfigurationFile::from(legacy);
+        file.accounts.clear();
+
+        assert!(validate_file(&file)
+            .unwrap_err()
+            .contains("missing provider account"));
+    }
+
+    #[test]
+    fn should_reject_shared_accounts_until_profile_management_supports_them() {
+        let legacy: LegacyConfigurationFile = serde_json::from_value(serde_json::json!({
+            "configurations": [{
+                "id": "existing",
+                "name": "First",
+                "interaction_method": "OpenAI",
+                "model_id": "model",
+                "url": "https://api.openai.com/v1/",
+                "system_text": "Answer carefully."
+            }],
+            "active_id": null
+        }))
+        .unwrap();
+        let mut file = ConfigurationFile::from(legacy);
+        let mut second = file.configurations[0].clone();
+        second.id = "second".to_owned();
+        second.name = "Second".to_owned();
+        file.configurations.push(second);
+
+        assert!(validate_file(&file)
+            .unwrap_err()
+            .contains("Sharing a provider account"));
     }
 
     #[test]

@@ -2,6 +2,14 @@
 
 ## Current Focus
 
+- AI configuration restructuring is in progress. Provider account metadata is
+  now stored separately from model profiles, but the UI still creates one
+  account per profile; add reusable account management and model-independent
+  Personas with fortress-scoped selection. Outside a fortress, use a separately
+  selected global Persona, also the default for fortresses without a selection.
+  A missing saved Persona must prompt the player to choose another. Custom model
+  discovery needs a separate list URL and protocol. Legacy configuration
+  migration is optional if non-trivial.
 - Fortress session IDs now guard HTTP plugin interactions, chat persistence,
   and all game query and action RPCs. Revisit lifecycle polling next. A future
   foreign MCP client bypasses `rpc.dfcompanion` and will need its own session
