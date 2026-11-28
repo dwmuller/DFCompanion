@@ -1,7 +1,10 @@
+use futures_util::StreamExt;
 use genai::adapter::AdapterKind;
 use genai::resolver::{AuthData, Endpoint, ProviderConfig};
 use genai::Client;
 use serde::{Deserialize, Serialize};
+
+use crate::ai_config::DiscoveryTarget;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -45,22 +48,28 @@ pub fn built_in_providers() -> Result<Vec<Provider>, String> {
 /// Discovers model IDs through a configured provider connection. Discovery is
 /// advisory: errors are returned for the UI to display and never replace the
 /// existing manual/shipped suggestions.
-pub async fn discover_models(
-    adapter_kind: AdapterKind,
-    endpoint: String,
-    api_key: Option<String>,
-) -> Result<Vec<String>, String> {
-    let endpoint = Endpoint::from_owned(endpoint);
-    let auth = api_key.map_or(AuthData::None, AuthData::from_single);
-    let client = Client::builder()
-        .with_adapter_kind(adapter_kind)
-        .append_provider_config(adapter_kind, ProviderConfig::from((endpoint, auth)))
+pub async fn discover_models(target: DiscoveryTarget) -> Result<Vec<String>, String> {
+    let http = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(std::time::Duration::from_secs(20))
         .build()
         .map_err(|error| format!("Could not initialize model discovery: {error}"))?;
-    let models = client
-        .all_model_names(adapter_kind, None)
-        .await
-        .map_err(|error| format!("Could not discover models: {error}"))?;
+    let models = if target.custom {
+        discover_custom_models(&http, target.protocol, &target.url, target.key.as_deref()).await?
+    } else {
+        let endpoint = Endpoint::from_owned(target.url);
+        let auth = target.key.map_or(AuthData::None, AuthData::from_single);
+        let client = Client::builder()
+            .with_reqwest(http)
+            .with_adapter_kind(target.protocol)
+            .append_provider_config(target.protocol, ProviderConfig::from((endpoint, auth)))
+            .build()
+            .map_err(|error| format!("Could not initialize model discovery: {error}"))?;
+        client
+            .all_model_names(target.protocol, None)
+            .await
+            .map_err(|error| format!("Could not discover models: {error}"))?
+    };
     let mut names = Vec::new();
     let mut seen = std::collections::HashSet::new();
     for model in models {
@@ -74,6 +83,63 @@ pub async fn discover_models(
     }
     names.sort_by_key(|name| name.to_lowercase());
     Ok(names)
+}
+
+#[derive(Deserialize)]
+struct ModelListResponse {
+    data: Vec<ModelListEntry>,
+}
+
+#[derive(Deserialize)]
+struct ModelListEntry {
+    id: String,
+}
+
+/// genai's model listing appends `models` to a base URL; overrides use the exact URL.
+/// Revisit using genai when it supports custom model-list endpoints.
+async fn discover_custom_models(
+    http: &reqwest::Client,
+    protocol: AdapterKind,
+    url: &str,
+    key: Option<&str>,
+) -> Result<Vec<String>, String> {
+    let request = match protocol {
+        AdapterKind::OpenAI => match key {
+            Some(key) => http.get(url).bearer_auth(key),
+            None => http.get(url),
+        },
+        AdapterKind::Anthropic => {
+            let request = http.get(url).header("anthropic-version", "2023-06-01");
+            match key {
+                Some(key) => request.header("x-api-key", key),
+                None => request,
+            }
+        }
+        _ => return Err("Unsupported model-list protocol.".to_owned()),
+    };
+    let response = request
+        .send()
+        .await
+        .map_err(|error| format!("Could not request the model list: {error}"))?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "Model-list request failed with HTTP {}.",
+            response.status()
+        ));
+    }
+    const MAX_MODEL_LIST_BYTES: usize = 1024 * 1024;
+    let mut body = Vec::new();
+    let mut stream = response.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|error| format!("Could not read the model list: {error}"))?;
+        if body.len().saturating_add(chunk.len()) > MAX_MODEL_LIST_BYTES {
+            return Err("The model-list response is too large.".to_owned());
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let response: ModelListResponse = serde_json::from_slice(&body)
+        .map_err(|error| format!("Invalid model-list response: {error}"))?;
+    Ok(response.data.into_iter().map(|model| model.id).collect())
 }
 
 pub fn merge_model_suggestions(
@@ -95,7 +161,17 @@ pub fn merge_model_suggestions(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::{extract::State, http::StatusCode, response::IntoResponse, routing::get, Router};
+    use axum::{
+        extract::State,
+        http::{HeaderMap, StatusCode},
+        response::{IntoResponse, Redirect},
+        routing::get,
+        Router,
+    };
+    use std::sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    };
     use tokio::net::TcpListener;
 
     async fn models_response(State(auth): State<String>) -> impl IntoResponse {
@@ -142,12 +218,111 @@ mod tests {
     async fn discovery_should_return_sorted_unique_model_ids() {
         let (url, server) = start_models_server().await;
 
-        let models = discover_models(AdapterKind::OpenAI, url, Some("test-key".to_owned()))
-            .await
-            .unwrap();
+        let models = discover_models(DiscoveryTarget {
+            protocol: AdapterKind::OpenAI,
+            url,
+            custom: false,
+            key: Some("test-key".to_owned()),
+        })
+        .await
+        .unwrap();
         server.abort();
 
         assert_eq!(models, ["alpha-model", "zeta-model"]);
+    }
+
+    #[tokio::test]
+    async fn should_discover_at_exact_custom_url_with_selected_protocol() {
+        async fn catalog(headers: HeaderMap) -> impl IntoResponse {
+            assert_eq!(headers.get("authorization").unwrap(), "Bearer test-key");
+            axum::Json(serde_json::json!({"data": [{"id": "deepseek-flash"}]}))
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, Router::new().route("/v1/catalog", get(catalog)))
+                .await
+                .unwrap();
+        });
+
+        let models = discover_models(DiscoveryTarget {
+            protocol: AdapterKind::OpenAI,
+            url: format!("http://{address}/v1/catalog"),
+            custom: true,
+            key: Some("test-key".to_owned()),
+        })
+        .await
+        .unwrap();
+        server.abort();
+        assert_eq!(models, ["deepseek-flash"]);
+    }
+
+    #[tokio::test]
+    async fn should_use_anthropic_authentication_for_anthropic_discovery() {
+        async fn catalog(headers: HeaderMap) -> impl IntoResponse {
+            assert_eq!(headers.get("x-api-key").unwrap(), "test-key");
+            assert_eq!(headers.get("anthropic-version").unwrap(), "2023-06-01");
+            assert!(headers.get("authorization").is_none());
+            axum::Json(serde_json::json!({"data": [{"id": "test-model"}]}))
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, Router::new().route("/catalog", get(catalog)))
+                .await
+                .unwrap();
+        });
+
+        let models = discover_models(DiscoveryTarget {
+            protocol: AdapterKind::Anthropic,
+            url: format!("http://{address}/catalog"),
+            custom: true,
+            key: Some("test-key".to_owned()),
+        })
+        .await
+        .unwrap();
+        server.abort();
+        assert_eq!(models, ["test-model"]);
+    }
+
+    #[tokio::test]
+    async fn should_not_forward_discovery_credentials_through_redirects() {
+        async fn redirected() -> Redirect {
+            Redirect::temporary("/destination")
+        }
+        async fn destination(State(reached): State<Arc<AtomicBool>>) -> &'static str {
+            reached.store(true, Ordering::SeqCst);
+            r#"{"data":[]}"#
+        }
+        let reached = Arc::new(AtomicBool::new(false));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn({
+            let reached = reached.clone();
+            async move {
+                let app = Router::new()
+                    .route("/custom", get(redirected))
+                    .route("/v1/models", get(redirected))
+                    .route("/destination", get(destination))
+                    .with_state(reached);
+                axum::serve(listener, app).await.unwrap();
+            }
+        });
+        for (url, custom) in [
+            (format!("http://{address}/custom"), true),
+            (format!("http://{address}/v1/"), false),
+        ] {
+            let result = discover_models(DiscoveryTarget {
+                protocol: AdapterKind::Anthropic,
+                url,
+                custom,
+                key: Some("test-key".to_owned()),
+            })
+            .await;
+            assert!(result.is_err());
+        }
+        server.abort();
+        assert!(!reached.load(Ordering::SeqCst));
     }
 
     #[test]

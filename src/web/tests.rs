@@ -86,6 +86,88 @@ async fn should_reject_model_discovery_for_an_unsaved_connection() {
 }
 
 #[tokio::test]
+async fn should_discover_openai_models_for_an_anthropic_chat_account() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let routes = Router::new().route(
+            "/v1/models",
+            get(|| async { axum::Json(serde_json::json!({"data": [{"id": "deepseek-test"}]})) }),
+        );
+        axum::serve(listener, routes).await.unwrap();
+    });
+    let (app, _) = CompanionApp::new();
+    let profile = app
+        .ai
+        .configurations
+        .create(
+            "DeepSeek",
+            genai::adapter::AdapterKind::Anthropic,
+            "deepseek-test",
+            &format!("http://{address}/anthropic"),
+            "Answer carefully.",
+        )
+        .unwrap();
+    let service = router(app.clone());
+    let settings = service
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!(
+                    "/fragments/ai-configurations/{}/discovery",
+                    profile.id
+                ))
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!(
+                    "url=http%3A%2F%2F{address}%2Fv1%2Fmodels&protocol=OpenAI"
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(settings.status(), StatusCode::OK);
+    let response = service
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/fragments/ai-configurations/{}/models",
+                    profile.id
+                ))
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!(
+                    "interaction_method=Anthropic&url=http%3A%2F%2F{address}%2Fanthropic"
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    server.abort();
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("deepseek-test"));
+    assert_eq!(
+        app.ai
+            .configurations
+            .try_get(&profile.id)
+            .unwrap()
+            .unwrap()
+            .url,
+        profile.url
+    );
+}
+
+#[tokio::test]
 async fn should_require_confirmation_before_queueing_clear() {
     let (app, mut queue) = CompanionApp::new();
     app.update_lifecycle(true, true, None, Some("session-1".to_owned()));

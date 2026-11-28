@@ -86,6 +86,15 @@ struct ModelDiscoveryForm {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct DiscoverySettingsForm {
+    url: String,
+    protocol: String,
+    confirm_external: Option<String>,
+    confirm_shared: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct ApiKeyForm {
     api_key: String,
 }
@@ -181,6 +190,12 @@ pub fn router(app: Arc<CompanionApp>) -> Router {
         .route(
             "/fragments/ai-configurations/:id/shared-model",
             post(create_shared_model_fragment).layer(DefaultBodyLimit::max(8_192)),
+        )
+        .route(
+            "/fragments/ai-configurations/:id/discovery",
+            get(discovery_settings_form_fragment)
+                .put(save_discovery_settings_fragment)
+                .layer(DefaultBodyLimit::max(8_192)),
         )
         .route(
             "/fragments/ai-configurations/active",
@@ -690,15 +705,20 @@ async fn discover_configuration_models(
             );
         }
     };
-    let key = if id == "new" {
-        None
+    let target = if id == "new" {
+        crate::ai_config::DiscoveryTarget {
+            protocol: method,
+            url,
+            custom: false,
+            key: None,
+        }
     } else {
         match app
             .ai
             .configurations
-            .api_key_for_connection(&id, method, &url)
+            .discovery_target_for_connection(&id, method, &url)
         {
-            Ok(key) => key,
+            Ok(target) => target,
             Err(error) => {
                 return fragment_response(
                     StatusCode::OK,
@@ -708,7 +728,7 @@ async fn discover_configuration_models(
             }
         }
     };
-    let result = ai_providers::discover_models(method, url, key).await;
+    let result = ai_providers::discover_models(target).await;
     let (models, message) = match result.and_then(|models| {
         ai_providers::merge_model_suggestions(method, models).map(|models| (models, String::new()))
     }) {
@@ -720,6 +740,86 @@ async fn discover_configuration_models(
         templates::render_model_discovery_result(&id, &models, &message),
         "model discovery",
     )
+}
+
+async fn discovery_settings_form_fragment(
+    State(app): State<Arc<CompanionApp>>,
+    Path(id): Path<String>,
+) -> Response {
+    let item = match existing_configuration_item(&app, &id) {
+        Ok(item) => item,
+        Err(response) => return response,
+    };
+    let discovery = match app.ai.configurations.discovery_override_for_profile(&id) {
+        Ok(discovery) => discovery,
+        Err(error) => return (StatusCode::INTERNAL_SERVER_ERROR, error).into_response(),
+    };
+    let (url, protocol) = match &discovery {
+        Some(discovery) => {
+            match crate::ai_config::supported_interaction_method_name(discovery.protocol) {
+                Some(protocol) => (discovery.url.as_str(), protocol),
+                None => {
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        "Unsupported model-list protocol.",
+                    )
+                        .into_response()
+                }
+            }
+        }
+        None => ("", ""),
+    };
+    fragment_response(
+        StatusCode::OK,
+        templates::render_discovery_settings_form(&item, url, protocol, ""),
+        "model discovery settings",
+    )
+}
+
+async fn save_discovery_settings_fragment(
+    State(app): State<Arc<CompanionApp>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Form(form): Form<DiscoverySettingsForm>,
+) -> Response {
+    if let Err(status) = validate_local_origin(&headers) {
+        return (status, "Request origin not allowed.").into_response();
+    }
+    let item = match existing_configuration_item(&app, &id) {
+        Ok(item) => item,
+        Err(response) => return response,
+    };
+    let protocol = match form.protocol.as_str() {
+        "" => None,
+        "OpenAI" => Some(genai::adapter::AdapterKind::OpenAI),
+        "Anthropic" => Some(genai::adapter::AdapterKind::Anthropic),
+        _ => {
+            return fragment_response(
+                StatusCode::BAD_REQUEST,
+                templates::render_discovery_settings_form(
+                    &item,
+                    &form.url,
+                    &form.protocol,
+                    "Choose a valid model-list protocol.",
+                ),
+                "model discovery settings",
+            );
+        }
+    };
+    if let Err(error) = app.ai.configurations.set_discovery_override(
+        &id,
+        &form.url,
+        protocol,
+        form.confirm_external.is_some(),
+        form.confirm_shared.is_some(),
+    ) {
+        return fragment_response(
+            StatusCode::BAD_REQUEST,
+            templates::render_discovery_settings_form(&item, &form.url, &form.protocol, &error),
+            "model discovery settings",
+        );
+    }
+    summary_response(&app, &item)
 }
 
 fn configuration_form_error_response(

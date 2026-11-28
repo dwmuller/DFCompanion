@@ -217,12 +217,18 @@ account per profile, retaining the existing ID for vault access. The split
 format is written on the next configuration change. Independent account
 management and Persona management remain future work.
 
-Model profiles can optionally query the selected route's model-list endpoint
-through `genai`. Discovery is an explicit editor action, merges provider
-suggestions with returned IDs, uses only a saved credential-vault key, and
-falls back to manual entry without replacing existing suggestions on failure.
-Credential lookup checks that the requested adapter and endpoint still match
-the saved connection, both for discovery and AI requests.
+Model profiles can optionally query the selected route's model-list endpoint.
+Discovery is an explicit editor action, merges provider suggestions with
+returned IDs, uses only a saved credential-vault key, and falls back to manual
+entry without replacing existing suggestions on failure. By default it uses
+`genai`; account-level overrides specify an exact URL and an OpenAI- or
+Anthropic-compatible list protocol. Because `genai` 0.7.6 appends `models` to a
+base URL, exact overrides use `reqwest` directly with a bounded response.
+Discovery does not follow redirects, and a different origin requires explicit
+approval bound to both origins. List URLs cannot contain credentials, query
+strings, or fragments. Credential lookup checks that the requested chat adapter
+and endpoint still match the saved connection, both for discovery and AI
+requests.
 
 Google Gemini is intentionally unsupported because the limitations on age and
 application purpose in its [terms](https://aistudio.google.com/docs/terms) do

@@ -225,6 +225,29 @@ struct ProviderAccount {
     #[serde(deserialize_with = "deserialize_interaction_method")]
     interaction_method: AdapterKind,
     url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    discovery: Option<DiscoveryOverride>,
+}
+
+/// Persisted account-level model-list override, exposed in the configuration UI.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct DiscoveryOverride {
+    pub url: String,
+    #[serde(deserialize_with = "deserialize_interaction_method")]
+    pub protocol: AdapterKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    approved_chat_origin: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    approved_discovery_origin: Option<String>,
+}
+
+/// In-memory discovery request and its vault credential; never serialized.
+pub struct DiscoveryTarget {
+    pub protocol: AdapterKind,
+    pub url: String,
+    pub custom: bool,
+    pub key: Option<String>,
 }
 
 /// Persisted model and behavior settings referencing a provider account.
@@ -258,6 +281,7 @@ impl From<LegacyConfigurationFile> for ConfigurationFile {
                 name: configuration.name.clone(),
                 interaction_method: configuration.interaction_method,
                 url: configuration.url,
+                discovery: None,
             });
             configurations.push(ModelProfile {
                 account_id: configuration.id.clone(),
@@ -465,6 +489,7 @@ impl ConfigurationRepository {
             name: input.name.trim().to_owned(),
             interaction_method: input.interaction_method,
             url: normalize_url(input.url)?,
+            discovery: None,
         };
         let configuration = ModelProfile {
             account_id: id.clone(),
@@ -570,6 +595,13 @@ impl ConfigurationRepository {
             .find(|account| account.id == account_id)
             .ok_or_else(|| "AI model profile refers to a missing provider account.".to_owned())?;
         let normalized_url = normalize_url(input.url)?;
+        if account.discovery.is_some() && url_origin(&account.url)? != url_origin(&normalized_url)?
+        {
+            return Err(
+                "Remove the custom model-list endpoint before changing the chat service origin."
+                    .to_owned(),
+            );
+        }
         if (account.interaction_method != input.interaction_method
             || normalize_url(&account.url)? != normalized_url)
             && current
@@ -688,6 +720,122 @@ impl ConfigurationRepository {
             .ok_or_else(|| "AI model profile refers to a missing provider account.".to_owned())
     }
 
+    pub fn discovery_override_for_profile(
+        &self,
+        id: &str,
+    ) -> Result<Option<DiscoveryOverride>, String> {
+        let current = self.read()?;
+        let account_id = current.account_id_for_profile(id)?;
+        let account = current
+            .accounts
+            .iter()
+            .find(|account| account.id == account_id)
+            .ok_or_else(|| "AI model profile refers to a missing provider account.".to_owned())?;
+        Ok(account.discovery.clone())
+    }
+
+    /// Updates the discovery route for the whole account, retaining the chat route.
+    pub fn set_discovery_override(
+        &self,
+        id: &str,
+        url: &str,
+        protocol: Option<AdapterKind>,
+        confirm_external: bool,
+        confirm_shared: bool,
+    ) -> Result<(), String> {
+        let mut current = self.write()?;
+        let account_id = current.account_id_for_profile(id)?.to_owned();
+        let account = current
+            .accounts
+            .iter()
+            .find(|account| account.id == account_id)
+            .ok_or_else(|| "AI model profile refers to a missing provider account.".to_owned())?;
+        let discovery = if url.trim().is_empty() && protocol.is_none() {
+            None
+        } else {
+            let protocol = protocol.ok_or_else(|| {
+                "Choose a model-list protocol when specifying a model-list URL.".to_owned()
+            })?;
+            if !matches!(protocol, AdapterKind::OpenAI | AdapterKind::Anthropic) {
+                return Err("Unsupported model-list protocol.".to_owned());
+            }
+            let url = normalize_discovery_url(url)?;
+            let chat_origin = url_origin(&account.url)?;
+            let discovery_origin = url_origin(&url)?;
+            let external = discovery_origin != chat_origin;
+            if external && !confirm_external {
+                return Err(
+                    "Confirm that the account's API key may be sent to the different model-list origin."
+                        .to_owned(),
+                );
+            }
+            Some(DiscoveryOverride {
+                url,
+                protocol,
+                approved_chat_origin: external.then_some(chat_origin),
+                approved_discovery_origin: external.then_some(discovery_origin),
+            })
+        };
+        if discovery != account.discovery
+            && current
+                .configurations
+                .iter()
+                .filter(|profile| profile.account_id == account_id)
+                .count()
+                > 1
+            && !confirm_shared
+        {
+            return Err(
+                "Confirm that changing model discovery affects every profile sharing this account."
+                    .to_owned(),
+            );
+        }
+        let mut next = current.clone();
+        let account = next
+            .accounts
+            .iter_mut()
+            .find(|account| account.id == account_id)
+            .ok_or_else(|| "AI model profile refers to a missing provider account.".to_owned())?;
+        account.discovery = discovery;
+        self.persist(&next)?;
+        *current = next;
+        Ok(())
+    }
+
+    /// Atomically checks the saved chat route and captures the approved discovery route and key.
+    pub fn discovery_target_for_connection(
+        &self,
+        id: &str,
+        method: AdapterKind,
+        url: &str,
+    ) -> Result<DiscoveryTarget, String> {
+        let current = self.read()?;
+        let account_id = current.account_id_for_profile(id)?;
+        let account = current
+            .accounts
+            .iter()
+            .find(|account| account.id == account_id)
+            .ok_or_else(|| "AI model profile refers to a missing provider account.".to_owned())?;
+        if account.interaction_method != method
+            || normalize_url(&account.url)? != normalize_url(url)?
+        {
+            return Err(
+                "The saved connection differs from the requested connection. Save changes or retry before using the API key."
+                    .to_owned(),
+            );
+        }
+        let (protocol, url, custom) = match &account.discovery {
+            Some(discovery) => (discovery.protocol, discovery.url.clone(), true),
+            None => (method, normalize_url(&account.url)?, false),
+        };
+        Ok(DiscoveryTarget {
+            protocol,
+            url,
+            custom,
+            key: self.vault.get(account_id)?,
+        })
+    }
+
     /// Reads a key only if the requested connection still matches the saved account.
     pub fn api_key_for_connection(
         &self,
@@ -789,6 +937,24 @@ fn validate_file(file: &ConfigurationFile) -> Result<(), String> {
             return Err("Unsupported AI interaction method.".to_owned());
         }
         normalize_url(&account.url)?;
+        if let Some(discovery) = &account.discovery {
+            if !matches!(
+                discovery.protocol,
+                AdapterKind::OpenAI | AdapterKind::Anthropic
+            ) {
+                return Err("Unsupported model-list protocol.".to_owned());
+            }
+            let url = normalize_discovery_url(&discovery.url)?;
+            let chat_origin = url_origin(&account.url)?;
+            let discovery_origin = url_origin(&url)?;
+            let external = discovery_origin != chat_origin;
+            if external
+                && (discovery.approved_chat_origin.as_deref() != Some(&chat_origin)
+                    || discovery.approved_discovery_origin.as_deref() != Some(&discovery_origin))
+            {
+                return Err("The external model-list origin has not been approved.".to_owned());
+            }
+        }
     }
     let mut ids = std::collections::HashSet::new();
     let mut names = std::collections::HashSet::new();
@@ -866,20 +1032,7 @@ fn validate_fields(
 }
 
 pub(crate) fn normalize_url(url: &str) -> Result<String, String> {
-    let mut parsed = Url::parse(url.trim()).map_err(|error| format!("Invalid API URL: {error}"))?;
-    let local_http = parsed.scheme() == "http"
-        && parsed
-            .host_str()
-            .is_some_and(|host| matches!(host, "localhost" | "127.0.0.1" | "::1" | "[::1]"));
-    if parsed.scheme() != "https" && !local_http {
-        return Err("API URL must use HTTPS (HTTP is allowed only for localhost).".to_owned());
-    }
-    if parsed.username() != "" || parsed.password().is_some() {
-        return Err("API URL must not contain user information.".to_owned());
-    }
-    if parsed.query().is_some() || parsed.fragment().is_some() {
-        return Err("API URL must not contain a query or fragment.".to_owned());
-    }
+    let mut parsed = parse_service_url(url, "API")?;
     let mut path = parsed.path().trim_end_matches('/').to_owned();
     for operation_path in [
         "/chat/completions",
@@ -897,6 +1050,46 @@ pub(crate) fn normalize_url(url: &str) -> Result<String, String> {
     }
     parsed.set_path(&path);
     Ok(parsed.to_string())
+}
+
+fn normalize_discovery_url(url: &str) -> Result<String, String> {
+    if url.trim().is_empty() || url.trim().len() > MAX_URL_BYTES {
+        return Err(format!(
+            "Model-list URL must contain between 1 and {MAX_URL_BYTES} bytes."
+        ));
+    }
+    let normalized = parse_service_url(url, "Model-list")?.to_string();
+    if normalized.len() > MAX_URL_BYTES {
+        return Err(format!(
+            "Model-list URL must contain between 1 and {MAX_URL_BYTES} bytes after normalization."
+        ));
+    }
+    Ok(normalized)
+}
+
+fn parse_service_url(url: &str, label: &str) -> Result<Url, String> {
+    let parsed = Url::parse(url.trim()).map_err(|error| format!("Invalid {label} URL: {error}"))?;
+    let local_http = parsed.scheme() == "http"
+        && parsed
+            .host_str()
+            .is_some_and(|host| matches!(host, "localhost" | "127.0.0.1" | "::1" | "[::1]"));
+    if parsed.scheme() != "https" && !local_http {
+        return Err(format!(
+            "{label} URL must use HTTPS (HTTP is allowed only for localhost)."
+        ));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(format!("{label} URL must not contain user information."));
+    }
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err(format!("{label} URL must not contain a query or fragment."));
+    }
+    Ok(parsed)
+}
+
+fn url_origin(url: &str) -> Result<String, String> {
+    let url = Url::parse(url).map_err(|error| format!("Invalid service URL: {error}"))?;
+    Ok(url.origin().ascii_serialization())
 }
 
 fn ensure_unique_name(

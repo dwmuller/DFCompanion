@@ -40,6 +40,7 @@ pub struct ConfigurationListItem {
     pub id: String,
     name: String,
     account_name: String,
+    url: String,
     interaction_method: String,
     model_id: String,
     api_key_saved: bool,
@@ -55,6 +56,7 @@ impl ConfigurationListItem {
             id: configuration.id.clone(),
             name: configuration.name.clone(),
             account_name,
+            url: configuration.url.clone(),
             interaction_method: crate::ai_config::supported_interaction_method_name(
                 configuration.interaction_method,
             )
@@ -351,6 +353,15 @@ struct ApiKeyFormTemplate<'a> {
 }
 
 #[derive(Template)]
+#[template(path = "configuration-discovery-form.html")]
+struct DiscoverySettingsFormTemplate<'a> {
+    configuration: &'a ConfigurationListItem,
+    url: &'a str,
+    protocol: &'a str,
+    error: &'a str,
+}
+
+#[derive(Template)]
 #[template(path = "configuration-create-closed.html")]
 struct ConfigurationCreateClosedTemplate;
 
@@ -574,6 +585,21 @@ pub fn render_api_key_form(
     .render()?)
 }
 
+pub fn render_discovery_settings_form(
+    configuration: &ConfigurationListItem,
+    url: &str,
+    protocol: &str,
+    error: &str,
+) -> Result<String, RenderError> {
+    Ok(DiscoverySettingsFormTemplate {
+        configuration,
+        url,
+        protocol,
+        error,
+    }
+    .render()?)
+}
+
 pub fn render_create_closed() -> Result<String, RenderError> {
     Ok(ConfigurationCreateClosedTemplate.render()?)
 }
@@ -685,6 +711,7 @@ mod test {
             id: id.to_owned(),
             name: name.to_owned(),
             account_name: name.to_owned(),
+            url: "https://api.example.com/v1/".to_owned(),
             interaction_method: "Anthropic".to_owned(),
             model_id: "test-model".to_owned(),
             api_key_saved: key_saved,

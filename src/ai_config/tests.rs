@@ -411,6 +411,228 @@ fn should_report_missing_key_for_shared_account() {
 }
 
 #[test]
+fn should_use_shared_custom_discovery_without_changing_chat_connection() {
+    let repository = test_repository();
+    let first = create(&repository, "First");
+    let second = repository
+        .create_with_shared_account(&first.id, "Second", "second-model")
+        .unwrap();
+    repository.save_api_key(&first.id, "test-key").unwrap();
+    repository
+        .set_discovery_override(
+            &first.id,
+            "https://api.openai.com/custom/catalog",
+            Some(AdapterKind::Anthropic),
+            false,
+            true,
+        )
+        .unwrap();
+
+    let target = repository
+        .discovery_target_for_connection(&second.id, second.interaction_method, &second.url)
+        .unwrap();
+    assert_eq!(
+        (target.url.as_str(), target.protocol, target.key.as_deref()),
+        (
+            "https://api.openai.com/custom/catalog",
+            AdapterKind::Anthropic,
+            Some("test-key")
+        )
+    );
+    assert_eq!(
+        repository.try_get(&second.id).unwrap().unwrap().url,
+        second.url
+    );
+}
+
+#[test]
+fn should_require_explicit_approval_for_external_model_list_origin() {
+    let repository = test_repository();
+    let profile = create(&repository, "First");
+
+    let error = repository
+        .set_discovery_override(
+            &profile.id,
+            "https://other.example/models",
+            Some(AdapterKind::OpenAI),
+            false,
+            false,
+        )
+        .unwrap_err();
+    assert!(error.contains("different model-list origin"));
+    assert!(repository
+        .discovery_override_for_profile(&profile.id)
+        .unwrap()
+        .is_none());
+}
+
+#[test]
+fn should_require_confirmation_when_changing_shared_discovery() {
+    let repository = test_repository();
+    let first = create(&repository, "First");
+    repository
+        .create_with_shared_account(&first.id, "Second", "second-model")
+        .unwrap();
+
+    let error = repository
+        .set_discovery_override(
+            &first.id,
+            "https://api.openai.com/v1/catalog",
+            Some(AdapterKind::OpenAI),
+            false,
+            false,
+        )
+        .unwrap_err();
+    assert!(error.contains("every profile"));
+}
+
+#[test]
+fn should_reject_chat_origin_change_while_custom_discovery_is_saved() {
+    let repository = test_repository();
+    let profile = create(&repository, "First");
+    repository
+        .set_discovery_override(
+            &profile.id,
+            "https://api.openai.com/v1/catalog",
+            Some(AdapterKind::OpenAI),
+            false,
+            false,
+        )
+        .unwrap();
+
+    let error = repository
+        .update(
+            &profile.id,
+            &profile.name,
+            profile.interaction_method,
+            &profile.model_id,
+            "https://other.example/",
+            &profile.system_text,
+        )
+        .unwrap_err();
+    assert!(error.contains("Remove the custom model-list endpoint"));
+}
+
+#[test]
+fn should_reject_unapproved_external_discovery_when_loading_settings() {
+    let repository = test_repository();
+    create(&repository, "First");
+    let mut file = repository.read().unwrap().clone();
+    file.accounts[0].discovery = Some(DiscoveryOverride {
+        url: "https://other.example/models".to_owned(),
+        protocol: AdapterKind::OpenAI,
+        approved_chat_origin: None,
+        approved_discovery_origin: None,
+    });
+
+    assert!(validate_file(&file)
+        .unwrap_err()
+        .contains("not been approved"));
+}
+
+#[test]
+fn should_reject_changed_discovery_origin_when_loading_settings() {
+    let repository = test_repository();
+    let profile = create(&repository, "First");
+    repository
+        .set_discovery_override(
+            &profile.id,
+            "https://approved.example/models",
+            Some(AdapterKind::OpenAI),
+            true,
+            false,
+        )
+        .unwrap();
+    let mut file = repository.read().unwrap().clone();
+    file.accounts[0].discovery.as_mut().unwrap().url = "https://other.example/models".to_owned();
+
+    assert!(validate_file(&file)
+        .unwrap_err()
+        .contains("not been approved"));
+}
+
+#[test]
+fn should_reject_model_list_urls_with_query_strings() {
+    let repository = test_repository();
+    let profile = create(&repository, "First");
+
+    assert!(repository
+        .set_discovery_override(
+            &profile.id,
+            "https://api.openai.com/models?token=secret",
+            Some(AdapterKind::OpenAI),
+            false,
+            false,
+        )
+        .is_err());
+}
+
+#[test]
+fn should_reject_model_list_urls_that_exceed_limit_after_normalization() {
+    let repository = test_repository();
+    let profile = create(&repository, "First");
+    let url = format!("https://api.openai.com/{}", "\u{e9}".repeat(150));
+
+    assert!(repository
+        .set_discovery_override(&profile.id, &url, Some(AdapterKind::OpenAI), false, false,)
+        .is_err());
+}
+
+#[test]
+fn should_preserve_exact_discovery_path_when_saving() {
+    let repository = test_repository();
+    let profile = create(&repository, "First");
+    repository
+        .set_discovery_override(
+            &profile.id,
+            "https://api.openai.com/v1/models",
+            Some(AdapterKind::OpenAI),
+            false,
+            false,
+        )
+        .unwrap();
+
+    assert_eq!(
+        repository
+            .discovery_override_for_profile(&profile.id)
+            .unwrap()
+            .unwrap()
+            .url,
+        "https://api.openai.com/v1/models"
+    );
+}
+
+#[test]
+fn should_reload_an_approved_external_model_list_endpoint() {
+    let path = std::env::temp_dir().join(format!(
+        "dfcompanion-discovery-config-{}.json",
+        new_configuration_id().unwrap()
+    ));
+    let repository = ConfigurationRepository::load(path.clone()).unwrap();
+    let profile = create(&repository, "First");
+    repository
+        .set_discovery_override(
+            &profile.id,
+            "https://other.example/catalog",
+            Some(AdapterKind::OpenAI),
+            true,
+            false,
+        )
+        .unwrap();
+
+    let reloaded = ConfigurationRepository::load(path.clone()).unwrap();
+    assert_eq!(
+        reloaded
+            .discovery_override_for_profile(&profile.id)
+            .unwrap()
+            .unwrap()
+            .url,
+        "https://other.example/catalog"
+    );
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
 fn should_reject_token_budgets_when_output_consumes_too_much_context() {
     let repository = ConfigurationRepository::in_memory();
     let result = repository.create_with_limits(ModelProfileInput {

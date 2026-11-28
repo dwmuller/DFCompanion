@@ -1,0 +1,36 @@
+<li id="configuration-{{ configuration.id }}">
+  <form
+    hx-put="/fragments/ai-configurations/{{ configuration.id }}/discovery"
+    hx-target="#configuration-{{ configuration.id }}"
+    hx-swap="outerHTML"
+    hx-disable="find button">
+    <b>Model discovery for account {{ configuration.account_name }}</b>
+    <p>Chat API URL: <code>{{ configuration.url }}</code></p>
+    <p>Leave both fields empty to use the chat connection's default discovery route.
+      An override is shared by every profile using this account and does not change chat.</p>
+    <label for="discovery-url-{{ configuration.id }}">Full model-list URL</label>
+    <input id="discovery-url-{{ configuration.id }}" name="url" type="url"
+      maxlength="512" value="{{ url }}" placeholder="https://api.example.com/v1/models">
+    <p>Use HTTPS, or HTTP on localhost. URLs cannot contain credentials, query strings, or fragments.</p>
+    <label for="discovery-protocol-{{ configuration.id }}">Model-list protocol</label>
+    <select id="discovery-protocol-{{ configuration.id }}" name="protocol">
+      <option value="" {% if protocol == "" %}selected{% endif %}>Use default</option>
+      <option value="OpenAI" {% if protocol == "OpenAI" %}selected{% endif %}>OpenAI-compatible</option>
+      <option value="Anthropic" {% if protocol == "Anthropic" %}selected{% endif %}>Anthropic-compatible</option>
+    </select>
+    <label>
+      <input type="checkbox" name="confirm_external" value="yes">
+      If the model-list URL has a different origin, I approve sending this account's API key there.
+    </label>
+    <label>
+      <input type="checkbox" name="confirm_shared" value="yes">
+      If this account is shared, I confirm this change affects all its profiles.
+    </label>
+    {% if !error.is_empty() %}<p role="alert">{{ error }}</p>{% endif %}
+    <button type="submit">Save discovery settings</button>
+    <button type="button" hx-get="/fragments/ai-configurations/{{ configuration.id }}/closed"
+      hx-target="#configuration-{{ configuration.id }}" hx-swap="outerHTML">
+      Cancel
+    </button>
+  </form>
+</li>

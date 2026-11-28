@@ -637,6 +637,7 @@ dependencies = [
  "pulldown-cmark",
  "rand 0.8.8",
  "regex",
+ "reqwest 0.13.5",
  "serde",
  "serde_json",
  "serde_json_pretty",
