@@ -7,38 +7,11 @@
   value="{{ values.name }}"
   required>
 
-<label for="{{ values.id }}-interaction-method">Interaction method</label>
-<select
-  id="{{ values.id }}-interaction-method"
-  name="interaction_method"
-  data-configuration-method
-  required>
-  <option value="">Choose an interaction method</option>
-  {% for method in values.interaction_methods %}
-    <option
-      {% if values.interaction_method == method.value %}selected{% endif %}
-      value="{{ method.value }}">
-      {{ method.label }}
-    </option>
-  {% endfor %}
-</select>
-
-<label for="{{ values.id }}-configuration-url">API URL</label>
-<input
-  id="{{ values.id }}-configuration-url"
-  name="url"
-  type="url"
-  maxlength="512"
-  autocomplete="url"
-  value="{{ values.url }}"
-  required>
-
-<p>
-  Use HTTPS. HTTP is allowed only for localhost. The URL is the service base
-  URL, not a complete request URL. Operation suffixes such as
-  <code>/responses</code> or <code>/chat/completions</code> are normalized to
-  the provider base.
-</p>
+{% if values.editing %}
+<p>Connection settings are managed on the <a href="/ai-accounts">provider accounts</a> page.</p>
+<input type="hidden" name="interaction_method" value="{{ values.interaction_method }}">
+<input type="hidden" name="url" value="{{ values.url }}">
+{% endif %}
 
 <label for="{{ values.id }}-configuration-model">Model ID</label>
 <input
@@ -74,10 +47,8 @@
   role="status"
   aria-live="polite"></span>
 <p>
-  Refresh uses the saved API key for an existing profile. Save connection
-  changes first. New profiles can discover models from unauthenticated local
-  endpoints, then be saved. Set a custom model-list URL and protocol using
-  Model discovery settings on the profile summary.
+  Refresh uses the account's saved API key. Set a custom model-list URL and protocol using
+  Model discovery settings on the provider account page.
 </p>
 
 <label for="{{ values.id }}-context-window">Context window tokens</label>

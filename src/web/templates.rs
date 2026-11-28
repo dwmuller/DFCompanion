@@ -43,7 +43,6 @@ pub struct ConfigurationListItem {
     pub id: String,
     name: String,
     account_name: String,
-    url: String,
     interaction_method: String,
     model_id: String,
     api_key_saved: bool,
@@ -59,7 +58,6 @@ impl ConfigurationListItem {
             id: configuration.id.clone(),
             name: configuration.name.clone(),
             account_name,
-            url: configuration.url.clone(),
             interaction_method: crate::ai_config::supported_interaction_method_name(
                 configuration.interaction_method,
             )
@@ -86,7 +84,8 @@ pub struct AccountListItem {
     profile_count: usize,
     api_key_saved: bool,
     interaction_methods: Vec<InteractionMethodOption>,
-    has_custom_discovery: bool,
+    discovery_url: String,
+    discovery_protocol: String,
 }
 
 impl AccountListItem {
@@ -110,7 +109,21 @@ impl AccountListItem {
             profile_count: account.profile_count,
             api_key_saved: account.api_key_saved,
             interaction_methods: account_method_options(),
-            has_custom_discovery: account.has_custom_discovery,
+            discovery_url: account
+                .discovery
+                .as_ref()
+                .map(|discovery| discovery.url.clone())
+                .unwrap_or_default(),
+            discovery_protocol: account
+                .discovery
+                .as_ref()
+                .map(|discovery| {
+                    crate::ai_config::supported_interaction_method_name(discovery.protocol)
+                        .ok_or_else(|| RenderError::new("Unsupported model-list protocol."))
+                })
+                .transpose()?
+                .unwrap_or_default()
+                .to_owned(),
         })
     }
 }
@@ -130,6 +143,7 @@ struct ProviderOption {
 
 struct FormFieldValues {
     id: String,
+    editing: bool,
     name: String,
     url: String,
     model_id: String,
@@ -139,7 +153,6 @@ struct FormFieldValues {
     reasoning_mode: String,
     reasoning_modes: Vec<ReasoningModeOption>,
     interaction_method: String,
-    interaction_methods: Vec<InteractionMethodOption>,
 }
 
 struct ModelOptions<'a> {
@@ -171,6 +184,7 @@ impl FormFieldValues {
     fn new(options: ModelOptions<'_>) -> Self {
         Self {
             id: options.id.to_owned(),
+            editing: options.id != "new",
             name: options.name.to_owned(),
             interaction_method: options.interaction_method.to_owned(),
             url: options.url.to_owned(),
@@ -184,12 +198,6 @@ impl FormFieldValues {
                 .map(|mode| ReasoningModeOption {
                     value: mode.name(),
                     label: mode.label(),
-                })
-                .collect(),
-            interaction_methods: supported_interaction_methods()
-                .map(|method| InteractionMethodOption {
-                    value: method.name.to_owned(),
-                    label: method.label.to_owned(),
                 })
                 .collect(),
         }
@@ -368,6 +376,7 @@ struct ConfigurationsPageTemplate<'a> {
 struct AccountsPageTemplate<'a> {
     accounts: &'a [AccountListItem],
     interaction_methods: Vec<InteractionMethodOption>,
+    providers: Vec<ProviderOption>,
 }
 
 #[derive(Template)]
@@ -381,6 +390,7 @@ struct AccountSummaryTemplate<'a> {
 struct AccountCreatedTemplate<'a> {
     account: &'a AccountListItem,
     interaction_methods: Vec<InteractionMethodOption>,
+    providers: Vec<ProviderOption>,
 }
 
 #[derive(Template)]
@@ -412,34 +422,6 @@ struct ConfigurationSummaryTemplate<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "configuration-details.html")]
-struct ConfigurationDetailsTemplate<'a> {
-    configuration: &'a ConfigurationListItem,
-}
-
-#[derive(Template)]
-#[template(path = "configuration-key-controls.html")]
-struct ConfigurationKeyControlsTemplate<'a> {
-    configuration: &'a ConfigurationListItem,
-}
-
-#[derive(Template)]
-#[template(path = "configuration-api-key-form.html")]
-struct ApiKeyFormTemplate<'a> {
-    configuration: &'a ConfigurationListItem,
-    error: &'a str,
-}
-
-#[derive(Template)]
-#[template(path = "configuration-discovery-form.html")]
-struct DiscoverySettingsFormTemplate<'a> {
-    configuration: &'a ConfigurationListItem,
-    url: &'a str,
-    protocol: &'a str,
-    error: &'a str,
-}
-
-#[derive(Template)]
 #[template(path = "configuration-create-closed.html")]
 struct ConfigurationCreateClosedTemplate;
 
@@ -447,7 +429,7 @@ struct ConfigurationCreateClosedTemplate;
 #[template(path = "configuration-create-form.html")]
 struct ConfigurationCreateFormTemplate<'a> {
     values: FormFieldValues,
-    providers: Vec<ProviderOption>,
+    accounts: &'a [AccountListItem],
     error: &'a str,
 }
 
@@ -615,10 +597,23 @@ pub fn render_configuration_list(
     Ok(ConfigurationListTemplate { configurations }.render()?)
 }
 
-pub fn render_accounts_page(accounts: &[AccountListItem]) -> Result<String, RenderError> {
+fn provider_options(providers: &[Provider]) -> Vec<ProviderOption> {
+    providers
+        .iter()
+        .map(|provider| ProviderOption {
+            name: provider.name.clone(),
+        })
+        .collect()
+}
+
+pub fn render_accounts_page(
+    accounts: &[AccountListItem],
+    providers: &[Provider],
+) -> Result<String, RenderError> {
     Ok(AccountsPageTemplate {
         accounts,
         interaction_methods: account_method_options(),
+        providers: provider_options(providers),
     }
     .render()?)
 }
@@ -627,10 +622,14 @@ pub fn render_account_summary(account: &AccountListItem) -> Result<String, Rende
     Ok(AccountSummaryTemplate { account }.render()?)
 }
 
-pub fn render_created_account(account: &AccountListItem) -> Result<String, RenderError> {
+pub fn render_created_account(
+    account: &AccountListItem,
+    providers: &[Provider],
+) -> Result<String, RenderError> {
     Ok(AccountCreatedTemplate {
         account,
         interaction_methods: account_method_options(),
+        providers: provider_options(providers),
     }
     .render()?)
 }
@@ -656,50 +655,11 @@ pub fn render_active_configuration(
     .render()?)
 }
 
-/// Renders one list item: its name and an add or forget API key button.
+/// Renders a model profile list item.
 pub fn render_configuration_summary(
     configuration: &ConfigurationListItem,
 ) -> Result<String, RenderError> {
     Ok(ConfigurationSummaryTemplate { configuration }.render()?)
-}
-
-pub fn render_configuration_details(
-    configuration: &ConfigurationListItem,
-) -> Result<String, RenderError> {
-    Ok(ConfigurationDetailsTemplate { configuration }.render()?)
-}
-
-pub fn render_configuration_key_controls(
-    configuration: &ConfigurationListItem,
-) -> Result<String, RenderError> {
-    Ok(ConfigurationKeyControlsTemplate { configuration }.render()?)
-}
-
-/// Renders the list item as a form for entering the configuration's API key.
-pub fn render_api_key_form(
-    configuration: &ConfigurationListItem,
-    error: &str,
-) -> Result<String, RenderError> {
-    Ok(ApiKeyFormTemplate {
-        configuration,
-        error,
-    }
-    .render()?)
-}
-
-pub fn render_discovery_settings_form(
-    configuration: &ConfigurationListItem,
-    url: &str,
-    protocol: &str,
-    error: &str,
-) -> Result<String, RenderError> {
-    Ok(DiscoverySettingsFormTemplate {
-        configuration,
-        url,
-        protocol,
-        error,
-    }
-    .render()?)
 }
 
 pub fn render_create_closed() -> Result<String, RenderError> {
@@ -732,7 +692,7 @@ pub fn render_model_discovery_result(
 }
 
 pub fn render_empty_create_form(
-    providers: &[Provider],
+    accounts: &[AccountListItem],
     error: &str,
 ) -> Result<String, RenderError> {
     Ok(ConfigurationCreateFormTemplate {
@@ -749,12 +709,7 @@ pub fn render_empty_create_form(
             },
             reasoning_mode: ReasoningMode::Default,
         }),
-        providers: providers
-            .iter()
-            .map(|provider| ProviderOption {
-                name: provider.name.clone(),
-            })
-            .collect(),
+        accounts,
         error,
     }
     .render()?)
@@ -813,7 +768,6 @@ mod test {
             id: id.to_owned(),
             name: name.to_owned(),
             account_name: name.to_owned(),
-            url: "https://api.example.com/v1/".to_owned(),
             interaction_method: "Anthropic".to_owned(),
             model_id: "test-model".to_owned(),
             api_key_saved: key_saved,
@@ -1067,38 +1021,10 @@ mod test {
     }
 
     #[test]
-    fn configuration_list_renders_forget_key_for_saved_key() {
-        let rendered = render_configuration_list(&[item("configuration-id", "Test", true)])
-            .expect("list should render");
-
-        assert!(
-            rendered.contains("hx-delete=\"/fragments/ai-configurations/configuration-id/key\"")
-        );
-        assert!(rendered.contains("hx-confirm="));
-        assert!(rendered.contains("Forget API key"));
-        assert!(!rendered.contains("Add API key"));
-    }
-
-    #[test]
-    fn configuration_list_offers_add_key_when_key_is_missing() {
+    fn should_link_to_account_key_management_from_model_list() {
         let rendered = render_configuration_list(&[item("configuration-id", "Test", false)])
             .expect("list should render");
-
-        assert!(!rendered.contains("Forget API key"));
-        assert!(rendered.contains("hx-get=\"/fragments/ai-configurations/configuration-id/key\""));
-        assert!(rendered.contains("Add API key"));
-    }
-
-    #[test]
-    fn api_key_form_submits_a_password_field_and_shows_error() {
-        let rendered = render_api_key_form(&item("configuration-id", "Test", false), "Nope")
-            .expect("form should render");
-
-        assert!(rendered.contains("hx-put=\"/fragments/ai-configurations/configuration-id/key\""));
-        assert!(rendered.contains("name=\"api_key\""));
-        assert!(rendered.contains("type=\"password\""));
-        assert!(rendered.contains("hx-get=\"/fragments/ai-configurations/configuration-id\""));
-        assert!(rendered.contains("Nope"));
+        assert!(rendered.contains("href=\"/ai-accounts\""));
     }
 
     #[test]
@@ -1116,6 +1042,13 @@ mod test {
         let rendered = render_edit_form(&editable_configuration(), "").expect("form should render");
 
         assert!(!rendered.contains("name=\"api_key\""));
+    }
+
+    #[test]
+    fn should_link_to_account_management_when_editing_a_model() {
+        let rendered = render_edit_form(&editable_configuration(), "").unwrap();
+        assert!(rendered.contains("href=\"/ai-accounts\""));
+        assert!(!rendered.contains("data-configuration-method"));
     }
 
     #[test]

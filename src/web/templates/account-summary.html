@@ -36,13 +36,29 @@
     hx-target="#account-{{ account.id }}" hx-swap="outerHTML"
     hx-confirm="Forget this API key for every profile using the account?">Forget API key</button>
   {% endif %}
-  {% if account.has_custom_discovery %}
-  <button type="button" hx-delete="/fragments/ai-accounts/{{ account.id }}/discovery"
-    hx-target="#account-{{ account.id }}" hx-swap="outerHTML"
-    hx-confirm="Clear the custom model-list settings for every profile using this account?">
-    Clear custom model discovery
-  </button>
-  {% endif %}
+  <details>
+    <summary>Model discovery settings</summary>
+    <form hx-put="/fragments/ai-accounts/{{ account.id }}/discovery" hx-target="#account-{{ account.id }}" hx-swap="outerHTML" hx-disable="find button">
+      <p>Leave both fields empty to use the chat connection's default discovery route.
+        Settings apply to every profile and do not change chat.</p>
+      <label for="discovery-url-{{ account.id }}">Full model-list URL</label>
+      <input id="discovery-url-{{ account.id }}" name="url" type="url" maxlength="512" value="{{ account.discovery_url }}" placeholder="https://api.example.com/v1/models">
+      <p>Use HTTPS, or HTTP on localhost. URLs cannot contain credentials, query strings, or fragments.</p>
+      <label for="discovery-protocol-{{ account.id }}">Model-list protocol</label>
+      <select id="discovery-protocol-{{ account.id }}" name="protocol">
+        <option value="" {% if account.discovery_protocol == "" %}selected{% endif %}>Use default</option>
+        <option value="OpenAI" {% if account.discovery_protocol == "OpenAI" %}selected{% endif %}>OpenAI-compatible</option>
+        <option value="Anthropic" {% if account.discovery_protocol == "Anthropic" %}selected{% endif %}>Anthropic-compatible</option>
+      </select>
+      <input type="hidden" name="original_method" value="{{ account.interaction_method }}">
+      <input type="hidden" name="original_url" value="{{ account.url }}">
+      <label><input type="checkbox" name="confirm_external" value="yes">
+        If the model-list URL has a different origin, I approve sending this account's API key there.</label>
+      <label><input type="checkbox" name="confirm_shared" value="yes">
+        If this account is shared, I confirm this change affects all its profiles.</label>
+      <button type="submit">Save discovery settings</button>
+    </form>
+  </details>
   <details>
     <summary>Add model profile using this account</summary>
     <form hx-post="/fragments/ai-accounts/{{ account.id }}/models" hx-target="#account-{{ account.id }}" hx-swap="outerHTML" hx-disable="find button">

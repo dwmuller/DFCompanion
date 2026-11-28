@@ -99,11 +99,10 @@ impl ReasoningMode {
     }
 }
 
-pub struct ModelProfileInput<'a> {
+/// In-memory model settings submitted by the profile UI; not persisted directly.
+pub struct ModelSettingsInput<'a> {
     pub name: &'a str,
-    pub interaction_method: AdapterKind,
     pub model_id: &'a str,
-    pub url: &'a str,
     pub system_text: &'a str,
     pub token_budget: TokenBudget,
     pub reasoning_mode: ReasoningMode,
@@ -259,7 +258,7 @@ pub struct ProviderAccountSummary {
     pub url: String,
     pub profile_count: usize,
     pub api_key_saved: bool,
-    pub has_custom_discovery: bool,
+    pub discovery: Option<DiscoveryOverride>,
 }
 
 /// Persisted model and behavior settings referencing a provider account.
@@ -450,7 +449,7 @@ impl ConfigurationRepository {
                         .filter(|profile| profile.account_id == account.id)
                         .count(),
                     api_key_saved: self.vault.get(&account.id)?.is_some(),
-                    has_custom_discovery: account.discovery.is_some(),
+                    discovery: account.discovery.clone(),
                 })
             })
             .collect()
@@ -561,20 +560,6 @@ impl ConfigurationRepository {
         Ok(())
     }
 
-    pub fn clear_account_discovery(&self, id: &str) -> Result<(), String> {
-        let mut current = self.write()?;
-        let mut next = current.clone();
-        let account = next
-            .accounts
-            .iter_mut()
-            .find(|account| account.id == id)
-            .ok_or_else(|| "Provider account was not found.".to_owned())?;
-        account.discovery = None;
-        self.persist(&next)?;
-        *current = next;
-        Ok(())
-    }
-
     /// Creates a model profile from an existing account without copying another profile.
     pub fn create_model_for_account(
         &self,
@@ -583,34 +568,50 @@ impl ConfigurationRepository {
         model_id: &str,
         system_text: &str,
     ) -> Result<AiConfiguration, String> {
+        self.create_model_for_account_with_settings(
+            account_id,
+            ModelSettingsInput {
+                name,
+                model_id,
+                system_text,
+                token_budget: TokenBudget {
+                    context_window_tokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
+                    max_output_tokens: DEFAULT_MAX_OUTPUT_TOKENS,
+                },
+                reasoning_mode: ReasoningMode::Default,
+            },
+        )
+    }
+
+    pub fn create_model_for_account_with_settings(
+        &self,
+        account_id: &str,
+        input: ModelSettingsInput<'_>,
+    ) -> Result<AiConfiguration, String> {
         let mut current = self.write()?;
         let account = current
             .accounts
             .iter()
             .find(|account| account.id == account_id)
             .ok_or_else(|| "Provider account was not found.".to_owned())?;
-        let token_budget = TokenBudget {
-            context_window_tokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
-            max_output_tokens: DEFAULT_MAX_OUTPUT_TOKENS,
-        };
         validate_fields(
             account.interaction_method,
-            name,
-            model_id,
+            input.name,
+            input.model_id,
             &account.url,
-            system_text,
-            token_budget,
+            input.system_text,
+            input.token_budget,
         )?;
-        ensure_unique_name(&current.configurations, name, None)?;
+        ensure_unique_name(&current.configurations, input.name, None)?;
         let profile = ModelProfile {
             id: new_configuration_id()?,
             account_id: account_id.to_owned(),
-            name: name.trim().to_owned(),
-            model_id: model_id.trim().to_owned(),
-            system_text: system_text.trim().to_owned(),
-            context_window_tokens: token_budget.context_window_tokens,
-            max_output_tokens: token_budget.max_output_tokens,
-            reasoning_mode: ReasoningMode::Default,
+            name: input.name.trim().to_owned(),
+            model_id: input.model_id.trim().to_owned(),
+            system_text: input.system_text.trim().to_owned(),
+            context_window_tokens: input.token_budget.context_window_tokens,
+            max_output_tokens: input.token_budget.max_output_tokens,
+            reasoning_mode: input.reasoning_mode,
         };
         let mut next = current.clone();
         next.configurations.push(profile.clone());
@@ -646,6 +647,7 @@ impl ConfigurationRepository {
             .transpose()
     }
 
+    #[cfg(test)]
     pub fn create(
         &self,
         name: &str,
@@ -654,60 +656,8 @@ impl ConfigurationRepository {
         url: &str,
         system_text: &str,
     ) -> Result<AiConfiguration, String> {
-        self.create_with_limits(ModelProfileInput {
-            name,
-            interaction_method,
-            model_id,
-            url,
-            system_text,
-            token_budget: TokenBudget {
-                context_window_tokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
-                max_output_tokens: DEFAULT_MAX_OUTPUT_TOKENS,
-            },
-            reasoning_mode: ReasoningMode::Default,
-        })
-    }
-
-    pub fn create_with_limits(
-        &self,
-        input: ModelProfileInput<'_>,
-    ) -> Result<AiConfiguration, String> {
-        validate_fields(
-            input.interaction_method,
-            input.name,
-            input.model_id,
-            input.url,
-            input.system_text,
-            input.token_budget,
-        )?;
-        let mut current = self.write()?;
-        ensure_unique_name(&current.configurations, input.name, None)?;
-        ensure_unique_account_name(&current.accounts, input.name, None)?;
-        let id = new_configuration_id()?;
-        let account = ProviderAccount {
-            id: id.clone(),
-            name: input.name.trim().to_owned(),
-            interaction_method: input.interaction_method,
-            url: normalize_url(input.url)?,
-            discovery: None,
-        };
-        let configuration = ModelProfile {
-            account_id: id.clone(),
-            id,
-            name: input.name.trim().to_owned(),
-            model_id: input.model_id.trim().to_owned(),
-            system_text: input.system_text.trim().to_owned(),
-            context_window_tokens: input.token_budget.context_window_tokens,
-            max_output_tokens: input.token_budget.max_output_tokens,
-            reasoning_mode: input.reasoning_mode,
-        };
-        let mut next = current.clone();
-        next.accounts.push(account);
-        next.configurations.push(configuration.clone());
-        let resolved = next.resolved(&configuration)?;
-        self.persist(&next)?;
-        *current = next;
-        Ok(resolved)
+        let account_id = self.create_account(name, interaction_method, url)?;
+        self.create_model_for_account(&account_id, name, model_id, system_text)
     }
 
     /// Creates a model profile that shares an existing profile's account and key.
@@ -745,108 +695,42 @@ impl ConfigurationRepository {
         Ok(resolved)
     }
 
-    pub fn update(
+    /// Updates model settings without changing the associated account connection.
+    pub fn update_model_settings(
         &self,
         id: &str,
-        name: &str,
-        interaction_method: AdapterKind,
-        model_id: &str,
-        url: &str,
-        system_text: &str,
+        input: ModelSettingsInput<'_>,
     ) -> Result<AiConfiguration, String> {
-        let existing = self
-            .try_get(id)?
+        let mut current = self.write()?;
+        let profile = current
+            .configurations
+            .iter()
+            .find(|profile| profile.id == id)
             .ok_or_else(|| "AI configuration was not found.".to_owned())?;
-        self.update_with_limits(
-            id,
-            ModelProfileInput {
-                name,
-                interaction_method,
-                model_id,
-                url,
-                system_text,
-                token_budget: existing.token_budget(),
-                reasoning_mode: existing.reasoning_mode,
-            },
-            false,
-            None,
-        )
-    }
-
-    pub fn update_with_limits(
-        &self,
-        id: &str,
-        input: ModelProfileInput<'_>,
-        confirm_shared_connection_change: bool,
-        expected_connection: Option<(AdapterKind, &str)>,
-    ) -> Result<AiConfiguration, String> {
+        let existing = current.resolved(profile)?;
         validate_fields(
-            input.interaction_method,
+            existing.interaction_method,
             input.name,
             input.model_id,
-            input.url,
+            &existing.url,
             input.system_text,
             input.token_budget,
         )?;
-        let mut current = self.write()?;
         ensure_unique_name(&current.configurations, input.name, Some(id))?;
-        let account_id = current.account_id_for_profile(id)?;
-        let account = current
-            .accounts
-            .iter()
-            .find(|account| account.id == account_id)
-            .ok_or_else(|| "AI model profile refers to a missing provider account.".to_owned())?;
-        let normalized_url = normalize_url(input.url)?;
-        if let Some((expected_method, expected_url)) = expected_connection {
-            if account.interaction_method != expected_method
-                || normalize_url(&account.url)? != normalize_url(expected_url)?
-            {
-                return Err("The provider connection changed while this form was open. Reload the form before saving.".to_owned());
-            }
-        }
-        if account.discovery.is_some() && url_origin(&account.url)? != url_origin(&normalized_url)?
-        {
-            return Err(
-                "Remove the custom model-list endpoint before changing the chat service origin."
-                    .to_owned(),
-            );
-        }
-        if (account.interaction_method != input.interaction_method
-            || normalize_url(&account.url)? != normalized_url)
-            && !confirm_shared_connection_change
-        {
-            let shared = current
-                .configurations
-                .iter()
-                .filter(|profile| profile.account_id == account_id)
-                .count()
-                > 1;
-            if shared || self.vault.get(account_id)?.is_some() {
-                return Err("Confirm that changing this connection affects its profiles and may send the saved key to the new URL.".to_owned());
-            }
-        }
         let mut next = current.clone();
-        let configuration = next
+        let profile = next
             .configurations
             .iter_mut()
-            .find(|configuration| configuration.id == id)
+            .find(|profile| profile.id == id)
             .ok_or_else(|| "AI configuration was not found.".to_owned())?;
-        configuration.name = input.name.trim().to_owned();
-        configuration.model_id = input.model_id.trim().to_owned();
-        configuration.system_text = input.system_text.trim().to_owned();
-        configuration.context_window_tokens = input.token_budget.context_window_tokens;
-        configuration.max_output_tokens = input.token_budget.max_output_tokens;
-        configuration.reasoning_mode = input.reasoning_mode;
-        let account_id = configuration.account_id.clone();
-        let updated = configuration.clone();
-        let account = next
-            .accounts
-            .iter_mut()
-            .find(|account| account.id == account_id)
-            .ok_or_else(|| "AI model profile refers to a missing provider account.".to_owned())?;
-        account.interaction_method = input.interaction_method;
-        account.url = normalized_url;
-        let resolved = next.resolved(&updated)?;
+        profile.name = input.name.trim().to_owned();
+        profile.model_id = input.model_id.trim().to_owned();
+        profile.system_text = input.system_text.trim().to_owned();
+        profile.context_window_tokens = input.token_budget.context_window_tokens;
+        profile.max_output_tokens = input.token_budget.max_output_tokens;
+        profile.reasoning_mode = input.reasoning_mode;
+        let profile = profile.clone();
+        let resolved = next.resolved(&profile)?;
         self.persist(&next)?;
         *current = next;
         Ok(resolved)
@@ -905,6 +789,7 @@ impl ConfigurationRepository {
             .ok_or_else(|| "AI model profile refers to a missing provider account.".to_owned())
     }
 
+    #[cfg(test)]
     pub fn discovery_override_for_profile(
         &self,
         id: &str,
@@ -919,7 +804,7 @@ impl ConfigurationRepository {
         Ok(account.discovery.clone())
     }
 
-    /// Updates the discovery route for the whole account, retaining the chat route.
+    #[cfg(test)]
     pub fn set_discovery_override(
         &self,
         id: &str,
@@ -928,13 +813,40 @@ impl ConfigurationRepository {
         confirm_external: bool,
         confirm_shared: bool,
     ) -> Result<(), String> {
+        let account_id = self.read()?.account_id_for_profile(id)?.to_owned();
+        self.set_account_discovery_override(
+            &account_id,
+            url,
+            protocol,
+            confirm_external,
+            confirm_shared,
+            None,
+        )
+    }
+
+    /// Updates account discovery without changing the chat connection.
+    pub fn set_account_discovery_override(
+        &self,
+        account_id: &str,
+        url: &str,
+        protocol: Option<AdapterKind>,
+        confirm_external: bool,
+        confirm_shared: bool,
+        expected_connection: Option<(AdapterKind, &str)>,
+    ) -> Result<(), String> {
         let mut current = self.write()?;
-        let account_id = current.account_id_for_profile(id)?.to_owned();
         let account = current
             .accounts
             .iter()
             .find(|account| account.id == account_id)
-            .ok_or_else(|| "AI model profile refers to a missing provider account.".to_owned())?;
+            .ok_or_else(|| "Provider account was not found.".to_owned())?;
+        if let Some((method, url)) = expected_connection {
+            if account.interaction_method != method
+                || normalize_url(&account.url)? != normalize_url(url)?
+            {
+                return Err("The provider connection changed while this form was open. Reload the form before saving.".to_owned());
+            }
+        }
         let discovery = if url.trim().is_empty() && protocol.is_none() {
             None
         } else {
@@ -980,7 +892,7 @@ impl ConfigurationRepository {
             .accounts
             .iter_mut()
             .find(|account| account.id == account_id)
-            .ok_or_else(|| "AI model profile refers to a missing provider account.".to_owned())?;
+            .ok_or_else(|| "Provider account was not found.".to_owned())?;
         account.discovery = discovery;
         self.persist(&next)?;
         *current = next;
@@ -1009,15 +921,38 @@ impl ConfigurationRepository {
                     .to_owned(),
             );
         }
+        self.discovery_target(account)
+    }
+
+    /// Captures an account's current chat method, discovery route and vault key.
+    pub fn discovery_target_for_account(
+        &self,
+        id: &str,
+    ) -> Result<(AdapterKind, DiscoveryTarget), String> {
+        let current = self.read()?;
+        let account = current
+            .accounts
+            .iter()
+            .find(|account| account.id == id)
+            .ok_or_else(|| "Provider account was not found.".to_owned())?;
+        Ok((account.interaction_method, self.discovery_target(account)?))
+    }
+
+    /// The caller holds the configuration lock while reading the account and key.
+    fn discovery_target(&self, account: &ProviderAccount) -> Result<DiscoveryTarget, String> {
         let (protocol, url, custom) = match &account.discovery {
             Some(discovery) => (discovery.protocol, discovery.url.clone(), true),
-            None => (method, normalize_url(&account.url)?, false),
+            None => (
+                account.interaction_method,
+                normalize_url(&account.url)?,
+                false,
+            ),
         };
         Ok(DiscoveryTarget {
             protocol,
             url,
             custom,
-            key: self.vault.get(account_id)?,
+            key: self.vault.get(&account.id)?,
         })
     }
 
@@ -1058,6 +993,7 @@ impl ConfigurationRepository {
         .ok_or_else(|| "No API key is saved for this AI configuration.".to_owned())
     }
 
+    #[cfg(test)]
     pub fn save_api_key(&self, id: &str, key: &str) -> Result<(), String> {
         validate_api_key(key)?;
         let current = self.write()?;
@@ -1080,12 +1016,6 @@ impl ConfigurationRepository {
             return Err("Provider account was not found.".to_owned());
         }
         self.vault.forget(id)
-    }
-
-    pub fn forget_api_key(&self, id: &str) -> Result<(), String> {
-        let current = self.write()?;
-        let account_id = current.account_id_for_profile(id)?;
-        self.vault.forget(account_id)
     }
 
     fn read(&self) -> Result<RwLockReadGuard<'_, ConfigurationFile>, String> {

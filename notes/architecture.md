@@ -214,8 +214,9 @@ deleted explicitly. Credential changes and deletion are serialized with configur
 changes, with key restoration if persistence fails. Changes to a shared
 connection or one with a saved key require explicit confirmation. Older combined profiles are loaded as one
 account per profile, retaining the existing ID for vault access. The split
-format is written on the next configuration change. Accounts can be managed
-independently, although profile forms still include connection settings.
+format is written on the next configuration change. Connection, credential,
+and discovery management lives on the account page; profile creation selects
+an existing account and profile editing does not modify its connection.
 Persona management remains future work.
 
 Model profiles can optionally query the selected route's model-list endpoint.

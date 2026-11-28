@@ -5,7 +5,7 @@ use axum::body::to_bytes;
 use tower::ServiceExt;
 
 #[tokio::test]
-async fn should_reject_profile_edit_without_original_connection() {
+async fn should_ignore_connection_fields_when_editing_a_profile() {
     let (app, _) = CompanionApp::new();
     let profile = app
         .ai
@@ -18,7 +18,7 @@ async fn should_reject_profile_edit_without_original_connection() {
             "Be helpful",
         )
         .unwrap();
-    let response = router(app)
+    let response = router(app.clone())
         .oneshot(
             Request::builder()
                 .method("PUT")
@@ -26,12 +26,21 @@ async fn should_reject_profile_edit_without_original_connection() {
                 .header(header::HOST, HTTP_HOST)
                 .header(header::ORIGIN, HTTP_ORIGIN)
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from("name=Profile&interaction_method=OpenAI&model_id=model&url=https%3A%2F%2Fexample.com%2F&system_text=Be+helpful&context_window_tokens=8192&max_output_tokens=1024"))
+                .body(Body::from("name=Profile&interaction_method=Anthropic&model_id=model&url=https%3A%2F%2Fother.example%2F&system_text=Be+helpful&context_window_tokens=8192&max_output_tokens=1024"))
                 .unwrap(),
         )
         .await
         .unwrap();
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        app.ai
+            .configurations
+            .try_get(&profile.id)
+            .unwrap()
+            .unwrap()
+            .url,
+        profile.url
+    );
 }
 
 #[tokio::test]
@@ -96,6 +105,125 @@ async fn should_create_a_model_for_an_account_via_http() {
         app.ai.configurations.list().unwrap().0[0].model_id,
         "test-model"
     );
+}
+
+#[tokio::test]
+async fn should_create_a_model_with_selected_account_and_token_settings() {
+    let (app, _) = CompanionApp::new();
+    let id = app
+        .ai
+        .configurations
+        .create_account(
+            "Account",
+            genai::adapter::AdapterKind::OpenAI,
+            "https://example.com/",
+        )
+        .unwrap();
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/fragments/ai-configurations/new")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!("account_id={id}&name=Profile&model_id=test-model&system_text=Be+helpful&context_window_tokens=16384&max_output_tokens=2048&reasoning_mode=low")))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let profile = app.ai.configurations.list().unwrap().0.pop().unwrap();
+    assert_eq!(profile.context_window_tokens, 16384);
+    assert_eq!(profile.max_output_tokens, 2048);
+    assert_eq!(
+        app.ai
+            .configurations
+            .account_name_for_profile(&profile.id)
+            .unwrap(),
+        "Account"
+    );
+}
+
+#[tokio::test]
+async fn should_offer_existing_accounts_when_opening_the_new_model_form() {
+    let (app, _) = CompanionApp::new();
+    app.ai
+        .configurations
+        .create_account(
+            "Example",
+            genai::adapter::AdapterKind::OpenAI,
+            "https://example.com/",
+        )
+        .unwrap();
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .uri("/fragments/ai-configurations/new")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("name=\"account_id\""));
+    assert!(html.contains("Example"));
+    assert!(!html.contains("name=\"url\""));
+}
+
+#[tokio::test]
+async fn should_reject_stale_account_discovery_form() {
+    let (app, _) = CompanionApp::new();
+    let id = app
+        .ai
+        .configurations
+        .create_account(
+            "Account",
+            genai::adapter::AdapterKind::OpenAI,
+            "https://example.com/",
+        )
+        .unwrap();
+    app.ai
+        .configurations
+        .update_account(
+            &id,
+            "Account",
+            genai::adapter::AdapterKind::OpenAI,
+            "https://other.example/",
+            true,
+            None,
+        )
+        .unwrap();
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!("/fragments/ai-accounts/{id}/discovery"))
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("url=https%3A%2F%2Fcatalog.example%2Fmodels&protocol=OpenAI&confirm_external=yes&original_method=OpenAI&original_url=https%3A%2F%2Fexample.com%2F"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("changed while this form was open"));
 }
 
 #[tokio::test]
@@ -264,6 +392,7 @@ async fn should_discover_openai_models_for_an_anthropic_chat_account() {
             "Answer carefully.",
         )
         .unwrap();
+    let account_id = app.ai.configurations.list_accounts().unwrap()[0].id.clone();
     let service = router(app.clone());
     let settings = service
         .clone()
@@ -271,14 +400,14 @@ async fn should_discover_openai_models_for_an_anthropic_chat_account() {
             Request::builder()
                 .method("PUT")
                 .uri(format!(
-                    "/fragments/ai-configurations/{}/discovery",
-                    profile.id
+                    "/fragments/ai-accounts/{}/discovery",
+                    account_id
                 ))
                 .header(header::HOST, HTTP_HOST)
                 .header(header::ORIGIN, HTTP_ORIGIN)
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
                 .body(Body::from(format!(
-                    "url=http%3A%2F%2F{address}%2Fv1%2Fmodels&protocol=OpenAI"
+                    "url=http%3A%2F%2F{address}%2Fv1%2Fmodels&protocol=OpenAI&original_method=Anthropic&original_url=http%3A%2F%2F{address}%2Fanthropic"
                 )))
                 .unwrap(),
         )

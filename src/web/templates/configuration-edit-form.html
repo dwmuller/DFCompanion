@@ -30,12 +30,5 @@
     <br>
     {% include "configuration-form-fields.html" %}
 
-    <input type="hidden" name="original_method" value="{{ values.interaction_method }}">
-    <input type="hidden" name="original_url" value="{{ values.url }}">
-    <label>
-      <input type="checkbox" name="confirm_shared_connection_change" value="yes">
-      I confirm that changing the interaction method or API URL affects all
-      profiles using this account and may send its saved key to the new URL.
-    </label>
   </form>
 </li>

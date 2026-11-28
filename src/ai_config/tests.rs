@@ -41,6 +41,15 @@ fn create(repository: &ConfigurationRepository, name: &str) -> AiConfiguration {
         .unwrap()
 }
 
+fn account_id(repository: &ConfigurationRepository, profile: &AiConfiguration) -> String {
+    repository
+        .read()
+        .unwrap()
+        .account_id_for_profile(&profile.id)
+        .unwrap()
+        .to_owned()
+}
+
 #[test]
 fn supported_interaction_methods_have_labels() {
     assert_eq!(
@@ -70,14 +79,26 @@ fn configuration_crud_tracks_selection_and_rename() {
 
     assert_eq!(repository.active().unwrap().unwrap().id, first.id);
     repository.set_active(Some(&second.id)).unwrap();
-    let renamed = repository
-        .update(
-            &second.id,
-            "Renamed",
+    repository
+        .update_account(
+            &account_id(&repository, &second),
+            "Secondary",
             AdapterKind::Anthropic,
-            "claude-model",
             "https://api.anthropic.com/",
-            "Custom system text.",
+            true,
+            None,
+        )
+        .unwrap();
+    let renamed = repository
+        .update_model_settings(
+            &second.id,
+            ModelSettingsInput {
+                name: "Renamed",
+                model_id: "claude-model",
+                system_text: "Custom system text.",
+                token_budget: second.token_budget(),
+                reasoning_mode: second.reasoning_mode,
+            },
         )
         .unwrap();
     assert_eq!(renamed.name, "Renamed");
@@ -125,13 +146,15 @@ fn persisted_configuration_metadata_never_contains_api_keys() {
     let repository = ConfigurationRepository::load(path.clone()).unwrap();
     let configuration = create(&repository, "Primary");
     repository
-        .update(
+        .update_model_settings(
             &configuration.id,
-            "Updated",
-            AdapterKind::OpenAIResp,
-            "gpt-test",
-            "https://api.openai.com/v1/",
-            "Updated system text.",
+            ModelSettingsInput {
+                name: "Updated",
+                model_id: "gpt-test",
+                system_text: "Updated system text.",
+                token_budget: configuration.token_budget(),
+                reasoning_mode: configuration.reasoning_mode,
+            },
         )
         .unwrap();
     let contents = fs::read_to_string(&path).unwrap();
@@ -372,21 +395,27 @@ fn should_require_confirmation_when_changing_a_shared_connection() {
     let second = repository
         .create_with_shared_account(&first.id, "Second", "second-model")
         .unwrap();
-    let input = || ModelProfileInput {
-        name: &first.name,
-        interaction_method: AdapterKind::Anthropic,
-        model_id: &first.model_id,
-        url: "https://example.com/",
-        system_text: &first.system_text,
-        token_budget: first.token_budget(),
-        reasoning_mode: first.reasoning_mode,
-    };
+    let id = account_id(&repository, &first);
 
     assert!(repository
-        .update_with_limits(&first.id, input(), false, None)
+        .update_account(
+            &id,
+            "First",
+            AdapterKind::Anthropic,
+            "https://example.com/",
+            false,
+            None
+        )
         .is_err());
     repository
-        .update_with_limits(&first.id, input(), true, None)
+        .update_account(
+            &id,
+            "First",
+            AdapterKind::Anthropic,
+            "https://example.com/",
+            true,
+            None,
+        )
         .unwrap();
     assert_eq!(
         repository.try_get(&second.id).unwrap().unwrap().url,
@@ -401,13 +430,13 @@ fn should_require_confirmation_when_changing_a_connection_with_a_saved_key() {
     repository.save_api_key(&profile.id, "test-key").unwrap();
 
     let error = repository
-        .update(
-            &profile.id,
-            &profile.name,
+        .update_account(
+            &account_id(&repository, &profile),
+            "First",
             profile.interaction_method,
-            &profile.model_id,
             "https://other.example/",
-            &profile.system_text,
+            false,
+            None,
         )
         .unwrap_err();
     assert!(error.contains("Confirm"));
@@ -537,7 +566,9 @@ fn should_clear_custom_discovery_for_an_account_without_profiles() {
         .unwrap();
     repository.delete(&profile.id).unwrap();
 
-    repository.clear_account_discovery(&account_id).unwrap();
+    repository
+        .set_account_discovery_override(&account_id, "", None, false, false, None)
+        .unwrap();
     repository
         .update_account(
             &account_id,
@@ -548,6 +579,36 @@ fn should_clear_custom_discovery_for_an_account_without_profiles() {
             None,
         )
         .unwrap();
+}
+
+#[test]
+fn should_reject_stale_account_discovery_edits_after_connection_changes() {
+    let repository = test_repository();
+    let id = repository
+        .create_account("Account", AdapterKind::OpenAI, "https://example.com/")
+        .unwrap();
+    repository
+        .update_account(
+            &id,
+            "Account",
+            AdapterKind::OpenAI,
+            "https://other.example/",
+            true,
+            None,
+        )
+        .unwrap();
+
+    let error = repository
+        .set_account_discovery_override(
+            &id,
+            "https://catalog.example/models",
+            Some(AdapterKind::OpenAI),
+            true,
+            false,
+            Some((AdapterKind::OpenAI, "https://example.com/")),
+        )
+        .unwrap_err();
+    assert!(error.contains("changed while this form was open"));
 }
 
 #[test]
@@ -587,7 +648,7 @@ fn should_remove_key_when_deleting_an_unused_account() {
 }
 
 #[test]
-fn should_reject_stale_profile_edits_after_account_connection_changes() {
+fn should_preserve_changed_account_connection_when_saving_an_open_profile() {
     let repository = test_repository();
     let profile = create(&repository, "First");
     let account_id = repository
@@ -607,23 +668,19 @@ fn should_reject_stale_profile_edits_after_account_connection_changes() {
         )
         .unwrap();
 
-    let result = repository.update_with_limits(
-        &profile.id,
-        ModelProfileInput {
-            name: &profile.name,
-            interaction_method: profile.interaction_method,
-            model_id: &profile.model_id,
-            url: &profile.url,
-            system_text: &profile.system_text,
-            token_budget: profile.token_budget(),
-            reasoning_mode: profile.reasoning_mode,
-        },
-        false,
-        Some((profile.interaction_method, &profile.url)),
-    );
-    assert!(result
-        .unwrap_err()
-        .contains("changed while this form was open"));
+    let result = repository
+        .update_model_settings(
+            &profile.id,
+            ModelSettingsInput {
+                name: &profile.name,
+                model_id: &profile.model_id,
+                system_text: &profile.system_text,
+                token_budget: profile.token_budget(),
+                reasoning_mode: profile.reasoning_mode,
+            },
+        )
+        .unwrap();
+    assert_eq!(result.url, "https://other.example/");
 }
 
 #[test]
@@ -688,6 +745,45 @@ fn should_use_shared_custom_discovery_without_changing_chat_connection() {
 }
 
 #[test]
+fn should_use_account_discovery_and_key_before_any_profile_exists() {
+    let repository = test_repository();
+    let id = repository
+        .create_account(
+            "Account",
+            AdapterKind::Anthropic,
+            "https://example.com/anthropic",
+        )
+        .unwrap();
+    repository.save_account_api_key(&id, "test-key").unwrap();
+    repository
+        .set_account_discovery_override(
+            &id,
+            "https://example.com/v1/models",
+            Some(AdapterKind::OpenAI),
+            false,
+            false,
+            None,
+        )
+        .unwrap();
+
+    let (method, target) = repository.discovery_target_for_account(&id).unwrap();
+    assert_eq!(
+        (
+            method,
+            target.protocol,
+            target.url.as_str(),
+            target.key.as_deref()
+        ),
+        (
+            AdapterKind::Anthropic,
+            AdapterKind::OpenAI,
+            "https://example.com/v1/models",
+            Some("test-key")
+        )
+    );
+}
+
+#[test]
 fn should_require_explicit_approval_for_external_model_list_origin() {
     let repository = test_repository();
     let profile = create(&repository, "First");
@@ -743,13 +839,13 @@ fn should_reject_chat_origin_change_while_custom_discovery_is_saved() {
         .unwrap();
 
     let error = repository
-        .update(
-            &profile.id,
-            &profile.name,
+        .update_account(
+            &account_id(&repository, &profile),
+            "First",
             profile.interaction_method,
-            &profile.model_id,
             "https://other.example/",
-            &profile.system_text,
+            true,
+            None,
         )
         .unwrap_err();
     assert!(error.contains("Remove the custom model-list endpoint"));
@@ -877,18 +973,22 @@ fn should_reload_an_approved_external_model_list_endpoint() {
 #[test]
 fn should_reject_token_budgets_when_output_consumes_too_much_context() {
     let repository = ConfigurationRepository::in_memory();
-    let result = repository.create_with_limits(ModelProfileInput {
-        name: "Too small",
-        interaction_method: AdapterKind::OpenAI,
-        model_id: "model",
-        url: "https://api.openai.com/v1/",
-        system_text: SYSTEM_TEXT,
-        token_budget: TokenBudget {
-            context_window_tokens: 11_999,
-            max_output_tokens: 8_000,
+    let id = repository
+        .create_account("Account", AdapterKind::OpenAI, "https://api.openai.com/v1/")
+        .unwrap();
+    let result = repository.create_model_for_account_with_settings(
+        &id,
+        ModelSettingsInput {
+            name: "Too small",
+            model_id: "model",
+            system_text: SYSTEM_TEXT,
+            token_budget: TokenBudget {
+                context_window_tokens: 11_999,
+                max_output_tokens: 8_000,
+            },
+            reasoning_mode: ReasoningMode::Default,
         },
-        reasoning_mode: ReasoningMode::Default,
-    });
+    );
 
     assert!(result.is_err());
 }

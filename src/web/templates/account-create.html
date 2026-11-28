@@ -1,11 +1,20 @@
 <div id="new-account">
   <details>
     <summary>Add provider account</summary>
-    <form hx-post="/fragments/ai-accounts" hx-target="#new-account" hx-swap="outerHTML" hx-disable="find button">
+    <form data-configuration-form hx-post="/fragments/ai-accounts" hx-target="#new-account" hx-swap="outerHTML" hx-disable="find button">
+      <label for="new-provider-preset">Provider preset</label>
+      <select id="new-provider-preset" data-configuration-provider>
+        <option value="">Choose a provider preset</option>
+        {% for provider in providers %}
+        <option value="{{ provider.name }}">{{ provider.name }}</option>
+        {% endfor %}
+        <option value="custom">Custom</option>
+      </select>
+      <p>Presets supply editable suggestions; the preset itself is not saved.</p>
       <label for="new-account-name">Account name</label>
       <input id="new-account-name" name="name" maxlength="128" required>
       <label for="new-account-method">Interaction method</label>
-      <select id="new-account-method" name="interaction_method" required>
+      <select id="new-account-method" name="interaction_method" data-configuration-method required>
         <option value="">Choose an interaction method</option>
         {% for method in interaction_methods %}
         <option value="{{ method.value }}">{{ method.label }}</option>

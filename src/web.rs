@@ -18,7 +18,7 @@ use futures_util::StreamExt as _;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 
-use crate::ai_config::{ModelProfileInput, TokenBudget};
+use crate::ai_config::{ModelSettingsInput, TokenBudget};
 use crate::{
     ai_config::{
         supported_interaction_method_from_name, AiConfiguration, ConfigurationRepository,
@@ -54,19 +54,15 @@ struct RollbackForm {
 }
 
 #[derive(Deserialize)]
-struct ConfigurationForm {
+struct ModelSettingsForm {
+    account_id: Option<String>,
     name: String,
-    interaction_method: String,
     model_id: String,
-    url: String,
     system_text: String,
     context_window_tokens: u32,
     max_output_tokens: u32,
     #[serde(default = "default_reasoning_mode_form")]
     reasoning_mode: String,
-    confirm_shared_connection_change: Option<String>,
-    original_method: Option<String>,
-    original_url: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -101,8 +97,9 @@ fn default_reasoning_mode_form() -> String {
 
 #[derive(Deserialize)]
 struct ModelDiscoveryForm {
-    interaction_method: String,
-    url: String,
+    interaction_method: Option<String>,
+    url: Option<String>,
+    account_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -112,6 +109,8 @@ struct DiscoverySettingsForm {
     protocol: String,
     confirm_external: Option<String>,
     confirm_shared: Option<String>,
+    original_method: String,
+    original_url: String,
 }
 
 #[derive(Deserialize)]
@@ -193,7 +192,7 @@ pub fn router(app: Arc<CompanionApp>) -> Router {
         )
         .route(
             "/fragments/ai-accounts/:id/discovery",
-            axum::routing::delete(clear_account_discovery_fragment),
+            put(save_account_discovery_fragment).layer(DefaultBodyLimit::max(8_192)),
         )
         .route("/chat", post(chat))
         .route("/chat/clear", post(clear_chat))
@@ -227,21 +226,8 @@ pub fn router(app: Arc<CompanionApp>) -> Router {
             get(closed_configuration_summary_fragment),
         )
         .route(
-            "/fragments/ai-configurations/:id/key",
-            get(api_key_form_fragment)
-                .put(save_api_key_fragment)
-                .delete(forget_api_key_fragment)
-                .layer(DefaultBodyLimit::max(8_192)),
-        )
-        .route(
             "/fragments/ai-configurations/:id/shared-model",
             post(create_shared_model_fragment).layer(DefaultBodyLimit::max(8_192)),
-        )
-        .route(
-            "/fragments/ai-configurations/:id/discovery",
-            get(discovery_settings_form_fragment)
-                .put(save_discovery_settings_fragment)
-                .layer(DefaultBodyLimit::max(8_192)),
         )
         .route(
             "/fragments/ai-configurations/active",
@@ -536,6 +522,10 @@ async fn configurations_page(State(app): State<Arc<CompanionApp>>) -> Response {
 }
 
 async fn accounts_page(State(app): State<Arc<CompanionApp>>) -> Response {
+    let providers = match built_in_providers() {
+        Ok(providers) => providers,
+        Err(error) => return (StatusCode::INTERNAL_SERVER_ERROR, error).into_response(),
+    };
     let accounts = match app.ai.configurations.list_accounts() {
         Ok(accounts) => accounts,
         Err(error) => return (StatusCode::SERVICE_UNAVAILABLE, error).into_response(),
@@ -546,7 +536,7 @@ async fn accounts_page(State(app): State<Arc<CompanionApp>>) -> Response {
         .collect::<Result<Vec<_>, _>>();
     fragment_response(
         StatusCode::OK,
-        items.and_then(|items| templates::render_accounts_page(&items)),
+        items.and_then(|items| templates::render_accounts_page(&items, &providers)),
         "provider accounts",
     )
 }
@@ -602,6 +592,12 @@ async fn create_account_fragment(
             "Invalid interaction method.",
         );
     };
+    let providers = match built_in_providers() {
+        Ok(providers) => providers,
+        Err(error) => {
+            return account_error_response(StatusCode::INTERNAL_SERVER_ERROR, "new", &error)
+        }
+    };
     let id = match app
         .ai
         .configurations
@@ -613,7 +609,7 @@ async fn create_account_fragment(
     match account_item(&app, &id) {
         Ok(item) => fragment_response(
             StatusCode::OK,
-            templates::render_created_account(&item),
+            templates::render_created_account(&item, &providers),
             "created provider account",
         ),
         Err(response) => response,
@@ -732,16 +728,43 @@ async fn create_account_model_fragment(
     account_summary_response(&app, &id)
 }
 
-async fn clear_account_discovery_fragment(
+async fn save_account_discovery_fragment(
     State(app): State<Arc<CompanionApp>>,
     Path(id): Path<String>,
     headers: HeaderMap,
+    Form(form): Form<DiscoverySettingsForm>,
 ) -> Response {
     if let Err(status) = validate_local_origin(&headers) {
         return account_error_response(status, &id, "Request origin not allowed.");
     }
-    if let Err(error) = app.ai.configurations.clear_account_discovery(&id) {
-        return account_error_response(StatusCode::INTERNAL_SERVER_ERROR, &id, &error);
+    let Some(method) = supported_interaction_method_from_name(&form.original_method) else {
+        return account_error_response(
+            StatusCode::BAD_REQUEST,
+            &id,
+            "Reload the account form before saving.",
+        );
+    };
+    let protocol = match form.protocol.as_str() {
+        "" => None,
+        "OpenAI" => Some(genai::adapter::AdapterKind::OpenAI),
+        "Anthropic" => Some(genai::adapter::AdapterKind::Anthropic),
+        _ => {
+            return account_error_response(
+                StatusCode::BAD_REQUEST,
+                &id,
+                "Choose a valid model-list protocol.",
+            )
+        }
+    };
+    if let Err(error) = app.ai.configurations.set_account_discovery_override(
+        &id,
+        &form.url,
+        protocol,
+        form.confirm_external.is_some(),
+        form.confirm_shared.is_some(),
+        Some((method, &form.original_url)),
+    ) {
+        return account_error_response(StatusCode::BAD_REQUEST, &id, &error);
     }
     account_summary_response(&app, &id)
 }
@@ -777,21 +800,18 @@ async fn configuration_list_fragment(State(app): State<Arc<CompanionApp>>) -> Re
 }
 
 /// Handles GET requests for the new AI configuration form fragment
-async fn new_configuration_form_fragment(State(_app): State<Arc<CompanionApp>>) -> Response {
-    let providers = match built_in_providers() {
-        Ok(providers) => providers,
-        Err(error) => {
-            eprintln!("Could not retrieve built-in providers: {error}");
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Could not retrieve built-in providers.",
-            )
-                .into_response();
-        }
+async fn new_configuration_form_fragment(State(app): State<Arc<CompanionApp>>) -> Response {
+    let accounts = match app.ai.configurations.list_accounts() {
+        Ok(accounts) => accounts,
+        Err(error) => return (StatusCode::SERVICE_UNAVAILABLE, error).into_response(),
     };
+    let accounts = accounts
+        .into_iter()
+        .map(templates::AccountListItem::from_account)
+        .collect::<Result<Vec<_>, _>>();
     fragment_response(
         StatusCode::OK,
-        templates::render_empty_create_form(&providers, ""),
+        accounts.and_then(|accounts| templates::render_empty_create_form(&accounts, "")),
         "new configuration form",
     )
 }
@@ -830,20 +850,17 @@ async fn closed_new_configuration_form_fragment(State(_app): State<Arc<Companion
 async fn create_configuration_fragment(
     State(app): State<Arc<CompanionApp>>,
     headers: HeaderMap,
-    Form(form): Form<ConfigurationForm>,
+    Form(form): Form<ModelSettingsForm>,
 ) -> Response {
     if let Err(status) = validate_local_origin(&headers) {
         return (status, "Request origin not allowed.").into_response();
     }
-    let method = match supported_interaction_method_from_name(&form.interaction_method) {
-        Some(method) => method,
-        None => {
-            return configuration_form_error_response(
-                StatusCode::BAD_REQUEST,
-                "new",
-                "Invalid interaction method",
-            );
-        }
+    let Some(account_id) = form.account_id.as_deref().filter(|id| !id.is_empty()) else {
+        return configuration_form_error_response(
+            StatusCode::BAD_REQUEST,
+            "new",
+            "Choose a provider account.",
+        );
     };
     let reasoning_mode = match ReasoningMode::from_name(&form.reasoning_mode) {
         Some(mode) => mode,
@@ -855,18 +872,22 @@ async fn create_configuration_fragment(
             );
         }
     };
-    let configuration = match app.ai.configurations.create_with_limits(ModelProfileInput {
-        name: &form.name,
-        interaction_method: method,
-        model_id: &form.model_id,
-        url: &form.url,
-        system_text: &form.system_text,
-        token_budget: TokenBudget {
-            context_window_tokens: form.context_window_tokens,
-            max_output_tokens: form.max_output_tokens,
-        },
-        reasoning_mode,
-    }) {
+    let configuration = match app
+        .ai
+        .configurations
+        .create_model_for_account_with_settings(
+            account_id,
+            ModelSettingsInput {
+                name: &form.name,
+                model_id: &form.model_id,
+                system_text: &form.system_text,
+                token_budget: TokenBudget {
+                    context_window_tokens: form.context_window_tokens,
+                    max_output_tokens: form.max_output_tokens,
+                },
+                reasoning_mode,
+            },
+        ) {
         Ok(configuration) => configuration,
         Err(error) => {
             return configuration_form_error_response(StatusCode::BAD_REQUEST, "new", &error)
@@ -938,51 +959,43 @@ async fn discover_configuration_models(
     if let Err(status) = validate_local_origin(&headers) {
         return (status, "Request origin not allowed.").into_response();
     }
-    let method = match supported_interaction_method_from_name(&form.interaction_method) {
-        Some(method) => method,
-        None => {
-            return fragment_response(
-                StatusCode::OK,
-                templates::render_model_discovery_result(
-                    &id,
-                    &[],
-                    "Choose a valid interaction method before discovering models.",
-                ),
-                "model discovery",
-            );
-        }
+    let target = if id == "new" {
+        form.account_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| "Choose a provider account before discovering models.".to_owned())
+            .and_then(|account_id| {
+                app.ai
+                    .configurations
+                    .discovery_target_for_account(account_id)
+            })
+    } else {
+        let method = form
+            .interaction_method
+            .as_deref()
+            .and_then(supported_interaction_method_from_name)
+            .ok_or_else(|| {
+                "Choose a valid interaction method before discovering models.".to_owned()
+            });
+        method.and_then(|method| {
+            let url = form
+                .url
+                .as_deref()
+                .ok_or_else(|| "The provider URL is missing.".to_owned())?;
+            app.ai
+                .configurations
+                .discovery_target_for_connection(&id, method, url)
+                .map(|target| (method, target))
+        })
     };
-    let url = match crate::ai_config::normalize_url(&form.url) {
-        Ok(url) => url,
+    let (method, target) = match target {
+        Ok(target) => target,
         Err(error) => {
             return fragment_response(
                 StatusCode::OK,
                 templates::render_model_discovery_result(&id, &[], &error),
                 "model discovery",
-            );
-        }
-    };
-    let target = if id == "new" {
-        crate::ai_config::DiscoveryTarget {
-            protocol: method,
-            url,
-            custom: false,
-            key: None,
-        }
-    } else {
-        match app
-            .ai
-            .configurations
-            .discovery_target_for_connection(&id, method, &url)
-        {
-            Ok(target) => target,
-            Err(error) => {
-                return fragment_response(
-                    StatusCode::OK,
-                    templates::render_model_discovery_result(&id, &[], &error),
-                    "model discovery",
-                );
-            }
+            )
         }
     };
     let result = ai_providers::discover_models(target).await;
@@ -997,86 +1010,6 @@ async fn discover_configuration_models(
         templates::render_model_discovery_result(&id, &models, &message),
         "model discovery",
     )
-}
-
-async fn discovery_settings_form_fragment(
-    State(app): State<Arc<CompanionApp>>,
-    Path(id): Path<String>,
-) -> Response {
-    let item = match existing_configuration_item(&app, &id) {
-        Ok(item) => item,
-        Err(response) => return response,
-    };
-    let discovery = match app.ai.configurations.discovery_override_for_profile(&id) {
-        Ok(discovery) => discovery,
-        Err(error) => return (StatusCode::INTERNAL_SERVER_ERROR, error).into_response(),
-    };
-    let (url, protocol) = match &discovery {
-        Some(discovery) => {
-            match crate::ai_config::supported_interaction_method_name(discovery.protocol) {
-                Some(protocol) => (discovery.url.as_str(), protocol),
-                None => {
-                    return (
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        "Unsupported model-list protocol.",
-                    )
-                        .into_response()
-                }
-            }
-        }
-        None => ("", ""),
-    };
-    fragment_response(
-        StatusCode::OK,
-        templates::render_discovery_settings_form(&item, url, protocol, ""),
-        "model discovery settings",
-    )
-}
-
-async fn save_discovery_settings_fragment(
-    State(app): State<Arc<CompanionApp>>,
-    Path(id): Path<String>,
-    headers: HeaderMap,
-    Form(form): Form<DiscoverySettingsForm>,
-) -> Response {
-    if let Err(status) = validate_local_origin(&headers) {
-        return (status, "Request origin not allowed.").into_response();
-    }
-    let item = match existing_configuration_item(&app, &id) {
-        Ok(item) => item,
-        Err(response) => return response,
-    };
-    let protocol = match form.protocol.as_str() {
-        "" => None,
-        "OpenAI" => Some(genai::adapter::AdapterKind::OpenAI),
-        "Anthropic" => Some(genai::adapter::AdapterKind::Anthropic),
-        _ => {
-            return fragment_response(
-                StatusCode::BAD_REQUEST,
-                templates::render_discovery_settings_form(
-                    &item,
-                    &form.url,
-                    &form.protocol,
-                    "Choose a valid model-list protocol.",
-                ),
-                "model discovery settings",
-            );
-        }
-    };
-    if let Err(error) = app.ai.configurations.set_discovery_override(
-        &id,
-        &form.url,
-        protocol,
-        form.confirm_external.is_some(),
-        form.confirm_shared.is_some(),
-    ) {
-        return fragment_response(
-            StatusCode::BAD_REQUEST,
-            templates::render_discovery_settings_form(&item, &form.url, &form.protocol, &error),
-            "model discovery settings",
-        );
-    }
-    summary_response(&app, &item)
 }
 
 fn configuration_form_error_response(
@@ -1096,21 +1029,11 @@ async fn update_configuration_fragment(
     State(app): State<Arc<CompanionApp>>,
     Path(id): Path<String>,
     headers: HeaderMap,
-    Form(form): Form<ConfigurationForm>,
+    Form(form): Form<ModelSettingsForm>,
 ) -> Response {
     if let Err(status) = validate_local_origin(&headers) {
         return (status, "Request origin not allowed.").into_response();
     }
-    let method = match supported_interaction_method_from_name(&form.interaction_method) {
-        Some(method) => method,
-        None => {
-            return configuration_form_error_response(
-                StatusCode::BAD_REQUEST,
-                &id,
-                "Invalid interaction method",
-            );
-        }
-    };
     let reasoning_mode = match ReasoningMode::from_name(&form.reasoning_mode) {
         Some(mode) => mode,
         None => {
@@ -1121,35 +1044,11 @@ async fn update_configuration_fragment(
             );
         }
     };
-    let expected_connection = match (
-        form.original_method.as_deref(),
-        form.original_url.as_deref(),
-    ) {
-        (Some(method), Some(url)) => match supported_interaction_method_from_name(method) {
-            Some(method) => Some((method, url)),
-            None => {
-                return configuration_form_error_response(
-                    StatusCode::BAD_REQUEST,
-                    &id,
-                    "Reload the form before saving.",
-                )
-            }
-        },
-        _ => {
-            return configuration_form_error_response(
-                StatusCode::BAD_REQUEST,
-                &id,
-                "Reload the form before saving.",
-            )
-        }
-    };
-    let configuration = match app.ai.configurations.update_with_limits(
+    let configuration = match app.ai.configurations.update_model_settings(
         &id,
-        ModelProfileInput {
+        ModelSettingsInput {
             name: &form.name,
-            interaction_method: method,
             model_id: &form.model_id,
-            url: &form.url,
             system_text: &form.system_text,
             token_budget: TokenBudget {
                 context_window_tokens: form.context_window_tokens,
@@ -1157,8 +1056,6 @@ async fn update_configuration_fragment(
             },
             reasoning_mode,
         },
-        form.confirm_shared_connection_change.is_some(),
-        expected_connection,
     ) {
         Ok(configuration) => configuration,
         Err(error) => {
@@ -1170,7 +1067,7 @@ async fn update_configuration_fragment(
         Err(response) => return response,
     };
     let rendered = templates::render_configuration_summary(&item)
-        .and_then(|created| with_related_summaries(&app, &id, created));
+        .and_then(|created| with_selector(&app, created));
     fragment_response(StatusCode::OK, rendered, "updated configuration")
 }
 
@@ -1290,34 +1187,6 @@ fn with_selector(app: &CompanionApp, html: String) -> Result<String, RenderError
     }
 }
 
-fn summary_response(app: &CompanionApp, item: &ConfigurationListItem) -> Response {
-    let rendered = templates::render_configuration_summary(item)
-        .and_then(|summary| with_related_summaries(app, &item.id, summary));
-    fragment_response(StatusCode::OK, rendered, "AI configuration")
-}
-
-fn with_related_summaries(
-    app: &CompanionApp,
-    current_id: &str,
-    html: String,
-) -> Result<String, RenderError> {
-    let (items, _) = configuration_items(&app.ai.configurations)?;
-    let mut updates = String::new();
-    for item in items.iter().filter(|item| item.id != current_id) {
-        updates.push_str(&as_partial(
-            &templates::render_configuration_details(item)?,
-            &format!("#configuration-details-{}", item.id),
-            "outerHTML",
-        ));
-        updates.push_str(&as_partial(
-            &templates::render_configuration_key_controls(item)?,
-            &format!("#configuration-key-{}", item.id),
-            "outerHTML",
-        ));
-    }
-    with_selector(app, updates + &html)
-}
-
 /// Handles GET requests for the closed AI configuration summary fragment.
 async fn closed_configuration_summary_fragment(
     State(app): State<Arc<CompanionApp>>,
@@ -1329,85 +1198,6 @@ async fn closed_configuration_summary_fragment(
             templates::render_configuration_summary(&item),
             "AI configuration",
         ),
-        Err(response) => response,
-    }
-}
-
-/// Handles GET requests for the API key form fragment.
-async fn api_key_form_fragment(
-    State(app): State<Arc<CompanionApp>>,
-    Path(id): Path<String>,
-) -> Response {
-    match existing_configuration_item(&app, &id) {
-        Ok(item) => fragment_response(
-            StatusCode::OK,
-            templates::render_api_key_form(&item, ""),
-            "API key form",
-        ),
-        Err(response) => response,
-    }
-}
-
-/// Handles POST requests to save an API key.
-async fn save_api_key_fragment(
-    State(app): State<Arc<CompanionApp>>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-    Form(form): Form<ApiKeyForm>,
-) -> Response {
-    if let Err(status) = validate_local_origin(&headers) {
-        return (status, "Request origin not allowed.").into_response();
-    }
-    let item = match existing_configuration_item(&app, &id) {
-        Ok(item) => item,
-        Err(response) => return response,
-    };
-
-    let rejection = if form.api_key.trim().is_empty() {
-        Some((StatusCode::BAD_REQUEST, "Enter an API key."))
-    } else if form.api_key.len() > crate::ai_config::MAX_API_KEY_BYTES {
-        Some((StatusCode::PAYLOAD_TOO_LARGE, "API key is too long."))
-    } else {
-        None
-    };
-    if let Some((status, message)) = rejection {
-        return fragment_response(
-            status,
-            templates::render_api_key_form(&item, message),
-            "API key form",
-        );
-    }
-
-    if let Err(error) = app.ai.configurations.save_api_key(&id, &form.api_key) {
-        return fragment_response(
-            StatusCode::SERVICE_UNAVAILABLE,
-            templates::render_api_key_form(&item, &error),
-            "API key form",
-        );
-    }
-    match existing_configuration_item(&app, &id) {
-        Ok(item) => summary_response(&app, &item),
-        Err(response) => response,
-    }
-}
-
-/// Handles POST requests to forget an API key.
-async fn forget_api_key_fragment(
-    State(app): State<Arc<CompanionApp>>,
-    headers: HeaderMap,
-    Path(id): Path<String>,
-) -> Response {
-    if let Err(status) = validate_local_origin(&headers) {
-        return (status, "Request origin not allowed.").into_response();
-    }
-    if let Err(response) = existing_configuration_item(&app, &id) {
-        return response;
-    }
-    if let Err(error) = app.ai.configurations.forget_api_key(&id) {
-        return (StatusCode::SERVICE_UNAVAILABLE, error).into_response();
-    }
-    match existing_configuration_item(&app, &id) {
-        Ok(item) => summary_response(&app, &item),
         Err(response) => response,
     }
 }

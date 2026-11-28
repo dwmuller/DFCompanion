@@ -12,7 +12,7 @@ The current Lua event prototype has been tested with Dwarf Fortress 53.16 and DF
 1. Start DFCompanion. The local web app is at <http://127.0.0.1:3000/>.
 2. Copy the `dfcompanion <token>` command shown on the web page.
 3. With a fortress loaded in Dwarf Fortress, paste that command into the DFHack console. This enables the script and sends a connection-test event.
-4. Open **Manage AI models**, create a model profile, and save its API key (see [Getting AI API access](#getting-ai-api-access)).
+4. Open **Manage AI models**, then **Manage provider accounts**. Create an account and save its API key, then create a model profile using that account (see [Getting AI API access](#getting-ai-api-access)).
 5. Select the configuration on the main page. Review the selected service's privacy policy and data-use terms before chatting.
 6. Ask a question in the web app's Chat box. Reports received since the previous AI answer are sent along with your question.
 
@@ -41,9 +41,9 @@ enabled, pauses the game, and reports the condition.
 
 ## AI providers and privacy
 
-Create, rename, select, and delete AI model profiles on the **AI Models** page. Each has an interaction method (OpenAI Chat Completions, OpenAI Responses, or Anthropic), API URL, model ID, editable system text, total context-window size, and reserved output-token limit. Built-in provider presets suggest a URL, interaction method, and model choices; these are editable hints, and the provider choice itself is not saved. A **Custom** choice makes no changes to the fields. The main page selector leads with the model ID and shows its provider route second. Use an HTTPS API base URL and the exact model ID accepted by the selected service. HTTP is allowed only for localhost. Profile metadata is stored in `ai-configurations.json` in per-user local application data; older profiles receive backward-compatible token-budget defaults. New installations begin with an empty profile list, and existing credential-vault entries are left untouched.
+Create, rename, select, and delete AI model profiles on the **AI Models** page. Each uses a provider account and has a model ID, editable system text, total context-window size, and reserved output-token limit. Manage account interaction methods (OpenAI Chat Completions, OpenAI Responses, or Anthropic) and API URLs on the **Provider Accounts** page. Built-in presets suggest editable account settings, and the preset choice itself is not saved. A **Custom** choice makes no changes to the fields. The main page selector leads with the model ID and shows its provider route second. Use an HTTPS API base URL and the exact model ID accepted by the selected service. HTTP is allowed only for localhost. Profile metadata is stored in `ai-configurations.json` in per-user local application data; older profiles receive backward-compatible token-budget defaults. New installations begin with an empty profile list, and existing credential-vault entries are left untouched.
 
-Existing profiles can use **Refresh models** to query the configured provider
+New and existing profiles can use **Refresh models** to query the configured provider
 route and merge discovered IDs with built-in suggestions. Refresh is optional;
 manual model entry remains available, and discovery failures do not remove
 current suggestions. The refresh uses the profile's saved credential and never
@@ -55,7 +55,7 @@ another model using an existing profile. Changes to a connection affect all
 its profiles. Deleting a profile retains the account and key; delete the unused
 account explicitly to remove both.
 
-Use **Model discovery settings** on a profile to configure a full model-list URL
+Use **Model discovery settings** on an account to configure a full model-list URL
 and an OpenAI- or Anthropic-compatible list protocol independently of the chat
 route. The setting is shared by the account's profiles. A different origin
 requires explicit approval to send the account's key there; redirects are not

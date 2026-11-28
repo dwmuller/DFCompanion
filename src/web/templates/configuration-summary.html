@@ -9,14 +9,7 @@
     Edit
   </button>
 
-  {% include "configuration-key-controls.html" %}
-  <button
-    type="button"
-    hx-get="/fragments/ai-configurations/{{ configuration.id }}/discovery"
-    hx-target="#configuration-{{ configuration.id }}"
-    hx-swap="outerHTML">
-    Model discovery settings
-  </button>
+  <a href="/ai-accounts">Manage account and API key</a>
   <details>
     <summary>Add another model using this account</summary>
     <p>The new profile shares this account's connection and API key, and starts

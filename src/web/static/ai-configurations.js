@@ -19,6 +19,9 @@ function field(form, selector) {
 function setModelSuggestions(form, models) {
   const select = field(form, "[data-configuration-models]");
   const modelInput = field(form, "[data-configuration-model]");
+  if (!select || !modelInput) {
+    return;
+  }
   const placeholder = document.createElement("option");
   placeholder.value = "";
   placeholder.textContent = "Choose a suggested model";
@@ -49,6 +52,26 @@ document.addEventListener("change", async (event) => {
   const target = event.target;
   const form = target.closest?.("[data-configuration-form]");
   if (!form) {
+    return;
+  }
+  if (target.matches("[name=account_id]")) {
+    setModelSuggestions(form, []);
+    const option = target.selectedOptions[0];
+    if (!option?.value) {
+      return;
+    }
+    try {
+      const providers = await loadProviders();
+      if (target.value !== option.value) {
+        return;
+      }
+      setModelSuggestions(form, providers
+        .filter((provider) => provider.adapter_kind === option.dataset.method && provider.api_url === option.dataset.url)
+        .flatMap((provider) => provider.models));
+    } catch {
+      const status = field(form, "[id$='-model-discovery-status']");
+      status.textContent = "Could not load built-in model suggestions. Enter a model ID manually.";
+    }
     return;
   }
   if (target.matches("[data-configuration-models]")) {

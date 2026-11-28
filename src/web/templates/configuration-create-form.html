@@ -18,20 +18,14 @@
     <br>
     <p id="new-configuration-form-error" role="alert">{{ error }}</p>
     <br>
-    <label for="new-provider-preset">Provider preset</label>
-    <select id="new-provider-preset" data-configuration-provider>
-        <option value="">Choose a provider preset</option>
-        {% for provider in providers %}
-        <option value="{{ provider.name }}">{{ provider.name }}</option>
-        {% endfor %}
-        <option value="custom">Custom</option>
+    <label for="new-provider-account">Provider account</label>
+    <select id="new-provider-account" name="account_id" required>
+      <option value="">Choose an account</option>
+      {% for account in accounts %}
+      <option value="{{ account.id }}" data-method="{{ account.interaction_method }}" data-url="{{ account.url }}">{{ account.name }} — {{ account.interaction_label }}</option>
+      {% endfor %}
     </select>
-
-    <p>
-    Provider presets only fill in suggested values. The saved model profile
-    remembers its interaction method and connection details, not the provider
-    choice.
-    </p>
+    <p>Create or edit accounts on the <a href="/ai-accounts">provider accounts</a> page.</p>
 
     {% include "configuration-form-fields.html" %}
 

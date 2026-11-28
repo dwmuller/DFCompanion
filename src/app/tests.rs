@@ -989,6 +989,11 @@ async fn model_discovery_should_merge_live_models_into_form_suggestions() {
             .unwrap();
     });
     let (app, _) = CompanionApp::new();
+    let account_id = app
+        .ai
+        .configurations
+        .create_account("Local", genai::adapter::AdapterKind::OpenAI, &url)
+        .unwrap();
 
     let response = crate::web::router(app)
         .oneshot(
@@ -998,10 +1003,7 @@ async fn model_discovery_should_merge_live_models_into_form_suggestions() {
                 .header(header::HOST, "127.0.0.1:3000")
                 .header(header::ORIGIN, "http://127.0.0.1:3000")
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from(format!(
-                    "name=Local&interaction_method=OpenAI&model_id=&url={}&system_text=text&context_window_tokens=32768&max_output_tokens=8192",
-                    url::form_urlencoded::byte_serialize(url.as_bytes()).collect::<String>()
-                )))
+                .body(Body::from(format!("account_id={account_id}")))
                 .unwrap(),
         )
         .await
