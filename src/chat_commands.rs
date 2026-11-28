@@ -46,7 +46,7 @@ impl ClearTarget {
         match self {
             Self::History => "chat history",
             Self::Notes => "chat notes",
-            Self::All => "all DFCompanion site data, including history, notes, and the plugin's enabled setting",
+            Self::All => "all DFCompanion chat data, including history, notes, and the plugin's enabled setting",
         }
     }
 }
@@ -62,7 +62,7 @@ pub const HELP: &str = "\
 /forget <id> - delete a note
 /clear-history - permanently clear chat history
 /clear-notes - permanently clear chat notes
-/clear-all - permanently clear all DFCompanion site data";
+/clear-all - permanently clear all DFCompanion chat data";
 
 impl ChatCommand {
     /// Returns `None` when the text is not a command, so it is an ordinary

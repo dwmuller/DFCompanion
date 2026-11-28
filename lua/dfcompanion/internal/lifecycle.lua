@@ -8,6 +8,8 @@ dfhack.dfcompanion_session_state = dfhack.dfcompanion_session_state
     or {rng = dfhack.random.new()}
 local session_state = dfhack.dfcompanion_session_state
 local CHAT_STATE_KEY = 'dfcompanion/chat'
+local FORTRESS_PERSONA_KEY = 'dfcompanion/persona'
+local INVALID_PERSONA_ID = 'invalid-persona-selection'
 -- Saved state is one site-data table. Version 3 stores `game_date` (of the last
 -- save), `chat_history` and `chat_notes` as separately compressed entries.
 -- Versions 1 and 2 stored history and notes together in one entry.
@@ -99,6 +101,37 @@ local function require_session(expected_session)
     if expected_session ~= current then
         error('session mismatch: the fortress session changed.')
     end
+end
+
+local function fortress_persona_id()
+    local raw = dfhack.persistent.getSiteDataString(FORTRESS_PERSONA_KEY)
+    if not raw then return nil end
+    local ok, state = pcall(json.decode, raw)
+    if not ok or type(state) ~= 'table' or state.version ~= 1
+        or type(state.persona_id) ~= 'string' or state.persona_id == '' then
+        return INVALID_PERSONA_ID
+    end
+    if #state.persona_id > 128 or state.persona_id:find('%c') then
+        return INVALID_PERSONA_ID
+    end
+    return state.persona_id
+end
+
+local function save_fortress_persona(expected_session, persona_id)
+    require_session(expected_session)
+    if type(persona_id) ~= 'string' or #persona_id > 128
+        or persona_id:find('%c') then
+        error('Fortress Persona ID is invalid.')
+    end
+    if persona_id == '' then
+        dfhack.persistent.deleteSiteData(FORTRESS_PERSONA_KEY)
+    else
+        dfhack.persistent.saveSiteData(FORTRESS_PERSONA_KEY, {
+            version = 1,
+            persona_id = persona_id,
+        })
+    end
+    return 'true'
 end
 
 -- Probe for the session guard in rpc.dfcompanion: once the facade has verified
@@ -257,14 +290,15 @@ local function chat_data_summary()
         .. 'separately on the next save).'):format(describe_size(combined))
 end
 
--- Deletes saved chat data. `what` is 'history', 'notes' or 'all' (all of the
--- plugin's site data, including the enabled flag). Returns a message. State
+-- Deletes saved chat data. `what` is 'history', 'notes' or 'all' (chat state
+-- and the plugin's enabled flag, but not the fortress Persona selection).
+-- Returns a message. State
 -- saved together by older versions cannot be cleared selectively.
 local function clear_chat_data(what)
     require_chat_site()
     if what == 'all' then
         dfhack.persistent.deleteSiteData(CHAT_STATE_KEY)
-        return 'Deleted all DFCompanion site data.'
+        return 'Deleted all DFCompanion chat data.'
     end
     if what ~= 'history' and what ~= 'notes' then
         error('Unknown chat data: ' .. tostring(what))
@@ -279,7 +313,7 @@ local function clear_chat_data(what)
     if state.version ~= SAVED_STATE_VERSION then
         error('Chat history and notes are stored together or use an unsupported format ' ..
             'and cannot be cleared separately. Let DFCompanion save once to separate them, ' ..
-            'or use "dfcompanion clear-all" to delete all site data.')
+            'or use "dfcompanion clear-all" to delete all saved chat data.')
     end
     if what == 'history' then state.chat_history = nil else state.chat_notes = nil end
     if not state.chat_history and not state.chat_notes then state.game_date = nil end
@@ -300,6 +334,7 @@ local function lifecycle_state()
         map_loaded = map_loaded,
         fortress_name = name,
         session_id = map_loaded and current_session() or nil,
+        fortress_persona_id = map_loaded and fortress_persona_id() or nil,
     })
 end
 
@@ -322,6 +357,7 @@ return {
     fortress_name = fortress_name,
     load_chat_state = load_chat_state,
     save_chat_state = save_chat_state,
+    save_fortress_persona = save_fortress_persona,
     chat_data_summary = chat_data_summary,
     clear_chat_data = clear_chat_data,
     load_enabled_state = load_enabled_state,

@@ -7,7 +7,7 @@ local plugin_path = installed_root
     and installed_root .. '\\hack\\scripts\\dfcompanion.lua'
     or root .. '\\lua\\plugin\\dfcompanion.lua'
 local json = require('json')
-local raw
+local raw, persona_raw
 local session = 'first'
 local writes = 0
 local messages = {}
@@ -15,17 +15,34 @@ local fake_dfhack = {
     random = {new = function() return {random = function() return 1 end} end},
     world = {
         isFortressMode = function() return true end,
-        getCurrentSite = function() return {id = 1} end,
+        getCurrentSite = function() return {id = 1, name = {}} end,
     },
     isSiteLoaded = function() return true end,
     isMapLoaded = function() return true end,
+    isWorldLoaded = function() return true end,
+    translation = {translateName = function() return 'Test fortress' end},
     persistent = {
-        getSiteDataString = function() return raw end,
-        saveSiteData = function(_, state)
-            raw = json.encode(state, {pretty = false})
+        getSiteDataString = function(key)
+            if key == 'dfcompanion/persona' then return persona_raw end
+            return raw
+        end,
+        saveSiteData = function(key, state)
+            local encoded = json.encode(state, {pretty = false})
+            if key == 'dfcompanion/persona' then
+                persona_raw = encoded
+            else
+                raw = encoded
+            end
             writes = writes + 1
         end,
-        deleteSiteData = function() raw = nil; writes = writes + 1 end,
+        deleteSiteData = function(key)
+            if key == 'dfcompanion/persona' then
+                persona_raw = nil
+            else
+                raw = nil
+            end
+            writes = writes + 1
+        end,
     },
     onStateChange = {},
     printerr = function(message) table.insert(messages, message) end,
@@ -43,6 +60,22 @@ local lifecycle = load_with_env(lifecycle_path, {
         return {json = json}
     end,
 })
+
+local persona_session = lifecycle.current_session()
+lifecycle.save_fortress_persona(persona_session, 'persona-123')
+local saved_persona = persona_raw
+assert(json.decode(saved_persona).persona_id == 'persona-123')
+local lifecycle_snapshot = json.decode(lifecycle.lifecycle_state())
+assert(lifecycle_snapshot.fortress_persona_id == 'persona-123')
+persona_raw = json.encode({version = 1, persona_id = 'invalid' .. string.char(1)})
+lifecycle_snapshot = json.decode(lifecycle.lifecycle_state())
+assert(lifecycle_snapshot.fortress_persona_id == 'invalid-persona-selection')
+persona_raw = saved_persona
+local persona_writes = writes
+local ok = pcall(function()
+    lifecycle.save_fortress_persona(persona_session, 'invalid' .. string.char(1))
+end)
+assert(not ok and writes == persona_writes and persona_raw == saved_persona)
 
 for _, version in ipairs{1, 2, 4} do
     for _, what in ipairs{'history', 'notes'} do
@@ -107,7 +140,10 @@ for _, command in ipairs{'clear-history', 'clear-notes', 'clear-all'} do
     assert(raw == before and writes == count) -- cancelling does not call accept
     prompt.accept()
     assert(writes == count + 1)
-    if command == 'clear-all' then assert(raw == nil) end
+    if command == 'clear-all' then
+        assert(raw == nil)
+        assert(persona_raw == saved_persona)
+    end
 end
 
 raw = json.encode({version = 2, chat_history = 'combined'})

@@ -110,11 +110,40 @@ fn should_parse_lifecycle_snapshot_when_fortress_site_is_loaded() {
         "world_loaded": true,
         "map_loaded": true,
         "fortress_name": "Bridgedmine",
-        "session_id": "a"
+        "session_id": "a",
+        "fortress_persona_id": "persona-1"
     }))
     .unwrap();
 
     assert_eq!(snapshot.session_id.as_deref(), Some("a"));
+    assert_eq!(snapshot.fortress_persona_id.as_deref(), Some("persona-1"));
+}
+
+#[test]
+fn should_reject_a_persona_id_when_no_fortress_is_loaded() {
+    let snapshot: LifecycleSnapshot = serde_json::from_value(json!({
+        "world_loaded": true,
+        "map_loaded": false,
+        "fortress_name": "",
+        "fortress_persona_id": "persona-1"
+    }))
+    .unwrap();
+
+    assert!(snapshot.validate().is_err());
+}
+
+#[test]
+fn should_reject_a_malformed_persona_id_when_a_fortress_is_loaded() {
+    let snapshot: LifecycleSnapshot = serde_json::from_value(json!({
+        "world_loaded": true,
+        "map_loaded": true,
+        "fortress_name": "Bridgedmine",
+        "session_id": "a",
+        "fortress_persona_id": "invalid\npersona"
+    }))
+    .unwrap();
+
+    assert!(snapshot.validate().is_err());
 }
 
 #[test]
@@ -136,6 +165,7 @@ fn should_reject_loaded_lifecycle_when_session_is_missing() {
         map_loaded: true,
         fortress_name: "Bridgedmine".to_owned(),
         session_id: None,
+        fortress_persona_id: None,
     };
     assert!(snapshot.validate().is_err());
 }

@@ -139,8 +139,8 @@ the Companion's own lifecycle gate.
 
 The current lifecycle state is maintained by pushes from the DFHack plugin and
 by a 20-second polling fallback. Both paths enter through the worker. Lifecycle
-snapshots carry the session ID (below) as well as the name and loaded flags;
-they do not report the site ID. States
+snapshots carry the session ID (below), the name and loaded flags, and the
+selected fortress Persona ID; they do not report the site ID. States
 distinguish DFHack unreachable, no world, world loaded, and fortress map loaded.
 Both sources share the same readiness check: a loaded map, fortress mode, and a
 loaded site are all required before reporting a loaded fortress.
@@ -217,7 +217,14 @@ account per profile, retaining the existing ID for vault access. The split
 format is written on the next configuration change. Connection, credential,
 and discovery management lives on the account page; profile creation selects
 an existing account and profile editing does not modify its connection.
-Persona management remains future work.
+Model-independent Personas and the global Persona selection are persisted in
+the same local configuration file. A fortress-specific Persona override is
+stored separately in DFHack site data, not keyed by the transient activation
+session. The built-in Default Persona is always available. If a fortress
+references a deleted Persona, AI processing reports the missing selection and
+requires the player to choose another; it never silently substitutes a
+different Persona. Runtime AI configuration combines the active model profile
+with the effective Persona instructions.
 
 Model profiles can optionally query the selected route's model-list endpoint.
 Discovery is an explicit editor action, merges provider suggestions with
@@ -244,10 +251,10 @@ enabled and are off by default.
 
 Each model profile configures its total context window and reserved output
 budget. Prompt construction subtracts the output reservation and accounts for
-the configured system text, mandatory game-entity ID guidance, tool definitions,
+the selected Persona instructions, mandatory game-entity ID guidance, tool definitions,
 history, and pending content, then includes a fitting contiguous prefix of user
 requests or reports; content that does not fit remains queued. The mandatory
-guidance applies even when a profile replaces the default system text: game
+guidance applies regardless of the selected Persona instructions: game
 entities should be identified by player-visible names and locations, with
 internal numeric IDs only as clearly labeled secondary references.
 Profiles also configure provider reasoning effort (`default`, `off`, `low`,
@@ -348,6 +355,8 @@ require confirmation and clear both saved and in-memory state. They cancel
 in-flight AI work while retaining pending inputs, invalidate rollback
 checkpoints, and reject a busy save or a changed fortress session. `/help` and
 `/?` list chat commands.
+The fortress Persona override is stored under a separate site-data key and is
+not removed by `/clear-all`.
 The snapshot JSON itself is version 2, which contains the save-time game date, rolling
 summary, retained recent user/assistant messages, the player notebook, and its
 next note ID. Version-1 history snapshots migrate to version 2 with an empty

@@ -69,6 +69,7 @@ fn should_load_saved_chat_history_from_the_current_fortress() {
         state: LifecycleState::MapLoaded,
         fortress_name: None,
         session_id: None,
+        fortress_persona_id: None,
     })
     .1;
     let game_state = GameState::new(Notifier::new(NotificationHistory::new()), lifecycle);
@@ -105,6 +106,7 @@ fn should_retrieve_strange_mood_details_when_names_contain_df_encoded_text() {
         state: LifecycleState::MapLoaded,
         fortress_name: None,
         session_id: Some(session_id),
+        fortress_persona_id: None,
     })
     .1;
     let result = GameState::new(notifier, lifecycle)
@@ -336,6 +338,7 @@ async fn ai_tools_end_to_end() {
         state: dfcompanion::game_state::LifecycleState::MapLoaded,
         fortress_name: None,
         session_id: Some(session_id.to_owned()),
+        fortress_persona_id: None,
     };
     let stale_state = dfcompanion::game_state::GameState::new(
         Notifier::new(NotificationHistory::new()),

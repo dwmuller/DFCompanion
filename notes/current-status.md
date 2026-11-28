@@ -2,12 +2,10 @@
 
 ## Current Focus
 
-- AI configuration restructuring is in progress. Add model-independent Personas
-  with fortress-scoped selection. Outside a fortress, use a separately
-  selected global Persona, also the default for fortresses without a selection.
-  A missing saved Persona must prompt the player to choose another. Verify the
-  custom model-list override with a live provider when convenient. Legacy
-  configuration migration is optional if non-trivial.
+- Verify fortress-specific Persona save, reload, and missing-reference recovery
+  with a live fortress. Verify the custom model-list override with a live
+  provider when convenient. Legacy configuration conversion is implemented for
+  existing profile system text; broader compatibility is not a priority.
 - Fortress session IDs now guard HTTP plugin interactions, chat persistence,
   and all game query and action RPCs. Revisit lifecycle polling next. A future
   foreign MCP client bypasses `rpc.dfcompanion` and will need its own session

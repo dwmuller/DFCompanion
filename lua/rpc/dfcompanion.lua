@@ -24,6 +24,7 @@ local exports = {
     fortress_name = modules.lifecycle,
     load_chat_state = modules.lifecycle,
     save_chat_state = modules.lifecycle,
+    save_fortress_persona = modules.lifecycle,
     lifecycle_state = modules.lifecycle,
     script_enabled = modules.lifecycle,
     known_creatures = modules.creatures,
@@ -60,6 +61,7 @@ local session_exempt = {
     -- These check the session themselves.
     load_chat_state = true,
     save_chat_state = true,
+    save_fortress_persona = true,
     -- Used in-process by the plugin, not by DFC over RPC.
     game_date = true,
     fortress_name = true,

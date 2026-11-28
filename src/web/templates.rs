@@ -7,8 +7,8 @@ use askama::Template;
 
 use crate::{
     ai_config::{
-        supported_interaction_methods, AiConfiguration, ProviderAccountSummary, ReasoningMode,
-        TokenBudget,
+        supported_interaction_methods, AiConfiguration, PersonaSummary, ProviderAccountSummary,
+        ReasoningMode, TokenBudget,
     },
     ai_providers::Provider,
     app::ChatState,
@@ -147,7 +147,6 @@ struct FormFieldValues {
     name: String,
     url: String,
     model_id: String,
-    system_text: String,
     context_window_tokens: u32,
     max_output_tokens: u32,
     reasoning_mode: String,
@@ -161,7 +160,6 @@ struct ModelOptions<'a> {
     interaction_method: &'a str,
     url: &'a str,
     model_id: &'a str,
-    system_text: &'a str,
     token_budget: TokenBudget,
     reasoning_mode: ReasoningMode,
 }
@@ -189,7 +187,6 @@ impl FormFieldValues {
             interaction_method: options.interaction_method.to_owned(),
             url: options.url.to_owned(),
             model_id: options.model_id.to_owned(),
-            system_text: options.system_text.to_owned(),
             context_window_tokens: options.token_budget.context_window_tokens,
             max_output_tokens: options.token_budget.max_output_tokens,
             reasoning_mode: options.reasoning_mode.name().to_owned(),
@@ -377,6 +374,18 @@ struct AccountsPageTemplate<'a> {
     accounts: &'a [AccountListItem],
     interaction_methods: Vec<InteractionMethodOption>,
     providers: Vec<ProviderOption>,
+}
+
+#[derive(Template)]
+#[template(path = "ai-personas.html")]
+struct PersonasPageTemplate<'a> {
+    personas: &'a [PersonaSummary],
+    global_id: &'a str,
+    fortress_persona_id: Option<&'a str>,
+    fortress_persona_missing: bool,
+    fortress_loaded: bool,
+    fortress_name: Option<&'a str>,
+    error: &'a str,
 }
 
 #[derive(Template)]
@@ -618,6 +627,27 @@ pub fn render_accounts_page(
     .render()?)
 }
 
+pub fn render_personas_page(
+    personas: &[PersonaSummary],
+    global_id: &str,
+    fortress_persona_id: Option<&str>,
+    fortress_loaded: bool,
+    fortress_name: Option<&str>,
+    error: &str,
+) -> Result<String, RenderError> {
+    Ok(PersonasPageTemplate {
+        personas,
+        global_id,
+        fortress_persona_id,
+        fortress_persona_missing: fortress_persona_id
+            .is_some_and(|id| !personas.iter().any(|persona| persona.id == id)),
+        fortress_loaded,
+        fortress_name,
+        error,
+    }
+    .render()?)
+}
+
 pub fn render_account_summary(account: &AccountListItem) -> Result<String, RenderError> {
     Ok(AccountSummaryTemplate { account }.render()?)
 }
@@ -702,7 +732,6 @@ pub fn render_empty_create_form(
             interaction_method: "",
             url: "",
             model_id: "",
-            system_text: "",
             token_budget: TokenBudget {
                 context_window_tokens: crate::ai_config::DEFAULT_CONTEXT_WINDOW_TOKENS,
                 max_output_tokens: crate::ai_config::DEFAULT_MAX_OUTPUT_TOKENS,
@@ -737,7 +766,6 @@ pub fn render_edit_form(
             interaction_method,
             url: &configuration.url,
             model_id: &configuration.model_id,
-            system_text: &configuration.system_text,
             token_budget: configuration.token_budget(),
             reasoning_mode: configuration.reasoning_mode,
         }),
@@ -901,11 +929,44 @@ mod test {
     }
 
     #[test]
+    fn persona_page_should_explain_a_missing_fortress_persona() {
+        let personas = [
+            PersonaSummary {
+                id: "builtin-default".to_owned(),
+                name: "Default".to_owned(),
+                system_text: "Default instructions.".to_owned(),
+                built_in: true,
+            },
+            PersonaSummary {
+                id: "persona-1".to_owned(),
+                name: "Chronicler".to_owned(),
+                system_text: "Write carefully.".to_owned(),
+                built_in: false,
+            },
+        ];
+
+        let rendered = render_personas_page(
+            &personas,
+            "builtin-default",
+            Some("deleted-persona"),
+            true,
+            Some("Bridgedmine"),
+            "",
+        )
+        .unwrap();
+
+        assert!(rendered.contains("This fortress references a Persona that no longer exists"));
+        assert!(rendered.contains("Use global Persona"));
+        assert!(rendered.contains("Chronicler"));
+    }
+
+    #[test]
     fn lifecycle_content_should_show_loaded_fortress_name_and_escape_it() {
         let lifecycle = LifecycleStatus {
             state: LifecycleState::MapLoaded,
             fortress_name: Some("<Bridgedmine>".to_owned()),
             session_id: Some("a".to_owned()),
+            fortress_persona_id: None,
         };
 
         let rendered = render_lifecycle_state_content(&lifecycle).unwrap();
@@ -924,6 +985,7 @@ mod test {
             state: LifecycleState::WorldLoaded,
             fortress_name: Some("Bridgedmine".to_owned()),
             session_id: Some("a".to_owned()),
+            fortress_persona_id: None,
         };
 
         let rendered = render_lifecycle_state_content(&lifecycle).unwrap();
@@ -942,6 +1004,7 @@ mod test {
             state: LifecycleState::Initialized,
             fortress_name: None,
             session_id: None,
+            fortress_persona_id: None,
         })
         .unwrap();
 

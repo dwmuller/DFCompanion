@@ -177,13 +177,72 @@ impl CompanionApp {
         } else {
             LifecycleState::Initialized
         };
-        self.set_lifecycle(state, fortress_name, session_id);
+        self.set_lifecycle(state, fortress_name, session_id, None);
+    }
+
+    pub fn update_lifecycle_snapshot(&self, snapshot: LifecycleSnapshot) {
+        let state = if snapshot.map_loaded {
+            LifecycleState::MapLoaded
+        } else if snapshot.world_loaded {
+            LifecycleState::WorldLoaded
+        } else {
+            LifecycleState::Initialized
+        };
+        self.set_lifecycle(
+            state,
+            Some(snapshot.fortress_name),
+            snapshot.session_id,
+            snapshot.fortress_persona_id,
+        );
+    }
+
+    pub async fn set_fortress_persona(&self, persona_id: Option<&str>) -> Result<(), String> {
+        let lifecycle = self.lifecycle.borrow().clone();
+        if lifecycle.state != LifecycleState::MapLoaded {
+            return Err("A fortress must be loaded to choose its Persona.".to_owned());
+        }
+        let session_id = lifecycle
+            .session_id
+            .as_deref()
+            .ok_or_else(|| "The loaded fortress session is unavailable.".to_owned())?;
+        let session_id = session_id.to_owned();
+        let selected_persona_id = persona_id.map(str::to_owned);
+        let rpc_persona_id = selected_persona_id.clone();
+        let game_session_id = session_id.clone();
+        self.game_state
+            .run(move |game_state| {
+                game_state.save_fortress_persona(&game_session_id, rpc_persona_id.as_deref())
+            })
+            .await?;
+        let mut same_session = false;
+        self.lifecycle.send_if_modified(|status| {
+            if status.state != LifecycleState::MapLoaded
+                || status.session_id.as_deref() != Some(&session_id)
+            {
+                false
+            } else {
+                same_session = true;
+                if status.fortress_persona_id == selected_persona_id {
+                    false
+                } else {
+                    status.fortress_persona_id = selected_persona_id;
+                    true
+                }
+            }
+        });
+        if !same_session {
+            return Err(
+                "The fortress changed while its Persona was being saved. Reload and try again."
+                    .to_owned(),
+            );
+        }
+        Ok(())
     }
 
     /// Records that DFHack could not be reached, keeping the last fortress
     /// name so the UI can still name it.
     pub fn mark_lifecycle_unreachable(&self) {
-        self.set_lifecycle(LifecycleState::Unreachable, None, None);
+        self.set_lifecycle(LifecycleState::Unreachable, None, None, None);
     }
 
     fn set_lifecycle(
@@ -191,6 +250,7 @@ impl CompanionApp {
         state: LifecycleState,
         fortress_name: Option<String>,
         session_id: Option<String>,
+        fortress_persona_id: Option<String>,
     ) {
         // Only touch the watch value when something actually changed, so
         // subscribers are not woken by every poll that sees the same state.
@@ -216,7 +276,26 @@ impl CompanionApp {
                 }
                 _ => false,
             };
-            lifecycle_changed = state_changed || name_changed || session_changed;
+            let persona_changed = if state == LifecycleState::MapLoaded {
+                match &fortress_persona_id {
+                    Some(persona_id) if status.fortress_persona_id.as_ref() != Some(persona_id) => {
+                        status.fortress_persona_id = Some(persona_id.clone());
+                        true
+                    }
+                    None if status.fortress_persona_id.is_some() => {
+                        status.fortress_persona_id = None;
+                        true
+                    }
+                    _ => false,
+                }
+            } else if state != LifecycleState::Unreachable {
+                let changed = status.fortress_persona_id.is_some();
+                status.fortress_persona_id = None;
+                changed
+            } else {
+                false
+            };
+            lifecycle_changed = state_changed || name_changed || session_changed || persona_changed;
             lifecycle_changed
         });
         if lifecycle_changed {
@@ -295,9 +374,14 @@ impl CompanionApp {
 
     /// What the session needs to know about the world to handle an event.
     fn session_context(&self) -> Context {
+        let lifecycle = self.lifecycle.borrow();
         Context {
             now: Instant::now(),
-            configuration: self.ai.configurations.active(),
+            configuration: self.ai.configurations.active_for_persona(
+                (lifecycle.state == LifecycleState::MapLoaded)
+                    .then_some(lifecycle.fortress_persona_id.as_deref())
+                    .flatten(),
+            ),
             event_turns: self.event_turns_enabled(),
             periodic_turns: self.periodic_turns_enabled(),
             next_note_id: self.next_note_id.lock().unwrap().load(Ordering::Relaxed),
@@ -788,12 +872,7 @@ impl CompanionApp {
                     self.rollback_floor.send_replace(None);
                 }
                 let session_id = snapshot.session_id.clone();
-                self.update_lifecycle(
-                    snapshot.world_loaded,
-                    snapshot.map_loaded,
-                    Some(snapshot.fortress_name),
-                    snapshot.session_id,
-                );
+                self.update_lifecycle_snapshot(snapshot);
                 if let (true, Some(session_id)) = (is_new_fortress, session_id) {
                     let generation = self.lifecycle_generation.fetch_add(1, Ordering::Relaxed) + 1;
                     self.start_chat_restore(generation, session_id);

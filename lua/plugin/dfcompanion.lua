@@ -36,8 +36,8 @@ cannot be restored (for example, because it exceeds a size limit):
 
 - ``clear-history`` deletes the saved chat history, keeping the notes.
 - ``clear-notes`` deletes the saved chat notes, keeping the history.
-- ``clear-all`` deletes all of DFCompanion's saved data for the fortress,
-  including its enabled/disabled setting.
+- ``clear-all`` deletes DFCompanion's saved chat data and enabled/disabled
+  setting for the fortress. It does not change the fortress Persona selection.
 
 These commands require confirmation and cannot be undone. Chat data saved by
 older versions stores history and notes together, so neither can be cleared

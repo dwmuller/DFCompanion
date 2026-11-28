@@ -93,10 +93,47 @@ fn should_detect_a_new_session_when_the_same_site_is_reloaded() {
         map_loaded: true,
         fortress_name: String::new(),
         session_id: Some("a".to_owned()),
+        fortress_persona_id: None,
     };
     assert!(!app.snapshot_starts_new_session(&snapshot));
     snapshot.session_id = Some("b".to_owned());
     assert!(app.snapshot_starts_new_session(&snapshot));
+}
+
+#[test]
+fn should_block_ai_processing_when_the_fortress_persona_was_deleted() {
+    let (app, _) = CompanionApp::new();
+    app.ai
+        .configurations
+        .create(
+            "Profile",
+            genai::adapter::AdapterKind::OpenAI,
+            "model",
+            "https://example.com/",
+            "Global instructions.",
+        )
+        .unwrap();
+    let deleted_persona_id = app
+        .ai
+        .configurations
+        .create_persona("Fortress voice", "Fortress instructions.")
+        .unwrap();
+    app.ai
+        .configurations
+        .delete_persona(&deleted_persona_id)
+        .unwrap();
+    app.update_lifecycle_snapshot(LifecycleSnapshot {
+        world_loaded: true,
+        map_loaded: true,
+        fortress_name: "Bridgedmine".to_owned(),
+        session_id: Some("a".to_owned()),
+        fortress_persona_id: Some(deleted_persona_id),
+    });
+
+    let error = app.session_context().configuration.unwrap_err();
+
+    assert!(error.contains("no longer exists"));
+    assert!(error.contains("Choose another"));
 }
 
 #[tokio::test]
@@ -132,6 +169,7 @@ async fn a_new_fortress_event_preempts_and_clears_the_full_normal_queue() {
             map_loaded: true,
             fortress_name: "Bridgedmine".to_owned(),
             session_id: Some("a".to_owned()),
+            fortress_persona_id: None,
         }))
         .unwrap();
     let worker = tokio::spawn(app.clone().run_companion_worker(queue_rx));
@@ -172,6 +210,7 @@ async fn a_new_fortress_event_preempts_and_clears_the_full_normal_queue() {
             map_loaded: false,
             fortress_name: String::new(),
             session_id: None,
+            fortress_persona_id: None,
         }))
         .unwrap();
     app.queue_tx
@@ -180,6 +219,7 @@ async fn a_new_fortress_event_preempts_and_clears_the_full_normal_queue() {
             map_loaded: true,
             fortress_name: "Bridgedmine".to_owned(),
             session_id: Some("a".to_owned()),
+            fortress_persona_id: None,
         }))
         .unwrap();
     for _ in 0..100 {
@@ -314,6 +354,7 @@ async fn should_keep_inputs_queued_when_chat_restore_fails_until_retry_succeeds(
             map_loaded: true,
             fortress_name: "Bridgedmine".to_owned(),
             session_id: Some("a".to_owned()),
+            fortress_persona_id: None,
         }))
         .unwrap();
     app.queue_tx
@@ -359,6 +400,7 @@ async fn should_preserve_queued_inputs_when_same_fortress_reloads_during_restore
         map_loaded: true,
         fortress_name: "Bridgedmine".to_owned(),
         session_id: Some("a".to_owned()),
+        fortress_persona_id: None,
     };
     app.queue_tx
         .try_send_lifecycle(LifecycleEvent::Snapshot(loaded.clone()))
@@ -377,6 +419,7 @@ async fn should_preserve_queued_inputs_when_same_fortress_reloads_during_restore
             map_loaded: false,
             fortress_name: String::new(),
             session_id: None,
+            fortress_persona_id: None,
         }))
         .unwrap();
     app.queue_tx
@@ -401,6 +444,7 @@ async fn should_not_warn_about_restore_failure_when_lifecycle_recheck_finds_unlo
             map_loaded: true,
             fortress_name: "Bridgedmine".to_owned(),
             session_id: Some("a".to_owned()),
+            fortress_persona_id: None,
         }))
         .unwrap();
     app.queue_tx
@@ -412,6 +456,7 @@ async fn should_not_warn_about_restore_failure_when_lifecycle_recheck_finds_unlo
                 map_loaded: false,
                 fortress_name: String::new(),
                 session_id: None,
+                fortress_persona_id: None,
             },
         )
         .unwrap();
@@ -444,6 +489,7 @@ async fn should_ignore_lifecycle_recheck_from_an_older_fortress_restore() {
                 map_loaded: true,
                 fortress_name: name.to_owned(),
                 session_id: Some(session_id.to_owned()),
+                fortress_persona_id: None,
             }))
             .unwrap();
     }
@@ -456,6 +502,7 @@ async fn should_ignore_lifecycle_recheck_from_an_older_fortress_restore() {
                 map_loaded: false,
                 fortress_name: String::new(),
                 session_id: None,
+                fortress_persona_id: None,
             },
         )
         .unwrap();
@@ -652,6 +699,7 @@ async fn should_isolate_note_ids_when_a_stale_turn_outlives_a_fortress() {
             map_loaded: true,
             fortress_name: "New fortress".to_owned(),
             session_id: Some("b".to_owned()),
+            fortress_persona_id: None,
         },
     )))
     .await;
@@ -805,7 +853,7 @@ async fn configuration_routes_reject_cross_origin_requests() {
                 .header(header::ORIGIN, "https://attacker.example")
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
                 .body(Body::from(
-                    "name=Profile&interaction_method=Anthropic&model_id=model&url=https%3A%2F%2Fapi.anthropic.com%2F&system_text=text&context_window_tokens=32768&max_output_tokens=8192&reasoning_mode=default",
+                    "name=Profile&interaction_method=Anthropic&model_id=model&url=https%3A%2F%2Fapi.anthropic.com%2F&context_window_tokens=32768&max_output_tokens=8192&reasoning_mode=default",
                 ))
                 .unwrap(),
         )
@@ -867,7 +915,7 @@ async fn configuration_api_supports_rename_and_delete() {
     let configurations = &app.ai.configurations;
     let create_body = |name: &str| {
         format!(
-            "name={name}&interaction_method=OpenAI&model_id=gpt-test&url=https%3A%2F%2Fapi.openai.com%2Fv1%2F&original_method=OpenAI&original_url=https%3A%2F%2Fapi.openai.com%2Fv1%2F&system_text=Use+the+provided+evidence.&context_window_tokens=32768&max_output_tokens=8192&reasoning_mode=default"
+            "name={name}&interaction_method=OpenAI&model_id=gpt-test&url=https%3A%2F%2Fapi.openai.com%2Fv1%2F&original_method=OpenAI&original_url=https%3A%2F%2Fapi.openai.com%2Fv1%2F&context_window_tokens=32768&max_output_tokens=8192&reasoning_mode=default"
         )
     };
     let create = |name: &str| {

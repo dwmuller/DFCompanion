@@ -95,7 +95,6 @@ fn configuration_crud_tracks_selection_and_rename() {
             ModelSettingsInput {
                 name: "Renamed",
                 model_id: "claude-model",
-                system_text: "Custom system text.",
                 token_budget: second.token_budget(),
                 reasoning_mode: second.reasoning_mode,
             },
@@ -151,7 +150,6 @@ fn persisted_configuration_metadata_never_contains_api_keys() {
             ModelSettingsInput {
                 name: "Updated",
                 model_id: "gpt-test",
-                system_text: "Updated system text.",
                 token_budget: configuration.token_budget(),
                 reasoning_mode: configuration.reasoning_mode,
             },
@@ -458,7 +456,7 @@ fn should_create_a_profile_for_an_independent_account_with_its_existing_key() {
         .unwrap();
 
     let profile = repository
-        .create_model_for_account(&account.id, "Profile", "model", SYSTEM_TEXT)
+        .create_model_for_account(&account.id, "Profile", "model")
         .unwrap();
     assert_eq!(
         repository.get_api_key_for_configuration(&profile).unwrap(),
@@ -674,7 +672,6 @@ fn should_preserve_changed_account_connection_when_saving_an_open_profile() {
             ModelSettingsInput {
                 name: &profile.name,
                 model_id: &profile.model_id,
-                system_text: &profile.system_text,
                 token_budget: profile.token_budget(),
                 reasoning_mode: profile.reasoning_mode,
             },
@@ -981,7 +978,6 @@ fn should_reject_token_budgets_when_output_consumes_too_much_context() {
         ModelSettingsInput {
             name: "Too small",
             model_id: "model",
-            system_text: SYSTEM_TEXT,
             token_budget: TokenBudget {
                 context_window_tokens: 11_999,
                 max_output_tokens: 8_000,
@@ -1011,6 +1007,100 @@ fn reasoning_modes_should_round_trip_and_map_to_genai_effort() {
         ReasoningMode::Default.compaction_effort(),
         ReasoningEffort::Low
     ));
+}
+
+#[test]
+fn should_resolve_fortress_personas_independently_of_the_global_persona() {
+    let repository = test_repository();
+    let profile = create(&repository, "Active");
+    let fortress_persona_id = repository
+        .create_persona("Fortress voice", "Speak as a careful chronicler.")
+        .unwrap();
+    repository
+        .set_active_persona(Some("builtin-default"))
+        .unwrap();
+
+    let global = repository.active().unwrap().unwrap();
+    let fortress = repository
+        .active_for_persona(Some(&fortress_persona_id))
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(global.system_text, DEFAULT_PERSONA_SYSTEM_TEXT);
+    assert_eq!(fortress.system_text, "Speak as a careful chronicler.");
+    assert_eq!(fortress.id, profile.id);
+}
+
+#[test]
+fn should_allow_a_fortress_to_select_the_default_over_a_custom_global_persona() {
+    let repository = test_repository();
+    let profile = create(&repository, "Active");
+    let custom_persona_id = repository
+        .create_persona("Global voice", "Speak as a chronicler.")
+        .unwrap();
+    repository
+        .set_active_persona(Some(&custom_persona_id))
+        .unwrap();
+
+    let fortress = repository
+        .active_for_persona(Some("builtin-default"))
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(fortress.id, profile.id);
+    assert_eq!(fortress.system_text, DEFAULT_PERSONA_SYSTEM_TEXT);
+}
+
+#[test]
+fn should_require_a_replacement_for_a_missing_fortress_persona() {
+    let repository = test_repository();
+    create(&repository, "Active");
+
+    let error = repository
+        .active_for_persona(Some("deleted-persona"))
+        .unwrap_err();
+
+    assert!(error.contains("no longer exists"));
+    assert!(error.contains("Choose another"));
+}
+
+#[test]
+fn should_persist_personas_separately_from_model_profiles() {
+    let path = std::env::temp_dir().join(format!(
+        "dfcompanion-persona-config-test-{}.json",
+        std::process::id()
+    ));
+    let repository = ConfigurationRepository::load(path.clone()).unwrap();
+    let profile = create(&repository, "Active");
+    let contents = fs::read_to_string(&path).unwrap();
+    let saved: serde_json::Value = serde_json::from_str(&contents).unwrap();
+
+    assert_eq!(saved["personas"][0]["system_text"], SYSTEM_TEXT);
+    assert!(saved["configurations"][0].get("system_text").is_none());
+    assert_eq!(
+        repository.active().unwrap().unwrap().system_text,
+        SYSTEM_TEXT
+    );
+    assert!(repository.try_get(&profile.id).unwrap().is_some());
+
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn should_keep_the_default_persona_selected_when_creating_a_persona() {
+    let repository = test_repository();
+    repository
+        .set_active_persona(Some("builtin-default"))
+        .unwrap();
+    repository
+        .create_persona("New persona", "A different voice.")
+        .unwrap();
+
+    assert!(repository.active_for_persona(None).unwrap().is_none());
+    assert_eq!(
+        repository.list_personas().unwrap().1.as_deref(),
+        Some("builtin-default")
+    );
 }
 
 #[test]

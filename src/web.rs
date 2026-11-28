@@ -58,11 +58,21 @@ struct ModelSettingsForm {
     account_id: Option<String>,
     name: String,
     model_id: String,
-    system_text: String,
     context_window_tokens: u32,
     max_output_tokens: u32,
     #[serde(default = "default_reasoning_mode_form")]
     reasoning_mode: String,
+}
+
+#[derive(Deserialize)]
+struct PersonaForm {
+    name: String,
+    system_text: String,
+}
+
+#[derive(Deserialize)]
+struct PersonaSelectionForm {
+    id: String,
 }
 
 #[derive(Deserialize)]
@@ -81,7 +91,6 @@ struct AccountForm {
 struct AccountModelForm {
     name: String,
     model_id: String,
-    system_text: String,
 }
 
 #[derive(Deserialize)]
@@ -150,6 +159,8 @@ struct PluginLifecycle {
     map_loaded: bool,
     fortress_name: String,
     session_id: Option<String>,
+    #[serde(default)]
+    fortress_persona_id: Option<String>,
 }
 
 /// Emits INFO tracing for HTTP requests and responses when enabled by `--trace-http`.
@@ -170,6 +181,11 @@ pub fn router(app: Arc<CompanionApp>) -> Router {
         .route("/", get(index))
         .route("/ai-configurations", get(configurations_page))
         .route("/ai-accounts", get(accounts_page))
+        .route("/ai-personas", get(personas_page).post(create_persona))
+        .route("/ai-personas/global", post(select_global_persona))
+        .route("/ai-personas/fortress", post(select_fortress_persona))
+        .route("/ai-personas/:id", post(update_persona))
+        .route("/ai-personas/:id/delete", post(delete_persona))
         .route(
             "/fragments/ai-accounts",
             post(create_account_fragment).layer(DefaultBodyLimit::max(8_192)),
@@ -432,9 +448,17 @@ async fn plugin_lifecycle(
         return plugin_event_response(StatusCode::BAD_REQUEST, "rejected", "Invalid session.");
     };
     let session_id = (session != NO_PLUGIN_SESSION).then(|| session.to_owned());
+    let snapshot = crate::game_state::LifecycleSnapshot {
+        world_loaded: payload.world_loaded,
+        map_loaded: payload.map_loaded,
+        fortress_name: payload.fortress_name,
+        session_id: session_id.clone(),
+        fortress_persona_id: payload.fortress_persona_id,
+    };
     if payload.map_loaded != session_id.is_some()
         || payload.session_id != session_id
         || payload.map_loaded && !payload.world_loaded
+        || snapshot.validate().is_err()
     {
         return plugin_event_response(
             StatusCode::BAD_REQUEST,
@@ -444,14 +468,8 @@ async fn plugin_lifecycle(
     }
     match app
         .event_queue()
-        .try_send_lifecycle(crate::events::LifecycleEvent::Snapshot(
-            crate::game_state::LifecycleSnapshot {
-                world_loaded: payload.world_loaded,
-                map_loaded: payload.map_loaded,
-                fortress_name: payload.fortress_name,
-                session_id,
-            },
-        )) {
+        .try_send_lifecycle(crate::events::LifecycleEvent::Snapshot(snapshot))
+    {
         Ok(()) => plugin_event_response(StatusCode::OK, "accepted", "Game state accepted."),
         Err(error) => plugin_event_response(StatusCode::SERVICE_UNAVAILABLE, "unavailable", &error),
     }
@@ -539,6 +557,127 @@ async fn accounts_page(State(app): State<Arc<CompanionApp>>) -> Response {
         items.and_then(|items| templates::render_accounts_page(&items, &providers)),
         "provider accounts",
     )
+}
+
+fn personas_page_response(app: &CompanionApp, status: StatusCode, error: &str) -> Response {
+    let (personas, global_id) = match app.ai.configurations.list_personas() {
+        Ok(personas) => personas,
+        Err(error) => return (StatusCode::SERVICE_UNAVAILABLE, error).into_response(),
+    };
+    let lifecycle = app.lifecycle();
+    fragment_response(
+        status,
+        templates::render_personas_page(
+            &personas,
+            global_id.as_deref().unwrap_or("builtin-default"),
+            (lifecycle.state == crate::game_state::LifecycleState::MapLoaded)
+                .then_some(lifecycle.fortress_persona_id.as_deref())
+                .flatten(),
+            lifecycle.state == crate::game_state::LifecycleState::MapLoaded,
+            lifecycle.fortress_name.as_deref(),
+            error,
+        ),
+        "Personas page",
+    )
+}
+
+async fn personas_page(State(app): State<Arc<CompanionApp>>) -> Response {
+    personas_page_response(&app, StatusCode::OK, "")
+}
+
+async fn create_persona(
+    State(app): State<Arc<CompanionApp>>,
+    headers: HeaderMap,
+    Form(form): Form<PersonaForm>,
+) -> Response {
+    if let Err(status) = validate_local_origin(&headers) {
+        return personas_page_response(&app, status, "Request origin not allowed.");
+    }
+    if let Err(error) = app
+        .ai
+        .configurations
+        .create_persona(&form.name, &form.system_text)
+    {
+        return personas_page_response(&app, StatusCode::BAD_REQUEST, &error);
+    }
+    personas_page_response(&app, StatusCode::OK, "")
+}
+
+async fn update_persona(
+    State(app): State<Arc<CompanionApp>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Form(form): Form<PersonaForm>,
+) -> Response {
+    if let Err(status) = validate_local_origin(&headers) {
+        return personas_page_response(&app, status, "Request origin not allowed.");
+    }
+    if let Err(error) = app
+        .ai
+        .configurations
+        .update_persona(&id, &form.name, &form.system_text)
+    {
+        return personas_page_response(&app, StatusCode::BAD_REQUEST, &error);
+    }
+    personas_page_response(&app, StatusCode::OK, "")
+}
+
+async fn delete_persona(
+    State(app): State<Arc<CompanionApp>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(status) = validate_local_origin(&headers) {
+        return personas_page_response(&app, status, "Request origin not allowed.");
+    }
+    if let Err(error) = app.ai.configurations.delete_persona(&id) {
+        return personas_page_response(&app, StatusCode::BAD_REQUEST, &error);
+    }
+    personas_page_response(&app, StatusCode::OK, "")
+}
+
+async fn select_global_persona(
+    State(app): State<Arc<CompanionApp>>,
+    headers: HeaderMap,
+    Form(form): Form<PersonaSelectionForm>,
+) -> Response {
+    if let Err(status) = validate_local_origin(&headers) {
+        return personas_page_response(&app, status, "Request origin not allowed.");
+    }
+    if let Err(error) = app.ai.configurations.set_active_persona(Some(&form.id)) {
+        return personas_page_response(&app, StatusCode::BAD_REQUEST, &error);
+    }
+    personas_page_response(&app, StatusCode::OK, "")
+}
+
+async fn select_fortress_persona(
+    State(app): State<Arc<CompanionApp>>,
+    headers: HeaderMap,
+    Form(form): Form<PersonaSelectionForm>,
+) -> Response {
+    if let Err(status) = validate_local_origin(&headers) {
+        return personas_page_response(&app, status, "Request origin not allowed.");
+    }
+    let persona_id = (!form.id.is_empty()).then_some(form.id.as_str());
+    if let Some(persona_id) = persona_id {
+        let personas = match app.ai.configurations.list_personas() {
+            Ok((personas, _)) => personas,
+            Err(error) => {
+                return personas_page_response(&app, StatusCode::SERVICE_UNAVAILABLE, &error)
+            }
+        };
+        if !personas.iter().any(|persona| persona.id == persona_id) {
+            return personas_page_response(
+                &app,
+                StatusCode::BAD_REQUEST,
+                "Choose an existing Persona.",
+            );
+        }
+    }
+    if let Err(error) = app.set_fortress_persona(persona_id).await {
+        return personas_page_response(&app, StatusCode::BAD_REQUEST, &error);
+    }
+    personas_page_response(&app, StatusCode::OK, "")
 }
 
 #[allow(clippy::result_large_err)]
@@ -717,12 +856,11 @@ async fn create_account_model_fragment(
     if let Err(status) = validate_local_origin(&headers) {
         return account_error_response(status, &id, "Request origin not allowed.");
     }
-    if let Err(error) = app.ai.configurations.create_model_for_account(
-        &id,
-        &form.name,
-        &form.model_id,
-        &form.system_text,
-    ) {
+    if let Err(error) =
+        app.ai
+            .configurations
+            .create_model_for_account(&id, &form.name, &form.model_id)
+    {
         return account_error_response(StatusCode::BAD_REQUEST, &id, &error);
     }
     account_summary_response(&app, &id)
@@ -880,7 +1018,6 @@ async fn create_configuration_fragment(
             ModelSettingsInput {
                 name: &form.name,
                 model_id: &form.model_id,
-                system_text: &form.system_text,
                 token_budget: TokenBudget {
                     context_window_tokens: form.context_window_tokens,
                     max_output_tokens: form.max_output_tokens,
@@ -1049,7 +1186,6 @@ async fn update_configuration_fragment(
         ModelSettingsInput {
             name: &form.name,
             model_id: &form.model_id,
-            system_text: &form.system_text,
             token_budget: TokenBudget {
                 context_window_tokens: form.context_window_tokens,
                 max_output_tokens: form.max_output_tokens,

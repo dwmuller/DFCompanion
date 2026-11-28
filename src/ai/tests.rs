@@ -635,6 +635,7 @@ fn make_loaded_test_runtime() -> AiRuntime {
         state: LifecycleState::MapLoaded,
         fortress_name: None,
         session_id: None,
+        fortress_persona_id: None,
     })
     .1;
     let notifier = Notifier::new(NotificationHistory::new());

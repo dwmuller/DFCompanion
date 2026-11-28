@@ -49,6 +49,7 @@ fn game_state_with(state: LifecycleState) -> GameState {
         state,
         fortress_name: None,
         session_id: None,
+        fortress_persona_id: None,
     })
     .1;
     GameState::new(Notifier::new(NotificationHistory::new()), lifecycle)

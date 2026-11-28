@@ -26,7 +26,7 @@ async fn should_ignore_connection_fields_when_editing_a_profile() {
                 .header(header::HOST, HTTP_HOST)
                 .header(header::ORIGIN, HTTP_ORIGIN)
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from("name=Profile&interaction_method=Anthropic&model_id=model&url=https%3A%2F%2Fother.example%2F&system_text=Be+helpful&context_window_tokens=8192&max_output_tokens=1024"))
+                .body(Body::from("name=Profile&interaction_method=Anthropic&model_id=model&url=https%3A%2F%2Fother.example%2F&context_window_tokens=8192&max_output_tokens=1024"))
                 .unwrap(),
         )
         .await
@@ -74,6 +74,35 @@ async fn should_create_an_independent_account_via_http() {
 }
 
 #[tokio::test]
+async fn should_select_a_global_persona_via_http() {
+    let (app, _) = CompanionApp::new();
+    let persona_id = app
+        .ai
+        .configurations
+        .create_persona("Chronicler", "Write as a careful chronicler.")
+        .unwrap();
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/ai-personas/global")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!("id={persona_id}")))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        app.ai.configurations.list_personas().unwrap().1.as_deref(),
+        Some(persona_id.as_str())
+    );
+}
+
+#[tokio::test]
 async fn should_create_a_model_for_an_account_via_http() {
     let (app, _) = CompanionApp::new();
     let id = app
@@ -93,9 +122,7 @@ async fn should_create_a_model_for_an_account_via_http() {
                 .header(header::HOST, HTTP_HOST)
                 .header(header::ORIGIN, HTTP_ORIGIN)
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from(
-                    "name=Profile&model_id=test-model&system_text=Be+helpful",
-                ))
+                .body(Body::from("name=Profile&model_id=test-model"))
                 .unwrap(),
         )
         .await
@@ -240,7 +267,7 @@ async fn should_reject_deleting_an_account_in_use_via_http() {
         .unwrap();
     app.ai
         .configurations
-        .create_model_for_account(&id, "Profile", "model", "Be helpful")
+        .create_model_for_account(&id, "Profile", "model")
         .unwrap();
     let response = router(app)
         .oneshot(

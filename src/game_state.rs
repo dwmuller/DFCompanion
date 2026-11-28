@@ -699,7 +699,7 @@ pub enum LifecycleState {
     MapLoaded,
 }
 
-/// The game's loading state plus the last fortress name seen.
+/// In-memory lifecycle cache used by the app, UI, and game-tool safety gates.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LifecycleStatus {
     pub state: LifecycleState,
@@ -708,9 +708,11 @@ pub struct LifecycleStatus {
     pub fortress_name: Option<String>,
     /// Identity of the last observed fortress activation.
     pub session_id: Option<String>,
+    /// Saved Persona override for the currently loaded fortress, if present.
+    pub fortress_persona_id: Option<String>,
 }
 
-/// A single reading of the game's loading state, as returned by the Lua module.
+/// In-memory lifecycle data returned by DFHack; not persisted by Rust.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LifecycleSnapshot {
@@ -718,10 +720,12 @@ pub struct LifecycleSnapshot {
     pub map_loaded: bool,
     pub fortress_name: String,
     pub session_id: Option<String>,
+    #[serde(default)]
+    pub fortress_persona_id: Option<String>,
 }
 
 impl LifecycleSnapshot {
-    fn validate(&self) -> Result<(), String> {
+    pub(crate) fn validate(&self) -> Result<(), String> {
         let valid_session = self.session_id.as_ref().is_some_and(|session| {
             !session.is_empty()
                 && session.len() <= 64
@@ -733,8 +737,15 @@ impl LifecycleSnapshot {
             if !self.world_loaded || !valid_session {
                 return Err("Loaded fortress lifecycle is missing a valid session.".into());
             }
+            if self.fortress_persona_id.as_ref().is_some_and(|id| {
+                id.is_empty() || id.len() > 128 || id.chars().any(char::is_control)
+            }) {
+                return Err("Loaded fortress lifecycle contains an invalid Persona ID.".into());
+            }
         } else if self.session_id.is_some() {
             return Err("Unloaded fortress lifecycle contains a session.".into());
+        } else if self.fortress_persona_id.is_some() {
+            return Err("Unloaded fortress lifecycle contains a Persona ID.".into());
         }
         Ok(())
     }
@@ -799,6 +810,37 @@ impl GameState {
             .value
             .concat();
         decode_chat_state(&reply)
+    }
+
+    pub fn save_fortress_persona(
+        &self,
+        session_id: &str,
+        persona_id: Option<&str>,
+    ) -> Result<(), String> {
+        if persona_id
+            .is_some_and(|id| id.is_empty() || id.len() > 128 || id.chars().any(char::is_control))
+        {
+            return Err("Invalid fortress Persona ID.".to_owned());
+        }
+        let result = self
+            .with_client("Could not save the fortress Persona", |client| {
+                client.core().run_lua(CoreRunLuaRequest {
+                    module: LUA_MODULE.to_owned(),
+                    function: "save_fortress_persona".to_owned(),
+                    arguments: vec![
+                        session_id.to_owned(),
+                        persona_id.unwrap_or_default().to_owned(),
+                    ],
+                })
+            })?
+            .reply
+            .value
+            .concat();
+        parse_lua_boolean_result(&result, "save_fortress_persona").and_then(|saved| {
+            saved.then_some(()).ok_or_else(|| {
+                "DFHack reported that the fortress Persona was not saved.".to_owned()
+            })
+        })
     }
 
     /// Replaces the raw DFCompanion chat state of the fortress session
