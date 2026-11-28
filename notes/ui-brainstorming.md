@@ -13,7 +13,7 @@ I asked a couple web chat AIs this question:
 
 Here are the answers.
 
-## From a simple query about UI strategy to Gemini:
+## Basic organization answer from Gemini web chat
 
 To keep DFCompanion flexible without overwhelming Dwarf Fortress players, adopt
 a "Wizard for Setup, Presets for Play" organizing principle that separates
@@ -99,7 +99,7 @@ If you'd like to explore any of these further, I can:
 - Help draft plain-English microcopy and tooltips for the token budget and
   reasoning settings
 
-## From Claude web chat
+## Basic organization answer from Claude web chat
 
 I'll start by looking at the repo to see what it does and how genai is used.
 
@@ -219,6 +219,224 @@ for the least UI. Tiers and per-job roles can follow once that skeleton exists.
 Do you have a sense of whether your target users are more likely to already have
 an API key, or to be getting one for the first time? That changes how much of
 the setup flow should be guided versus assumed.
+
+## Follow-up question on genai specific to Gemini web chat
+
+The follow-up question was:
+
+  
+The answer follows:
+
+In genai 0.7, you can build a clean two-stage pipeline: Stage 1 uses
+Client::all_model_names with a ProviderConfig to fetch and filter models per
+configured provider, and Stage 2 uses a ServiceTargetResolver (or ModelMapper +
+AuthResolver) on ClientBuilder to turn a user's high-level advisor selection
+into a ready-to-use Client. [1]
+(https://crates.io/crates/genai/range/=0.7.0-beta.24), [2]
+(https://lib.rs/crates/genai), [3] (https://crates.io/crates/genai)
+
+### Building the Model List (all_model_names + ProviderConfig)
+
+In genai 0.7, Client::all_model_names(adapter_kind, provider_config) dynamically
+queries a provider's model-listing endpoint and accepts endpoint and auth
+overrides. This means you do not even need a fully configured Client yet to
+populate the UI dropdown—you can use a temporary Client::new()? and pass each
+configured provider's credentials directly. [1]
+(https://github.com/jeremychone/rust-genai/discussions/113), [2]
+(https://github.com/jeremychone/rust-genai/discussions/341), [3]
+(https://github.com/jeremychone/rust-genai/blob/main/examples/c05-model-names.rs),
+[4] (https://lib.rs/crates/genai)
+
+Step-by-Step Discovery Flow
+
+1. Map your UI Provider to an AdapterKind: - Anthropic \(\rightarrow \)
+	AdapterKind::Anthropic - OpenAI (Standard) \(\rightarrow \)
+	AdapterKind::OpenAI (or AdapterKind::OpenAIResp for Responses API) - Local /
+	Custom OpenAI-compatible \(\rightarrow \) AdapterKind::Ollama or a bound
+	AdapterKind [1]
+	(https://github.com/jeremychone/rust-genai/blob/main/examples/c05-model-names.rs),
+	[2] (https://crates.io/crates/genai/range/=0.7.0-beta.24), [3]
+	(https://lib.rs/crates/genai)
+2. Pass credentials and custom URLs via ProviderConfig: When the user saves or
+  tests a Provider Connection, pull the key from Windows Credential Manager (or
+  your OS vault) and pass it into all_model_names. [1]
+  (https://lib.rs/crates/genai)
+3. Filter and Curate for Non-Technical Users: Providers return raw lists
+  containing embedding models, TTS/whisper models, and dated snapshots. Filter
+  those out in Rust and tag the remaining chat models with simple UI badges
+  (e.g., Fast vs. Deep):
+
+```rust
+use genai::Client;
+use genai::adapter::AdapterKind;
+use genai::resolver::{AuthData, Endpoint};
+// Assuming ProviderConfig is imported from genai::adapter or genai::resolver
+
+pub struct UiModelChoice {
+    pub provider_id: String,      // e.g., "my-openai"
+    pub adapter_kind: AdapterKind,
+    pub model_id: String,         // e.g., "gpt-5.4-mini"
+    pub display_label: String,    // e.g., "gpt-5.4-mini (Fast)"
+}
+
+pub async fn fetch_chat_models(
+    provider_id: &str,
+    adapter_kind: AdapterKind,
+    api_key: Option<String>,
+    custom_url: Option<String>,
+) -> genai::Result<Vec<UiModelChoice>> {
+    let client = Client::new()?;
+
+    // Build ProviderConfig with auth & optional endpoint overrides
+    let mut config = ProviderConfig::default();
+    if let Some(key) = api_key {
+        config = config.with_auth(AuthData::from_single(key));
+    }
+    if let Some(url) = custom_url {
+        config = config.with_endpoint(Endpoint::from_owned(url));
+    }
+
+    let raw_models = client.all_model_names(adapter_kind, Some(config)).await?;
+
+    // Filter out non-chat models (embeddings, audio, image, moderation)
+    let chat_models = raw_models
+        .into_iter()
+        .filter(|m| is_suitable_for_df_chat(m))
+        .map(|model_id| UiModelChoice {
+            provider_id: provider_id.to_string(),
+            adapter_kind,
+            display_label: format_friendly_label(&model_id),
+            model_id,
+        })
+        .collect();
+
+    Ok(chat_models)
+}
+
+fn is_suitable_for_df_chat(model: &str) -> bool {
+    let lower = model.to_lowercase();
+    !lower.contains("embed")
+        && !lower.contains("whisper")
+        && !lower.contains("tts")
+        && !lower.contains("dall-e")
+        && !lower.contains("moderation")
+        && !lower.contains("realtime")
+}
+```
+
+Use code with caution.
+
+(Note: If discovery fails—for example, on a custom proxy that doesn't implement
+/v1/models—fall back gracefully to your curated starter model IDs so the user
+isn't blocked.)
+
+### Translating a User Selection into a Client via Resolvers
+
+Once the user picks an Advisor Profile (e.g., "Master Tactician" \(\rightarrow
+\) Provider "my-anthropic", Model "claude-sonnet-5-5"), genai 0.7 gives you two
+clean ways to wire up ClientBuilder depending on how much control you need. [1]
+(https://crates.io/crates/genai), [2] (https://docs.rs/genai)
+
+#### Option A: ServiceTargetResolver (Recommended for Multi-Provider + Custom URLs)
+
+A ServiceTarget bundles three things into one atomic resolution step: ModelIden
+(the AdapterKind + exact model name), AuthData (the API key from your OS vault),
+and Endpoint (the default or custom base URL). [1]
+(https://crates.io/crates/genai/range/=0.7.0-beta.24), [2]
+(https://crates.io/crates/genai) Using ServiceTargetResolver solves a major
+headache for non-technical users: it bypasses genai's default prefix-guessing
+rules. If a user runs a local Llama model or uses a custom OpenRouter/proxy
+endpoint, genai won't accidentally guess AdapterKind::Ollama when you already
+know they selected an OpenAI-compatible provider. [1]
+(https://crates.io/crates/genai/range/=0.7.0-beta.24), [2]
+(https://lib.rs/crates/genai)
+
+```rust
+use genai::Client;
+use genai::adapter::AdapterKind;
+use genai::resolver::{AuthData, Endpoint, ServiceTargetResolver};
+use genai::{ModelIden, ServiceTarget};
+
+pub struct ActiveAdvisorConfig {
+    pub adapter_kind: AdapterKind,
+    pub model_id: String,
+    pub custom_base_url: Option<String>,
+    pub api_key: Option<String>, // Fetched from Windows Credential Manager
+}
+
+pub fn build_client_for_advisor(cfg: ActiveAdvisorConfig) -> genai::Result<Client> {
+    let target_resolver = ServiceTargetResolver::from_resolver_fn(
+        move |_model_iden: ModelIden| -> Result<ServiceTarget, genai::resolver::Error> {
+            // 1. Force the exact AdapterKind and model ID from the user's profile
+            let model = ModelIden::new(cfg.adapter_kind, cfg.model_id.clone());
+
+            // 2. Supply the credential retrieved from the OS vault
+            let auth = match &cfg.api_key {
+                Some(key) if !key.is_empty() => AuthData::from_single(key.clone()),
+                _ => AuthData::None, // Useful for local Ollama without auth
+            };
+
+            // 3. Use custom endpoint if set, otherwise fall back to adapter default
+            let endpoint = match &cfg.custom_base_url {
+                Some(url) if !url.is_empty() => Endpoint::from_owned(url.clone()),
+                _ => cfg.adapter_kind.default_endpoint(),
+            };
+
+            Ok(ServiceTarget {
+                model,
+                auth,
+                endpoint,
+            })
+        },
+    );
+
+    Client::builder()
+        .with_service_target_resolver(target_resolver)
+        .build()
+}
+```
+
+Use code with caution.
+
+#### Option B: ModelMapper + AuthResolver (Best for Role-Based Aliases)
+
+If you want your application logic to send friendly aliases like "advisor-fast"
+or "advisor-deep" in ChatRequest, and let genai translate them behind the
+scenes: [1] (https://www.youtube.com/watch?v=5Enfcwrl7pE&t=12), [2]
+(https://github.com/jeremychone/rust-genai/blob/main/examples/c03-mapper.rs)
+
+1. ModelMapper intercepts "advisor-fast" and maps it to ModelIden::new(AdapterKind::OpenAI, "gpt-5.4-mini").
+2. AuthResolver inspects the resolved ModelIden (or AdapterKind) and fetches the matching API key from your OS credential store. [1] (https://github.com/jeremychone/rust-genai), [2] (https://www.youtube.com/watch?v=5Enfcwrl7pE&t=12), [3] (https://github.com/jeremychone/rust-genai/blob/main/examples/c03-mapper.rs), [4] (https://docs.rs/genai)
+
+### Executing Requests Cleanly (ModelSpec & ChatOptions)
+
+In genai 0.7, you can also pass a ModelSpec (which can be a plain string, an
+explicit ModelIden, or a full ServiceTarget) directly when calling
+client.exec_chat(...). [1]
+(https://crates.io/crates/genai/range/=0.7.0-beta.24), [2]
+(https://lib.rs/crates/genai) Combining ServiceTargetResolver with per-request
+ChatOptions keeps your chat loop completely decoupled from provider quirks:
+
+- Reasoning Effort: Map your UI's "Thinking Depth" toggle (Instant / Quick /
+  Deep) to ChatOptions::default().with_reasoning_effort(...). genai 0.7
+  automatically translates ReasoningEffort into the right wire format for OpenAI
+  Responses, Anthropic, or Gemini.
+- OpenAI Chat vs. Responses: If a user switches between OpenAI Chat Completions
+  and OpenAI Responses in Advanced Settings, your profile just flips
+  AdapterKind::OpenAI vs. AdapterKind::OpenAIResp—the rest of your Client and
+  ChatRequest code stays identical. [1]
+  (https://github.com/AdamStrojek/rust-agentai), [2]
+  (https://crates.io/crates/genai), [3]
+  (https://crates.io/crates/genai/range/=0.7.0-beta.24)
+
+If you'd like to dive deeper into the Rust implementation, I can:
+
+- Show how to structure asynchronous AuthResolver / ServiceTargetResolver
+  closures if you want to query Windows Credential Manager lazily on request
+  rather than holding keys in memory
+- Write a helper for mapping genai 0.7 ReasoningEffort and token limits across
+  Anthropic and OpenAI ResponsesOutline how to handle OpenRouter or custom
+  OpenAI-compatible endpoints using ClientBuilder::with_adapter_kind
 
 ## Rough implementation roadmap
 
