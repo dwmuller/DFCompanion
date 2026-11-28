@@ -9,6 +9,10 @@ improving maintainability or comprehension of the code. As other items get
 accepted and thought through, they may get broken down into items here to
 prepare underlying infrastructure.
 
+- ? Investigate storing global DFCompanion configuration in DFHack's
+  `dfhack-config` via its Lua API. Consider startup and editing without a
+  running game, multiple DF installations, portability, and failure handling.
+  Keep API keys in the operating system credential vault, not DFHack data.
 - Review game state polling. In general it should be unnecessary: On DFC startup
   it can be directly requested, and on fortress load DFC will be told by the
   plugin.
