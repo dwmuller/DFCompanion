@@ -129,6 +129,53 @@ async fn should_create_a_persona_from_the_persona_text_form_field() {
 }
 
 #[tokio::test]
+async fn should_update_a_persona_from_the_persona_text_form_field() {
+    let (app, _) = CompanionApp::new();
+    let persona_id = app
+        .ai
+        .configurations
+        .create_persona("Chronicler", "Write as a careful chronicler.")
+        .unwrap();
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!("/ai-personas/{persona_id}"))
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(
+                    "name=Chronicler&persona_text=Write+in+a+concise+style.",
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response
+            .headers()
+            .get(header::REFERRER_POLICY)
+            .and_then(|value| value.to_str().ok()),
+        Some("no-referrer")
+    );
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("<details open>"));
+    assert!(html.contains("Write in a concise style."));
+    let personas = app.ai.configurations.list_personas().unwrap().0;
+    assert!(personas.iter().any(|persona| {
+        persona.id == persona_id && persona.persona_text == "Write in a concise style."
+    }));
+}
+
+#[tokio::test]
 async fn should_create_a_model_for_an_account_via_http() {
     let (app, _) = CompanionApp::new();
     let id = app

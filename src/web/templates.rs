@@ -385,6 +385,7 @@ struct PersonasPageTemplate<'a> {
     fortress_persona_missing: bool,
     fortress_loaded: bool,
     fortress_name: Option<&'a str>,
+    open_persona_id: Option<&'a str>,
     error: &'a str,
 }
 
@@ -633,6 +634,7 @@ pub fn render_personas_page(
     fortress_persona_id: Option<&str>,
     fortress_loaded: bool,
     fortress_name: Option<&str>,
+    open_persona_id: Option<&str>,
     error: &str,
 ) -> Result<String, RenderError> {
     Ok(PersonasPageTemplate {
@@ -643,6 +645,7 @@ pub fn render_personas_page(
             .is_some_and(|id| !personas.iter().any(|persona| persona.id == id)),
         fortress_loaded,
         fortress_name,
+        open_persona_id,
         error,
     }
     .render()?)
@@ -951,15 +954,40 @@ mod test {
             Some("deleted-persona"),
             true,
             Some("Bridgedmine"),
+            None,
             "",
         )
         .unwrap();
 
         assert!(rendered.contains("name=\"persona_text\""));
         assert!(!rendered.contains("name=\"system_text\""));
+        assert!(rendered.contains("hx-put=\"/ai-personas/persona-1\""));
         assert!(rendered.contains("This fortress references a Persona that no longer exists"));
         assert!(rendered.contains("Use global Persona"));
         assert!(rendered.contains("Chronicler"));
+    }
+
+    #[test]
+    fn persona_page_should_keep_the_requested_persona_editor_open() {
+        let personas = [PersonaSummary {
+            id: "persona-1".to_owned(),
+            name: "Chronicler".to_owned(),
+            persona_text: "Write carefully.".to_owned(),
+            built_in: false,
+        }];
+
+        let rendered = render_personas_page(
+            &personas,
+            "builtin-default",
+            None,
+            false,
+            None,
+            Some("persona-1"),
+            "",
+        )
+        .unwrap();
+
+        assert!(rendered.contains("<details open>"));
     }
 
     #[test]

@@ -184,8 +184,11 @@ pub fn router(app: Arc<CompanionApp>) -> Router {
         .route("/ai-personas", get(personas_page).post(create_persona))
         .route("/ai-personas/global", post(select_global_persona))
         .route("/ai-personas/fortress", post(select_fortress_persona))
-        .route("/ai-personas/:id", post(update_persona))
-        .route("/ai-personas/:id/delete", post(delete_persona))
+        .route("/ai-personas/:id", post(update_persona).put(update_persona))
+        .route(
+            "/ai-personas/:id/delete",
+            post(delete_persona).delete(delete_persona),
+        )
         .route(
             "/fragments/ai-accounts",
             post(create_account_fragment).layer(DefaultBodyLimit::max(8_192)),
@@ -560,6 +563,15 @@ async fn accounts_page(State(app): State<Arc<CompanionApp>>) -> Response {
 }
 
 fn personas_page_response(app: &CompanionApp, status: StatusCode, error: &str) -> Response {
+    personas_page_response_with_open_persona(app, status, error, None)
+}
+
+fn personas_page_response_with_open_persona(
+    app: &CompanionApp,
+    status: StatusCode,
+    error: &str,
+    open_persona_id: Option<&str>,
+) -> Response {
     let (personas, global_id) = match app.ai.configurations.list_personas() {
         Ok(personas) => personas,
         Err(error) => return (StatusCode::SERVICE_UNAVAILABLE, error).into_response(),
@@ -575,6 +587,7 @@ fn personas_page_response(app: &CompanionApp, status: StatusCode, error: &str) -
                 .flatten(),
             lifecycle.state == crate::game_state::LifecycleState::MapLoaded,
             lifecycle.fortress_name.as_deref(),
+            open_persona_id,
             error,
         ),
         "Personas page",
@@ -610,16 +623,26 @@ async fn update_persona(
     Form(form): Form<PersonaForm>,
 ) -> Response {
     if let Err(status) = validate_local_origin(&headers) {
-        return personas_page_response(&app, status, "Request origin not allowed.");
+        return personas_page_response_with_open_persona(
+            &app,
+            status,
+            "Request origin not allowed.",
+            Some(&id),
+        );
     }
     if let Err(error) = app
         .ai
         .configurations
         .update_persona(&id, &form.name, &form.persona_text)
     {
-        return personas_page_response(&app, StatusCode::BAD_REQUEST, &error);
+        return personas_page_response_with_open_persona(
+            &app,
+            StatusCode::BAD_REQUEST,
+            &error,
+            Some(&id),
+        );
     }
-    personas_page_response(&app, StatusCode::OK, "")
+    personas_page_response_with_open_persona(&app, StatusCode::OK, "", Some(&id))
 }
 
 async fn delete_persona(
@@ -1848,8 +1871,8 @@ fn reject_browser_requests(headers: &HeaderMap) -> Option<Response> {
     }
 }
 
-/// If an Origin header is present, validates that it matches the expected local origin.
-/// Returns an error status code if the origin is not allowed.
+/// Requires an Origin header that matches the expected local origin.
+/// Returns an error status code when the header is missing or does not match.
 /// Should be used on POST, PUT, PATCH, and DELETE requests to ensure they originate from the local origin.
 fn validate_local_origin(headers: &HeaderMap) -> Result<(), StatusCode> {
     let origin = headers
