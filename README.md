@@ -49,16 +49,18 @@ manual model entry remains available, and discovery failures do not remove
 current suggestions. The refresh uses the profile's saved credential and never
 returns it to the browser.
 
-Profiles can share an account, its connection, and its API key. Use **Add
-another model using this account** on an existing profile. Changes to a shared
-connection affect all its profiles; deleting one profile retains the key until
-the last profile using the account is deleted.
+Profiles can share an account, its connection, and its API key. Use **Provider
+Accounts** to create and manage accounts, keys, and model profiles, or add
+another model using an existing profile. Changes to a connection affect all
+its profiles. Deleting a profile retains the account and key; delete the unused
+account explicitly to remove both.
 
 Use **Model discovery settings** on a profile to configure a full model-list URL
 and an OpenAI- or Anthropic-compatible list protocol independently of the chat
 route. The setting is shared by the account's profiles. A different origin
 requires explicit approval to send the account's key there; redirects are not
-followed. URLs cannot contain credentials, query strings, or fragments.
+followed. URLs cannot contain credentials, query strings, or fragments. Clear
+custom discovery on the account page before changing the chat service origin.
 
 Each model profile also has a reasoning-effort setting. **Provider default**
 preserves the model's normal behavior; Off, Low, Medium, and High are mapped

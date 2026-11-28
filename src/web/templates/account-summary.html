@@ -1,0 +1,62 @@
+<li id="account-{{ account.id }}">
+  <b>{{ account.name }}</b> — {{ account.interaction_label }} at <code>{{ account.url }}</code>
+  ({{ account.profile_count }} model profile(s); {% if account.api_key_saved %}key saved{% else %}no key saved{% endif %})
+  <details>
+    <summary>Edit account</summary>
+    <form hx-put="/fragments/ai-accounts/{{ account.id }}" hx-target="#account-{{ account.id }}" hx-swap="outerHTML" hx-disable="find button">
+      <label for="account-name-{{ account.id }}">Account name</label>
+      <input id="account-name-{{ account.id }}" name="name" maxlength="128" value="{{ account.name }}" required>
+      <label for="account-method-{{ account.id }}">Interaction method</label>
+      <select id="account-method-{{ account.id }}" name="interaction_method" required>
+        {% for method in account.interaction_methods %}
+        <option value="{{ method.value }}" {% if account.interaction_method == method.value %}selected{% endif %}>{{ method.label }}</option>
+        {% endfor %}
+      </select>
+      <label for="account-url-{{ account.id }}">API base URL</label>
+      <input id="account-url-{{ account.id }}" name="url" type="url" maxlength="512" value="{{ account.url }}" required>
+      <input type="hidden" name="original_method" value="{{ account.interaction_method }}">
+      <input type="hidden" name="original_url" value="{{ account.url }}">
+      <label><input type="checkbox" name="confirm_connection_change" value="yes">
+        I confirm any connection change affects every profile and may send this account's key to the new URL.
+      </label>
+      <button type="submit">Save account</button>
+    </form>
+  </details>
+  <details>
+    <summary>{% if account.api_key_saved %}Replace API key{% else %}Add API key{% endif %}</summary>
+    <form hx-put="/fragments/ai-accounts/{{ account.id }}/key" hx-target="#account-{{ account.id }}" hx-swap="outerHTML" hx-disable="find button">
+      <label for="account-key-{{ account.id }}">API key</label>
+      <input id="account-key-{{ account.id }}" name="api_key" type="password" maxlength="4096" autocomplete="new-password" required>
+      <p>Saved in the operating system credential vault; shared by every model using this account.</p>
+      <button type="submit">Save API key</button>
+    </form>
+  </details>
+  {% if account.api_key_saved %}
+  <button type="button" hx-delete="/fragments/ai-accounts/{{ account.id }}/key"
+    hx-target="#account-{{ account.id }}" hx-swap="outerHTML"
+    hx-confirm="Forget this API key for every profile using the account?">Forget API key</button>
+  {% endif %}
+  {% if account.has_custom_discovery %}
+  <button type="button" hx-delete="/fragments/ai-accounts/{{ account.id }}/discovery"
+    hx-target="#account-{{ account.id }}" hx-swap="outerHTML"
+    hx-confirm="Clear the custom model-list settings for every profile using this account?">
+    Clear custom model discovery
+  </button>
+  {% endif %}
+  <details>
+    <summary>Add model profile using this account</summary>
+    <form hx-post="/fragments/ai-accounts/{{ account.id }}/models" hx-target="#account-{{ account.id }}" hx-swap="outerHTML" hx-disable="find button">
+      <label for="account-model-name-{{ account.id }}">Profile name</label>
+      <input id="account-model-name-{{ account.id }}" name="name" maxlength="128" required>
+      <label for="account-model-id-{{ account.id }}">Model ID</label>
+      <input id="account-model-id-{{ account.id }}" name="model_id" maxlength="256" required>
+      <label for="account-model-system-{{ account.id }}">System text</label>
+      <textarea id="account-model-system-{{ account.id }}" name="system_text" maxlength="16384" required></textarea>
+      <p>Token limits and reasoning use defaults; edit the profile to change them.</p>
+      <button type="submit">Add model profile</button>
+    </form>
+  </details>
+  <button type="button" hx-delete="/fragments/ai-accounts/{{ account.id }}" hx-swap="none"
+    hx-confirm="Delete this unused account and its saved API key?">Delete account</button>
+  <p id="account-error-{{ account.id }}" role="alert"></p>
+</li>

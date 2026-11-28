@@ -21,7 +21,7 @@
       hx-delete="/fragments/ai-configurations/{{ values.id }}"
       hx-target="#configuration-{{ values.id }}"
       hx-swap="outerHTML"
-      hx-confirm="Are you sure you want to delete this model profile?">
+      hx-confirm="Delete this model profile? Its provider account and API key will remain.">
       Delete
     </button>
     <br>
@@ -30,10 +30,12 @@
     <br>
     {% include "configuration-form-fields.html" %}
 
+    <input type="hidden" name="original_method" value="{{ values.interaction_method }}">
+    <input type="hidden" name="original_url" value="{{ values.url }}">
     <label>
       <input type="checkbox" name="confirm_shared_connection_change" value="yes">
-      If this account is shared, I confirm that changing its interaction method
-      or API URL affects all its profiles and may send its saved key to the new URL.
+      I confirm that changing the interaction method or API URL affects all
+      profiles using this account and may send its saved key to the new URL.
     </label>
   </form>
 </li>

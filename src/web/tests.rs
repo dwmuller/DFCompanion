@@ -5,6 +5,162 @@ use axum::body::to_bytes;
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn should_reject_profile_edit_without_original_connection() {
+    let (app, _) = CompanionApp::new();
+    let profile = app
+        .ai
+        .configurations
+        .create(
+            "Profile",
+            genai::adapter::AdapterKind::OpenAI,
+            "model",
+            "https://example.com/",
+            "Be helpful",
+        )
+        .unwrap();
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri(format!("/fragments/ai-configurations/{}", profile.id))
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("name=Profile&interaction_method=OpenAI&model_id=model&url=https%3A%2F%2Fexample.com%2F&system_text=Be+helpful&context_window_tokens=8192&max_output_tokens=1024"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn should_create_an_independent_account_via_http() {
+    let (app, _) = CompanionApp::new();
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/fragments/ai-accounts")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(
+                    "name=Test+account&interaction_method=OpenAI&url=https%3A%2F%2Fexample.com%2F",
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("Test account"));
+    assert!(html.contains("hx-target=\"#account-list\""));
+}
+
+#[tokio::test]
+async fn should_create_a_model_for_an_account_via_http() {
+    let (app, _) = CompanionApp::new();
+    let id = app
+        .ai
+        .configurations
+        .create_account(
+            "Account",
+            genai::adapter::AdapterKind::OpenAI,
+            "https://example.com/",
+        )
+        .unwrap();
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/fragments/ai-accounts/{id}/models"))
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(
+                    "name=Profile&model_id=test-model&system_text=Be+helpful",
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        app.ai.configurations.list().unwrap().0[0].model_id,
+        "test-model"
+    );
+}
+
+#[tokio::test]
+async fn should_reject_deleting_an_account_in_use_via_http() {
+    let (app, _) = CompanionApp::new();
+    let id = app
+        .ai
+        .configurations
+        .create_account(
+            "Account",
+            genai::adapter::AdapterKind::OpenAI,
+            "https://example.com/",
+        )
+        .unwrap();
+    app.ai
+        .configurations
+        .create_model_for_account(&id, "Profile", "model", "Be helpful")
+        .unwrap();
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/fragments/ai-accounts/{id}"))
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("model profiles"));
+    assert!(html.contains("hx-swap-oob"));
+}
+
+#[tokio::test]
+async fn should_reject_cross_origin_account_creation() {
+    let (app, _) = CompanionApp::new();
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/fragments/ai-accounts")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, "https://other.example")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(
+                    "name=Account&interaction_method=OpenAI&url=https%3A%2F%2Fexample.com%2F",
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert!(app.ai.configurations.list_accounts().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn should_create_another_model_using_an_existing_account() {
     let (app, _) = CompanionApp::new();
     let first = app

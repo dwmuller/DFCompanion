@@ -318,7 +318,7 @@ fn should_reload_model_profiles_that_share_an_account() {
 }
 
 #[test]
-fn should_remove_account_and_key_when_deleting_last_model_profile() {
+fn should_keep_account_and_key_when_deleting_last_model_profile() {
     let repository = test_repository();
     let first = create(&repository, "First");
     repository.save_api_key(&first.id, "test-key").unwrap();
@@ -330,8 +330,11 @@ fn should_remove_account_and_key_when_deleting_last_model_profile() {
         .to_owned();
 
     repository.delete(&first.id).unwrap();
-    assert!(repository.vault.get(&account_id).unwrap().is_none());
-    assert!(repository.read().unwrap().accounts.is_empty());
+    assert_eq!(
+        repository.vault.get(&account_id).unwrap().as_deref(),
+        Some("test-key")
+    );
+    assert_eq!(repository.read().unwrap().accounts.len(), 1);
 }
 
 #[test]
@@ -339,6 +342,13 @@ fn should_restore_key_when_deletion_fails_to_persist() {
     let mut repository = test_repository();
     let profile = create(&repository, "First");
     repository.save_api_key(&profile.id, "test-key").unwrap();
+    let account_id = repository
+        .read()
+        .unwrap()
+        .account_id_for_profile(&profile.id)
+        .unwrap()
+        .to_owned();
+    repository.delete(&profile.id).unwrap();
     let blocker = std::env::temp_dir().join(format!(
         "dfcompanion-config-blocker-{}-{}",
         std::process::id(),
@@ -347,10 +357,10 @@ fn should_restore_key_when_deletion_fails_to_persist() {
     fs::write(&blocker, b"not a directory").unwrap();
     repository.path = Some(blocker.join("settings.json"));
 
-    assert!(repository.delete(&profile.id).is_err());
+    assert!(repository.delete_account(&account_id).is_err());
     assert_eq!(
-        repository.get_api_key_for_configuration(&profile).unwrap(),
-        "test-key"
+        repository.vault.get(&account_id).unwrap().as_deref(),
+        Some("test-key")
     );
     fs::remove_file(blocker).unwrap();
 }
@@ -373,15 +383,247 @@ fn should_require_confirmation_when_changing_a_shared_connection() {
     };
 
     assert!(repository
-        .update_with_limits(&first.id, input(), false)
+        .update_with_limits(&first.id, input(), false, None)
         .is_err());
     repository
-        .update_with_limits(&first.id, input(), true)
+        .update_with_limits(&first.id, input(), true, None)
         .unwrap();
     assert_eq!(
         repository.try_get(&second.id).unwrap().unwrap().url,
         "https://example.com/"
     );
+}
+
+#[test]
+fn should_require_confirmation_when_changing_a_connection_with_a_saved_key() {
+    let repository = test_repository();
+    let profile = create(&repository, "First");
+    repository.save_api_key(&profile.id, "test-key").unwrap();
+
+    let error = repository
+        .update(
+            &profile.id,
+            &profile.name,
+            profile.interaction_method,
+            &profile.model_id,
+            "https://other.example/",
+            &profile.system_text,
+        )
+        .unwrap_err();
+    assert!(error.contains("Confirm"));
+}
+
+#[test]
+fn should_create_a_profile_for_an_independent_account_with_its_existing_key() {
+    let repository = test_repository();
+    repository
+        .create_account(
+            "Account",
+            AdapterKind::OpenAI,
+            "https://api.example.com/v1/",
+        )
+        .unwrap();
+    let account = repository.list_accounts().unwrap().pop().unwrap();
+    repository
+        .save_account_api_key(&account.id, "test-key")
+        .unwrap();
+
+    let profile = repository
+        .create_model_for_account(&account.id, "Profile", "model", SYSTEM_TEXT)
+        .unwrap();
+    assert_eq!(
+        repository.get_api_key_for_configuration(&profile).unwrap(),
+        "test-key"
+    );
+}
+
+#[test]
+fn should_persist_an_independent_account_without_a_profile() {
+    let path = std::env::temp_dir().join(format!(
+        "dfcompanion-account-config-{}.json",
+        new_configuration_id().unwrap()
+    ));
+    let repository = ConfigurationRepository::load(path.clone()).unwrap();
+    let id = repository
+        .create_account("Account", AdapterKind::OpenAI, "https://example.com/v1/")
+        .unwrap();
+
+    let reloaded = ConfigurationRepository::load(path.clone()).unwrap();
+    assert_eq!(reloaded.read().unwrap().accounts[0].id, id);
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn should_reject_duplicate_account_names_when_creating_an_account() {
+    let repository = test_repository();
+    repository
+        .create_account("Account", AdapterKind::OpenAI, "https://example.com/")
+        .unwrap();
+
+    assert!(repository
+        .create_account("account", AdapterKind::OpenAI, "https://example.com/")
+        .unwrap_err()
+        .contains("already exists"));
+}
+
+#[test]
+fn should_require_confirmation_when_changing_an_account_connection() {
+    let repository = test_repository();
+    let id = repository
+        .create_account("Account", AdapterKind::OpenAI, "https://example.com/")
+        .unwrap();
+
+    assert!(repository
+        .update_account(
+            &id,
+            "Account",
+            AdapterKind::OpenAI,
+            "https://other.example/",
+            false,
+            None
+        )
+        .unwrap_err()
+        .contains("Confirm"));
+}
+
+#[test]
+fn should_reject_stale_account_edits_after_connection_changes() {
+    let repository = test_repository();
+    let id = repository
+        .create_account("Account", AdapterKind::OpenAI, "https://example.com/")
+        .unwrap();
+    repository
+        .update_account(
+            &id,
+            "Account",
+            AdapterKind::OpenAI,
+            "https://other.example/",
+            true,
+            None,
+        )
+        .unwrap();
+
+    assert!(repository
+        .update_account(
+            &id,
+            "Account",
+            AdapterKind::OpenAI,
+            "https://example.com/",
+            true,
+            Some((AdapterKind::OpenAI, "https://example.com/")),
+        )
+        .unwrap_err()
+        .contains("changed while this form was open"));
+}
+
+#[test]
+fn should_clear_custom_discovery_for_an_account_without_profiles() {
+    let repository = test_repository();
+    let profile = create(&repository, "First");
+    let account_id = repository
+        .read()
+        .unwrap()
+        .account_id_for_profile(&profile.id)
+        .unwrap()
+        .to_owned();
+    repository
+        .set_discovery_override(
+            &profile.id,
+            "https://api.openai.com/v1/catalog",
+            Some(AdapterKind::OpenAI),
+            false,
+            false,
+        )
+        .unwrap();
+    repository.delete(&profile.id).unwrap();
+
+    repository.clear_account_discovery(&account_id).unwrap();
+    repository
+        .update_account(
+            &account_id,
+            "Account",
+            AdapterKind::OpenAI,
+            "https://other.example/",
+            true,
+            None,
+        )
+        .unwrap();
+}
+
+#[test]
+fn should_reject_deletion_when_an_account_has_model_profiles() {
+    let repository = test_repository();
+    let profile = create(&repository, "First");
+    let account_id = repository
+        .read()
+        .unwrap()
+        .account_id_for_profile(&profile.id)
+        .unwrap()
+        .to_owned();
+
+    assert!(repository
+        .delete_account(&account_id)
+        .unwrap_err()
+        .contains("model profiles"));
+}
+
+#[test]
+fn should_remove_key_when_deleting_an_unused_account() {
+    let repository = test_repository();
+    repository
+        .create_account(
+            "Account",
+            AdapterKind::OpenAI,
+            "https://api.example.com/v1/",
+        )
+        .unwrap();
+    let account = repository.list_accounts().unwrap().pop().unwrap();
+    repository
+        .save_account_api_key(&account.id, "test-key")
+        .unwrap();
+
+    repository.delete_account(&account.id).unwrap();
+    assert!(repository.vault.get(&account.id).unwrap().is_none());
+}
+
+#[test]
+fn should_reject_stale_profile_edits_after_account_connection_changes() {
+    let repository = test_repository();
+    let profile = create(&repository, "First");
+    let account_id = repository
+        .read()
+        .unwrap()
+        .account_id_for_profile(&profile.id)
+        .unwrap()
+        .to_owned();
+    repository
+        .update_account(
+            &account_id,
+            "Account",
+            AdapterKind::OpenAI,
+            "https://other.example/",
+            true,
+            None,
+        )
+        .unwrap();
+
+    let result = repository.update_with_limits(
+        &profile.id,
+        ModelProfileInput {
+            name: &profile.name,
+            interaction_method: profile.interaction_method,
+            model_id: &profile.model_id,
+            url: &profile.url,
+            system_text: &profile.system_text,
+            token_budget: profile.token_budget(),
+            reasoning_mode: profile.reasoning_mode,
+        },
+        false,
+        Some((profile.interaction_method, &profile.url)),
+    );
+    assert!(result
+        .unwrap_err()
+        .contains("changed while this form was open"));
 }
 
 #[test]

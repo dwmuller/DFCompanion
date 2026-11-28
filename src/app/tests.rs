@@ -867,7 +867,7 @@ async fn configuration_api_supports_rename_and_delete() {
     let configurations = &app.ai.configurations;
     let create_body = |name: &str| {
         format!(
-            "name={name}&interaction_method=OpenAI&model_id=gpt-test&url=https%3A%2F%2Fapi.openai.com%2Fv1%2F&system_text=Use+the+provided+evidence.&context_window_tokens=32768&max_output_tokens=8192&reasoning_mode=default"
+            "name={name}&interaction_method=OpenAI&model_id=gpt-test&url=https%3A%2F%2Fapi.openai.com%2Fv1%2F&original_method=OpenAI&original_url=https%3A%2F%2Fapi.openai.com%2Fv1%2F&system_text=Use+the+provided+evidence.&context_window_tokens=32768&max_output_tokens=8192&reasoning_mode=default"
         )
     };
     let create = |name: &str| {

@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    {% include "htmx-config.html" %}
+    <title>Provider Accounts — DFCompanion</title>
+    <script src="/assets/htmx.min.js" defer></script>
+    <link rel="stylesheet" href="/assets/style.css">
+  </head>
+  <body>
+    <h1>Provider Accounts</h1>
+    <p>Accounts and their vault keys remain available even when no model profiles use them.</p>
+    <p><a href="/ai-configurations">Back to model profiles</a> · <a href="/">Back to chat</a></p>
+    <ul id="account-list">
+      {% for account in accounts %}
+      {% include "account-summary.html" %}
+      {% endfor %}
+    </ul>
+    {% include "account-create.html" %}
+  </body>
+</html>

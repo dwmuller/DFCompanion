@@ -65,6 +65,27 @@ struct ConfigurationForm {
     #[serde(default = "default_reasoning_mode_form")]
     reasoning_mode: String,
     confirm_shared_connection_change: Option<String>,
+    original_method: Option<String>,
+    original_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AccountForm {
+    name: String,
+    interaction_method: String,
+    url: String,
+    original_method: Option<String>,
+    original_url: Option<String>,
+    confirm_connection_change: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AccountModelForm {
+    name: String,
+    model_id: String,
+    system_text: String,
 }
 
 #[derive(Deserialize)]
@@ -149,6 +170,31 @@ pub fn router(app: Arc<CompanionApp>) -> Router {
     Router::new()
         .route("/", get(index))
         .route("/ai-configurations", get(configurations_page))
+        .route("/ai-accounts", get(accounts_page))
+        .route(
+            "/fragments/ai-accounts",
+            post(create_account_fragment).layer(DefaultBodyLimit::max(8_192)),
+        )
+        .route(
+            "/fragments/ai-accounts/:id",
+            put(update_account_fragment)
+                .delete(delete_account_fragment)
+                .layer(DefaultBodyLimit::max(8_192)),
+        )
+        .route(
+            "/fragments/ai-accounts/:id/key",
+            put(save_account_key_fragment)
+                .delete(forget_account_key_fragment)
+                .layer(DefaultBodyLimit::max(8_192)),
+        )
+        .route(
+            "/fragments/ai-accounts/:id/models",
+            post(create_account_model_fragment).layer(DefaultBodyLimit::max(65_536)),
+        )
+        .route(
+            "/fragments/ai-accounts/:id/discovery",
+            axum::routing::delete(clear_account_discovery_fragment),
+        )
         .route("/chat", post(chat))
         .route("/chat/clear", post(clear_chat))
         .route("/chat/clear/cancel", get(|| async { "Clear cancelled." }))
@@ -487,6 +533,217 @@ async fn configurations_page(State(app): State<Arc<CompanionApp>>) -> Response {
         ),
         Err(err) => render_error_response("configurations page", err),
     }
+}
+
+async fn accounts_page(State(app): State<Arc<CompanionApp>>) -> Response {
+    let accounts = match app.ai.configurations.list_accounts() {
+        Ok(accounts) => accounts,
+        Err(error) => return (StatusCode::SERVICE_UNAVAILABLE, error).into_response(),
+    };
+    let items = accounts
+        .into_iter()
+        .map(templates::AccountListItem::from_account)
+        .collect::<Result<Vec<_>, _>>();
+    fragment_response(
+        StatusCode::OK,
+        items.and_then(|items| templates::render_accounts_page(&items)),
+        "provider accounts",
+    )
+}
+
+#[allow(clippy::result_large_err)]
+fn account_item(app: &CompanionApp, id: &str) -> Result<templates::AccountListItem, Response> {
+    let accounts = app
+        .ai
+        .configurations
+        .list_accounts()
+        .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error).into_response())?;
+    let account = accounts
+        .into_iter()
+        .find(|account| account.id == id)
+        .ok_or_else(|| {
+            (StatusCode::NOT_FOUND, "Provider account was not found.").into_response()
+        })?;
+    templates::AccountListItem::from_account(account)
+        .map_err(|error| render_error_response("provider account", error))
+}
+
+fn account_error_response(status: StatusCode, id: &str, error: &str) -> Response {
+    fragment_response(
+        status,
+        templates::render_account_error(id, error),
+        "provider account error",
+    )
+}
+
+fn account_summary_response(app: &CompanionApp, id: &str) -> Response {
+    match account_item(app, id) {
+        Ok(item) => fragment_response(
+            StatusCode::OK,
+            templates::render_account_summary(&item),
+            "provider account",
+        ),
+        Err(response) => response,
+    }
+}
+
+async fn create_account_fragment(
+    State(app): State<Arc<CompanionApp>>,
+    headers: HeaderMap,
+    Form(form): Form<AccountForm>,
+) -> Response {
+    if let Err(status) = validate_local_origin(&headers) {
+        return account_error_response(status, "new", "Request origin not allowed.");
+    }
+    let Some(method) = supported_interaction_method_from_name(&form.interaction_method) else {
+        return account_error_response(
+            StatusCode::BAD_REQUEST,
+            "new",
+            "Invalid interaction method.",
+        );
+    };
+    let id = match app
+        .ai
+        .configurations
+        .create_account(&form.name, method, &form.url)
+    {
+        Ok(id) => id,
+        Err(error) => return account_error_response(StatusCode::BAD_REQUEST, "new", &error),
+    };
+    match account_item(&app, &id) {
+        Ok(item) => fragment_response(
+            StatusCode::OK,
+            templates::render_created_account(&item),
+            "created provider account",
+        ),
+        Err(response) => response,
+    }
+}
+
+async fn update_account_fragment(
+    State(app): State<Arc<CompanionApp>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Form(form): Form<AccountForm>,
+) -> Response {
+    if let Err(status) = validate_local_origin(&headers) {
+        return account_error_response(status, &id, "Request origin not allowed.");
+    }
+    let Some(method) = supported_interaction_method_from_name(&form.interaction_method) else {
+        return account_error_response(StatusCode::BAD_REQUEST, &id, "Invalid interaction method.");
+    };
+    let original = match (
+        form.original_method.as_deref(),
+        form.original_url.as_deref(),
+    ) {
+        (Some(method), Some(url)) => {
+            supported_interaction_method_from_name(method).map(|method| (method, url))
+        }
+        _ => None,
+    };
+    let Some(original) = original else {
+        return account_error_response(
+            StatusCode::BAD_REQUEST,
+            &id,
+            "Reload the account form before saving.",
+        );
+    };
+    if let Err(error) = app.ai.configurations.update_account(
+        &id,
+        &form.name,
+        method,
+        &form.url,
+        form.confirm_connection_change.is_some(),
+        Some(original),
+    ) {
+        return account_error_response(StatusCode::BAD_REQUEST, &id, &error);
+    }
+    account_summary_response(&app, &id)
+}
+
+async fn delete_account_fragment(
+    State(app): State<Arc<CompanionApp>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(status) = validate_local_origin(&headers) {
+        return account_error_response(status, &id, "Request origin not allowed.");
+    }
+    if let Err(error) = app.ai.configurations.delete_account(&id) {
+        return account_error_response(StatusCode::BAD_REQUEST, &id, &error);
+    }
+    fragment_response(
+        StatusCode::OK,
+        Ok(as_partial("", &format!("#account-{id}"), "delete")),
+        "deleted provider account",
+    )
+}
+
+async fn save_account_key_fragment(
+    State(app): State<Arc<CompanionApp>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Form(form): Form<ApiKeyForm>,
+) -> Response {
+    if let Err(status) = validate_local_origin(&headers) {
+        return account_error_response(status, &id, "Request origin not allowed.");
+    }
+    if let Err(error) = app
+        .ai
+        .configurations
+        .save_account_api_key(&id, &form.api_key)
+    {
+        return account_error_response(StatusCode::BAD_REQUEST, &id, &error);
+    }
+    account_summary_response(&app, &id)
+}
+
+async fn forget_account_key_fragment(
+    State(app): State<Arc<CompanionApp>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(status) = validate_local_origin(&headers) {
+        return account_error_response(status, &id, "Request origin not allowed.");
+    }
+    if let Err(error) = app.ai.configurations.forget_account_api_key(&id) {
+        return account_error_response(StatusCode::SERVICE_UNAVAILABLE, &id, &error);
+    }
+    account_summary_response(&app, &id)
+}
+
+async fn create_account_model_fragment(
+    State(app): State<Arc<CompanionApp>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Form(form): Form<AccountModelForm>,
+) -> Response {
+    if let Err(status) = validate_local_origin(&headers) {
+        return account_error_response(status, &id, "Request origin not allowed.");
+    }
+    if let Err(error) = app.ai.configurations.create_model_for_account(
+        &id,
+        &form.name,
+        &form.model_id,
+        &form.system_text,
+    ) {
+        return account_error_response(StatusCode::BAD_REQUEST, &id, &error);
+    }
+    account_summary_response(&app, &id)
+}
+
+async fn clear_account_discovery_fragment(
+    State(app): State<Arc<CompanionApp>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(status) = validate_local_origin(&headers) {
+        return account_error_response(status, &id, "Request origin not allowed.");
+    }
+    if let Err(error) = app.ai.configurations.clear_account_discovery(&id) {
+        return account_error_response(StatusCode::INTERNAL_SERVER_ERROR, &id, &error);
+    }
+    account_summary_response(&app, &id)
 }
 
 fn fragment_response(
@@ -864,6 +1121,28 @@ async fn update_configuration_fragment(
             );
         }
     };
+    let expected_connection = match (
+        form.original_method.as_deref(),
+        form.original_url.as_deref(),
+    ) {
+        (Some(method), Some(url)) => match supported_interaction_method_from_name(method) {
+            Some(method) => Some((method, url)),
+            None => {
+                return configuration_form_error_response(
+                    StatusCode::BAD_REQUEST,
+                    &id,
+                    "Reload the form before saving.",
+                )
+            }
+        },
+        _ => {
+            return configuration_form_error_response(
+                StatusCode::BAD_REQUEST,
+                &id,
+                "Reload the form before saving.",
+            )
+        }
+    };
     let configuration = match app.ai.configurations.update_with_limits(
         &id,
         ModelProfileInput {
@@ -879,6 +1158,7 @@ async fn update_configuration_fragment(
             reasoning_mode,
         },
         form.confirm_shared_connection_change.is_some(),
+        expected_connection,
     ) {
         Ok(configuration) => configuration,
         Err(error) => {

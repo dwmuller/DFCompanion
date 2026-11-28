@@ -6,7 +6,10 @@ use std::fmt;
 use askama::Template;
 
 use crate::{
-    ai_config::{supported_interaction_methods, AiConfiguration, ReasoningMode, TokenBudget},
+    ai_config::{
+        supported_interaction_methods, AiConfiguration, ProviderAccountSummary, ReasoningMode,
+        TokenBudget,
+    },
     ai_providers::Provider,
     app::ChatState,
     game_state::{LifecycleState, LifecycleStatus},
@@ -71,6 +74,54 @@ impl ConfigurationListItem {
 struct InteractionMethodOption {
     value: String,
     label: String,
+}
+
+/// Account details rendered on the provider-account management page.
+pub struct AccountListItem {
+    pub id: String,
+    name: String,
+    url: String,
+    interaction_method: String,
+    interaction_label: String,
+    profile_count: usize,
+    api_key_saved: bool,
+    interaction_methods: Vec<InteractionMethodOption>,
+    has_custom_discovery: bool,
+}
+
+impl AccountListItem {
+    pub fn from_account(account: ProviderAccountSummary) -> Result<Self, RenderError> {
+        let interaction_method =
+            crate::ai_config::supported_interaction_method_name(account.interaction_method)
+                .ok_or_else(|| {
+                    RenderError::new("Unsupported provider account interaction method.")
+                })?;
+        let interaction_label =
+            crate::ai_config::supported_interaction_method_label(account.interaction_method)
+                .ok_or_else(|| {
+                    RenderError::new("Unsupported provider account interaction method.")
+                })?;
+        Ok(Self {
+            id: account.id,
+            name: account.name,
+            url: account.url,
+            interaction_method: interaction_method.to_owned(),
+            interaction_label: interaction_label.to_owned(),
+            profile_count: account.profile_count,
+            api_key_saved: account.api_key_saved,
+            interaction_methods: account_method_options(),
+            has_custom_discovery: account.has_custom_discovery,
+        })
+    }
+}
+
+fn account_method_options() -> Vec<InteractionMethodOption> {
+    supported_interaction_methods()
+        .map(|method| InteractionMethodOption {
+            value: method.name.to_owned(),
+            label: method.label.to_owned(),
+        })
+        .collect()
 }
 
 struct ProviderOption {
@@ -313,6 +364,33 @@ struct ConfigurationsPageTemplate<'a> {
 }
 
 #[derive(Template)]
+#[template(path = "ai-accounts.html")]
+struct AccountsPageTemplate<'a> {
+    accounts: &'a [AccountListItem],
+    interaction_methods: Vec<InteractionMethodOption>,
+}
+
+#[derive(Template)]
+#[template(path = "account-summary.html")]
+struct AccountSummaryTemplate<'a> {
+    account: &'a AccountListItem,
+}
+
+#[derive(Template)]
+#[template(path = "account-created.html")]
+struct AccountCreatedTemplate<'a> {
+    account: &'a AccountListItem,
+    interaction_methods: Vec<InteractionMethodOption>,
+}
+
+#[derive(Template)]
+#[template(path = "account-error.html")]
+struct AccountErrorTemplate<'a> {
+    id: &'a str,
+    error: &'a str,
+}
+
+#[derive(Template)]
 #[template(path = "configuration-list.html")]
 struct ConfigurationListTemplate<'a> {
     configurations: &'a [ConfigurationListItem],
@@ -535,6 +613,30 @@ pub fn render_configuration_list(
     configurations: &[ConfigurationListItem],
 ) -> Result<String, RenderError> {
     Ok(ConfigurationListTemplate { configurations }.render()?)
+}
+
+pub fn render_accounts_page(accounts: &[AccountListItem]) -> Result<String, RenderError> {
+    Ok(AccountsPageTemplate {
+        accounts,
+        interaction_methods: account_method_options(),
+    }
+    .render()?)
+}
+
+pub fn render_account_summary(account: &AccountListItem) -> Result<String, RenderError> {
+    Ok(AccountSummaryTemplate { account }.render()?)
+}
+
+pub fn render_created_account(account: &AccountListItem) -> Result<String, RenderError> {
+    Ok(AccountCreatedTemplate {
+        account,
+        interaction_methods: account_method_options(),
+    }
+    .render()?)
+}
+
+pub fn render_account_error(id: &str, error: &str) -> Result<String, RenderError> {
+    Ok(AccountErrorTemplate { id, error }.render()?)
 }
 
 /// Renders the active-configuration selector. With `oob` set, the fragment is

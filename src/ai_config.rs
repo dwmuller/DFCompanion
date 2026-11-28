@@ -250,6 +250,18 @@ pub struct DiscoveryTarget {
     pub key: Option<String>,
 }
 
+/// In-memory account summary for the management UI; never contains a credential.
+#[derive(Clone, Debug)]
+pub struct ProviderAccountSummary {
+    pub id: String,
+    pub name: String,
+    pub interaction_method: AdapterKind,
+    pub url: String,
+    pub profile_count: usize,
+    pub api_key_saved: bool,
+    pub has_custom_discovery: bool,
+}
+
 /// Persisted model and behavior settings referencing a provider account.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -421,6 +433,193 @@ impl ConfigurationRepository {
         Ok((profiles, configurations.active_id.clone()))
     }
 
+    pub fn list_accounts(&self) -> Result<Vec<ProviderAccountSummary>, String> {
+        let current = self.read()?;
+        current
+            .accounts
+            .iter()
+            .map(|account| {
+                Ok(ProviderAccountSummary {
+                    id: account.id.clone(),
+                    name: account.name.clone(),
+                    interaction_method: account.interaction_method,
+                    url: account.url.clone(),
+                    profile_count: current
+                        .configurations
+                        .iter()
+                        .filter(|profile| profile.account_id == account.id)
+                        .count(),
+                    api_key_saved: self.vault.get(&account.id)?.is_some(),
+                    has_custom_discovery: account.discovery.is_some(),
+                })
+            })
+            .collect()
+    }
+
+    pub fn create_account(
+        &self,
+        name: &str,
+        interaction_method: AdapterKind,
+        url: &str,
+    ) -> Result<String, String> {
+        validate_account_fields(name, interaction_method, url)?;
+        let mut current = self.write()?;
+        ensure_unique_account_name(&current.accounts, name, None)?;
+        let mut next = current.clone();
+        let id = new_configuration_id()?;
+        next.accounts.push(ProviderAccount {
+            id: id.clone(),
+            name: name.trim().to_owned(),
+            interaction_method,
+            url: normalize_url(url)?,
+            discovery: None,
+        });
+        self.persist(&next)?;
+        *current = next;
+        Ok(id)
+    }
+
+    pub fn update_account(
+        &self,
+        id: &str,
+        name: &str,
+        interaction_method: AdapterKind,
+        url: &str,
+        confirm_connection_change: bool,
+        expected_connection: Option<(AdapterKind, &str)>,
+    ) -> Result<(), String> {
+        validate_account_fields(name, interaction_method, url)?;
+        let mut current = self.write()?;
+        ensure_unique_account_name(&current.accounts, name, Some(id))?;
+        let mut next = current.clone();
+        let account = next
+            .accounts
+            .iter_mut()
+            .find(|account| account.id == id)
+            .ok_or_else(|| "Provider account was not found.".to_owned())?;
+        if let Some((expected_method, expected_url)) = expected_connection {
+            if account.interaction_method != expected_method
+                || normalize_url(&account.url)? != normalize_url(expected_url)?
+            {
+                return Err("The provider connection changed while this form was open. Reload the form before saving.".to_owned());
+            }
+        }
+        let normalized_url = normalize_url(url)?;
+        if account.discovery.is_some() && url_origin(&account.url)? != url_origin(&normalized_url)?
+        {
+            return Err(
+                "Remove the custom model-list endpoint before changing the chat service origin."
+                    .to_owned(),
+            );
+        }
+        if (account.interaction_method != interaction_method
+            || normalize_url(&account.url)? != normalized_url)
+            && !confirm_connection_change
+        {
+            return Err("Confirm that changing the connection affects its profiles and may send the saved key to the new URL.".to_owned());
+        }
+        account.name = name.trim().to_owned();
+        account.interaction_method = interaction_method;
+        account.url = normalized_url;
+        self.persist(&next)?;
+        *current = next;
+        Ok(())
+    }
+
+    /// Deletes an unused account and its credential, restoring the key if saving fails.
+    pub fn delete_account(&self, id: &str) -> Result<(), String> {
+        let mut current = self.write()?;
+        if !current.accounts.iter().any(|account| account.id == id) {
+            return Err("Provider account was not found.".to_owned());
+        }
+        if current
+            .configurations
+            .iter()
+            .any(|profile| profile.account_id == id)
+        {
+            return Err(
+                "Remove all model profiles using this account before deleting it.".to_owned(),
+            );
+        }
+        let mut next = current.clone();
+        next.accounts.retain(|account| account.id != id);
+        let previous_key = self.vault.get(id)?;
+        if previous_key.is_some() {
+            self.vault.forget(id)?;
+        }
+        if let Err(error) = self.persist(&next) {
+            if let Some(key) = previous_key {
+                if let Err(rollback_error) = self.vault.save(id, &key) {
+                    return Err(format!(
+                        "{error} API key rollback also failed: {rollback_error}"
+                    ));
+                }
+            }
+            return Err(error);
+        }
+        *current = next;
+        Ok(())
+    }
+
+    pub fn clear_account_discovery(&self, id: &str) -> Result<(), String> {
+        let mut current = self.write()?;
+        let mut next = current.clone();
+        let account = next
+            .accounts
+            .iter_mut()
+            .find(|account| account.id == id)
+            .ok_or_else(|| "Provider account was not found.".to_owned())?;
+        account.discovery = None;
+        self.persist(&next)?;
+        *current = next;
+        Ok(())
+    }
+
+    /// Creates a model profile from an existing account without copying another profile.
+    pub fn create_model_for_account(
+        &self,
+        account_id: &str,
+        name: &str,
+        model_id: &str,
+        system_text: &str,
+    ) -> Result<AiConfiguration, String> {
+        let mut current = self.write()?;
+        let account = current
+            .accounts
+            .iter()
+            .find(|account| account.id == account_id)
+            .ok_or_else(|| "Provider account was not found.".to_owned())?;
+        let token_budget = TokenBudget {
+            context_window_tokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
+            max_output_tokens: DEFAULT_MAX_OUTPUT_TOKENS,
+        };
+        validate_fields(
+            account.interaction_method,
+            name,
+            model_id,
+            &account.url,
+            system_text,
+            token_budget,
+        )?;
+        ensure_unique_name(&current.configurations, name, None)?;
+        let profile = ModelProfile {
+            id: new_configuration_id()?,
+            account_id: account_id.to_owned(),
+            name: name.trim().to_owned(),
+            model_id: model_id.trim().to_owned(),
+            system_text: system_text.trim().to_owned(),
+            context_window_tokens: token_budget.context_window_tokens,
+            max_output_tokens: token_budget.max_output_tokens,
+            reasoning_mode: ReasoningMode::Default,
+        };
+        let mut next = current.clone();
+        next.configurations.push(profile.clone());
+        let resolved = next.resolved(&profile)?;
+        self.persist(&next)?;
+        *current = next;
+        Ok(resolved)
+    }
+
     pub fn try_get(&self, id: &str) -> Result<Option<AiConfiguration>, String> {
         let configurations = self.read()?;
         configurations
@@ -483,6 +682,7 @@ impl ConfigurationRepository {
         )?;
         let mut current = self.write()?;
         ensure_unique_name(&current.configurations, input.name, None)?;
+        ensure_unique_account_name(&current.accounts, input.name, None)?;
         let id = new_configuration_id()?;
         let account = ProviderAccount {
             id: id.clone(),
@@ -569,6 +769,7 @@ impl ConfigurationRepository {
                 reasoning_mode: existing.reasoning_mode,
             },
             false,
+            None,
         )
     }
 
@@ -577,6 +778,7 @@ impl ConfigurationRepository {
         id: &str,
         input: ModelProfileInput<'_>,
         confirm_shared_connection_change: bool,
+        expected_connection: Option<(AdapterKind, &str)>,
     ) -> Result<AiConfiguration, String> {
         validate_fields(
             input.interaction_method,
@@ -595,6 +797,13 @@ impl ConfigurationRepository {
             .find(|account| account.id == account_id)
             .ok_or_else(|| "AI model profile refers to a missing provider account.".to_owned())?;
         let normalized_url = normalize_url(input.url)?;
+        if let Some((expected_method, expected_url)) = expected_connection {
+            if account.interaction_method != expected_method
+                || normalize_url(&account.url)? != normalize_url(expected_url)?
+            {
+                return Err("The provider connection changed while this form was open. Reload the form before saving.".to_owned());
+            }
+        }
         if account.discovery.is_some() && url_origin(&account.url)? != url_origin(&normalized_url)?
         {
             return Err(
@@ -604,18 +813,17 @@ impl ConfigurationRepository {
         }
         if (account.interaction_method != input.interaction_method
             || normalize_url(&account.url)? != normalized_url)
-            && current
+            && !confirm_shared_connection_change
+        {
+            let shared = current
                 .configurations
                 .iter()
                 .filter(|profile| profile.account_id == account_id)
                 .count()
-                > 1
-            && !confirm_shared_connection_change
-        {
-            return Err(
-                "Confirm that changing this connection affects every profile sharing the account."
-                    .to_owned(),
-            );
+                > 1;
+            if shared || self.vault.get(account_id)?.is_some() {
+                return Err("Confirm that changing this connection affects its profiles and may send the saved key to the new URL.".to_owned());
+            }
         }
         let mut next = current.clone();
         let configuration = next
@@ -647,7 +855,7 @@ impl ConfigurationRepository {
     pub fn delete(&self, id: &str) -> Result<bool, String> {
         let mut current = self.write()?;
         let mut next = current.clone();
-        let account_id = next.account_id_for_profile(id)?.to_owned();
+        next.account_id_for_profile(id)?;
         let original_len = next.configurations.len();
         next.configurations
             .retain(|configuration| configuration.id != id);
@@ -658,30 +866,7 @@ impl ConfigurationRepository {
         if was_active {
             next.active_id = None;
         }
-        let remove_account = !next
-            .configurations
-            .iter()
-            .any(|profile| profile.account_id == account_id);
-        let previous_key = if remove_account {
-            let key = self.vault.get(&account_id)?;
-            if key.is_some() {
-                self.vault.forget(&account_id)?;
-            }
-            next.accounts.retain(|account| account.id != account_id);
-            key
-        } else {
-            None
-        };
-        if let Err(error) = self.persist(&next) {
-            if let Some(key) = previous_key {
-                if let Err(rollback_error) = self.vault.save(&account_id, &key) {
-                    return Err(format!(
-                        "{error} API key rollback also failed: {rollback_error}"
-                    ));
-                }
-            }
-            return Err(error);
-        }
+        self.persist(&next)?;
         *current = next;
         Ok(was_active)
     }
@@ -874,15 +1059,27 @@ impl ConfigurationRepository {
     }
 
     pub fn save_api_key(&self, id: &str, key: &str) -> Result<(), String> {
-        if key.trim().is_empty() {
-            return Err("API key cannot be empty.".to_owned());
-        }
-        if key.len() > MAX_API_KEY_BYTES {
-            return Err("API key is too long.".to_owned());
-        }
+        validate_api_key(key)?;
         let current = self.write()?;
         let account_id = current.account_id_for_profile(id)?;
         self.vault.save(account_id, key.trim())
+    }
+
+    pub fn save_account_api_key(&self, id: &str, key: &str) -> Result<(), String> {
+        validate_api_key(key)?;
+        let current = self.write()?;
+        if !current.accounts.iter().any(|account| account.id == id) {
+            return Err("Provider account was not found.".to_owned());
+        }
+        self.vault.save(id, key.trim())
+    }
+
+    pub fn forget_account_api_key(&self, id: &str) -> Result<(), String> {
+        let current = self.write()?;
+        if !current.accounts.iter().any(|account| account.id == id) {
+            return Err("Provider account was not found.".to_owned());
+        }
+        self.vault.forget(id)
     }
 
     pub fn forget_api_key(&self, id: &str) -> Result<(), String> {
@@ -1031,6 +1228,36 @@ fn validate_fields(
     normalize_url(url).map(|_| ())
 }
 
+fn validate_account_fields(name: &str, method: AdapterKind, url: &str) -> Result<(), String> {
+    if name.trim().is_empty() || name.trim().len() > MAX_NAME_BYTES {
+        return Err(format!(
+            "Account name must contain between 1 and {MAX_NAME_BYTES} bytes."
+        ));
+    }
+    if !is_supported_interaction_method(method) {
+        return Err("Unsupported AI interaction method.".to_owned());
+    }
+    if url.trim().is_empty()
+        || url.trim().len() > MAX_URL_BYTES
+        || normalize_url(url)?.len() > MAX_URL_BYTES
+    {
+        return Err(format!(
+            "API URL must contain between 1 and {MAX_URL_BYTES} bytes."
+        ));
+    }
+    Ok(())
+}
+
+fn validate_api_key(key: &str) -> Result<(), String> {
+    if key.trim().is_empty() {
+        return Err("API key cannot be empty.".to_owned());
+    }
+    if key.len() > MAX_API_KEY_BYTES {
+        return Err("API key is too long.".to_owned());
+    }
+    Ok(())
+}
+
 pub(crate) fn normalize_url(url: &str) -> Result<String, String> {
     let mut parsed = parse_service_url(url, "API")?;
     let mut path = parsed.path().trim_end_matches('/').to_owned();
@@ -1102,6 +1329,19 @@ fn ensure_unique_name(
             && configuration.name.eq_ignore_ascii_case(name.trim())
     }) {
         return Err("An AI configuration with that name already exists.".to_owned());
+    }
+    Ok(())
+}
+
+fn ensure_unique_account_name(
+    accounts: &[ProviderAccount],
+    name: &str,
+    except_id: Option<&str>,
+) -> Result<(), String> {
+    if accounts.iter().any(|account| {
+        Some(account.id.as_str()) != except_id && account.name.eq_ignore_ascii_case(name.trim())
+    }) {
+        return Err("A provider account with that name already exists.".to_owned());
     }
     Ok(())
 }

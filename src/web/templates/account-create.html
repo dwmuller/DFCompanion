@@ -1,0 +1,21 @@
+<div id="new-account">
+  <details>
+    <summary>Add provider account</summary>
+    <form hx-post="/fragments/ai-accounts" hx-target="#new-account" hx-swap="outerHTML" hx-disable="find button">
+      <label for="new-account-name">Account name</label>
+      <input id="new-account-name" name="name" maxlength="128" required>
+      <label for="new-account-method">Interaction method</label>
+      <select id="new-account-method" name="interaction_method" required>
+        <option value="">Choose an interaction method</option>
+        {% for method in interaction_methods %}
+        <option value="{{ method.value }}">{{ method.label }}</option>
+        {% endfor %}
+      </select>
+      <label for="new-account-url">API base URL</label>
+      <input id="new-account-url" name="url" type="url" maxlength="512" required>
+      <p>Use HTTPS, or HTTP on localhost. Credentials cannot be included in the URL.</p>
+      <p id="account-error-new" role="alert"></p>
+      <button type="submit">Add account</button>
+    </form>
+  </details>
+</div>

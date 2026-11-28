@@ -2,9 +2,9 @@
 
 ## Current Focus
 
-- AI configuration restructuring is in progress. Model profiles can share a
-  provider account and its key, but account management is still embedded in
-  profile forms; add independent account management and model-independent
+- AI configuration restructuring is in progress. Provider accounts can be
+  managed independently, but profile forms still include account connection
+  and discovery settings. Complete the separation and add model-independent
   Personas with fortress-scoped selection. Outside a fortress, use a separately
   selected global Persona, also the default for fortresses without a selection.
   A missing saved Persona must prompt the player to choose another. Verify the

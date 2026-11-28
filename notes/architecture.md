@@ -209,13 +209,14 @@ on model-name inference to choose a provider.
 
 The configuration repository persists provider accounts separately from model
 profiles. Multiple profiles may share an account, its connection, and its vault
-key. Deleting a profile retains the account and key until the last profile is
-deleted; credential changes and deletion are serialized with configuration
-changes, with key restoration if persistence fails. A shared connection change
-requires explicit confirmation. Older combined profiles are loaded as one
+key. Deleting a profile retains its account and key; an unused account can be
+deleted explicitly. Credential changes and deletion are serialized with configuration
+changes, with key restoration if persistence fails. Changes to a shared
+connection or one with a saved key require explicit confirmation. Older combined profiles are loaded as one
 account per profile, retaining the existing ID for vault access. The split
-format is written on the next configuration change. Independent account
-management and Persona management remain future work.
+format is written on the next configuration change. Accounts can be managed
+independently, although profile forms still include connection settings.
+Persona management remains future work.
 
 Model profiles can optionally query the selected route's model-list endpoint.
 Discovery is an explicit editor action, merges provider suggestions with
