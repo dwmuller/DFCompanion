@@ -310,6 +310,41 @@ impl ConfigurationFile {
 pub struct ConfigurationRepository {
     path: Option<PathBuf>,
     configurations: RwLock<ConfigurationFile>,
+    vault: Box<dyn CredentialVault>,
+}
+
+trait CredentialVault: Send + Sync {
+    fn get(&self, id: &str) -> Result<Option<String>, String>;
+    fn save(&self, id: &str, key: &str) -> Result<(), String>;
+    fn forget(&self, id: &str) -> Result<(), String>;
+}
+
+struct OsCredentialVault;
+
+impl CredentialVault for OsCredentialVault {
+    fn get(&self, id: &str) -> Result<Option<String>, String> {
+        match credential_entry(id)?.get_password() {
+            Ok(key) => Ok(Some(key)),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(_) => Err("The operating system credential vault is unavailable.".to_owned()),
+        }
+    }
+
+    fn save(&self, id: &str, key: &str) -> Result<(), String> {
+        credential_entry(id)?.set_password(key).map_err(|_| {
+            "Could not save the API key to the operating system credential vault.".to_owned()
+        })
+    }
+
+    fn forget(&self, id: &str) -> Result<(), String> {
+        match credential_entry(id)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(_) => Err(
+                "Could not remove the API key from the operating system credential vault."
+                    .to_owned(),
+            ),
+        }
+    }
 }
 
 impl ConfigurationRepository {
@@ -317,6 +352,7 @@ impl ConfigurationRepository {
         Self {
             path: None,
             configurations: RwLock::new(ConfigurationFile::default()),
+            vault: Box::new(OsCredentialVault),
         }
     }
 
@@ -347,6 +383,7 @@ impl ConfigurationRepository {
         Ok(Self {
             path: Some(path),
             configurations: RwLock::new(configurations),
+            vault: Box::new(OsCredentialVault),
         })
     }
 
@@ -448,6 +485,41 @@ impl ConfigurationRepository {
         Ok(resolved)
     }
 
+    /// Creates a model profile that shares an existing profile's account and key.
+    pub fn create_with_shared_account(
+        &self,
+        existing_id: &str,
+        name: &str,
+        model_id: &str,
+    ) -> Result<AiConfiguration, String> {
+        let mut current = self.write()?;
+        let existing = current
+            .configurations
+            .iter()
+            .find(|profile| profile.id == existing_id)
+            .ok_or_else(|| "AI configuration was not found.".to_owned())?;
+        let resolved = current.resolved(existing)?;
+        validate_fields(
+            resolved.interaction_method,
+            name,
+            model_id,
+            &resolved.url,
+            &resolved.system_text,
+            resolved.token_budget(),
+        )?;
+        ensure_unique_name(&current.configurations, name, None)?;
+        let mut profile = existing.clone();
+        profile.id = new_configuration_id()?;
+        profile.name = name.trim().to_owned();
+        profile.model_id = model_id.trim().to_owned();
+        let mut next = current.clone();
+        next.configurations.push(profile.clone());
+        let resolved = next.resolved(&profile)?;
+        self.persist(&next)?;
+        *current = next;
+        Ok(resolved)
+    }
+
     pub fn update(
         &self,
         id: &str,
@@ -471,6 +543,7 @@ impl ConfigurationRepository {
                 token_budget: existing.token_budget(),
                 reasoning_mode: existing.reasoning_mode,
             },
+            false,
         )
     }
 
@@ -478,6 +551,7 @@ impl ConfigurationRepository {
         &self,
         id: &str,
         input: ModelProfileInput<'_>,
+        confirm_shared_connection_change: bool,
     ) -> Result<AiConfiguration, String> {
         validate_fields(
             input.interaction_method,
@@ -489,6 +563,28 @@ impl ConfigurationRepository {
         )?;
         let mut current = self.write()?;
         ensure_unique_name(&current.configurations, input.name, Some(id))?;
+        let account_id = current.account_id_for_profile(id)?;
+        let account = current
+            .accounts
+            .iter()
+            .find(|account| account.id == account_id)
+            .ok_or_else(|| "AI model profile refers to a missing provider account.".to_owned())?;
+        let normalized_url = normalize_url(input.url)?;
+        if (account.interaction_method != input.interaction_method
+            || normalize_url(&account.url)? != normalized_url)
+            && current
+                .configurations
+                .iter()
+                .filter(|profile| profile.account_id == account_id)
+                .count()
+                > 1
+            && !confirm_shared_connection_change
+        {
+            return Err(
+                "Confirm that changing this connection affects every profile sharing the account."
+                    .to_owned(),
+            );
+        }
         let mut next = current.clone();
         let configuration = next
             .configurations
@@ -508,9 +604,8 @@ impl ConfigurationRepository {
             .iter_mut()
             .find(|account| account.id == account_id)
             .ok_or_else(|| "AI model profile refers to a missing provider account.".to_owned())?;
-        account.name = input.name.trim().to_owned();
         account.interaction_method = input.interaction_method;
-        account.url = normalize_url(input.url)?;
+        account.url = normalized_url;
         let resolved = next.resolved(&updated)?;
         self.persist(&next)?;
         *current = next;
@@ -531,14 +626,30 @@ impl ConfigurationRepository {
         if was_active {
             next.active_id = None;
         }
-        if !next
+        let remove_account = !next
             .configurations
             .iter()
-            .any(|profile| profile.account_id == account_id)
-        {
+            .any(|profile| profile.account_id == account_id);
+        let previous_key = if remove_account {
+            let key = self.vault.get(&account_id)?;
+            if key.is_some() {
+                self.vault.forget(&account_id)?;
+            }
             next.accounts.retain(|account| account.id != account_id);
+            key
+        } else {
+            None
+        };
+        if let Err(error) = self.persist(&next) {
+            if let Some(key) = previous_key {
+                if let Err(rollback_error) = self.vault.save(&account_id, &key) {
+                    return Err(format!(
+                        "{error} API key rollback also failed: {rollback_error}"
+                    ));
+                }
+            }
+            return Err(error);
         }
-        self.persist(&next)?;
         *current = next;
         Ok(was_active)
     }
@@ -561,23 +672,57 @@ impl ConfigurationRepository {
     }
 
     pub fn has_api_key(&self, id: &str) -> Result<bool, String> {
-        let account_id = self.read()?.account_id_for_profile(id)?.to_owned();
-        match credential_entry(&account_id)?.get_password() {
-            Ok(_) => Ok(true),
-            Err(keyring::Error::NoEntry) => Ok(false),
-            Err(_) => Err("The operating system credential vault is unavailable.".to_owned()),
-        }
+        let current = self.read()?;
+        let account_id = current.account_id_for_profile(id)?;
+        Ok(self.vault.get(account_id)?.is_some())
     }
 
-    pub fn get_api_key(&self, id: &str) -> Result<String, String> {
-        let account_id = self.read()?.account_id_for_profile(id)?.to_owned();
-        match credential_entry(&account_id)?.get_password() {
-            Ok(key) => Ok(key),
-            Err(keyring::Error::NoEntry) => {
-                Err("No API key is saved for this AI configuration.".to_owned())
-            }
-            Err(_) => Err("The operating system credential vault is unavailable.".to_owned()),
+    pub fn account_name_for_profile(&self, id: &str) -> Result<String, String> {
+        let current = self.read()?;
+        let account_id = current.account_id_for_profile(id)?;
+        current
+            .accounts
+            .iter()
+            .find(|account| account.id == account_id)
+            .map(|account| account.name.clone())
+            .ok_or_else(|| "AI model profile refers to a missing provider account.".to_owned())
+    }
+
+    /// Reads a key only if the requested connection still matches the saved account.
+    pub fn api_key_for_connection(
+        &self,
+        id: &str,
+        method: AdapterKind,
+        url: &str,
+    ) -> Result<Option<String>, String> {
+        let current = self.read()?;
+        let account_id = current.account_id_for_profile(id)?;
+        let account = current
+            .accounts
+            .iter()
+            .find(|account| account.id == account_id)
+            .ok_or_else(|| "AI model profile refers to a missing provider account.".to_owned())?;
+        if account.interaction_method != method
+            || normalize_url(&account.url)? != normalize_url(url)?
+        {
+            return Err(
+                "The saved connection differs from the requested connection. Save changes or retry before using the API key."
+                    .to_owned(),
+            );
         }
+        self.vault.get(account_id)
+    }
+
+    pub fn get_api_key_for_configuration(
+        &self,
+        configuration: &AiConfiguration,
+    ) -> Result<String, String> {
+        self.api_key_for_connection(
+            &configuration.id,
+            configuration.interaction_method,
+            &configuration.url,
+        )?
+        .ok_or_else(|| "No API key is saved for this AI configuration.".to_owned())
     }
 
     pub fn save_api_key(&self, id: &str, key: &str) -> Result<(), String> {
@@ -587,23 +732,15 @@ impl ConfigurationRepository {
         if key.len() > MAX_API_KEY_BYTES {
             return Err("API key is too long.".to_owned());
         }
-        let account_id = self.read()?.account_id_for_profile(id)?.to_owned();
-        credential_entry(&account_id)?
-            .set_password(key.trim())
-            .map_err(|_| {
-                "Could not save the API key to the operating system credential vault.".to_owned()
-            })
+        let current = self.write()?;
+        let account_id = current.account_id_for_profile(id)?;
+        self.vault.save(account_id, key.trim())
     }
 
     pub fn forget_api_key(&self, id: &str) -> Result<(), String> {
-        let account_id = self.read()?.account_id_for_profile(id)?.to_owned();
-        match credential_entry(&account_id)?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(_) => Err(
-                "Could not remove the API key from the operating system credential vault."
-                    .to_owned(),
-            ),
-        }
+        let current = self.write()?;
+        let account_id = current.account_id_for_profile(id)?;
+        self.vault.forget(account_id)
     }
 
     fn read(&self) -> Result<RwLockReadGuard<'_, ConfigurationFile>, String> {
@@ -655,16 +792,9 @@ fn validate_file(file: &ConfigurationFile) -> Result<(), String> {
     }
     let mut ids = std::collections::HashSet::new();
     let mut names = std::collections::HashSet::new();
-    let mut profile_account_ids = std::collections::HashSet::new();
     for profile in &file.configurations {
         if profile.id.is_empty() || !ids.insert(profile.id.as_str()) {
             return Err("AI configuration file contains an invalid or duplicate ID.".to_owned());
-        }
-        if !profile_account_ids.insert(profile.account_id.as_str()) {
-            return Err(
-                "Sharing a provider account between model profiles is not supported yet."
-                    .to_owned(),
-            );
         }
         let configuration = file.resolved(profile)?;
         validate_fields(
@@ -797,330 +927,4 @@ fn credential_entry(id: &str) -> Result<Entry, String> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use genai::adapter::AdapterKind;
-
-    const SYSTEM_TEXT: &str = "Answer carefully.";
-
-    fn create(repository: &ConfigurationRepository, name: &str) -> AiConfiguration {
-        repository
-            .create(
-                name,
-                AdapterKind::OpenAI,
-                "test-model",
-                "https://api.openai.com/v1/",
-                SYSTEM_TEXT,
-            )
-            .unwrap()
-    }
-
-    #[test]
-    fn supported_interaction_methods_have_labels() {
-        assert_eq!(
-            supported_interaction_method_label(AdapterKind::OpenAI),
-            Some("OpenAI Chat Completions")
-        );
-        assert_eq!(
-            supported_interaction_method_label(AdapterKind::OpenAIResp),
-            Some("OpenAI Responses")
-        );
-        assert_eq!(
-            supported_interaction_method_label(AdapterKind::Anthropic),
-            Some("Anthropic")
-        );
-        assert_eq!(
-            supported_interaction_method_label(AdapterKind::Gemini),
-            None
-        );
-    }
-
-    #[test]
-    fn configuration_crud_tracks_selection_and_rename() {
-        let repository = ConfigurationRepository::in_memory();
-        let first = create(&repository, "Primary");
-        let second = create(&repository, "Secondary");
-        repository.set_active(Some(&first.id)).unwrap();
-
-        assert_eq!(repository.active().unwrap().unwrap().id, first.id);
-        repository.set_active(Some(&second.id)).unwrap();
-        let renamed = repository
-            .update(
-                &second.id,
-                "Renamed",
-                AdapterKind::Anthropic,
-                "claude-model",
-                "https://api.anthropic.com/",
-                "Custom system text.",
-            )
-            .unwrap();
-        assert_eq!(renamed.name, "Renamed");
-        assert_eq!(renamed.interaction_method, AdapterKind::Anthropic);
-        assert!(repository.delete(&second.id).unwrap());
-        assert!(repository.active().unwrap().is_none());
-        assert_eq!(repository.list().unwrap().0.len(), 1);
-    }
-
-    #[test]
-    fn configuration_names_and_connection_data_are_validated() {
-        let repository = ConfigurationRepository::in_memory();
-        create(&repository, "Primary");
-        let duplicate = repository.create(
-            "primary",
-            AdapterKind::Anthropic,
-            "model",
-            "https://api.anthropic.com/",
-            SYSTEM_TEXT,
-        );
-        assert!(duplicate.unwrap_err().contains("already exists"));
-
-        assert!(normalize_url("http://example.com/v1").is_err());
-        assert!(normalize_url("https://user:pass@example.com/v1").is_err());
-        assert_eq!(
-            normalize_url("https://example.com/v1").unwrap(),
-            "https://example.com/v1/"
-        );
-        assert_eq!(
-            normalize_url("https://openrouter.ai/api/v1/responses").unwrap(),
-            "https://openrouter.ai/api/v1/"
-        );
-        assert_eq!(
-            normalize_url("https://example.com/v1/chat/completions").unwrap(),
-            "https://example.com/v1/"
-        );
-    }
-
-    #[test]
-    fn persisted_configuration_metadata_never_contains_api_keys() {
-        let path = std::env::temp_dir().join(format!(
-            "dfcompanion-config-test-{}.json",
-            std::process::id()
-        ));
-        let repository = ConfigurationRepository::load(path.clone()).unwrap();
-        let configuration = create(&repository, "Primary");
-        repository
-            .update(
-                &configuration.id,
-                "Updated",
-                AdapterKind::OpenAIResp,
-                "gpt-test",
-                "https://api.openai.com/v1/",
-                "Updated system text.",
-            )
-            .unwrap();
-        let contents = fs::read_to_string(&path).unwrap();
-
-        assert!(contents.contains(&configuration.id));
-        assert!(contents.contains("Updated"));
-        assert!(contents.contains("system_text"));
-        assert!(!contents.contains("api_key"));
-        assert!(!contents.contains("secret"));
-
-        fs::remove_file(path).unwrap();
-    }
-
-    #[test]
-    fn should_supply_default_token_budgets_when_loading_older_configuration() {
-        let legacy: LegacyConfigurationFile = serde_json::from_value(serde_json::json!({
-            "configurations": [{
-                "id": "old",
-                "name": "Older profile",
-                "interaction_method": "OpenAI",
-                "model_id": "gpt-test",
-                "url": "https://api.openai.com/v1/",
-                "system_text": "Answer carefully."
-            }],
-            "active_id": "old"
-        }))
-        .unwrap();
-
-        let file = ConfigurationFile::from(legacy);
-        let configuration = file.resolved(&file.configurations[0]).unwrap();
-        assert_eq!(
-            (
-                configuration.context_window_tokens,
-                configuration.max_output_tokens,
-                configuration.input_token_budget()
-            ),
-            (
-                DEFAULT_CONTEXT_WINDOW_TOKENS,
-                DEFAULT_MAX_OUTPUT_TOKENS,
-                (DEFAULT_CONTEXT_WINDOW_TOKENS - DEFAULT_MAX_OUTPUT_TOKENS) as usize
-            )
-        );
-    }
-
-    #[test]
-    fn should_preserve_credential_identity_when_splitting_legacy_profiles() {
-        let legacy: LegacyConfigurationFile = serde_json::from_value(serde_json::json!({
-            "configurations": [{
-                "id": "existing",
-                "name": "DeepSeek",
-                "interaction_method": "Anthropic",
-                "model_id": "deepseek-flash",
-                "url": "https://api.deepseek.com/anthropic",
-                "system_text": "Answer carefully."
-            }],
-            "active_id": "existing"
-        }))
-        .unwrap();
-        let file = ConfigurationFile::from(legacy);
-
-        assert_eq!(file.account_id_for_profile("existing").unwrap(), "existing");
-        assert_eq!(file.active_id.as_deref(), Some("existing"));
-        let resolved = file.resolved(&file.configurations[0]).unwrap();
-        assert_eq!(resolved.interaction_method, AdapterKind::Anthropic);
-        assert_eq!(resolved.model_id, "deepseek-flash");
-        assert_eq!(resolved.url, "https://api.deepseek.com/anthropic");
-    }
-
-    #[test]
-    fn should_persist_split_accounts_when_an_existing_profile_is_saved() {
-        let path = std::env::temp_dir().join(format!(
-            "dfcompanion-config-split-test-{}.json",
-            std::process::id()
-        ));
-        let legacy = serde_json::json!({
-            "configurations": [{
-                "id": "existing",
-                "name": "DeepSeek",
-                "interaction_method": "Anthropic",
-                "model_id": "deepseek-flash",
-                "url": "https://api.deepseek.com/anthropic",
-                "system_text": "Answer carefully."
-            }],
-            "active_id": "existing"
-        });
-        fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
-
-        let repository = ConfigurationRepository::load(path.clone()).unwrap();
-        repository.set_active(Some("existing")).unwrap();
-        let persisted: serde_json::Value =
-            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        let reloaded = ConfigurationRepository::load(path.clone()).unwrap();
-        let active = reloaded.active().unwrap().unwrap();
-
-        assert_eq!(persisted["accounts"][0]["id"], "existing");
-        assert_eq!(persisted["configurations"][0]["account_id"], "existing");
-        assert!(persisted["configurations"][0].get("url").is_none());
-        assert_eq!(active.interaction_method, AdapterKind::Anthropic);
-        assert_eq!(active.model_id, "deepseek-flash");
-        assert_eq!(active.url, "https://api.deepseek.com/anthropic");
-        fs::remove_file(path).unwrap();
-    }
-
-    #[test]
-    fn should_reject_a_model_profile_with_a_missing_provider_account() {
-        let legacy: LegacyConfigurationFile = serde_json::from_value(serde_json::json!({
-            "configurations": [{
-                "id": "existing",
-                "name": "Test",
-                "interaction_method": "OpenAI",
-                "model_id": "model",
-                "url": "https://api.openai.com/v1/",
-                "system_text": "Answer carefully."
-            }],
-            "active_id": null
-        }))
-        .unwrap();
-        let mut file = ConfigurationFile::from(legacy);
-        file.accounts.clear();
-
-        assert!(validate_file(&file)
-            .unwrap_err()
-            .contains("missing provider account"));
-    }
-
-    #[test]
-    fn should_reject_shared_accounts_until_profile_management_supports_them() {
-        let legacy: LegacyConfigurationFile = serde_json::from_value(serde_json::json!({
-            "configurations": [{
-                "id": "existing",
-                "name": "First",
-                "interaction_method": "OpenAI",
-                "model_id": "model",
-                "url": "https://api.openai.com/v1/",
-                "system_text": "Answer carefully."
-            }],
-            "active_id": null
-        }))
-        .unwrap();
-        let mut file = ConfigurationFile::from(legacy);
-        let mut second = file.configurations[0].clone();
-        second.id = "second".to_owned();
-        second.name = "Second".to_owned();
-        file.configurations.push(second);
-
-        assert!(validate_file(&file)
-            .unwrap_err()
-            .contains("Sharing a provider account"));
-    }
-
-    #[test]
-    fn should_reject_token_budgets_when_output_consumes_too_much_context() {
-        let repository = ConfigurationRepository::in_memory();
-        let result = repository.create_with_limits(ModelProfileInput {
-            name: "Too small",
-            interaction_method: AdapterKind::OpenAI,
-            model_id: "model",
-            url: "https://api.openai.com/v1/",
-            system_text: SYSTEM_TEXT,
-            token_budget: TokenBudget {
-                context_window_tokens: 11_999,
-                max_output_tokens: 8_000,
-            },
-            reasoning_mode: ReasoningMode::Default,
-        });
-
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn reasoning_modes_should_round_trip_and_map_to_genai_effort() {
-        assert!(ReasoningMode::from_name("default")
-            .unwrap()
-            .effort()
-            .is_none());
-        assert!(matches!(
-            ReasoningMode::from_name("off").unwrap().effort(),
-            Some(ReasoningEffort::Zero)
-        ));
-        assert!(matches!(
-            ReasoningMode::from_name("high").unwrap().effort(),
-            Some(ReasoningEffort::High)
-        ));
-        assert!(matches!(
-            ReasoningMode::Default.compaction_effort(),
-            ReasoningEffort::Low
-        ));
-    }
-
-    #[test]
-    fn deleting_an_inactive_configuration_preserves_active_selection() {
-        let repository = ConfigurationRepository::in_memory();
-        let first = create(&repository, "First");
-        let second = create(&repository, "Second");
-        repository.set_active(Some(&first.id)).unwrap();
-
-        assert!(!repository.delete(&second.id).unwrap());
-        assert_eq!(repository.active().unwrap().unwrap().id, first.id);
-    }
-
-    #[test]
-    fn supported_interaction_method_names_round_trip() {
-        for adapter in supported_interaction_methods() {
-            assert_eq!(
-                supported_interaction_method_from_name(adapter.name),
-                Some(adapter.kind),
-                "interaction method {} did not round-trip",
-                adapter.name
-            );
-            assert_eq!(
-                supported_interaction_method_name(adapter.kind),
-                Some(adapter.name),
-                "interaction method {:?} did not round-trip",
-                adapter.kind
-            );
-        }
-    }
-}
+mod tests;

@@ -64,6 +64,14 @@ struct ConfigurationForm {
     max_output_tokens: u32,
     #[serde(default = "default_reasoning_mode_form")]
     reasoning_mode: String,
+    confirm_shared_connection_change: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SharedAccountForm {
+    name: String,
+    model_id: String,
 }
 
 fn default_reasoning_mode_form() -> String {
@@ -169,6 +177,10 @@ pub fn router(app: Arc<CompanionApp>) -> Router {
                 .put(save_api_key_fragment)
                 .delete(forget_api_key_fragment)
                 .layer(DefaultBodyLimit::max(8_192)),
+        )
+        .route(
+            "/fragments/ai-configurations/:id/shared-model",
+            post(create_shared_model_fragment).layer(DefaultBodyLimit::max(8_192)),
         )
         .route(
             "/fragments/ai-configurations/active",
@@ -419,9 +431,13 @@ fn configuration_items(
             let api_key_saved = repository
                 .has_api_key(&configuration.id)
                 .map_err(|error| RenderError::new(&error.to_string()))?;
+            let account_name = repository
+                .account_name_for_profile(&configuration.id)
+                .map_err(|error| RenderError::new(&error))?;
 
             Ok(ConfigurationListItem::from_configuration(
                 &configuration,
+                account_name,
                 api_key_saved,
             ))
         })
@@ -593,6 +609,37 @@ async fn create_configuration_fragment(
     fragment_response(StatusCode::OK, rendered, "created configuration")
 }
 
+async fn create_shared_model_fragment(
+    State(app): State<Arc<CompanionApp>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Form(form): Form<SharedAccountForm>,
+) -> Response {
+    if let Err(status) = validate_local_origin(&headers) {
+        return configuration_form_error_response(status, &id, "Request origin not allowed.");
+    }
+    let configuration =
+        match app
+            .ai
+            .configurations
+            .create_with_shared_account(&id, &form.name, &form.model_id)
+        {
+            Ok(configuration) => configuration,
+            Err(error) => {
+                return configuration_form_error_response(StatusCode::BAD_REQUEST, &id, &error);
+            }
+        };
+    let item = match configuration_item(&app, &configuration) {
+        Ok(item) => item,
+        Err(response) => return response,
+    };
+    fragment_response(
+        StatusCode::OK,
+        templates::render_configuration_summary(&item).and_then(|html| with_selector(&app, html)),
+        "shared model profile",
+    )
+}
+
 /// Handles GET requests for the list of built-in AI providers.
 async fn list_providers() -> Response {
     match crate::ai_providers::built_in_providers() {
@@ -618,17 +665,6 @@ async fn discover_configuration_models(
 ) -> Response {
     if let Err(status) = validate_local_origin(&headers) {
         return (status, "Request origin not allowed.").into_response();
-    }
-    if id != "new" && !matches!(app.ai.configurations.try_get(&id), Ok(Some(_))) {
-        return fragment_response(
-            StatusCode::OK,
-            templates::render_model_discovery_result(
-                &id,
-                &[],
-                "This model profile no longer exists. Close and reload the form.",
-            ),
-            "model discovery",
-        );
     }
     let method = match supported_interaction_method_from_name(&form.interaction_method) {
         Some(method) => method,
@@ -657,18 +693,12 @@ async fn discover_configuration_models(
     let key = if id == "new" {
         None
     } else {
-        match app.ai.configurations.has_api_key(&id) {
-            Ok(true) => match app.ai.configurations.get_api_key(&id) {
-                Ok(key) => Some(key),
-                Err(error) => {
-                    return fragment_response(
-                        StatusCode::OK,
-                        templates::render_model_discovery_result(&id, &[], &error),
-                        "model discovery",
-                    );
-                }
-            },
-            Ok(false) => None,
+        match app
+            .ai
+            .configurations
+            .api_key_for_connection(&id, method, &url)
+        {
+            Ok(key) => key,
             Err(error) => {
                 return fragment_response(
                     StatusCode::OK,
@@ -748,6 +778,7 @@ async fn update_configuration_fragment(
             },
             reasoning_mode,
         },
+        form.confirm_shared_connection_change.is_some(),
     ) {
         Ok(configuration) => configuration,
         Err(error) => {
@@ -759,7 +790,7 @@ async fn update_configuration_fragment(
         Err(response) => return response,
     };
     let rendered = templates::render_configuration_summary(&item)
-        .and_then(|created| with_selector(&app, created));
+        .and_then(|created| with_related_summaries(&app, &id, created));
     fragment_response(StatusCode::OK, rendered, "updated configuration")
 }
 
@@ -816,8 +847,14 @@ fn configuration_item(
         .configurations
         .has_api_key(&configuration.id)
         .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error).into_response())?;
+    let account_name = app
+        .ai
+        .configurations
+        .account_name_for_profile(&configuration.id)
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error).into_response())?;
     Ok(ConfigurationListItem::from_configuration(
         configuration,
+        account_name,
         has_api_key,
     ))
 }
@@ -875,8 +912,30 @@ fn with_selector(app: &CompanionApp, html: String) -> Result<String, RenderError
 
 fn summary_response(app: &CompanionApp, item: &ConfigurationListItem) -> Response {
     let rendered = templates::render_configuration_summary(item)
-        .and_then(|summary| with_selector(app, summary));
+        .and_then(|summary| with_related_summaries(app, &item.id, summary));
     fragment_response(StatusCode::OK, rendered, "AI configuration")
+}
+
+fn with_related_summaries(
+    app: &CompanionApp,
+    current_id: &str,
+    html: String,
+) -> Result<String, RenderError> {
+    let (items, _) = configuration_items(&app.ai.configurations)?;
+    let mut updates = String::new();
+    for item in items.iter().filter(|item| item.id != current_id) {
+        updates.push_str(&as_partial(
+            &templates::render_configuration_details(item)?,
+            &format!("#configuration-details-{}", item.id),
+            "outerHTML",
+        ));
+        updates.push_str(&as_partial(
+            &templates::render_configuration_key_controls(item)?,
+            &format!("#configuration-key-{}", item.id),
+            "outerHTML",
+        ));
+    }
+    with_selector(app, updates + &html)
 }
 
 /// Handles GET requests for the closed AI configuration summary fragment.
@@ -993,46 +1052,7 @@ async fn delete_configuration(
         Err(error) => return configuration_form_error_response(StatusCode::NOT_FOUND, &id, &error),
         Ok(None) => (), // Already gone. Odd, but no harm done. Desired state already achieved.
         Ok(Some(_)) => {
-            // If the configuration has an associated API key, we attempt to
-            // retrieve it so that we can roll it back in case the deletion
-            // fails.
-            let previous_key = match app.ai.configurations.has_api_key(&id) {
-                Ok(true) => match app.ai.configurations.get_api_key(&id) {
-                    Ok(key) => Some(key),
-                    Err(error) => {
-                        return configuration_form_error_response(
-                            StatusCode::SERVICE_UNAVAILABLE,
-                            &id,
-                            &error,
-                        )
-                    }
-                },
-                Ok(false) => None,
-                Err(error) => {
-                    return configuration_form_error_response(
-                        StatusCode::SERVICE_UNAVAILABLE,
-                        &id,
-                        &error,
-                    )
-                }
-            };
-            if let Err(error) = app.ai.configurations.forget_api_key(&id) {
-                return configuration_form_error_response(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    &id,
-                    &error,
-                );
-            }
             if let Err(error) = app.ai.configurations.delete(&id) {
-                let rollback = previous_key
-                    .map_or(Ok(()), |key| app.ai.configurations.save_api_key(&id, &key));
-                if let Err(rollback_error) = rollback {
-                    return configuration_form_error_response(
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        &id,
-                        &format!("{error} API key rollback also failed: {rollback_error}"),
-                    );
-                }
                 return configuration_form_error_response(
                     StatusCode::INTERNAL_SERVER_ERROR,
                     &id,

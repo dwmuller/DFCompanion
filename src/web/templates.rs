@@ -37,18 +37,24 @@ impl From<askama::Error> for RenderError {
 /// A configuration as shown in the list and the active-configuration selector.
 #[derive(Debug)]
 pub struct ConfigurationListItem {
-    id: String,
+    pub id: String,
     name: String,
+    account_name: String,
     interaction_method: String,
     model_id: String,
     api_key_saved: bool,
 }
 
 impl ConfigurationListItem {
-    pub fn from_configuration(configuration: &AiConfiguration, api_key_saved: bool) -> Self {
+    pub fn from_configuration(
+        configuration: &AiConfiguration,
+        account_name: String,
+        api_key_saved: bool,
+    ) -> Self {
         Self {
             id: configuration.id.clone(),
             name: configuration.name.clone(),
+            account_name,
             interaction_method: crate::ai_config::supported_interaction_method_name(
                 configuration.interaction_method,
             )
@@ -326,6 +332,18 @@ struct ConfigurationSummaryTemplate<'a> {
 }
 
 #[derive(Template)]
+#[template(path = "configuration-details.html")]
+struct ConfigurationDetailsTemplate<'a> {
+    configuration: &'a ConfigurationListItem,
+}
+
+#[derive(Template)]
+#[template(path = "configuration-key-controls.html")]
+struct ConfigurationKeyControlsTemplate<'a> {
+    configuration: &'a ConfigurationListItem,
+}
+
+#[derive(Template)]
 #[template(path = "configuration-api-key-form.html")]
 struct ApiKeyFormTemplate<'a> {
     configuration: &'a ConfigurationListItem,
@@ -532,6 +550,18 @@ pub fn render_configuration_summary(
     Ok(ConfigurationSummaryTemplate { configuration }.render()?)
 }
 
+pub fn render_configuration_details(
+    configuration: &ConfigurationListItem,
+) -> Result<String, RenderError> {
+    Ok(ConfigurationDetailsTemplate { configuration }.render()?)
+}
+
+pub fn render_configuration_key_controls(
+    configuration: &ConfigurationListItem,
+) -> Result<String, RenderError> {
+    Ok(ConfigurationKeyControlsTemplate { configuration }.render()?)
+}
+
 /// Renders the list item as a form for entering the configuration's API key.
 pub fn render_api_key_form(
     configuration: &ConfigurationListItem,
@@ -654,6 +684,7 @@ mod test {
         ConfigurationListItem {
             id: id.to_owned(),
             name: name.to_owned(),
+            account_name: name.to_owned(),
             interaction_method: "Anthropic".to_owned(),
             model_id: "test-model".to_owned(),
             api_key_saved: key_saved,
@@ -750,6 +781,7 @@ mod test {
                 max_output_tokens: crate::ai_config::DEFAULT_MAX_OUTPUT_TOKENS,
                 reasoning_mode: ReasoningMode::Default,
             },
+            "First".to_owned(),
             true,
         )];
 

@@ -2,9 +2,9 @@
 
 ## Current Focus
 
-- AI configuration restructuring is in progress. Provider account metadata is
-  now stored separately from model profiles, but the UI still creates one
-  account per profile; add reusable account management and model-independent
+- AI configuration restructuring is in progress. Model profiles can share a
+  provider account and its key, but account management is still embedded in
+  profile forms; add independent account management and model-independent
   Personas with fortress-scoped selection. Outside a fortress, use a separately
   selected global Persona, also the default for fortresses without a selection.
   A missing saved Persona must prompt the player to choose another. Custom model

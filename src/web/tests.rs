@@ -5,6 +5,87 @@ use axum::body::to_bytes;
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn should_create_another_model_using_an_existing_account() {
+    let (app, _) = CompanionApp::new();
+    let first = app
+        .ai
+        .configurations
+        .create(
+            "First",
+            genai::adapter::AdapterKind::OpenAI,
+            "first-model",
+            "https://api.openai.com/v1/",
+            "Answer carefully.",
+        )
+        .unwrap();
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/fragments/ai-configurations/{}/shared-model",
+                    first.id
+                ))
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("name=Second&model_id=second-model"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("second-model"));
+    assert!(html.contains("account: First"));
+}
+
+#[tokio::test]
+async fn should_reject_model_discovery_for_an_unsaved_connection() {
+    let (app, _) = CompanionApp::new();
+    let first = app
+        .ai
+        .configurations
+        .create(
+            "First",
+            genai::adapter::AdapterKind::OpenAI,
+            "first-model",
+            "https://api.openai.com/v1/",
+            "Answer carefully.",
+        )
+        .unwrap();
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/fragments/ai-configurations/{}/models", first.id))
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(
+                    "interaction_method=OpenAI&url=https%3A%2F%2Fexample.com%2F",
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("saved connection differs"));
+}
+
+#[tokio::test]
 async fn should_require_confirmation_before_queueing_clear() {
     let (app, mut queue) = CompanionApp::new();
     app.update_lifecycle(true, true, None, Some("session-1".to_owned()));
@@ -112,7 +193,7 @@ fn list_items_maps_summaries_and_marks_the_active_configuration() {
         },
     ]
     .into_iter()
-    .map(|c| ConfigurationListItem::from_configuration(&c, false))
+    .map(|c| ConfigurationListItem::from_configuration(&c, c.name.clone(), false))
     .collect::<Vec<_>>();
 
     let list = templates::render_configuration_list(&items).expect("list should render");

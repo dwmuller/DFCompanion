@@ -1,0 +1,479 @@
+use super::*;
+use genai::adapter::AdapterKind;
+use std::{collections::HashMap, sync::Mutex};
+
+const SYSTEM_TEXT: &str = "Answer carefully.";
+
+#[derive(Default)]
+struct TestVault(Mutex<HashMap<String, String>>);
+
+impl CredentialVault for TestVault {
+    fn get(&self, id: &str) -> Result<Option<String>, String> {
+        Ok(self.0.lock().unwrap().get(id).cloned())
+    }
+
+    fn save(&self, id: &str, key: &str) -> Result<(), String> {
+        self.0.lock().unwrap().insert(id.to_owned(), key.to_owned());
+        Ok(())
+    }
+
+    fn forget(&self, id: &str) -> Result<(), String> {
+        self.0.lock().unwrap().remove(id);
+        Ok(())
+    }
+}
+
+fn test_repository() -> ConfigurationRepository {
+    let mut repository = ConfigurationRepository::in_memory();
+    repository.vault = Box::<TestVault>::default();
+    repository
+}
+
+fn create(repository: &ConfigurationRepository, name: &str) -> AiConfiguration {
+    repository
+        .create(
+            name,
+            AdapterKind::OpenAI,
+            "test-model",
+            "https://api.openai.com/v1/",
+            SYSTEM_TEXT,
+        )
+        .unwrap()
+}
+
+#[test]
+fn supported_interaction_methods_have_labels() {
+    assert_eq!(
+        supported_interaction_method_label(AdapterKind::OpenAI),
+        Some("OpenAI Chat Completions")
+    );
+    assert_eq!(
+        supported_interaction_method_label(AdapterKind::OpenAIResp),
+        Some("OpenAI Responses")
+    );
+    assert_eq!(
+        supported_interaction_method_label(AdapterKind::Anthropic),
+        Some("Anthropic")
+    );
+    assert_eq!(
+        supported_interaction_method_label(AdapterKind::Gemini),
+        None
+    );
+}
+
+#[test]
+fn configuration_crud_tracks_selection_and_rename() {
+    let repository = test_repository();
+    let first = create(&repository, "Primary");
+    let second = create(&repository, "Secondary");
+    repository.set_active(Some(&first.id)).unwrap();
+
+    assert_eq!(repository.active().unwrap().unwrap().id, first.id);
+    repository.set_active(Some(&second.id)).unwrap();
+    let renamed = repository
+        .update(
+            &second.id,
+            "Renamed",
+            AdapterKind::Anthropic,
+            "claude-model",
+            "https://api.anthropic.com/",
+            "Custom system text.",
+        )
+        .unwrap();
+    assert_eq!(renamed.name, "Renamed");
+    assert_eq!(renamed.interaction_method, AdapterKind::Anthropic);
+    assert!(repository.delete(&second.id).unwrap());
+    assert!(repository.active().unwrap().is_none());
+    assert_eq!(repository.list().unwrap().0.len(), 1);
+}
+
+#[test]
+fn configuration_names_and_connection_data_are_validated() {
+    let repository = ConfigurationRepository::in_memory();
+    create(&repository, "Primary");
+    let duplicate = repository.create(
+        "primary",
+        AdapterKind::Anthropic,
+        "model",
+        "https://api.anthropic.com/",
+        SYSTEM_TEXT,
+    );
+    assert!(duplicate.unwrap_err().contains("already exists"));
+
+    assert!(normalize_url("http://example.com/v1").is_err());
+    assert!(normalize_url("https://user:pass@example.com/v1").is_err());
+    assert_eq!(
+        normalize_url("https://example.com/v1").unwrap(),
+        "https://example.com/v1/"
+    );
+    assert_eq!(
+        normalize_url("https://openrouter.ai/api/v1/responses").unwrap(),
+        "https://openrouter.ai/api/v1/"
+    );
+    assert_eq!(
+        normalize_url("https://example.com/v1/chat/completions").unwrap(),
+        "https://example.com/v1/"
+    );
+}
+
+#[test]
+fn persisted_configuration_metadata_never_contains_api_keys() {
+    let path = std::env::temp_dir().join(format!(
+        "dfcompanion-config-test-{}.json",
+        std::process::id()
+    ));
+    let repository = ConfigurationRepository::load(path.clone()).unwrap();
+    let configuration = create(&repository, "Primary");
+    repository
+        .update(
+            &configuration.id,
+            "Updated",
+            AdapterKind::OpenAIResp,
+            "gpt-test",
+            "https://api.openai.com/v1/",
+            "Updated system text.",
+        )
+        .unwrap();
+    let contents = fs::read_to_string(&path).unwrap();
+
+    assert!(contents.contains(&configuration.id));
+    assert!(contents.contains("Updated"));
+    assert!(contents.contains("system_text"));
+    assert!(!contents.contains("api_key"));
+    assert!(!contents.contains("secret"));
+
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn should_supply_default_token_budgets_when_loading_older_configuration() {
+    let legacy: LegacyConfigurationFile = serde_json::from_value(serde_json::json!({
+        "configurations": [{
+            "id": "old",
+            "name": "Older profile",
+            "interaction_method": "OpenAI",
+            "model_id": "gpt-test",
+            "url": "https://api.openai.com/v1/",
+            "system_text": "Answer carefully."
+        }],
+        "active_id": "old"
+    }))
+    .unwrap();
+
+    let file = ConfigurationFile::from(legacy);
+    let configuration = file.resolved(&file.configurations[0]).unwrap();
+    assert_eq!(
+        (
+            configuration.context_window_tokens,
+            configuration.max_output_tokens,
+            configuration.input_token_budget()
+        ),
+        (
+            DEFAULT_CONTEXT_WINDOW_TOKENS,
+            DEFAULT_MAX_OUTPUT_TOKENS,
+            (DEFAULT_CONTEXT_WINDOW_TOKENS - DEFAULT_MAX_OUTPUT_TOKENS) as usize
+        )
+    );
+}
+
+#[test]
+fn should_preserve_credential_identity_when_splitting_legacy_profiles() {
+    let legacy: LegacyConfigurationFile = serde_json::from_value(serde_json::json!({
+        "configurations": [{
+            "id": "existing",
+            "name": "DeepSeek",
+            "interaction_method": "Anthropic",
+            "model_id": "deepseek-flash",
+            "url": "https://api.deepseek.com/anthropic",
+            "system_text": "Answer carefully."
+        }],
+        "active_id": "existing"
+    }))
+    .unwrap();
+    let file = ConfigurationFile::from(legacy);
+
+    assert_eq!(file.account_id_for_profile("existing").unwrap(), "existing");
+    assert_eq!(file.active_id.as_deref(), Some("existing"));
+    let resolved = file.resolved(&file.configurations[0]).unwrap();
+    assert_eq!(resolved.interaction_method, AdapterKind::Anthropic);
+    assert_eq!(resolved.model_id, "deepseek-flash");
+    assert_eq!(resolved.url, "https://api.deepseek.com/anthropic");
+}
+
+#[test]
+fn should_persist_split_accounts_when_an_existing_profile_is_saved() {
+    let path = std::env::temp_dir().join(format!(
+        "dfcompanion-config-split-test-{}.json",
+        std::process::id()
+    ));
+    let legacy = serde_json::json!({
+        "configurations": [{
+            "id": "existing",
+            "name": "DeepSeek",
+            "interaction_method": "Anthropic",
+            "model_id": "deepseek-flash",
+            "url": "https://api.deepseek.com/anthropic",
+            "system_text": "Answer carefully."
+        }],
+        "active_id": "existing"
+    });
+    fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+
+    let repository = ConfigurationRepository::load(path.clone()).unwrap();
+    repository.set_active(Some("existing")).unwrap();
+    let persisted: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let reloaded = ConfigurationRepository::load(path.clone()).unwrap();
+    let active = reloaded.active().unwrap().unwrap();
+
+    assert_eq!(persisted["accounts"][0]["id"], "existing");
+    assert_eq!(persisted["configurations"][0]["account_id"], "existing");
+    assert!(persisted["configurations"][0].get("url").is_none());
+    assert_eq!(active.interaction_method, AdapterKind::Anthropic);
+    assert_eq!(active.model_id, "deepseek-flash");
+    assert_eq!(active.url, "https://api.deepseek.com/anthropic");
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn should_reject_a_model_profile_with_a_missing_provider_account() {
+    let legacy: LegacyConfigurationFile = serde_json::from_value(serde_json::json!({
+        "configurations": [{
+            "id": "existing",
+            "name": "Test",
+            "interaction_method": "OpenAI",
+            "model_id": "model",
+            "url": "https://api.openai.com/v1/",
+            "system_text": "Answer carefully."
+        }],
+        "active_id": null
+    }))
+    .unwrap();
+    let mut file = ConfigurationFile::from(legacy);
+    file.accounts.clear();
+
+    assert!(validate_file(&file)
+        .unwrap_err()
+        .contains("missing provider account"));
+}
+
+#[test]
+fn should_accept_shared_accounts_when_loading_profiles() {
+    let legacy: LegacyConfigurationFile = serde_json::from_value(serde_json::json!({
+        "configurations": [{
+            "id": "existing",
+            "name": "First",
+            "interaction_method": "OpenAI",
+            "model_id": "model",
+            "url": "https://api.openai.com/v1/",
+            "system_text": "Answer carefully."
+        }],
+        "active_id": null
+    }))
+    .unwrap();
+    let mut file = ConfigurationFile::from(legacy);
+    let mut second = file.configurations[0].clone();
+    second.id = "second".to_owned();
+    second.name = "Second".to_owned();
+    file.configurations.push(second);
+
+    assert!(validate_file(&file).is_ok());
+}
+
+#[test]
+fn should_keep_shared_key_when_deleting_one_model_profile() {
+    let repository = test_repository();
+    let first = create(&repository, "First");
+    repository.save_api_key(&first.id, "test-key").unwrap();
+    let second = repository
+        .create_with_shared_account(&first.id, "Second", "second-model")
+        .unwrap();
+
+    repository.delete(&first.id).unwrap();
+    assert_eq!(
+        repository.get_api_key_for_configuration(&second).unwrap(),
+        "test-key"
+    );
+}
+
+#[test]
+fn should_reload_model_profiles_that_share_an_account() {
+    let path = std::env::temp_dir().join(format!(
+        "dfcompanion-shared-config-{}.json",
+        new_configuration_id().unwrap()
+    ));
+    let repository = ConfigurationRepository::load(path.clone()).unwrap();
+    let first = create(&repository, "First");
+    let second = repository
+        .create_with_shared_account(&first.id, "Second", "second-model")
+        .unwrap();
+
+    let reloaded = ConfigurationRepository::load(path.clone()).unwrap();
+    let file = reloaded.read().unwrap();
+    assert_eq!(
+        file.account_id_for_profile(&first.id).unwrap(),
+        file.account_id_for_profile(&second.id).unwrap()
+    );
+    drop(file);
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn should_remove_account_and_key_when_deleting_last_model_profile() {
+    let repository = test_repository();
+    let first = create(&repository, "First");
+    repository.save_api_key(&first.id, "test-key").unwrap();
+    let account_id = repository
+        .read()
+        .unwrap()
+        .account_id_for_profile(&first.id)
+        .unwrap()
+        .to_owned();
+
+    repository.delete(&first.id).unwrap();
+    assert!(repository.vault.get(&account_id).unwrap().is_none());
+    assert!(repository.read().unwrap().accounts.is_empty());
+}
+
+#[test]
+fn should_restore_key_when_deletion_fails_to_persist() {
+    let mut repository = test_repository();
+    let profile = create(&repository, "First");
+    repository.save_api_key(&profile.id, "test-key").unwrap();
+    let blocker = std::env::temp_dir().join(format!(
+        "dfcompanion-config-blocker-{}-{}",
+        std::process::id(),
+        profile.id
+    ));
+    fs::write(&blocker, b"not a directory").unwrap();
+    repository.path = Some(blocker.join("settings.json"));
+
+    assert!(repository.delete(&profile.id).is_err());
+    assert_eq!(
+        repository.get_api_key_for_configuration(&profile).unwrap(),
+        "test-key"
+    );
+    fs::remove_file(blocker).unwrap();
+}
+
+#[test]
+fn should_require_confirmation_when_changing_a_shared_connection() {
+    let repository = test_repository();
+    let first = create(&repository, "First");
+    let second = repository
+        .create_with_shared_account(&first.id, "Second", "second-model")
+        .unwrap();
+    let input = || ModelProfileInput {
+        name: &first.name,
+        interaction_method: AdapterKind::Anthropic,
+        model_id: &first.model_id,
+        url: "https://example.com/",
+        system_text: &first.system_text,
+        token_budget: first.token_budget(),
+        reasoning_mode: first.reasoning_mode,
+    };
+
+    assert!(repository
+        .update_with_limits(&first.id, input(), false)
+        .is_err());
+    repository
+        .update_with_limits(&first.id, input(), true)
+        .unwrap();
+    assert_eq!(
+        repository.try_get(&second.id).unwrap().unwrap().url,
+        "https://example.com/"
+    );
+}
+
+#[test]
+fn should_not_return_a_key_for_a_stale_or_unsaved_connection() {
+    let repository = test_repository();
+    let profile = create(&repository, "First");
+    repository.save_api_key(&profile.id, "test-key").unwrap();
+
+    assert!(repository
+        .api_key_for_connection(
+            &profile.id,
+            profile.interaction_method,
+            "https://example.com/"
+        )
+        .is_err());
+}
+
+#[test]
+fn should_report_missing_key_for_shared_account() {
+    let repository = test_repository();
+    let first = create(&repository, "First");
+    let second = repository
+        .create_with_shared_account(&first.id, "Second", "second-model")
+        .unwrap();
+
+    assert!(repository.get_api_key_for_configuration(&second).is_err());
+}
+
+#[test]
+fn should_reject_token_budgets_when_output_consumes_too_much_context() {
+    let repository = ConfigurationRepository::in_memory();
+    let result = repository.create_with_limits(ModelProfileInput {
+        name: "Too small",
+        interaction_method: AdapterKind::OpenAI,
+        model_id: "model",
+        url: "https://api.openai.com/v1/",
+        system_text: SYSTEM_TEXT,
+        token_budget: TokenBudget {
+            context_window_tokens: 11_999,
+            max_output_tokens: 8_000,
+        },
+        reasoning_mode: ReasoningMode::Default,
+    });
+
+    assert!(result.is_err());
+}
+
+#[test]
+fn reasoning_modes_should_round_trip_and_map_to_genai_effort() {
+    assert!(ReasoningMode::from_name("default")
+        .unwrap()
+        .effort()
+        .is_none());
+    assert!(matches!(
+        ReasoningMode::from_name("off").unwrap().effort(),
+        Some(ReasoningEffort::Zero)
+    ));
+    assert!(matches!(
+        ReasoningMode::from_name("high").unwrap().effort(),
+        Some(ReasoningEffort::High)
+    ));
+    assert!(matches!(
+        ReasoningMode::Default.compaction_effort(),
+        ReasoningEffort::Low
+    ));
+}
+
+#[test]
+fn deleting_an_inactive_configuration_preserves_active_selection() {
+    let repository = test_repository();
+    let first = create(&repository, "First");
+    let second = create(&repository, "Second");
+    repository.set_active(Some(&first.id)).unwrap();
+
+    assert!(!repository.delete(&second.id).unwrap());
+    assert_eq!(repository.active().unwrap().unwrap().id, first.id);
+}
+
+#[test]
+fn supported_interaction_method_names_round_trip() {
+    for adapter in supported_interaction_methods() {
+        assert_eq!(
+            supported_interaction_method_from_name(adapter.name),
+            Some(adapter.kind),
+            "interaction method {} did not round-trip",
+            adapter.name
+        );
+        assert_eq!(
+            supported_interaction_method_name(adapter.kind),
+            Some(adapter.name),
+            "interaction method {:?} did not round-trip",
+            adapter.kind
+        );
+    }
+}

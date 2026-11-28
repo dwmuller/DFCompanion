@@ -910,7 +910,9 @@ impl AiRuntime {
         prompt: &Prompt,
         cancel: &CancellationToken,
     ) -> Result<TurnOutput, TurnError> {
-        let key = self.configurations.get_api_key(&configuration.id)?;
+        let key = self
+            .configurations
+            .get_api_key_for_configuration(configuration)?;
         self.run_turn_with_key(configuration, &key, history, prompt, cancel)
             .await
     }
@@ -924,7 +926,9 @@ impl AiRuntime {
         notes: Notes,
         allocator: Arc<std::sync::atomic::AtomicU64>,
     ) -> Result<TurnOutput, TurnError> {
-        let key = self.configurations.get_api_key(&configuration.id)?;
+        let key = self
+            .configurations
+            .get_api_key_for_configuration(configuration)?;
         self.run_turn_with_workspace(
             configuration,
             &key,
@@ -970,7 +974,9 @@ impl AiRuntime {
             previous_summary_bytes = history.summary().len(),
             "Prepared history compaction"
         );
-        let key = self.configurations.get_api_key(&configuration.id)?;
+        let key = self
+            .configurations
+            .get_api_key_for_configuration(configuration)?;
         self.compact_history_with_key(
             configuration,
             &key,
