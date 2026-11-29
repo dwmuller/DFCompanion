@@ -7,22 +7,133 @@ use axum::{
     routing::any,
     Json, Router,
 };
+use std::{collections::VecDeque, sync::Mutex};
 use tokio::net::TcpListener;
 
 #[test]
-fn should_parse_json_fenced_by_model() {
-    let draft = parse_draft("```json\n{\"title\":\"Fuel\",\"text\":\"A fact.\"}\n```").unwrap();
-    assert_eq!(draft.title, "Fuel");
-    assert_eq!(draft.text, "A fact.");
-    assert!(parse_draft("```json\nnot json\n```").is_err());
+fn should_parse_tool_suggestions_and_kb_articles_from_fenced_json() {
+    let output = parse_output(
+        "```json\n{\"tool_suggestions\":[{\"tool\":\"list_zones\",\"suggested_description\":\"...\"}],\"kb_articles\":[{\"title\":\"Fuel\",\"text\":\"A fact.\"}]}\n```",
+    )
+    .unwrap();
+    assert_eq!(output.tool_suggestions.len(), 1);
+    assert_eq!(output.tool_suggestions[0].tool, "list_zones");
+    assert_eq!(output.kb_articles.len(), 1);
+    assert_eq!(output.kb_articles[0].title, "Fuel");
+    assert!(parse_output("```json\nnot json\n```").is_err());
 }
 
+#[test]
+fn should_default_to_empty_lists_when_output_omits_a_field() {
+    let output = parse_output("{\"kb_articles\": []}").unwrap();
+    assert!(output.tool_suggestions.is_empty());
+    assert!(output.kb_articles.is_empty());
+}
+
+/// Per-test root directory with a nested `drafts` subdirectory, so the
+/// `tool-suggestions` sibling directory `research()` derives from the
+/// drafts directory's parent is isolated per test rather than landing in
+/// the shared system temp directory.
+fn drafts_directory() -> PathBuf {
+    std::env::temp_dir()
+        .join(format!("dfcompanion-kr-{}", rand::random::<u64>()))
+        .join("drafts")
+}
+
+fn remove_test_root(drafts: &Path) {
+    let root = drafts.parent().unwrap();
+    let _ = std::fs::remove_dir_all(root);
+}
+
+fn test_profile(address: std::net::SocketAddr) -> crate::ai_config::AiConfiguration {
+    crate::ai_config::AiConfiguration {
+        id: "test".into(),
+        name: "Knowledge Researcher".into(),
+        interaction_method: genai::adapter::AdapterKind::OpenAI,
+        model_id: "test".into(),
+        url: format!("http://{address}/v1/"),
+        persona_text: String::new(),
+        context_window_tokens: 32768,
+        max_output_tokens: 4096,
+        reasoning_mode: crate::ai_config::ReasoningMode::Default,
+    }
+}
+
+fn tool_call_response(call_name: &str, arguments: &str) -> Value {
+    json!({
+        "id":"tool","object":"chat.completion","created":1,"model":"test",
+        "choices":[{"index":0,"message":{"role":"assistant","content":null,
+            "tool_calls":[{"id":"one","type":"function","function":{"name":call_name,"arguments":arguments}}]},"finish_reason":"tool_calls"}]
+    })
+}
+
+fn final_response(content: &str) -> Value {
+    json!({
+        "id":"answer","object":"chat.completion","created":2,"model":"test",
+        "choices":[{"index":0,"message":{"role":"assistant","content":content},"finish_reason":"stop"}]
+    })
+}
+
+/// A chat-completion mock driven by a fixed response script, popped in
+/// order regardless of request content. GET requests (the wiki API) always
+/// return one fixed page, since not every scripted test needs the wiki.
 #[derive(Clone)]
-struct Mock {
+struct ScriptedMock {
+    responses: Arc<Mutex<VecDeque<Value>>>,
+}
+
+async fn scripted_handler(
+    State(mock): State<ScriptedMock>,
+    request: Request<Body>,
+) -> impl IntoResponse {
+    if request.method() == axum::http::Method::GET {
+        return Json(
+            json!({"query":{"pages":[{"title":"Fuel","revisions":[{"revid":42,"slots":{"main":{"content":"Wiki evidence about fuel."}}}]}]}}),
+        );
+    }
+    let response = mock
+        .responses
+        .lock()
+        .unwrap()
+        .pop_front()
+        .expect("no more scripted responses");
+    Json(response)
+}
+
+async fn serve_script(
+    responses: Vec<Value>,
+) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let mock = ScriptedMock {
+        responses: Arc::new(Mutex::new(responses.into())),
+    };
+    let server = tokio::spawn(async move {
+        axum::serve(
+            listener,
+            Router::new()
+                .fallback(any(scripted_handler))
+                .with_state(mock),
+        )
+        .await
+        .unwrap();
+    });
+    (address, server)
+}
+
+/// Content-based mock used only where concurrent, independent conversations
+/// must not share mutable state: it decides its response purely from
+/// whether the request already contains a tool result, which is a property
+/// of each conversation's own history, not of call order.
+#[derive(Clone)]
+struct ContentBasedMock {
     requests: tokio::sync::mpsc::UnboundedSender<Value>,
 }
 
-async fn handler(State(mock): State<Mock>, request: Request<Body>) -> impl IntoResponse {
+async fn content_based_handler(
+    State(mock): State<ContentBasedMock>,
+    request: Request<Body>,
+) -> impl IntoResponse {
     if request.method() == axum::http::Method::GET {
         return Json(
             json!({"query":{"pages":[{"title":"Fuel","revisions":[{"revid":42,"slots":{"main":{"content":"Wiki evidence about fuel."}}}]}]}}),
@@ -37,21 +148,16 @@ async fn handler(State(mock): State<Mock>, request: Request<Body>) -> impl IntoR
         .any(|message| message["role"] == "tool");
     mock.requests.send(body).unwrap();
     if !has_tool_result {
-        Json(json!({
-            "id":"tool","object":"chat.completion","created":1,"model":"test",
-            "choices":[{"index":0,"message":{"role":"assistant","content":null,
-                "tool_calls":[{"id":"one","type":"function","function":{"name":"read_wiki","arguments":"{\"title\":\"Fuel\"}"}}]},"finish_reason":"tool_calls"}]
-        }))
+        Json(tool_call_response("read_wiki", "{\"title\":\"Fuel\"}"))
     } else {
-        Json(json!({
-            "id":"answer","object":"chat.completion","created":2,"model":"test",
-            "choices":[{"index":0,"message":{"role":"assistant","content":"{\"title\":\"Fuel\",\"text\":\"A researched fact.\"}"},"finish_reason":"stop"}]
-        }))
+        Json(final_response(
+            "{\"kb_articles\":[{\"title\":\"Fuel\",\"text\":\"A researched fact.\"}],\"tool_suggestions\":[]}",
+        ))
     }
 }
 
 #[tokio::test]
-async fn should_research_with_separate_tools_and_save_sourced_markdown() {
+async fn should_research_with_wiki_tools_and_save_sourced_kb_article() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
@@ -59,50 +165,42 @@ async fn should_research_with_separate_tools_and_save_sourced_markdown() {
         axum::serve(
             listener,
             Router::new()
-                .fallback(any(handler))
-                .with_state(Mock { requests: tx }),
+                .fallback(any(content_based_handler))
+                .with_state(ContentBasedMock { requests: tx }),
         )
         .await
         .unwrap();
     });
-    let directory = std::env::temp_dir().join(format!("dfcompanion-kr-{}", rand::random::<u64>()));
-    let knowledge = Arc::new(KnowledgeBase::load(Some(directory.clone())).unwrap());
-    let profile = crate::ai_config::AiConfiguration {
-        id: "test".into(),
-        name: "Knowledge Researcher".into(),
-        interaction_method: genai::adapter::AdapterKind::OpenAI,
-        model_id: "test".into(),
-        url: format!("http://{address}/v1/"),
-        persona_text: String::new(),
-        context_window_tokens: 32768,
-        max_output_tokens: 4096,
-        reasoning_mode: crate::ai_config::ReasoningMode::Default,
-    };
-    let path = research_with_profile(
+    let drafts = drafts_directory();
+    let knowledge = Arc::new(KnowledgeBase::load(Some(drafts.clone())).unwrap());
+    let profile = test_profile(address);
+    let outcome = research_with_profile(
         &profile,
         "test-secret",
         knowledge.clone(),
-        "Explain fuel",
+        "The companion is confused about fuel",
         &format!("http://{address}/wiki"),
     )
     .await
     .unwrap();
     let first = rx.recv().await.unwrap();
     let second = rx.recv().await.unwrap();
-    assert!(first.to_string().contains("Explain fuel"));
+    assert!(first.to_string().contains("confused about fuel"));
     assert!(first.to_string().contains("read_wiki"));
     assert!(second.to_string().contains("Wiki evidence about fuel"));
-    let article = Article::from_markdown(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(outcome.saved.len(), 1);
+    assert!(outcome.failed.is_empty());
+    let article =
+        Article::from_markdown(&std::fs::read_to_string(&outcome.saved[0]).unwrap()).unwrap();
     assert_eq!(article.text, "A researched fact.");
     assert!(article.sources[0].contains("oldid=42"));
     assert_eq!(knowledge.read(&article.id).unwrap(), article);
-    std::fs::remove_file(path).unwrap();
-    std::fs::remove_dir(directory).unwrap();
+    remove_test_root(&drafts);
     server.abort();
 }
 
 #[tokio::test]
-async fn should_save_distinct_drafts_when_research_jobs_run_concurrently() {
+async fn should_save_distinct_articles_when_research_jobs_run_concurrently() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
@@ -110,48 +208,270 @@ async fn should_save_distinct_drafts_when_research_jobs_run_concurrently() {
         axum::serve(
             listener,
             Router::new()
-                .fallback(any(handler))
-                .with_state(Mock { requests: tx }),
+                .fallback(any(content_based_handler))
+                .with_state(ContentBasedMock { requests: tx }),
         )
         .await
         .unwrap();
     });
-    let directory = std::env::temp_dir().join(format!("dfcompanion-kr-{}", rand::random::<u64>()));
-    let knowledge = Arc::new(KnowledgeBase::load(Some(directory.clone())).unwrap());
-    let profile = crate::ai_config::AiConfiguration {
-        id: "test".into(),
-        name: "Knowledge Researcher".into(),
-        interaction_method: genai::adapter::AdapterKind::OpenAI,
-        model_id: "test".into(),
-        url: format!("http://{address}/v1/"),
-        persona_text: String::new(),
-        context_window_tokens: 32768,
-        max_output_tokens: 4096,
-        reasoning_mode: crate::ai_config::ReasoningMode::Default,
-    };
+    let drafts = drafts_directory();
+    let knowledge = Arc::new(KnowledgeBase::load(Some(drafts.clone())).unwrap());
+    let profile = test_profile(address);
     let wiki = format!("http://{address}/wiki");
     let (first, second) = tokio::join!(
         research_with_profile(
             &profile,
             "test-secret",
             knowledge.clone(),
-            "First topic",
+            "First problem",
             &wiki
         ),
         research_with_profile(
             &profile,
             "test-secret",
             knowledge.clone(),
-            "Second topic",
+            "Second problem",
             &wiki
         )
     );
     let first = first.unwrap();
     let second = second.unwrap();
-    assert_ne!(first, second);
+    assert_eq!(first.saved.len(), 1);
+    assert_eq!(second.saved.len(), 1);
+    assert_ne!(first.saved[0], second.saved[0]);
     assert_eq!(knowledge.candidates().unwrap().len(), 2);
-    std::fs::remove_file(first).unwrap();
-    std::fs::remove_file(second).unwrap();
-    std::fs::remove_dir(directory).unwrap();
+    remove_test_root(&drafts);
+    server.abort();
+}
+
+#[tokio::test]
+async fn should_save_tool_suggestion_when_tool_help_was_called_for_it() {
+    let (address, server) = serve_script(vec![
+        tool_call_response("tool_help", "{\"name\":\"list_zones\"}"),
+        final_response(
+            "{\"tool_suggestions\":[{\"tool\":\"list_zones\",\"suggested_description\":\"A clearer description.\"}],\"kb_articles\":[]}",
+        ),
+    ])
+    .await;
+    let drafts = drafts_directory();
+    let knowledge = Arc::new(KnowledgeBase::load(Some(drafts.clone())).unwrap());
+    let profile = test_profile(address);
+    let outcome = research_with_profile(
+        &profile,
+        "test-secret",
+        knowledge,
+        "The companion misreads list_zones output",
+        &format!("http://{address}/wiki"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(outcome.saved.len(), 1);
+    assert!(outcome.failed.is_empty());
+    let saved = &outcome.saved[0];
+    assert_eq!(
+        saved.parent().and_then(|parent| parent.file_name()),
+        Some(std::ffi::OsStr::new("tool-suggestions"))
+    );
+    let content = std::fs::read_to_string(saved).unwrap();
+    assert!(content.contains("tool = \"list_zones\""));
+    assert!(content.contains(ai_tools::tool_description("list_zones").unwrap()));
+    assert!(content.contains("A clearer description."));
+    remove_test_root(&drafts);
+    server.abort();
+}
+
+#[tokio::test]
+async fn should_save_multiple_output_and_description_suggestions_alongside_a_searchable_article() {
+    let (address, server) = serve_script(vec![
+        tool_call_response("tool_help", "{\"name\":\"list_zones\"}"),
+        tool_call_response("read_wiki", "{\"title\":\"Fuel\"}"),
+        final_response(
+            "{\"tool_suggestions\":[{\"tool\":\"list_zones\",\"suggested_description\":\"Clearer description.\"},{\"tool\":\"list_zones\",\"suggested_output\":\"Remove uniquelysuggestedfield to avoid confusion.\"},{\"tool\":\"list_zones\",\"suggested_description\":\"Another description.\",\"suggested_output\":\"Add a field with its reason.\"}],\"kb_articles\":[{\"title\":\"Fuel\",\"text\":\"A researched fact.\"}]}",
+        ),
+    ])
+    .await;
+    let drafts = drafts_directory();
+    let root = drafts.parent().unwrap().to_path_buf();
+    let knowledge = Arc::new(KnowledgeBase::load_for_research(Some(root.clone())).unwrap());
+    let outcome = research_with_profile(
+        &test_profile(address),
+        "test-secret",
+        knowledge.clone(),
+        "The companion misreads a field",
+        &format!("http://{address}/wiki"),
+    )
+    .await
+    .unwrap();
+    assert!(outcome.failed.is_empty());
+    assert_eq!(outcome.saved.len(), 4);
+    assert_eq!(outcome.saved.iter().collect::<BTreeSet<_>>().len(), 4);
+    let suggestions: Vec<_> = outcome
+        .saved
+        .iter()
+        .filter(|path| path.parent() == Some(root.join("tool-suggestions").as_path()))
+        .map(|path| std::fs::read_to_string(path).unwrap())
+        .collect();
+    assert_eq!(suggestions.len(), 3);
+    assert!(suggestions
+        .iter()
+        .any(|text| text.contains("## Suggested description")
+            && text.contains("Clearer description.")
+            && !text.contains("## Suggested output change")));
+    assert!(suggestions
+        .iter()
+        .any(|text| text.contains("## Suggested output change")
+            && text.contains("uniquelysuggestedfield")
+            && !text.contains("## Suggested description")));
+    assert!(suggestions
+        .iter()
+        .any(|text| text.contains("Another description.")
+            && text.contains("Add a field with its reason.")));
+    assert!(outcome
+        .saved
+        .iter()
+        .any(|path| path.parent() == Some(drafts.as_path())));
+    assert!(knowledge.refresh().unwrap().is_empty());
+    assert_eq!(knowledge.candidates().unwrap().len(), 1);
+    assert!(!knowledge.search("researched").unwrap().is_empty());
+    assert!(knowledge
+        .search("uniquelysuggestedfield")
+        .unwrap()
+        .is_empty());
+    remove_test_root(&drafts);
+    server.abort();
+}
+
+#[tokio::test]
+async fn should_report_invalid_output_suggestions_without_discarding_valid_ones() {
+    let (address, server) = serve_script(vec![
+        tool_call_response("tool_help", "{\"name\":\"list_zones\"}"),
+        final_response(
+            "{\"tool_suggestions\":[{\"tool\":\"list_zones\"},{\"tool\":\"list_zones\",\"suggested_output\":\"  \"},{\"tool\":\"get_housing\",\"suggested_output\":\"Remove a field.\"},{\"tool\":\"list_zones\",\"suggested_output\":\"Add a field.\"}],\"kb_articles\":[]}",
+        ),
+    ])
+    .await;
+    let drafts = drafts_directory();
+    let knowledge = Arc::new(KnowledgeBase::load(Some(drafts.clone())).unwrap());
+    let outcome = research_with_profile(
+        &test_profile(address),
+        "test-secret",
+        knowledge,
+        "Some problem",
+        &format!("http://{address}/wiki"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(outcome.saved.len(), 1);
+    assert!(std::fs::read_to_string(&outcome.saved[0])
+        .unwrap()
+        .contains("Add a field."));
+    assert_eq!(outcome.failed.len(), 3);
+    assert!(outcome.failed[0].contains("non-empty"));
+    assert!(outcome.failed[1].contains("non-empty"));
+    assert!(outcome.failed[2].contains("tool_help was not called"));
+    remove_test_root(&drafts);
+    server.abort();
+}
+
+#[tokio::test]
+async fn should_discard_tool_suggestion_when_its_tool_was_never_queried_with_tool_help() {
+    let (address, server) = serve_script(vec![
+        tool_call_response("tool_help", "{\"name\":\"list_zones\"}"),
+        final_response(
+            "{\"tool_suggestions\":[{\"tool\":\"get_housing\",\"suggested_description\":\"Unrelated.\"}],\"kb_articles\":[]}",
+        ),
+    ])
+    .await;
+    let drafts = drafts_directory();
+    let knowledge = Arc::new(KnowledgeBase::load(Some(drafts.clone())).unwrap());
+    let profile = test_profile(address);
+    let outcome = research_with_profile(
+        &profile,
+        "test-secret",
+        knowledge,
+        "Some problem",
+        &format!("http://{address}/wiki"),
+    )
+    .await
+    .unwrap();
+    assert!(outcome.saved.is_empty());
+    assert_eq!(outcome.failed.len(), 1);
+    assert!(outcome.failed[0].contains("get_housing"));
+    assert!(outcome.failed[0].contains("tool_help was not called"));
+    remove_test_root(&drafts);
+    server.abort();
+}
+
+#[tokio::test]
+async fn should_discard_kb_article_when_no_wiki_source_was_read() {
+    let (address, server) = serve_script(vec![
+        tool_call_response("tool_help", "{\"name\":\"list_zones\"}"),
+        final_response(
+            "{\"tool_suggestions\":[],\"kb_articles\":[{\"title\":\"Unsourced\",\"text\":\"No evidence.\"}]}",
+        ),
+    ])
+    .await;
+    let drafts = drafts_directory();
+    let knowledge = Arc::new(KnowledgeBase::load(Some(drafts.clone())).unwrap());
+    let profile = test_profile(address);
+    let outcome = research_with_profile(
+        &profile,
+        "test-secret",
+        knowledge,
+        "Some problem",
+        &format!("http://{address}/wiki"),
+    )
+    .await
+    .unwrap();
+    assert!(outcome.saved.is_empty());
+    assert_eq!(outcome.failed.len(), 1);
+    assert!(outcome.failed[0].contains("Unsourced"));
+    assert!(outcome.failed[0].contains("no wiki sources"));
+    remove_test_root(&drafts);
+    server.abort();
+}
+
+#[tokio::test]
+async fn should_fail_when_nothing_was_investigated() {
+    let (address, server) = serve_script(vec![final_response("ignored")]).await;
+    let drafts = drafts_directory();
+    let knowledge = Arc::new(KnowledgeBase::load(Some(drafts.clone())).unwrap());
+    let profile = test_profile(address);
+    let error = research_with_profile(
+        &profile,
+        "test-secret",
+        knowledge,
+        "Some problem",
+        &format!("http://{address}/wiki"),
+    )
+    .await
+    .unwrap_err();
+    assert!(error.contains("did not investigate"));
+    remove_test_root(&drafts);
+    server.abort();
+}
+
+#[tokio::test]
+async fn should_succeed_with_no_saved_files_when_research_finds_nothing_to_change() {
+    let (address, server) = serve_script(vec![
+        tool_call_response("tool_help", "{\"name\":\"list_zones\"}"),
+        final_response("{\"tool_suggestions\":[],\"kb_articles\":[]}"),
+    ])
+    .await;
+    let drafts = drafts_directory();
+    let knowledge = Arc::new(KnowledgeBase::load(Some(drafts.clone())).unwrap());
+    let profile = test_profile(address);
+    let outcome = research_with_profile(
+        &profile,
+        "test-secret",
+        knowledge,
+        "Some problem",
+        &format!("http://{address}/wiki"),
+    )
+    .await
+    .unwrap();
+    assert!(outcome.saved.is_empty());
+    assert!(outcome.failed.is_empty());
+    remove_test_root(&drafts);
     server.abort();
 }

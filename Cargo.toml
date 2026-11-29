@@ -35,6 +35,7 @@ name-variant = "0.1.0"
 zstd = "0.13"
 base64 = "0.22"
 toml = "0.8"
+snowstem = "0.1"
 
 [dev-dependencies]
 # Same prost version that dfhack-proto generates its messages with.

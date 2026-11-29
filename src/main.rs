@@ -19,7 +19,7 @@ struct Options {
     http_tracing: bool,
     trace_to_conversation: bool,
     trace_file: Option<PathBuf>,
-    knowledge_candidates: Option<PathBuf>,
+    research: Option<PathBuf>,
 }
 
 fn parse_options(args: impl IntoIterator<Item = OsString>) -> anyhow::Result<Options> {
@@ -39,15 +39,15 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> anyhow::Result<Opt
                 .filter(|value| !value.is_empty() && !value.to_string_lossy().starts_with("--"))
                 .ok_or_else(|| anyhow!("--trace-to-file requires a file path"))?;
             options.trace_file = Some(path.into());
-        } else if arg == "--knowledge-candidates" {
-            if options.knowledge_candidates.is_some() {
-                return Err(anyhow!("--knowledge-candidates may only be specified once"));
+        } else if arg == "--research" {
+            if options.research.is_some() {
+                return Err(anyhow!("--research may only be specified once"));
             }
             let path = args
                 .next()
                 .filter(|value| !value.is_empty() && !value.to_string_lossy().starts_with("--"))
-                .ok_or_else(|| anyhow!("--knowledge-candidates requires a directory path"))?;
-            options.knowledge_candidates = Some(path.into());
+                .ok_or_else(|| anyhow!("--research requires a base directory path"))?;
+            options.research = Some(path.into());
         } else {
             return Err(anyhow!("Invalid argument: {}", arg.to_string_lossy()));
         }
@@ -99,7 +99,7 @@ async fn main() -> anyhow::Result<()> {
     let options = parse_options(std::env::args_os().skip(1))?;
     let http_address: SocketAddr = "127.0.0.1:3000".parse()?;
 
-    let (app, queue_rx) = CompanionApp::load_with_knowledge(options.knowledge_candidates.clone())
+    let (app, queue_rx) = CompanionApp::load_with_knowledge(options.research.clone())
         .map_err(std::io::Error::other)?;
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     let trace_file = options
@@ -194,7 +194,7 @@ mod tests {
                 http_tracing: true,
                 trace_to_conversation: true,
                 trace_file: Some(PathBuf::from("trace output.log")),
-                knowledge_candidates: None,
+                research: None,
             }
         );
     }
@@ -212,18 +212,27 @@ mod tests {
     }
 
     #[test]
-    fn should_parse_candidate_article_path_when_enabled() {
+    fn should_parse_research_base_directory_when_enabled() {
         let options = parse_options(
-            ["--knowledge-candidates", "candidate articles"]
+            ["--research", "research files"]
                 .into_iter()
                 .map(OsString::from),
         )
         .unwrap();
-        assert_eq!(
-            options.knowledge_candidates,
-            Some(PathBuf::from("candidate articles"))
-        );
-        assert!(parse_options(["--knowledge-candidates"].into_iter().map(OsString::from)).is_err());
+        assert_eq!(options.research, Some(PathBuf::from("research files")));
+    }
+
+    #[test]
+    fn should_reject_invalid_research_options() {
+        for args in [
+            vec!["--research"],
+            vec!["--research", "--trace-http"],
+            vec!["--research", ""],
+            vec!["--research", "a", "--research", "b"],
+            vec!["--knowledge-candidates", "a"],
+        ] {
+            assert!(parse_options(args.into_iter().map(OsString::from)).is_err());
+        }
     }
 
     #[derive(Clone)]

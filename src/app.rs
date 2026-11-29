@@ -86,12 +86,14 @@ impl CompanionApp {
     }
 
     pub fn load_with_knowledge(
-        path: Option<std::path::PathBuf>,
+        research_base: Option<std::path::PathBuf>,
     ) -> Result<(Arc<Self>, EventReceiver), String> {
         let configurations = ai_config::ConfigurationRepository::load_default()?;
         // Build a fresh NotificationHistory for the loaded configuration.
         let history = NotificationHistory::new();
-        let knowledge = Arc::new(crate::knowledge::KnowledgeBase::load(path)?);
+        let knowledge = Arc::new(crate::knowledge::KnowledgeBase::load_for_research(
+            research_base,
+        )?);
         Ok(Self::with_config_channels_and_knowledge(
             configurations,
             history,
@@ -1270,40 +1272,21 @@ async fn run_chat_command(
     command: Result<chat_commands::ChatCommand, String>,
 ) {
     match command {
-        Ok(chat_commands::ChatCommand::DraftKbArticle { topic }) => {
+        Ok(chat_commands::ChatCommand::ResearchProblem { problem }) => {
             let app = state.clone();
             tokio::spawn(async move {
                 match crate::knowledge_research::research(
                     &app.ai.configurations,
                     app.ai.knowledge.clone(),
-                    &topic,
+                    &problem,
                 )
                 .await
                 {
-                    Ok(path) => {
-                        let message = DisplayMessage::new(
-                            DisplayMessageKind::Status,
-                            format!("Knowledge Researcher finished: {topic}"),
-                        );
-                        match message.with_vscode_file(&path) {
-                            Ok(message) => {
-                                app.notifier.notify(message);
-                            }
-                            Err(error) => {
-                                app.notifier.notify(DisplayMessage::new(
-                                    DisplayMessageKind::Warning,
-                                    format!(
-                                        "Draft saved at {} but its VS Code link failed: {error}",
-                                        path.display()
-                                    ),
-                                ));
-                            }
-                        }
-                    }
+                    Ok(outcome) => notify_research_outcome(&app.notifier, &problem, outcome),
                     Err(error) => {
                         app.notifier.notify(DisplayMessage::new(
                             DisplayMessageKind::Warning,
-                            format!("Knowledge Researcher failed for {topic}: {error}"),
+                            format!("Knowledge Researcher failed for {problem}: {error}"),
                         ));
                     }
                 }
@@ -1429,6 +1412,58 @@ impl CompanionApp {
             })
             .map_err(|_| "The note ID space is exhausted.".to_owned())?;
         Ok(format!("n{id}"))
+    }
+}
+
+/// Reports every file a Knowledge Researcher job saved (each with its own
+/// VS Code link), any individual save failures, and a plain status message
+/// if research completed but found nothing worth saving.
+fn notify_research_outcome(
+    notifier: &crate::notifications::Notifier,
+    problem: &str,
+    outcome: crate::knowledge_research::ResearchOutcome,
+) {
+    if outcome.saved.is_empty() && outcome.failed.is_empty() {
+        notifier.notify(DisplayMessage::new(
+            DisplayMessageKind::Status,
+            format!("Knowledge Researcher found nothing to change for: {problem}"),
+        ));
+        return;
+    }
+    for path in &outcome.saved {
+        let kind = if path
+            .parent()
+            .and_then(|parent| parent.file_name())
+            .is_some_and(|name| name == "tool-suggestions")
+        {
+            "tool suggestion"
+        } else {
+            "knowledge article"
+        };
+        let message = DisplayMessage::new(
+            DisplayMessageKind::Status,
+            format!("Knowledge Researcher saved a {kind} for: {problem}"),
+        );
+        match message.with_vscode_file(path) {
+            Ok(message) => {
+                notifier.notify(message);
+            }
+            Err(error) => {
+                notifier.notify(DisplayMessage::new(
+                    DisplayMessageKind::Warning,
+                    format!(
+                        "Saved {kind} at {} but its VS Code link failed: {error}",
+                        path.display()
+                    ),
+                ));
+            }
+        }
+    }
+    for error in &outcome.failed {
+        notifier.notify(DisplayMessage::new(
+            DisplayMessageKind::Warning,
+            format!("Knowledge Researcher issue for {problem}: {error}"),
+        ));
     }
 }
 

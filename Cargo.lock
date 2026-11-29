@@ -641,6 +641,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_json_pretty",
+ "snowstem",
  "tokenx-rs",
  "tokio",
  "tokio-stream",
@@ -2904,6 +2905,12 @@ name = "smallvec"
 version = "1.16.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
+
+[[package]]
+name = "snowstem"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "163b77ad35037ed96d52a237ff97b3e26c2d74fd66c9d80a46ff6a4eb77f70b0"
 
 [[package]]
 name = "socket2"

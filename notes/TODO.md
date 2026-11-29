@@ -82,12 +82,26 @@ Items that are primarily about the mechanics of AI interactions.
   mechanics. Prefer a concise answer over extended unresolved deliberation.
   - Review and expand the initial fortress-independent knowledge articles,
     including zones versus locations, recipe fuel at magma versus non-magma
-    workshops, and death announcements. Evaluate retrieval and use in live
-    play before adding embeddings or a vector database.
+    workshops, and death announcements.
+  - Lexical search now tokenizes title/id/keywords/body into word sets,
+    stems with the `snowstem` crate (English Snowball), and scores an
+    optional per-article `keywords` field like the title. A fixed
+    `(query, expected article id)` eval set in
+    `src/knowledge/tests.rs` (`RETRIEVAL_CASES`) guards this; extend it
+    with real player phrasing found in play before considering embeddings
+    or a vector database.
   - Put critical tool-output caveats close to the relevant tool, so they do not
     depend on the model realizing it should search for them. For example, death
     announcements may be absent because deaths were not witnessed or because
-    of game bugs; reports are not a complete record of deaths.
+    of game bugs; reports are not a complete record of deaths. Revisit other
+    tool fields opportunistically as similar misreadings turn up in play,
+    rather than auditing every field up front. `get_fortress_overview`'s
+    `save_name` field is one instance where the better fix was removing the
+    field: it changes on an unrelated-to-gameplay event (a new timeline,
+    folder, or autosave rotation) and gave the Companion AI nothing useful,
+    so it no longer appears in the tool's output. Prefer removal over a
+    caveat whenever a field offers the AI no real value, since a smaller
+    tool result is rare and worth taking.
 - Consider provider-specific reasoning controls beyond the implemented
   per-model `default`, `off`, `low`, `medium`, and `high` modes: `minimal`,
   `xhigh`, `max`, and numeric budgets. Use model-discovery capability metadata

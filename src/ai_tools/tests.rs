@@ -159,6 +159,30 @@ fn exposed_definitions_should_use_short_descriptions_and_offer_help() {
 }
 
 #[test]
+fn should_keep_every_short_description_untruncated() {
+    let violations: Vec<String> = definitions()
+        .iter()
+        .filter_map(|definition| {
+            let description = definition.description.as_deref().unwrap();
+            (description.ends_with("...") || description.len() > SHORT_DESCRIPTION_LIMIT).then(
+                || {
+                    format!(
+                        "{:?} ({} bytes): {description}",
+                        definition.name,
+                        description.len()
+                    )
+                },
+            )
+        })
+        .collect();
+    assert!(
+        violations.is_empty(),
+        "short descriptions exceed the {SHORT_DESCRIPTION_LIMIT}-byte limit or were truncated:\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
 fn should_explain_internal_production_ids_in_exposed_tool_descriptions() {
     let definitions = definitions();
     for name in [

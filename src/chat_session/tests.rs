@@ -209,6 +209,7 @@ fn should_save_staged_knowledge_only_when_turn_succeeds() {
         id: "test".to_owned(),
         title: "Test".to_owned(),
         sources: Vec::new(),
+        keywords: Vec::new(),
         text: "Text".to_owned(),
     });
     let effects = session.handle(&ctx, finished(id, Ok(result)));
@@ -227,6 +228,7 @@ fn should_discard_staged_knowledge_when_turn_is_cancelled() {
         id: "test".to_owned(),
         title: "Test".to_owned(),
         sources: Vec::new(),
+        keywords: Vec::new(),
         text: "Text".to_owned(),
     });
     cancel.cancel();

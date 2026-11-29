@@ -9,6 +9,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use snowstem::{Algorithm, Stemmer};
 
 const BUNDLED: [&str; 3] = [
     include_str!("../kb/articles/zones.md"),
@@ -26,6 +27,11 @@ pub struct Article {
     pub title: String,
     #[serde(default)]
     pub sources: Vec<String>,
+    /// Extra search terms, such as synonyms or inflections the title and
+    /// body do not already contain. Scored like the title; not shown as
+    /// article content.
+    #[serde(default)]
+    pub keywords: Vec<String>,
     pub text: String,
 }
 
@@ -36,6 +42,8 @@ struct Metadata {
     title: String,
     #[serde(default)]
     sources: Vec<String>,
+    #[serde(default)]
+    keywords: Vec<String>,
 }
 
 impl Article {
@@ -54,6 +62,7 @@ impl Article {
             id: metadata.id,
             title: metadata.title,
             sources: metadata.sources,
+            keywords: metadata.keywords,
             text: text.trim().to_owned(),
         };
         validate(&article)?;
@@ -66,6 +75,7 @@ impl Article {
             id: self.id.clone(),
             title: self.title.clone(),
             sources: self.sources.clone(),
+            keywords: self.keywords.clone(),
         };
         let header = toml::to_string(&metadata)
             .map_err(|error| format!("Could not encode article metadata: {error}"))?;
@@ -88,6 +98,21 @@ pub struct KnowledgeBase {
 }
 
 impl KnowledgeBase {
+    /// Enables research in a base directory with separate drafts and suggestions.
+    pub fn load_for_research(base: Option<PathBuf>) -> Result<Self, String> {
+        let Some(base) = base else {
+            return Self::load(None);
+        };
+        let suggestions = base.join("tool-suggestions");
+        fs::create_dir_all(&suggestions).map_err(|error| {
+            format!(
+                "Could not create tool-suggestions directory {}: {error}",
+                suggestions.display()
+            )
+        })?;
+        Self::load(Some(base.join("drafts")))
+    }
+
     pub fn load(directory: Option<PathBuf>) -> Result<Self, String> {
         let bundled = BUNDLED
             .iter()
@@ -229,10 +254,9 @@ impl KnowledgeBase {
         if query.len() > 1024 {
             return Err("Search query exceeds 1024 bytes.".to_owned());
         }
-        let terms: Vec<_> = query
-            .split(|c: char| !c.is_alphanumeric())
-            .filter(|s| !s.is_empty())
-            .map(str::to_lowercase)
+        let stemmer = Stemmer::create(Algorithm::English);
+        let terms: BTreeSet<_> = tokenize(query)
+            .map(|term| normalize_term(&stemmer, term))
             .collect();
         if terms.is_empty() {
             return Err("Enter at least one search term.".to_owned());
@@ -242,15 +266,28 @@ impl KnowledgeBase {
         let mut matches: Vec<_> = articles
             .into_iter()
             .filter_map(|article| {
-                let title = article.title.to_lowercase();
-                let text = article.text.to_lowercase();
-                let id = article.id.to_lowercase();
+                let title_tokens: BTreeSet<_> = tokenize(&article.title)
+                    .map(|term| normalize_term(&stemmer, term))
+                    .collect();
+                let id_tokens: BTreeSet<_> = tokenize(&article.id)
+                    .map(|term| normalize_term(&stemmer, term))
+                    .collect();
+                let keyword_tokens: BTreeSet<_> = article
+                    .keywords
+                    .iter()
+                    .flat_map(|keyword| tokenize(keyword))
+                    .map(|term| normalize_term(&stemmer, term))
+                    .collect();
+                let text_tokens: BTreeSet<_> = tokenize(&article.text)
+                    .map(|term| normalize_term(&stemmer, term))
+                    .collect();
                 let score: usize = terms
                     .iter()
                     .map(|term| {
-                        usize::from(title.contains(term)) * 3
-                            + usize::from(id.contains(term)) * 3
-                            + usize::from(text.contains(term))
+                        usize::from(title_tokens.contains(term)) * 3
+                            + usize::from(id_tokens.contains(term)) * 3
+                            + usize::from(keyword_tokens.contains(term)) * 3
+                            + usize::from(text_tokens.contains(term))
                     })
                     .sum();
                 (score > 0).then_some((score, article))
@@ -364,6 +401,26 @@ impl KnowledgeBase {
     }
 }
 
+/// Splits text into lowercase alphanumeric word tokens, matching word
+/// boundaries rather than substrings (so a query for "fuel" does not match
+/// inside "refueled").
+fn tokenize(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .map(str::to_lowercase)
+}
+
+/// Stems a lowercase token with the English Snowball algorithm, except for
+/// numeric and id-like tokens (any token containing a digit), which are
+/// left unchanged so version numbers and article IDs are never mangled.
+fn normalize_term(stemmer: &Stemmer, term: String) -> String {
+    if term.bytes().any(|b| b.is_ascii_digit()) {
+        term
+    } else {
+        stemmer.stem(&term).into_owned()
+    }
+}
+
 fn write_new_article(path: &Path, article: &Article) -> Result<(), String> {
     let data = article.to_markdown()?;
     let temp = path.with_extension(format!("{}.tmp", rand::random::<u64>()));
@@ -416,130 +473,18 @@ fn validate(article: &Article) -> Result<(), String> {
             "Article sources must be nonempty and at most 2048 bytes each (maximum 32).".to_owned(),
         );
     }
+    if article.keywords.len() > 32
+        || article
+            .keywords
+            .iter()
+            .any(|keyword| keyword.trim().is_empty() || keyword.len() > 128)
+    {
+        return Err(
+            "Article keywords must be nonempty and at most 128 bytes each (maximum 32).".to_owned(),
+        );
+    }
     Ok(())
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn article() -> Article {
-        Article {
-            id: "test-draft".into(),
-            title: "Test draft".into(),
-            sources: vec!["Source citation".into()],
-            text: "Relevant mechanic".into(),
-        }
-    }
-
-    fn directory() -> PathBuf {
-        std::env::temp_dir().join(format!("dfcompanion-kb-{}", rand::random::<u64>()))
-    }
-
-    #[test]
-    fn should_round_trip_markdown_metadata_and_body() {
-        let value = article();
-        assert_eq!(
-            Article::from_markdown(&value.to_markdown().unwrap()).unwrap(),
-            value
-        );
-    }
-
-    #[test]
-    fn should_reload_edited_and_deleted_draft_files() {
-        let path = directory();
-        let base = KnowledgeBase::load(Some(path.clone())).unwrap();
-        base.save_candidates(&[article()], true).unwrap();
-        let file = path.join("test-draft.md");
-        let mut edited = article();
-        edited.text = "Changed mechanic".into();
-        fs::write(&file, edited.to_markdown().unwrap()).unwrap();
-        assert!(base.refresh().unwrap().is_empty());
-        assert_eq!(base.read("test-draft").unwrap(), edited);
-        fs::remove_file(file).unwrap();
-        base.refresh().unwrap();
-        assert!(base.read("test-draft").is_err());
-        fs::remove_dir(path).unwrap();
-    }
-
-    #[test]
-    fn should_exclude_sources_from_search_results() {
-        let path = directory();
-        let base = KnowledgeBase::load(Some(path.clone())).unwrap();
-        base.save_candidates(&[article()], true).unwrap();
-        assert!(base.search("citation").unwrap().is_empty());
-        fs::remove_file(path.join("test-draft.md")).unwrap();
-        fs::remove_dir(path).unwrap();
-    }
-
-    #[test]
-    fn should_preserve_other_drafts_when_one_file_is_invalid() {
-        let path = directory();
-        let base = KnowledgeBase::load(Some(path.clone())).unwrap();
-        base.save_candidates(&[article()], true).unwrap();
-        fs::write(path.join("bad.md"), "invalid").unwrap();
-        assert_eq!(base.refresh().unwrap().len(), 1);
-        assert_eq!(base.read("test-draft").unwrap(), article());
-        fs::remove_file(path.join("bad.md")).unwrap();
-        fs::remove_file(path.join("test-draft.md")).unwrap();
-        fs::remove_dir(path).unwrap();
-    }
-
-    #[test]
-    fn should_not_overwrite_existing_draft_when_file_appears_after_staging() {
-        let path = directory();
-        let base = KnowledgeBase::load(Some(path.clone())).unwrap();
-        base.stage_candidates(&[article()], true).unwrap();
-        let file = path.join("test-draft.md");
-        fs::write(&file, "existing file").unwrap();
-        assert!(base.persist_candidates().is_err());
-        assert_eq!(fs::read_to_string(&file).unwrap(), "existing file");
-        assert_eq!(base.read("test-draft").unwrap(), article());
-        fs::remove_file(file).unwrap();
-        fs::remove_dir(path).unwrap();
-    }
-
-    #[test]
-    fn should_save_other_pending_drafts_when_one_write_fails() {
-        let path = directory();
-        let base = KnowledgeBase::load(Some(path.clone())).unwrap();
-        let blocked = article();
-        let mut other = article();
-        other.id = "z-other".into();
-        base.stage_candidates(&[blocked, other.clone()], true)
-            .unwrap();
-        fs::write(path.join("test-draft.md"), "existing file").unwrap();
-        assert!(base.persist_candidates().is_err());
-        assert_eq!(
-            Article::from_markdown(&fs::read_to_string(path.join("z-other.md")).unwrap()).unwrap(),
-            other
-        );
-        fs::remove_file(path.join("test-draft.md")).unwrap();
-        fs::remove_file(path.join("z-other.md")).unwrap();
-        fs::remove_dir(path).unwrap();
-    }
-
-    #[test]
-    fn should_save_research_draft_when_another_pending_draft_cannot_be_saved() {
-        let path = directory();
-        let base = KnowledgeBase::load(Some(path.clone())).unwrap();
-        base.stage_candidates(&[article()], true).unwrap();
-        fs::write(path.join("test-draft.md"), "existing file").unwrap();
-        let mut research = article();
-        research.id = "research".into();
-        let saved = base.save_research_draft(research.clone()).unwrap();
-        assert_eq!(
-            Article::from_markdown(&fs::read_to_string(&saved).unwrap()).unwrap(),
-            research
-        );
-        fs::remove_file(path.join("test-draft.md")).unwrap();
-        fs::remove_file(saved).unwrap();
-        fs::remove_dir(path).unwrap();
-    }
-
-    #[test]
-    fn should_parse_crlf_markdown() {
-        let markdown = article().to_markdown().unwrap().replace('\n', "\r\n");
-        assert_eq!(Article::from_markdown(&markdown).unwrap(), article());
-    }
-}
+mod tests;

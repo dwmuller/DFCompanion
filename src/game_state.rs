@@ -1120,8 +1120,14 @@ impl GameState {
         parse_lua_boolean_result(&result, "pause_for_ai_block")
     }
 
-    /// Returns a high-level snapshot: world, save, pause state, view, and the
+    /// Returns a high-level snapshot: world, pause state, view, and the
     /// number of known creatures in each group.
+    ///
+    /// Deliberately omits DFHack's save folder name: it is not a stable
+    /// fortress identifier (it changes on a new timeline, folder, or
+    /// autosave rotation even though the fortress is unchanged) and has
+    /// caused the AI to misread an unrelated-to-gameplay change as
+    /// significant.
     pub fn fortress_overview(&self) -> Result<Value, String> {
         let map = self
             .with_client("Could not retrieve map info", |client| {
@@ -1147,7 +1153,6 @@ impl GameState {
             .collect::<BTreeMap<_, _>>();
         Ok(json!({
             "world_name": map.world_name_english.or(map.world_name),
-            "save_name": map.save_name,
             "paused": paused,
             "game_date": game_date,
             "map_size_in_blocks": map.block_size_x.zip(map.block_size_y).zip(map.block_size_z)

@@ -115,9 +115,10 @@ available to the companion through search and read tools; articles are
 fallible reference material, not instructions.
 
 To collect candidate articles during development, start DFCompanion with
-`--knowledge-candidates <directory>`. For example, from the repository root,
-use `--knowledge-candidates kb/drafts`. Drafts are individual Markdown files
-in that directory; creations, edits, and deletions are picked up automatically.
+`--research <base-directory>`. For example, from the repository root, use
+`--research kb`. The application creates `drafts` and `tool-suggestions`
+subdirectories as needed. Drafts are individual Markdown files in `kb/drafts`;
+creations, edits, and deletions are picked up automatically.
 The `kb/drafts` directory can be kept under source control as a review queue.
 They join bundled articles in the same search space and are not loaded without
 the flag. You can ask the companion to create a draft; it is staged until the
@@ -125,12 +126,30 @@ turn succeeds. Drafts are global, not fortress notes, and are not undone by
 chat rollback. Save failures are reported.
 
 For autonomous research, create a model profile named **Knowledge Researcher**
-and enter `/draft-kb-article <topic description>` in chat. Independent research
-jobs can run concurrently, using that profile and the Dwarf Fortress Wiki, not
-the fortress conversation. The topic and retrieved wiki text are sent to the
-profile's provider. A notification reports success or failure; on success its
-link opens the draft in VS Code. Review the article and its sources before
-relying on it or adding it to the bundled articles.
+and enter `/research-problem <description>` in chat, describing a companion
+problem you observed in play (a wrong inference, a misread field, a gap in
+background knowledge) rather than a topic. Independent research jobs can run
+concurrently, using that profile, the Dwarf Fortress Wiki, and the
+companion's own tool catalog (as static reference text, not live access), not
+the fortress conversation. The problem description, retrieved wiki text, and
+any tool descriptions it looks up are sent to the profile's provider.
+
+Research decides the fix: a knowledge article for durable background
+knowledge no tool reports, a suggested tool-description change when a tool's
+existing output already answers the problem but its description does not
+explain it well, or a proposed change to the tool's output when that would
+better address the problem. A job can produce any combination, or none if
+nothing is worth changing. A job
+notifies once per file it saves, each with a VS Code link, plus any issues
+and a plain status when nothing was saved. Knowledge articles are saved into
+the `drafts` subdirectory as usual; tool-change suggestions
+are saved as separate Markdown files, each quoting the tool's current
+description and proposing description and/or output changes, in the
+`tool-suggestions` subdirectory (for example `kb/tool-suggestions`).
+Suggestions are not knowledge content and are not loaded by the companion;
+apply changes manually after review. The researcher cannot inspect live tool
+output or implementation. Review every output and its sources before relying
+on it or applying it.
 
 Each draft has TOML metadata between `+++` lines followed by a Markdown body:
 
@@ -139,13 +158,18 @@ Each draft has TOML metadata between `+++` lines followed by a Markdown body:
 id = "example"
 title = "Example"
 sources = ["Citation or source URL"]
+keywords = ["synonym", "inflection not already in the text"]
 +++
 
 Article text.
 ```
 
 IDs must be unique and use lowercase ASCII letters, digits, or hyphens.
-Sources are citation strings and are not used in search scoring. To integrate
-a reviewed draft, move its Markdown file to `kb/articles` and add it to the
-embedded article list in `src/knowledge.rs`, preserving appropriate source
-attribution and license notices.
+Sources are citation strings and are not used in search scoring. Search
+stems words (so "deaths" matches body text that only says "death"); the
+optional `keywords` list covers synonyms stemming cannot bridge (for example
+"died", a different word from "death", not just an inflected form of it) and
+is scored like the title but, like sources, excluded from article content.
+To integrate a reviewed draft, move its Markdown file to `kb/articles` and
+add it to the embedded article list in `src/knowledge.rs`, preserving
+appropriate source attribution and license notices.

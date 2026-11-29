@@ -8,6 +8,21 @@
   especially how recipe fuel appears in actual tool output and the causes of
   missing death announcements; check attribution and licensing before bundling
   additional material.
+- Verify `/research-problem` end to end with a live provider: problems that
+  should yield description and output `tool_suggestion`s, one that should
+  yield a `kb_article`, one that should yield both, and one where research
+  correctly finds nothing to change. Confirm the companion's tool catalog
+  reaches the model as intended
+  and `tool_help` calls resolve without unnecessary iterations. No
+  tool-suggestion file has been applied to an actual tool yet;
+  do that only after reviewing a live-generated suggestion.
+- `get_fortress_overview` no longer reports `save_name`: it caused the AI to
+  misread an unrelated-to-gameplay change (for example a new timeline or
+  autosave rotation) as significant, and it offered no value a Companion AI
+  needs. `world_name` remains as the stable identifier. The KR trial draft
+  this previously prompted is deleted; a KB article was not the right fix
+  for a field already in the model's context on every overview call.
+  Confirm in live play that the removal resolves the original confusion.
 - Verify fortress Persona override persistence across a save/reload and
   deleted-reference recovery with a live fortress. Verify the custom
   model-list override with a live provider when convenient. Legacy

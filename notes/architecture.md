@@ -291,22 +291,70 @@ through `tool_help`, which remains usable when no fortress is loaded.
 
 Fortress-independent game knowledge in `kb/articles` is bundled in the executable
 and exposed through lexical search and read tools. With
-`--knowledge-candidates <directory>`, individual Markdown files with TOML
-metadata are loaded into the same search space and polled for changes. Sources
+`--research <base-directory>`, individual Markdown files with TOML metadata
+under its `drafts` subdirectory are loaded into the same search space and
+polled for changes. Sources
 are separate citation strings excluded from relevance scoring. Drafts produced
 by the companion are staged until a turn succeeds; they are global and are not
 reverted by fortress chat rollback. Persistence and reload failures are
 reported to the player. Articles are untrusted, fallible reference data, not
 instructions.
 
-The development flag also enables `/draft-kb-article`. Each Knowledge
-Researcher job uses the profile named `Knowledge Researcher` and an independent
-short-lived conversation, with wiki search and read tools rather than the
-companion's tools or fortress context. Web requests are restricted to the
-Dwarf Fortress Wiki API and successfully read revisions become source
-citations. Jobs run concurrently, publish drafts to the shared knowledge base,
-and report success or failure in notifications; a generated VS Code URI opens
-the saved file for review. Review and licensing remain human responsibilities.
+Search tokenizes the query and each article's title, ID, body, and optional
+`keywords` into lowercase word sets (not substrings), then stems each token
+with the `snowstem` crate's English Snowball algorithm, except tokens
+containing a digit (so version numbers and article IDs are never mangled).
+This lets a query match an inflected form the article text does not contain
+verbatim (for example "deaths" against body text that only says "death").
+`keywords` holds synonyms stemming cannot bridge (for example "died", a
+different root word, not an inflection of "death") and scores like the
+title; it is retrieval metadata, not article content. A fixed
+`(query, expected article id)` table in `src/knowledge/tests.rs`
+(`RETRIEVAL_CASES`) is the regression check for retrieval behavior and the
+place to add player phrasing discovered in play.
+
+The development flag also enables `/research-problem`, which investigates a
+companion problem described by the player (a wrong inference, a misread
+field, a background gap), not an abstract topic. Each Knowledge Researcher
+job uses the profile named `Knowledge Researcher` and an independent
+short-lived conversation, with wiki search/read tools, a `tool_help` tool
+returning the companion's full description of one of its own tools, and the
+companion's concise tool catalog (`ai_tools::describe_tools()`) as static
+system-prompt text. The catalog lists names and arguments, not descriptions;
+details are available on demand, so a large tool-help dump is not sent on
+every job. This is read-only reference text, never live game state or the
+fortress conversation, and `tool_help` just reads a constant describing
+build-time tool metadata.
+
+Research decides the fix per problem and may produce any number of each:
+a `kb_article` for durable background knowledge no tool reports, or a
+`tool_suggestion` proposing a clearer description for a tool whose output
+already answers the problem but whose description does not explain it well
+(preferred when it applies, since it costs nothing extra to call a tool the
+companion already calls, and keeps one source of truth), or suggesting a
+tool-output change. A suggestion can include both kinds of change. Any
+combination, or none, may result from one job. A `kb_article` is only
+accepted if at least one wiki source was read during the job; a `tool_suggestion` is only
+accepted if `tool_help` was actually called for that tool, so the "current
+description" quoted in the suggestion file is always the tool's real text,
+not the model's possibly stale recollection of it. Web requests are
+restricted to the Dwarf Fortress Wiki API and successfully read revisions
+become source citations on every `kb_article` from that job (the model
+reports its output once at the end, so sources are not attributed per
+article).
+
+Jobs run concurrently; each saved file gets its own notification with a
+generated VS Code URI, failures are reported individually, and a job that
+investigated but found nothing worth changing reports a plain status instead
+of inventing output. `kb_article`s publish to the shared knowledge base as
+before. `tool_suggestion`s are not knowledge content: each is a separate
+Markdown file containing the current description and proposed description
+and/or output changes in the research base's `tool-suggestions` directory.
+The `drafts` and `tool-suggestions` directories are created at startup when
+needed. Suggestions are for human review and manual application; they are
+never loaded by the knowledge base or searchable by the companion. The
+researcher cannot inspect live output or implementation. Review and licensing
+remain human responsibilities.
 
 If a response exhausts the output budget without producing text, the runtime
 retries once with tools disabled and reasoning explicitly turned off, asking for
