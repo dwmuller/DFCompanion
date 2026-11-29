@@ -1275,21 +1275,13 @@ async fn run_chat_command(
         Ok(chat_commands::ChatCommand::ResearchProblem { problem }) => {
             let app = state.clone();
             tokio::spawn(async move {
-                match crate::knowledge_research::research(
+                let result = crate::knowledge_research::research(
                     &app.ai.configurations,
                     app.ai.knowledge.clone(),
                     &problem,
                 )
-                .await
-                {
-                    Ok(outcome) => notify_research_outcome(&app.notifier, &problem, outcome),
-                    Err(error) => {
-                        app.notifier.notify(DisplayMessage::new(
-                            DisplayMessageKind::Warning,
-                            format!("Knowledge Researcher failed for {problem}: {error}"),
-                        ));
-                    }
-                }
+                .await;
+                notify_research_result(&app.notifier, &problem, result);
             });
         }
         Ok(chat_commands::ChatCommand::Help) => {
@@ -1415,21 +1407,36 @@ impl CompanionApp {
     }
 }
 
-/// Reports every file a Knowledge Researcher job saved (each with its own
-/// VS Code link), any individual save failures, and a plain status message
-/// if research completed but found nothing worth saving.
-fn notify_research_outcome(
+/// Reports a research job's outcome, with one beep regardless of file count.
+fn notify_research_result(
     notifier: &crate::notifications::Notifier,
     problem: &str,
-    outcome: crate::knowledge_research::ResearchOutcome,
+    result: Result<crate::knowledge_research::ResearchOutcome, String>,
 ) {
+    let outcome = match result {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            notifier.notify(
+                DisplayMessage::new(
+                    DisplayMessageKind::Warning,
+                    format!("Knowledge Researcher failed for {problem}: {error}"),
+                )
+                .with_beep(true),
+            );
+            return;
+        }
+    };
     if outcome.saved.is_empty() && outcome.failed.is_empty() {
-        notifier.notify(DisplayMessage::new(
-            DisplayMessageKind::Status,
-            format!("Knowledge Researcher found nothing to change for: {problem}"),
-        ));
+        notifier.notify(
+            DisplayMessage::new(
+                DisplayMessageKind::Research,
+                format!("Knowledge Researcher found nothing to change for: {problem}"),
+            )
+            .with_beep(true),
+        );
         return;
     }
+    let mut beep = true;
     for path in &outcome.saved {
         let kind = if path
             .parent()
@@ -1441,29 +1448,28 @@ fn notify_research_outcome(
             "knowledge article"
         };
         let message = DisplayMessage::new(
-            DisplayMessageKind::Status,
+            DisplayMessageKind::Research,
             format!("Knowledge Researcher saved a {kind} for: {problem}"),
         );
-        match message.with_vscode_file(path) {
-            Ok(message) => {
-                notifier.notify(message);
-            }
-            Err(error) => {
-                notifier.notify(DisplayMessage::new(
-                    DisplayMessageKind::Warning,
-                    format!(
-                        "Saved {kind} at {} but its VS Code link failed: {error}",
-                        path.display()
-                    ),
-                ));
-            }
-        }
+        let message = message.with_vscode_file(path).unwrap_or_else(|error| {
+            DisplayMessage::new(
+                DisplayMessageKind::Warning,
+                format!(
+                    "Saved {kind} at {} but its VS Code link failed: {error}",
+                    path.display()
+                ),
+            )
+        });
+        notifier.notify(message.with_beep(std::mem::take(&mut beep)));
     }
     for error in &outcome.failed {
-        notifier.notify(DisplayMessage::new(
-            DisplayMessageKind::Warning,
-            format!("Knowledge Researcher issue for {problem}: {error}"),
-        ));
+        notifier.notify(
+            DisplayMessage::new(
+                DisplayMessageKind::Warning,
+                format!("Knowledge Researcher issue for {problem}: {error}"),
+            )
+            .with_beep(std::mem::take(&mut beep)),
+        );
     }
 }
 

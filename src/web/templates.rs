@@ -861,7 +861,7 @@ mod test {
 
     #[test]
     fn should_render_generated_vscode_link_for_research_notification() {
-        let message = DisplayMessage::new(DisplayMessageKind::Status, "Draft ready")
+        let message = DisplayMessage::new(DisplayMessageKind::Research, "Draft ready")
             .with_vscode_file(std::path::Path::new("draft with spaces.md"))
             .unwrap();
         let rendered = render_notification(1, &message, false).unwrap();
@@ -1102,6 +1102,7 @@ mod test {
         let cases = [
             (DisplayMessageKind::GameEvent, "Game event", "game-event"),
             (DisplayMessageKind::Status, "Status", "status"),
+            (DisplayMessageKind::Research, "Research", "research"),
             (DisplayMessageKind::Warning, "Warning", "warning"),
             (DisplayMessageKind::Diagnostic, "Diagnostic", "diagnostic"),
             (DisplayMessageKind::Tracing, "Tracing", "tracing"),

@@ -784,6 +784,34 @@ async fn should_filter_and_group_copied_notifications_when_kinds_are_hidden() {
 }
 
 #[tokio::test]
+async fn should_include_research_in_copied_notifications_when_status_is_hidden() {
+    let (app, _) = CompanionApp::new();
+    app.notifier()
+        .notify(DisplayMessage::new(DisplayMessageKind::Status, "hidden"));
+    app.notifier().notify(DisplayMessage::new(
+        DisplayMessageKind::Research,
+        "Draft ready",
+    ));
+
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .uri("/conversation.md?status=false")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(
+        String::from_utf8(body.to_vec()).unwrap(),
+        "**Research:**\n\nDraft ready"
+    );
+}
+
+#[tokio::test]
 async fn should_show_a_new_group_in_copied_notifications_when_a_filter_is_enabled() {
     let (app, _) = CompanionApp::new();
     for (kind, text) in [

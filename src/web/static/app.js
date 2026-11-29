@@ -54,7 +54,7 @@ for (const checkbox of Object.values(notificationFilters)) {
   });
 }
 
-// The server sends a "beep" event only for live (not replayed) companion comments.
+// The server sends a "beep" event only for live (not replayed) notifications.
 document.addEventListener("beep", beep);
 
 // The server sends a "reset" event when the notification log was truncated

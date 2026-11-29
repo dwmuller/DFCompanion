@@ -162,6 +162,13 @@ body {
   color: #666;
 }
 
+[data-kind="research"] {
+  background: #edf3ff;
+  border-left: 4px solid #2f6fed;
+  color: #17263d;
+  padding: 0.3rem 0.6rem;
+}
+
 
 /* The filter checkboxes live in a popup; the list follows their state. */
 body:has(#show-game-events:not(:checked)) [data-kind="game-event"],

@@ -141,7 +141,10 @@ explain it well, or a proposed change to the tool's output when that would
 better address the problem. A job can produce any combination, or none if
 nothing is worth changing. A job
 notifies once per file it saves, each with a VS Code link, plus any issues
-and a plain status when nothing was saved. Knowledge articles are saved into
+and a message when nothing was saved. Research completion messages have a
+distinct appearance and remain visible when status messages are hidden.
+The page beeps once when a job finishes, including on failure, if the browser
+allows audio; replayed notifications do not beep. Knowledge articles are saved into
 the `drafts` subdirectory as usual; tool-change suggestions
 are saved as separate Markdown files, each quoting the tool's current
 description and proposing description and/or output changes, in the
