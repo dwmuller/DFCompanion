@@ -82,16 +82,38 @@ impl CompanionApp {
     }
 
     pub fn load() -> Result<(Arc<Self>, EventReceiver), String> {
+        Self::load_with_knowledge(None)
+    }
+
+    pub fn load_with_knowledge(
+        path: Option<std::path::PathBuf>,
+    ) -> Result<(Arc<Self>, EventReceiver), String> {
         let configurations = ai_config::ConfigurationRepository::load_default()?;
         // Build a fresh NotificationHistory for the loaded configuration.
         let history = NotificationHistory::new();
-        Ok(Self::with_config_and_channels(configurations, history))
+        let knowledge = Arc::new(crate::knowledge::KnowledgeBase::load(path)?);
+        Ok(Self::with_config_channels_and_knowledge(
+            configurations,
+            history,
+            knowledge,
+        ))
     }
 
     // Updated to accept a ready-to-use NotificationHistory.
     fn with_config_and_channels(
         configurations: ai_config::ConfigurationRepository,
         history: NotificationHistory,
+    ) -> (Arc<Self>, EventReceiver) {
+        let knowledge = Arc::new(
+            crate::knowledge::KnowledgeBase::load(None).expect("Invalid bundled knowledge"),
+        );
+        Self::with_config_channels_and_knowledge(configurations, history, knowledge)
+    }
+
+    fn with_config_channels_and_knowledge(
+        configurations: ai_config::ConfigurationRepository,
+        history: NotificationHistory,
+        knowledge: Arc<crate::knowledge::KnowledgeBase>,
     ) -> (Arc<Self>, EventReceiver) {
         let (queue_tx, queue_rx) = mpsc::channel(EVENT_QUEUE_CAPACITY);
         let (lifecycle_tx, lifecycle_rx) = mpsc::unbounded_channel();
@@ -100,7 +122,7 @@ impl CompanionApp {
         let notifier = Notifier::new(history.clone());
         let lifecycle = watch::channel(LifecycleStatus::default()).0;
         let game_state = GameState::new(notifier.clone(), lifecycle.subscribe());
-        let ai = ai::AiRuntime::new(configurations, game_state.clone());
+        let ai = ai::AiRuntime::with_knowledge(configurations, game_state.clone(), knowledge);
         (
             Arc::new(Self {
                 queue_tx: event_queue.clone(),
@@ -127,6 +149,30 @@ impl CompanionApp {
 
     pub fn notifier(&self) -> &Notifier {
         &self.notifier
+    }
+
+    pub async fn run_knowledge_watcher(self: Arc<Self>) {
+        if !self.ai.knowledge.editing_enabled() {
+            return;
+        }
+        let mut previous = std::collections::BTreeSet::new();
+        loop {
+            let knowledge = self.ai.knowledge.clone();
+            let result = tokio::task::spawn_blocking(move || knowledge.refresh()).await;
+            let errors: std::collections::BTreeSet<String> = match result {
+                Ok(Ok(errors)) => errors.into_iter().collect(),
+                Ok(Err(error)) => [error].into_iter().collect(),
+                Err(error) => [format!("Could not refresh knowledge drafts: {error}")]
+                    .into_iter()
+                    .collect(),
+            };
+            for error in errors.difference(&previous) {
+                self.notifier
+                    .notify(DisplayMessage::new(DisplayMessageKind::Warning, error));
+            }
+            previous = errors;
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
     }
 
     pub fn event_queue(&self) -> &EventQueue {
@@ -415,6 +461,32 @@ impl CompanionApp {
 
     fn perform(self: &Arc<Self>, effect: ChatEffect) {
         match effect {
+            ChatEffect::SaveKnowledgeCandidates(articles) => {
+                let knowledge = self.ai.knowledge.clone();
+                let notifier = self.notifier.clone();
+                if let Err(error) = knowledge.stage_candidates(&articles, true) {
+                    let drafts = articles
+                        .iter()
+                        .map(|article| {
+                            format!("{} ({})\n{}", article.title, article.id, article.text)
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n\n");
+                    notifier.notify(DisplayMessage::new(
+                        DisplayMessageKind::Warning,
+                        format!("Could not stage knowledge articles: {error}\n\nDrafts for recovery:\n{drafts}"),
+                    ));
+                    return;
+                }
+                tokio::task::spawn_blocking(move || {
+                    if let Err(error) = knowledge.persist_candidates() {
+                        notifier.notify(DisplayMessage::new(
+                            DisplayMessageKind::Warning,
+                            format!("Knowledge articles remain available in memory but were not saved to disk: {error}. Create another draft after correcting the problem to retry."),
+                        ));
+                    }
+                });
+            }
             ChatEffect::Notify(message) => {
                 self.notifier.notify(message);
             }
@@ -1198,6 +1270,45 @@ async fn run_chat_command(
     command: Result<chat_commands::ChatCommand, String>,
 ) {
     match command {
+        Ok(chat_commands::ChatCommand::DraftKbArticle { topic }) => {
+            let app = state.clone();
+            tokio::spawn(async move {
+                match crate::knowledge_research::research(
+                    &app.ai.configurations,
+                    app.ai.knowledge.clone(),
+                    &topic,
+                )
+                .await
+                {
+                    Ok(path) => {
+                        let message = DisplayMessage::new(
+                            DisplayMessageKind::Status,
+                            format!("Knowledge Researcher finished: {topic}"),
+                        );
+                        match message.with_vscode_file(&path) {
+                            Ok(message) => {
+                                app.notifier.notify(message);
+                            }
+                            Err(error) => {
+                                app.notifier.notify(DisplayMessage::new(
+                                    DisplayMessageKind::Warning,
+                                    format!(
+                                        "Draft saved at {} but its VS Code link failed: {error}",
+                                        path.display()
+                                    ),
+                                ));
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        app.notifier.notify(DisplayMessage::new(
+                            DisplayMessageKind::Warning,
+                            format!("Knowledge Researcher failed for {topic}: {error}"),
+                        ));
+                    }
+                }
+            });
+        }
         Ok(chat_commands::ChatCommand::Help) => {
             state.notifier.notify(DisplayMessage::new(
                 DisplayMessageKind::Status,

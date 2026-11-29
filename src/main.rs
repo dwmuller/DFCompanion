@@ -19,6 +19,7 @@ struct Options {
     http_tracing: bool,
     trace_to_conversation: bool,
     trace_file: Option<PathBuf>,
+    knowledge_candidates: Option<PathBuf>,
 }
 
 fn parse_options(args: impl IntoIterator<Item = OsString>) -> anyhow::Result<Options> {
@@ -38,6 +39,15 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> anyhow::Result<Opt
                 .filter(|value| !value.is_empty() && !value.to_string_lossy().starts_with("--"))
                 .ok_or_else(|| anyhow!("--trace-to-file requires a file path"))?;
             options.trace_file = Some(path.into());
+        } else if arg == "--knowledge-candidates" {
+            if options.knowledge_candidates.is_some() {
+                return Err(anyhow!("--knowledge-candidates may only be specified once"));
+            }
+            let path = args
+                .next()
+                .filter(|value| !value.is_empty() && !value.to_string_lossy().starts_with("--"))
+                .ok_or_else(|| anyhow!("--knowledge-candidates requires a directory path"))?;
+            options.knowledge_candidates = Some(path.into());
         } else {
             return Err(anyhow!("Invalid argument: {}", arg.to_string_lossy()));
         }
@@ -89,7 +99,8 @@ async fn main() -> anyhow::Result<()> {
     let options = parse_options(std::env::args_os().skip(1))?;
     let http_address: SocketAddr = "127.0.0.1:3000".parse()?;
 
-    let (app, queue_rx) = CompanionApp::load().map_err(std::io::Error::other)?;
+    let (app, queue_rx) = CompanionApp::load_with_knowledge(options.knowledge_candidates.clone())
+        .map_err(std::io::Error::other)?;
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     let trace_file = options
         .trace_file
@@ -112,6 +123,7 @@ async fn main() -> anyhow::Result<()> {
 
     let worker = tokio::spawn(app.clone().run_companion_worker(queue_rx));
     let lifecycle_poller = tokio::spawn(app.clone().run_lifecycle_poller());
+    let knowledge_watcher = tokio::spawn(app.clone().run_knowledge_watcher());
     let http_listener = match TcpListener::bind(http_address).await {
         Ok(listener) => listener,
         Err(error) => {
@@ -153,6 +165,7 @@ async fn main() -> anyhow::Result<()> {
 
     worker.abort();
     lifecycle_poller.abort();
+    knowledge_watcher.abort();
     Ok(())
 }
 
@@ -181,6 +194,7 @@ mod tests {
                 http_tracing: true,
                 trace_to_conversation: true,
                 trace_file: Some(PathBuf::from("trace output.log")),
+                knowledge_candidates: None,
             }
         );
     }
@@ -195,6 +209,21 @@ mod tests {
         ] {
             assert!(parse_options(args.into_iter().map(OsString::from)).is_err());
         }
+    }
+
+    #[test]
+    fn should_parse_candidate_article_path_when_enabled() {
+        let options = parse_options(
+            ["--knowledge-candidates", "candidate articles"]
+                .into_iter()
+                .map(OsString::from),
+        )
+        .unwrap();
+        assert_eq!(
+            options.knowledge_candidates,
+            Some(PathBuf::from("candidate articles"))
+        );
+        assert!(parse_options(["--knowledge-candidates"].into_iter().map(OsString::from)).is_err());
     }
 
     #[derive(Clone)]

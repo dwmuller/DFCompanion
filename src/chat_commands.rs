@@ -11,19 +11,33 @@ pub enum ChatCommand {
     /// Requests confirmation before clearing saved and in-memory data.
     Clear(ClearTarget),
     /// Runs an AI tool directly, for manual testing.
-    CallTool { name: String, arguments: Value },
+    CallTool {
+        name: String,
+        arguments: Value,
+    },
     /// Lists the AI tools and their arguments.
     ListTools,
     /// Describes one AI tool in full.
-    DescribeTool { name: String },
+    DescribeTool {
+        name: String,
+    },
+    DraftKbArticle {
+        topic: String,
+    },
     /// Lists the saved player notebook.
     ListNotes,
     /// Displays one saved note.
-    ShowNote { id: String },
+    ShowNote {
+        id: String,
+    },
     /// Adds a player-authored note.
-    Remember { text: String },
+    Remember {
+        text: String,
+    },
     /// Deletes one saved note.
-    Forget { id: String },
+    Forget {
+        id: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +69,7 @@ pub const HELP: &str = "\
 /help, /? - list chat commands
 /tools - list AI tools
 /tool <name> - describe an AI tool
+/draft-kb-article <topic> - research a knowledge article
 /call <tool> [arguments] - call an AI tool
 /notes - list notes
 /note <id> - show a note
@@ -99,6 +114,10 @@ impl ChatCommand {
                 })
             }
             "tool" => Err("Usage: /tool <tool name>".to_owned()),
+            "draft-kb-article" if !rest.is_empty() => Ok(ChatCommand::DraftKbArticle {
+                topic: rest.to_owned(),
+            }),
+            "draft-kb-article" => Err("Usage: /draft-kb-article <topic description>".to_owned()),
             "notes" if rest.is_empty() => Ok(ChatCommand::ListNotes),
             "notes" => Err("Usage: /notes".to_owned()),
             "note" if !rest.is_empty() && !rest.contains(char::is_whitespace) => {
@@ -213,6 +232,17 @@ fn parse_call_arguments(text: &str) -> Result<Value, String> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn should_parse_research_topic_when_draft_command_has_arguments() {
+        assert_eq!(
+            ChatCommand::parse("/draft-kb-article magma fuel"),
+            Some(Ok(ChatCommand::DraftKbArticle {
+                topic: "magma fuel".to_owned()
+            }))
+        );
+        assert!(ChatCommand::parse("/draft-kb-article").unwrap().is_err());
+    }
 
     #[test]
     fn should_parse_help_and_recovery_commands_when_arguments_are_valid() {

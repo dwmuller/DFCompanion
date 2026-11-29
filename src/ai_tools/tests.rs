@@ -1,4 +1,42 @@
 use super::*;
+
+#[test]
+fn should_search_and_read_staged_knowledge_before_it_is_saved() {
+    let path = std::env::temp_dir().join(format!(
+        "dfcompanion-tools-knowledge-{}.json",
+        rand::random::<u64>()
+    ));
+    let base = KnowledgeBase::load(Some(path.clone())).unwrap();
+    let mut staged = Vec::new();
+    let result = execute_knowledge(
+        &base,
+        &mut staged,
+        "create_knowledge",
+        json!({
+            "id": "test-subject", "title": "Test subject", "text": "A unique test article."
+        }),
+    )
+    .unwrap();
+    assert!(result.contains("staged"));
+    let result = execute_knowledge(
+        &base,
+        &mut staged,
+        "search_knowledge",
+        json!({"query": "unique"}),
+    )
+    .unwrap();
+    assert!(result.contains("test-subject"));
+    let result = execute_knowledge(
+        &base,
+        &mut staged,
+        "read_knowledge",
+        json!({"id": "test-subject"}),
+    )
+    .unwrap();
+    assert!(result.contains("unique test article"));
+    assert!(!path.join("test-subject.md").exists());
+    std::fs::remove_dir(path).unwrap();
+}
 use crate::game_state::{LifecycleState, LifecycleStatus};
 use crate::notifications::{NotificationHistory, Notifier};
 

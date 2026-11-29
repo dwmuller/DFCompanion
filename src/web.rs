@@ -182,6 +182,7 @@ pub fn router(app: Arc<CompanionApp>) -> Router {
         .route("/ai-configurations", get(configurations_page))
         .route("/ai-accounts", get(accounts_page))
         .route("/ai-personas", get(personas_page).post(create_persona))
+        .route("/knowledge", get(knowledge_page))
         .route("/ai-personas/global", post(select_global_persona))
         .route("/ai-personas/fortress", post(select_fortress_persona))
         .route("/ai-personas/:id", post(update_persona).put(update_persona))
@@ -559,6 +560,22 @@ async fn accounts_page(State(app): State<Arc<CompanionApp>>) -> Response {
         StatusCode::OK,
         items.and_then(|items| templates::render_accounts_page(&items, &providers)),
         "provider accounts",
+    )
+}
+
+async fn knowledge_page(State(app): State<Arc<CompanionApp>>) -> Response {
+    let candidates = match app.ai.knowledge.candidates() {
+        Ok(candidates) => candidates,
+        Err(error) => return (StatusCode::SERVICE_UNAVAILABLE, error).into_response(),
+    };
+    fragment_response(
+        StatusCode::OK,
+        templates::render_knowledge_page(
+            app.ai.knowledge.bundled(),
+            &candidates,
+            app.ai.knowledge.editing_enabled(),
+        ),
+        "knowledge page",
     )
 }
 

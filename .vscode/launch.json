@@ -7,7 +7,7 @@
       "request": "launch",
       "program": "${workspaceFolder}/build/cargo/debug/dfcompanion.exe",
       "cwd": "${workspaceFolder}",
-      "args": ["--trace-to-file", "trace.log", "--trace-to-conversation"],
+      "args": ["--trace-to-file", "trace.log", "--trace-to-conversation", "--knowledge-candidates", "kb/drafts"],
       "preLaunchTask": "Build and Install DFCompanion (Debug)",
       "terminal": "integrated",
       "env": {

@@ -16,6 +16,27 @@ use crate::{
     notifications::{DisplayMessage, InputState, NOTIFICATION_HISTORY_LIMIT},
 };
 
+#[derive(Template)]
+#[template(path = "knowledge.html")]
+struct KnowledgePageTemplate<'a> {
+    bundled: &'a [crate::knowledge::Article],
+    candidates: &'a [crate::knowledge::Article],
+    editing: bool,
+}
+
+pub fn render_knowledge_page(
+    bundled: &[crate::knowledge::Article],
+    candidates: &[crate::knowledge::Article],
+    editing: bool,
+) -> Result<String, RenderError> {
+    Ok(KnowledgePageTemplate {
+        bundled,
+        candidates,
+        editing,
+    }
+    .render()?)
+}
+
 #[derive(Debug)]
 pub struct RenderError(String);
 
@@ -211,6 +232,7 @@ struct NotificationTemplate<'a> {
     markdown: bool,
     input_state: Option<&'a str>,
     rollback_eligible: bool,
+    vscode_file_uri: Option<&'a str>,
 }
 
 /// An out-of-band replacement for the state badge of an already-rendered
@@ -483,6 +505,7 @@ pub fn render_notification(
         markdown: is_markdown,
         input_state: message.input_state.map(|state| state.key()),
         rollback_eligible,
+        vscode_file_uri: message.vscode_file_uri.as_deref(),
     }
     .render()?
     .trim()
@@ -834,6 +857,16 @@ mod test {
         ));
         assert!(rendered.contains("<strong>Hello</strong><br>"));
         assert!(rendered.ends_with("</div></div></div>"));
+    }
+
+    #[test]
+    fn should_render_generated_vscode_link_for_research_notification() {
+        let message = DisplayMessage::new(DisplayMessageKind::Status, "Draft ready")
+            .with_vscode_file(std::path::Path::new("draft with spaces.md"))
+            .unwrap();
+        let rendered = render_notification(1, &message, false).unwrap();
+        assert!(rendered.contains("href=\"vscode://file/"));
+        assert!(rendered.contains("draft%20with%20spaces.md"));
     }
 
     #[test]

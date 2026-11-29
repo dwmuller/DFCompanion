@@ -80,6 +80,7 @@ pub struct DisplayMessage {
     pub beep: bool,
     /// `None` unless this message is also an input to the AI.
     pub input_state: Option<InputState>,
+    pub vscode_file_uri: Option<String>,
 }
 
 impl DisplayMessage {
@@ -89,12 +90,22 @@ impl DisplayMessage {
             text: text.into(),
             beep: false,
             input_state: None,
+            vscode_file_uri: None,
         }
     }
 
     pub fn with_beep(mut self, beep: bool) -> Self {
         self.beep = beep;
         self
+    }
+
+    pub fn with_vscode_file(mut self, path: &std::path::Path) -> Result<Self, String> {
+        let absolute = std::path::absolute(path)
+            .map_err(|error| format!("Could not resolve draft path: {error}"))?;
+        let file_url = url::Url::from_file_path(&absolute)
+            .map_err(|_| format!("Could not form a file URI for {}", absolute.display()))?;
+        self.vscode_file_uri = Some(format!("vscode://file{}", file_url.path()));
+        Ok(self)
     }
 
     /// Marks the message as an AI input in the given state.

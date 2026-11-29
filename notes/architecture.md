@@ -289,6 +289,25 @@ Tool definitions include concise descriptions and argument schemas in each
 request. Detailed semantics, caveats, and argument guidance are available
 through `tool_help`, which remains usable when no fortress is loaded.
 
+Fortress-independent game knowledge in `kb/articles` is bundled in the executable
+and exposed through lexical search and read tools. With
+`--knowledge-candidates <directory>`, individual Markdown files with TOML
+metadata are loaded into the same search space and polled for changes. Sources
+are separate citation strings excluded from relevance scoring. Drafts produced
+by the companion are staged until a turn succeeds; they are global and are not
+reverted by fortress chat rollback. Persistence and reload failures are
+reported to the player. Articles are untrusted, fallible reference data, not
+instructions.
+
+The development flag also enables `/draft-kb-article`. Each Knowledge
+Researcher job uses the profile named `Knowledge Researcher` and an independent
+short-lived conversation, with wiki search and read tools rather than the
+companion's tools or fortress context. Web requests are restricted to the
+Dwarf Fortress Wiki API and successfully read revisions become source
+citations. Jobs run concurrently, publish drafts to the shared knowledge base,
+and report success or failure in notifications; a generated VS Code URI opens
+the saved file for review. Review and licensing remain human responsibilities.
+
 If a response exhausts the output budget without producing text, the runtime
 retries once with tools disabled and reasoning explicitly turned off, asking for
 a concise answer from the evidence already gathered. A compaction response

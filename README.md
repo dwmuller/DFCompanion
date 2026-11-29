@@ -107,3 +107,45 @@ Treat these suggestions as perishable: the provider's current catalog and your o
 ## Developer setup
 
 Build, configure the DFHack install directory, install the Lua script, run tests, and set up VS Code using [BUILDING.md](./BUILDING.md).
+
+### Game knowledge candidates
+
+The **Game knowledge** page shows bundled reference articles. They are also
+available to the companion through search and read tools; articles are
+fallible reference material, not instructions.
+
+To collect candidate articles during development, start DFCompanion with
+`--knowledge-candidates <directory>`. For example, from the repository root,
+use `--knowledge-candidates kb/drafts`. Drafts are individual Markdown files
+in that directory; creations, edits, and deletions are picked up automatically.
+The `kb/drafts` directory can be kept under source control as a review queue.
+They join bundled articles in the same search space and are not loaded without
+the flag. You can ask the companion to create a draft; it is staged until the
+turn succeeds. Drafts are global, not fortress notes, and are not undone by
+chat rollback. Save failures are reported.
+
+For autonomous research, create a model profile named **Knowledge Researcher**
+and enter `/draft-kb-article <topic description>` in chat. Independent research
+jobs can run concurrently, using that profile and the Dwarf Fortress Wiki, not
+the fortress conversation. The topic and retrieved wiki text are sent to the
+profile's provider. A notification reports success or failure; on success its
+link opens the draft in VS Code. Review the article and its sources before
+relying on it or adding it to the bundled articles.
+
+Each draft has TOML metadata between `+++` lines followed by a Markdown body:
+
+```markdown
++++
+id = "example"
+title = "Example"
+sources = ["Citation or source URL"]
++++
+
+Article text.
+```
+
+IDs must be unique and use lowercase ASCII letters, digits, or hyphens.
+Sources are citation strings and are not used in search scoring. To integrate
+a reviewed draft, move its Markdown file to `kb/articles` and add it to the
+embedded article list in `src/knowledge.rs`, preserving appropriate source
+attribution and license notices.

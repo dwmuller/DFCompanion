@@ -2,6 +2,12 @@
 
 ## Current Focus
 
+- Exercise knowledge search, companion drafting, and Knowledge Researcher
+  jobs in live play. Verify external editing and reload, concurrent jobs, and
+  VS Code notification links. Review and refine the initial sourced articles,
+  especially how recipe fuel appears in actual tool output and the causes of
+  missing death announcements; check attribution and licensing before bundling
+  additional material.
 - Verify fortress Persona override persistence across a save/reload and
   deleted-reference recovery with a live fortress. Verify the custom
   model-list override with a live provider when convenient. Legacy

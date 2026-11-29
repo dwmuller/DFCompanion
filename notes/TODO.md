@@ -18,8 +18,13 @@ prepare underlying infrastructure.
   plugin.
   - ? There might be some value in polling only when contact with the plugin has
     been lost.
-- Continue investigating "AI history compaction failed" events, they're
-  happening much too easily. Need better instrumentation.
+- Continue investigating "AI history compaction failed" events. One oversized
+  context left chat unusable for the fortress until its history was deleted;
+  the failure has not recently been reproducible. Capture failure reasons and
+  relevant size and budget information without logging conversation content.
+  When reproducible, investigate whether size limits need to be relaxed
+  generally or situationally, and provide recovery that preserves history and
+  pending user context where possible.
 - Add functionality to the plugin to remove history (including notes). The
   plugin disables itself in this state, and persists this state.
 - Add info, trace, and debug events to instrument critical program activity.
@@ -75,6 +80,14 @@ Items that are primarily about the mechanics of AI interactions.
   requirements with live tools when available; when evidence is missing, state
   uncertainty rather than repeatedly speculating from remembered game
   mechanics. Prefer a concise answer over extended unresolved deliberation.
+  - Review and expand the initial fortress-independent knowledge articles,
+    including zones versus locations, recipe fuel at magma versus non-magma
+    workshops, and death announcements. Evaluate retrieval and use in live
+    play before adding embeddings or a vector database.
+  - Put critical tool-output caveats close to the relevant tool, so they do not
+    depend on the model realizing it should search for them. For example, death
+    announcements may be absent because deaths were not witnessed or because
+    of game bugs; reports are not a complete record of deaths.
 - Consider provider-specific reasoning controls beyond the implemented
   per-model `default`, `off`, `low`, `medium`, and `high` modes: `minimal`,
   `xhigh`, `max`, and numeric budgets. Use model-discovery capability metadata
@@ -235,9 +248,14 @@ fortress-management questions.
 ## Usability improvements for AI config
 
 - Provide a toggle to turn on/off AI on main page. Should have same effect as
-  setting active config to "None", without changing selected config.
-- Arrange config mgmt list as a table.
+  setting active model profile to "None", without changing selected profile.
+- Arrange mgmt lists as tables.
   - Open forms will probably span all columns.
+- Token count limit editing
+  - If possible, retrieve value. (No standard for this.)
+  - Translate to/from suffixed numbers
+    - SI: k = 1,000, M = 1,000,000
+    - IEC: Ki = 2^10, Mi = 2^20
 
 ## Documentation
 
