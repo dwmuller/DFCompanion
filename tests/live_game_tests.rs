@@ -1211,6 +1211,66 @@ async fn ai_tools_end_to_end() {
     assert!(automation["enabled"].is_array(), "{automation}");
 }
 
+/// Item search and stock summaries must not disclose stock on unrevealed tiles.
+#[tokio::test]
+#[ignore = "requires a running game"]
+async fn hidden_items_are_not_reported() {
+    use dfcompanion::ai_tools::execute_named;
+
+    reload_lua_module();
+    let history = NotificationHistory::new();
+    let session_id = dfcompanion::game_state::GameState::new(
+        Notifier::new(NotificationHistory::new()),
+        tokio::sync::watch::channel(dfcompanion::game_state::LifecycleStatus::default()).1,
+    )
+    .query_lifecycle()
+    .expect("Could not query the fortress")
+    .session_id
+    .expect("No fortress session is loaded");
+    let lifecycle = tokio::sync::watch::channel(dfcompanion::game_state::LifecycleStatus {
+        state: dfcompanion::game_state::LifecycleState::MapLoaded,
+        fortress_name: None,
+        session_id: Some(session_id),
+        fortress_persona_id: None,
+    })
+    .1;
+    let game_state = dfcompanion::game_state::GameState::new(Notifier::new(history), lifecycle);
+    let call = |name: &'static str, args: serde_json::Value| {
+        let game_state = game_state.clone();
+        async move {
+            let text = execute_named(&game_state, name, args).await;
+            serde_json::from_str::<serde_json::Value>(&text).unwrap()
+        }
+    };
+
+    let items = call(
+        "search_items",
+        serde_json::json!({"item_type": "THREAD", "limit": 50}),
+    )
+    .await;
+    assert!(items.get("error").is_none(), "{items}");
+    for item in items["items"].as_array().unwrap_or(&Vec::new()) {
+        for location in item["locations"].as_array().unwrap_or(&Vec::new()) {
+            let tile = call(
+                "inspect_tile",
+                serde_json::json!({
+                    "x": location["x"],
+                    "y": location["y"],
+                    "z": location["z"],
+                }),
+            )
+            .await;
+            assert_ne!(
+                tile["hidden"], true,
+                "{item} at hidden location {location}: {tile}"
+            );
+        }
+    }
+
+    let stocks = call("get_food_drink_summary", serde_json::json!({})).await;
+    assert!(stocks.get("error").is_none(), "{stocks}");
+}
+
 #[test]
 #[ignore = "requires a running game"]
 fn internal_lua_modules_are_not_rpc_visible() {

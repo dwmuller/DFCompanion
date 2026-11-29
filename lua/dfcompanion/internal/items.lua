@@ -3,13 +3,18 @@ local json = common.json
 local U = common.U
 local text = common.text
 local ui_z = common.ui_z
+local tile_is_visible = common.tile_is_visible
 
 -- True for items that count as fortress stock: not carried by creatures, not
--- merchants' goods, and not removed or garbage-collected.
+-- merchants' goods, not removed or garbage-collected, and not on hidden tiles.
 local function is_stock(item)
     local flags = item.flags
-    return not (flags.trader or flags.garbage_collect or flags.removed
-        or dfhack.items.getHolderUnit(item))
+    if flags.trader or flags.garbage_collect or flags.removed
+        or dfhack.items.getHolderUnit(item) then
+        return false
+    end
+    local x, y, z = dfhack.items.getPosition(item)
+    return tile_is_visible(x, y, z)
 end
 
 -- Item groups matching `search` (substring of the item description or type

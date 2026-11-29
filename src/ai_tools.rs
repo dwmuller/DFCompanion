@@ -718,7 +718,7 @@ fn registry() -> &'static [ToolSpec] {
             ),
             tool(
                 "get_food_drink_summary",
-                "Summarize the fortress's food and drink stocks: total, available, forbidden and rotten units, a rough days-of-supply estimate, drink varieties, and food by category. available excludes forbidden or rotten units; food categories are prepared meals, meat, fish, dairy and eggs, plus the most plentiful kinds. Counts match the game's status header; edible raw plants are reported separately, and the result states its consumption assumptions. Use search_items for details about a specific item or its location. This is read-only.",
+                "Summarize revealed-tile food and drink stocks with totals, availability, varieties, and supply estimates. available excludes forbidden or rotten units; food categories are prepared meals, meat, fish, dairy and eggs, plus the most plentiful kinds. Counts match the game's status header; edible raw plants are reported separately, and the result states its consumption assumptions. Use search_items for details about a specific item or its location. This is read-only.",
                 json!({}),
                 |game, _: NoArgs| game.food_drink_summary(),
             ),
@@ -849,7 +849,7 @@ fn registry() -> &'static [ToolSpec] {
             ),
             tool(
                 "search_items",
-                "Find and count the fortress's items (stockpiled, stored in containers, or lying around; not items carried by creatures), grouped by type and description, largest quantity first. Each group shows its total quantity, how much is forbidden or rotten, and up to three sample positions (z levels match the game's UI). Also returns quantity_by_type for everything matched. Use `search` for words like \"wine\" or \"cobaltite\" and `item_type` to look at one kind of item (e.g. WOOD, DRINK, FOOD, BAR, BOULDER, CLOTH). Request another page with the returned next_offset when needed. This is read-only.",
+                "Find and count fortress items on revealed map tiles, grouped by type and description. Each group shows total quantity, forbidden or rotten quantity, and up to three sample positions (z levels match the game's UI). Items carried by creatures are excluded. Also returns quantity_by_type for everything matched. Use `search` for words like \"wine\" or \"cobaltite\" and `item_type` to look at one kind (e.g. WOOD, DRINK, FOOD, BAR, BOULDER, CLOTH). Request another page with returned next_offset when needed. This is read-only.",
                 json!({
                     "search": {
                         "type": "string",

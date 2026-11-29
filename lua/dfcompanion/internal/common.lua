@@ -18,6 +18,16 @@ local function ui_z(z)
     return z + df.global.world.map.region_z - 100
 end
 
+-- A tile is visible to the Companion only if Dwarf Fortress does not mark it
+-- hidden. Missing map data is treated as hidden rather than disclosed.
+local function tile_is_visible(x, y, z)
+    if not x or not y or not z then
+        return false
+    end
+    local flags = dfhack.maps.getTileFlags(x, y, z)
+    return flags and not flags.hidden
+end
+
 local function position_of(unit)
     local x, y, z = dfhack.units.getPosition(unit)
     if not x or x < 0 then
@@ -141,6 +151,7 @@ return {
     text = text,
     name_of = name_of,
     ui_z = ui_z,
+    tile_is_visible = tile_is_visible,
     position_of = position_of,
     sex_of = sex_of,
     z_offset = z_offset,

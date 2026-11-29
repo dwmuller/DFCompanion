@@ -131,6 +131,14 @@ unchanged blocks return complete tile and designation arrays. Map sizes, plan
 dimensions, place counts, and reply bytes are capped before results reach an AI
 provider.
 
+Item inventory tools apply the same revealed-tile boundary as single-tile
+inspection and floor plans. The shared Lua item predicate excludes stock whose
+position is missing or is on a tile whose designation is hidden, in addition
+to excluding carried, trader, removed, and garbage-collected items. Both item
+search totals and food/drink summaries use this predicate before counting or
+reporting locations, so unmined cavern contents cannot become visible through
+inventory tools.
+
 Fortress geometry currently comes directly from DFHack rather than a third-party
 MCP server. A future MCP source must sit behind the same visibility, schema,
 coordinate, timeout, output, and locality controls; discovered MCP tools are not
