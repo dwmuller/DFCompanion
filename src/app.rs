@@ -164,7 +164,7 @@ impl CompanionApp {
             let errors: std::collections::BTreeSet<String> = match result {
                 Ok(Ok(errors)) => errors.into_iter().collect(),
                 Ok(Err(error)) => [error].into_iter().collect(),
-                Err(error) => [format!("Could not refresh knowledge drafts: {error}")]
+                Err(error) => [format!("Could not refresh knowledge articles: {error}")]
                     .into_iter()
                     .collect(),
             };

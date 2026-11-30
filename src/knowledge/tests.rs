@@ -20,6 +20,7 @@ fn should_create_research_subdirectories_when_base_does_not_exist() {
     let base = KnowledgeBase::load_for_research(Some(path.clone())).unwrap();
     assert_eq!(base.directory(), Some(path.join("drafts").as_path()));
     assert!(path.join("drafts").is_dir());
+    assert!(path.join("articles").is_dir());
     assert!(path.join("tool-suggestions").is_dir());
     fs::remove_dir_all(path).unwrap();
 }
@@ -38,9 +39,203 @@ fn should_report_failure_when_suggestions_directory_cannot_be_created() {
 fn should_round_trip_markdown_metadata_and_body() {
     let value = article();
     assert_eq!(
-        Article::from_markdown(&value.to_markdown().unwrap()).unwrap(),
+        Article::from_markdown(Path::new("test-draft.md"), &value.to_markdown().unwrap()).unwrap(),
         value
     );
+}
+
+#[test]
+fn should_derive_id_from_filename_without_id_metadata() {
+    let text = article().to_markdown().unwrap();
+    assert!(!text.contains("\nid = "));
+    let parsed = Article::from_markdown(Path::new("renamed-article.md"), &text).unwrap();
+    assert_eq!(parsed.id, "renamed-article");
+    assert!(Article::from_markdown(Path::new("../Invalid Name.md"), &text).is_err());
+}
+
+#[test]
+fn should_keep_promoted_articles_searchable_and_reload_edits_and_deletions() {
+    let root = directory();
+    let base = KnowledgeBase::load_for_research(Some(root.clone())).unwrap();
+    let original = article();
+    base.save_candidates(std::slice::from_ref(&original), true)
+        .unwrap();
+    let promoted = root.join("articles").join("test-draft.md");
+    fs::rename(root.join("drafts").join("test-draft.md"), &promoted).unwrap();
+    assert!(base.refresh().unwrap().is_empty());
+    assert_eq!(base.read("test-draft").unwrap(), original);
+    assert!(base.search("mechanic").unwrap().contains(&original));
+    let mut edited = original;
+    edited.text = "Updated promoted knowledge".into();
+    fs::write(&promoted, edited.to_markdown().unwrap()).unwrap();
+    assert!(base.refresh().unwrap().is_empty());
+    assert_eq!(base.read("test-draft").unwrap(), edited);
+    fs::remove_file(promoted).unwrap();
+    base.refresh().unwrap();
+    assert!(base.read("test-draft").is_err());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn should_ignore_bundled_article_files_and_report_duplicate_dynamic_ids() {
+    let root = directory();
+    let base = KnowledgeBase::load_for_research(Some(root.clone())).unwrap();
+    let bundled = base.bundled()[0].clone();
+    fs::write(
+        root.join("articles").join(format!("{}.md", bundled.id)),
+        "ignored disk edit",
+    )
+    .unwrap();
+    fs::write(
+        root.join("articles").join("test-draft.md"),
+        article().to_markdown().unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        root.join("drafts").join("test-draft.md"),
+        article().to_markdown().unwrap(),
+    )
+    .unwrap();
+    let errors = base.refresh().unwrap();
+    assert_eq!(errors.len(), 1);
+    assert!(errors[0].contains("Duplicate article ID test-draft"));
+    assert_eq!(base.read(&bundled.id).unwrap(), bundled);
+    assert_eq!(
+        base.search("Relevant mechanic")
+            .unwrap()
+            .iter()
+            .filter(|a| a.id == "test-draft")
+            .count(),
+        1
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn should_load_only_bundled_articles_when_research_is_disabled() {
+    let base = KnowledgeBase::load_for_research(None).unwrap();
+    assert!(!base.editing_enabled());
+    assert_eq!(base.articles().unwrap(), base.bundled());
+    assert!(base.refresh().unwrap().is_empty());
+}
+
+#[test]
+fn should_allow_only_one_researcher_to_reserve_a_contended_id() {
+    let root = directory();
+    let base = Arc::new(KnowledgeBase::load_for_research(Some(root.clone())).unwrap());
+    let barrier = Arc::new(std::sync::Barrier::new(2));
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..2)
+            .map(|_| {
+                let barrier = barrier.clone();
+                let base = base.clone();
+                scope.spawn(move || {
+                    let job = base.research_drafts();
+                    barrier.wait();
+                    let reserved = job.reserve("contended").is_ok();
+                    barrier.wait();
+                    reserved
+                })
+            })
+            .collect();
+        assert_eq!(
+            handles
+                .into_iter()
+                .map(|handle| handle.join().unwrap())
+                .filter(|reserved| *reserved)
+                .count(),
+            1
+        );
+    });
+    assert!(base.drafts.read().unwrap().reservations.is_empty());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn should_release_unused_reservations_only_for_the_job_that_ends() {
+    let root = directory();
+    let base = Arc::new(KnowledgeBase::load_for_research(Some(root.clone())).unwrap());
+    let first = base.research_drafts();
+    let second = base.research_drafts();
+    first.reserve("first").unwrap();
+    second.reserve("second").unwrap();
+    assert!(first.reserve("second").is_err());
+    drop(first);
+    let third = base.research_drafts();
+    assert!(third.reserve("first").is_ok());
+    assert!(third.reserve("second").is_err());
+    assert!(base
+        .stage_candidates(
+            &[Article {
+                id: "second".into(),
+                ..article()
+            }],
+            true
+        )
+        .is_err());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn should_release_failed_save_reservations_without_overwriting_external_files() {
+    let root = directory();
+    let base = Arc::new(KnowledgeBase::load_for_research(Some(root.clone())).unwrap());
+    let job = base.research_drafts();
+    job.reserve("test-draft").unwrap();
+    let path = root.join("drafts").join("test-draft.md");
+    fs::write(&path, "external file").unwrap();
+    assert!(job.save(article()).is_err());
+    assert!(!base
+        .drafts
+        .read()
+        .unwrap()
+        .reservations
+        .contains_key("test-draft"));
+    assert_eq!(fs::read_to_string(&path).unwrap(), "external file");
+    assert!(base.read("test-draft").is_err());
+    fs::remove_file(path).unwrap();
+    assert!(base.research_drafts().reserve("test-draft").is_ok());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn should_release_saved_reservations_when_directory_monitoring_loads_the_id() {
+    let root = directory();
+    let base = Arc::new(KnowledgeBase::load_for_research(Some(root.clone())).unwrap());
+    let job = base.research_drafts();
+    job.reserve("test-draft").unwrap();
+    let saved = job.save(article()).unwrap();
+    assert_eq!(saved.file_name().unwrap(), "test-draft.md");
+    assert!(base
+        .drafts
+        .read()
+        .unwrap()
+        .reservations
+        .contains_key("test-draft"));
+    assert!(base.refresh().unwrap().is_empty());
+    assert!(!base
+        .drafts
+        .read()
+        .unwrap()
+        .reservations
+        .contains_key("test-draft"));
+    assert_eq!(base.read("test-draft").unwrap(), article());
+    assert!(base.research_drafts().reserve("test-draft").is_err());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn should_release_saved_reservation_when_file_is_deleted_before_monitoring() {
+    let root = directory();
+    let base = Arc::new(KnowledgeBase::load_for_research(Some(root.clone())).unwrap());
+    let job = base.research_drafts();
+    job.reserve("test-draft").unwrap();
+    let saved = job.save(article()).unwrap();
+    drop(job);
+    fs::remove_file(saved).unwrap();
+    base.refresh().unwrap();
+    assert!(base.research_drafts().reserve("test-draft").is_ok());
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -157,7 +352,11 @@ fn should_save_other_pending_drafts_when_one_write_fails() {
     fs::write(path.join("test-draft.md"), "existing file").unwrap();
     assert!(base.persist_candidates().is_err());
     assert_eq!(
-        Article::from_markdown(&fs::read_to_string(path.join("z-other.md")).unwrap()).unwrap(),
+        Article::from_markdown(
+            &path.join("z-other.md"),
+            &fs::read_to_string(path.join("z-other.md")).unwrap()
+        )
+        .unwrap(),
         other
     );
     fs::remove_file(path.join("test-draft.md")).unwrap();
@@ -168,14 +367,16 @@ fn should_save_other_pending_drafts_when_one_write_fails() {
 #[test]
 fn should_save_research_draft_when_another_pending_draft_cannot_be_saved() {
     let path = directory();
-    let base = KnowledgeBase::load(Some(path.clone())).unwrap();
+    let base = Arc::new(KnowledgeBase::load(Some(path.clone())).unwrap());
     base.stage_candidates(&[article()], true).unwrap();
     fs::write(path.join("test-draft.md"), "existing file").unwrap();
     let mut research = article();
     research.id = "research".into();
-    let saved = base.save_research_draft(research.clone()).unwrap();
+    let drafts = base.research_drafts();
+    drafts.reserve(&research.id).unwrap();
+    let saved = drafts.save(research.clone()).unwrap();
     assert_eq!(
-        Article::from_markdown(&fs::read_to_string(&saved).unwrap()).unwrap(),
+        Article::from_markdown(&saved, &fs::read_to_string(&saved).unwrap()).unwrap(),
         research
     );
     fs::remove_file(path.join("test-draft.md")).unwrap();
@@ -186,7 +387,10 @@ fn should_save_research_draft_when_another_pending_draft_cannot_be_saved() {
 #[test]
 fn should_parse_crlf_markdown() {
     let markdown = article().to_markdown().unwrap().replace('\n', "\r\n");
-    assert_eq!(Article::from_markdown(&markdown).unwrap(), article());
+    assert_eq!(
+        Article::from_markdown(Path::new("test-draft.md"), &markdown).unwrap(),
+        article()
+    );
 }
 
 /// Fixed (query, expected article id) pairs covering the bundled articles,

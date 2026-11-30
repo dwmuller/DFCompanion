@@ -13,7 +13,7 @@ use tokio::net::TcpListener;
 #[test]
 fn should_parse_tool_suggestions_and_kb_articles_from_fenced_json() {
     let output = parse_output(
-        "```json\n{\"tool_suggestions\":[{\"tool\":\"list_zones\",\"suggested_description\":\"...\"}],\"kb_articles\":[{\"title\":\"Fuel\",\"text\":\"A fact.\"}]}\n```",
+        "```json\n{\"tool_suggestions\":[{\"tool\":\"list_zones\",\"suggested_description\":\"...\"}],\"kb_articles\":[{\"id\":\"fuel\",\"title\":\"Fuel\",\"text\":\"A fact.\"}]}\n```",
     )
     .unwrap();
     assert_eq!(output.tool_suggestions.len(), 1);
@@ -141,17 +141,37 @@ async fn content_based_handler(
     }
     let body = to_bytes(request.into_body(), 128 * 1024).await.unwrap();
     let body: Value = serde_json::from_slice(&body).unwrap();
-    let has_tool_result = body["messages"]
+    let tool_results = body["messages"]
         .as_array()
         .unwrap()
         .iter()
-        .any(|message| message["role"] == "tool");
+        .filter(|message| message["role"] == "tool")
+        .count();
+    let problem = body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["role"] == "user")
+        .unwrap()["content"]
+        .to_string();
+    let id = if problem.contains("First problem") {
+        "first-fuel"
+    } else if problem.contains("Second problem") {
+        "second-fuel"
+    } else {
+        "researched-fuel"
+    };
     mock.requests.send(body).unwrap();
-    if !has_tool_result {
+    if tool_results == 0 {
         Json(tool_call_response("read_wiki", "{\"title\":\"Fuel\"}"))
+    } else if tool_results == 1 {
+        Json(tool_call_response(
+            "reserve_knowledge_id",
+            &json!({"id": id}).to_string(),
+        ))
     } else {
         Json(final_response(
-            "{\"kb_articles\":[{\"title\":\"Fuel\",\"text\":\"A researched fact.\"}],\"tool_suggestions\":[]}",
+            &json!({"kb_articles":[{"id":id,"title":"Fuel","text":"A researched fact."}],"tool_suggestions":[]}).to_string(),
         ))
     }
 }
@@ -185,18 +205,158 @@ async fn should_research_with_wiki_tools_and_save_sourced_kb_article() {
     .unwrap();
     let first = rx.recv().await.unwrap();
     let second = rx.recv().await.unwrap();
+    let third = rx.recv().await.unwrap();
     assert!(first.to_string().contains("confused about fuel"));
     assert!(first.to_string().contains("read_wiki"));
     assert!(second.to_string().contains("Wiki evidence about fuel"));
+    assert!(third.to_string().contains("reserved"));
     assert_eq!(outcome.saved.len(), 1);
     assert!(outcome.failed.is_empty());
-    let article =
-        Article::from_markdown(&std::fs::read_to_string(&outcome.saved[0]).unwrap()).unwrap();
+    let article = Article::from_markdown(
+        &outcome.saved[0],
+        &std::fs::read_to_string(&outcome.saved[0]).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(article.id, "researched-fuel");
     assert_eq!(article.text, "A researched fact.");
     assert!(article.sources[0].contains("oldid=42"));
     assert_eq!(knowledge.read(&article.id).unwrap(), article);
     remove_test_root(&drafts);
     server.abort();
+}
+
+#[tokio::test]
+async fn should_search_and_read_existing_knowledge_without_live_game_access() {
+    let (address, server) = serve_script(vec![
+        tool_call_response("search_knowledge", "{\"query\":\"fuel\"}"),
+        tool_call_response("read_knowledge", "{\"id\":\"fuel-and-magma-workshops\"}"),
+        final_response("{\"kb_articles\":[],\"tool_suggestions\":[]}"),
+    ])
+    .await;
+    let drafts = drafts_directory();
+    let base = Arc::new(
+        KnowledgeBase::load_for_research(Some(drafts.parent().unwrap().to_owned())).unwrap(),
+    );
+    let result = research_with_profile(
+        &test_profile(address),
+        "test",
+        base,
+        "Check existing knowledge.",
+        &format!("http://{address}/wiki"),
+    )
+    .await
+    .unwrap();
+    assert!(result.saved.is_empty() && result.failed.is_empty());
+    server.abort();
+    remove_test_root(&drafts);
+}
+
+#[tokio::test]
+async fn should_save_reserved_articles_and_report_unreserved_outputs_individually() {
+    let (address, server) = serve_script(vec![
+        tool_call_response("read_wiki", "{\"title\":\"Fuel\"}"),
+        tool_call_response("reserve_knowledge_id", "{\"id\":\"first-article\"}"),
+        tool_call_response("reserve_knowledge_id", "{\"id\":\"second-article\"}"),
+        final_response("{\"kb_articles\":[{\"id\":\"first-article\",\"title\":\"First\",\"text\":\"First fact.\"},{\"id\":\"unreserved\",\"title\":\"Unsaved\",\"text\":\"No reservation.\"},{\"id\":\"second-article\",\"title\":\"Second\",\"text\":\"Second fact.\"}],\"tool_suggestions\":[]}"),
+    ]).await;
+    let drafts = drafts_directory();
+    let base = Arc::new(
+        KnowledgeBase::load_for_research(Some(drafts.parent().unwrap().to_owned())).unwrap(),
+    );
+    let outcome = research_with_profile(
+        &test_profile(address),
+        "test",
+        base.clone(),
+        "Research multiple facts.",
+        &format!("http://{address}/wiki"),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        outcome
+            .saved
+            .iter()
+            .map(|path| path.file_name().unwrap().to_str().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["first-article.md", "second-article.md"]
+    );
+    assert_eq!(outcome.failed.len(), 1);
+    assert!(outcome.failed[0].contains("unreserved was not reserved"));
+    assert!(base.read("unreserved").is_err());
+    server.abort();
+    remove_test_root(&drafts);
+}
+
+#[tokio::test]
+async fn should_release_reserved_id_when_research_output_is_invalid() {
+    let (address, server) = serve_script(vec![
+        tool_call_response("reserve_knowledge_id", "{\"id\":\"abandoned\"}"),
+        tool_call_response("read_wiki", "{\"title\":\"Fuel\"}"),
+        final_response("invalid output"),
+    ])
+    .await;
+    let drafts = drafts_directory();
+    let base = Arc::new(
+        KnowledgeBase::load_for_research(Some(drafts.parent().unwrap().to_owned())).unwrap(),
+    );
+    let result = research_with_profile(
+        &test_profile(address),
+        "test",
+        base.clone(),
+        "Fail after reservation.",
+        &format!("http://{address}/wiki"),
+    )
+    .await;
+    assert!(result.unwrap_err().contains("invalid output JSON"));
+    assert!(base.research_drafts().reserve("abandoned").is_ok());
+    server.abort();
+    remove_test_root(&drafts);
+}
+
+#[tokio::test]
+async fn should_reject_other_jobs_reservations_and_existing_unmonitored_articles() {
+    let drafts = drafts_directory();
+    let root = drafts.parent().unwrap();
+    let base = Arc::new(KnowledgeBase::load_for_research(Some(root.to_owned())).unwrap());
+    let first = base.research_drafts();
+    first.reserve("another-job").unwrap();
+    std::fs::write(root.join("articles").join("unmonitored.md"), "not yet read").unwrap();
+    let mut context = ResearchContext {
+        drafts: Arc::new(base.research_drafts()),
+        knowledge: base.clone(),
+        sources: BTreeSet::new(),
+        researched_tools: BTreeSet::new(),
+        read_knowledge: false,
+    };
+    let client = reqwest::Client::new();
+    let occupied = research_tool(
+        &client,
+        "",
+        "reserve_knowledge_id",
+        json!({"id":"another-job"}),
+        &mut context,
+    )
+    .await;
+    assert!(occupied.unwrap_err().contains("another researcher"));
+    let existing = research_tool(
+        &client,
+        "",
+        "reserve_knowledge_id",
+        json!({"id":"unmonitored"}),
+        &mut context,
+    )
+    .await;
+    assert!(existing.unwrap_err().contains("already exists"));
+    let live = research_tool(
+        &client,
+        "",
+        "get_fortress_overview",
+        json!({}),
+        &mut context,
+    )
+    .await;
+    assert!(live.is_err());
+    remove_test_root(&drafts);
 }
 
 #[tokio::test]
@@ -285,8 +445,9 @@ async fn should_save_multiple_output_and_description_suggestions_alongside_a_sea
     let (address, server) = serve_script(vec![
         tool_call_response("tool_help", "{\"name\":\"list_zones\"}"),
         tool_call_response("read_wiki", "{\"title\":\"Fuel\"}"),
+        tool_call_response("reserve_knowledge_id", "{\"id\":\"fuel\"}"),
         final_response(
-            "{\"tool_suggestions\":[{\"tool\":\"list_zones\",\"suggested_description\":\"Clearer description.\"},{\"tool\":\"list_zones\",\"suggested_output\":\"Remove uniquelysuggestedfield to avoid confusion.\"},{\"tool\":\"list_zones\",\"suggested_description\":\"Another description.\",\"suggested_output\":\"Add a field with its reason.\"}],\"kb_articles\":[{\"title\":\"Fuel\",\"text\":\"A researched fact.\"}]}",
+            "{\"tool_suggestions\":[{\"tool\":\"list_zones\",\"suggested_description\":\"Clearer description.\"},{\"tool\":\"list_zones\",\"suggested_output\":\"Remove uniquelysuggestedfield to avoid confusion.\"},{\"tool\":\"list_zones\",\"suggested_description\":\"Another description.\",\"suggested_output\":\"Add a field with its reason.\"}],\"kb_articles\":[{\"id\":\"fuel\",\"title\":\"Fuel\",\"text\":\"A researched fact.\"}]}",
         ),
     ])
     .await;
@@ -407,7 +568,7 @@ async fn should_discard_kb_article_when_no_wiki_source_was_read() {
     let (address, server) = serve_script(vec![
         tool_call_response("tool_help", "{\"name\":\"list_zones\"}"),
         final_response(
-            "{\"tool_suggestions\":[],\"kb_articles\":[{\"title\":\"Unsourced\",\"text\":\"No evidence.\"}]}",
+            "{\"tool_suggestions\":[],\"kb_articles\":[{\"id\":\"unsourced\",\"title\":\"Unsourced\",\"text\":\"No evidence.\"}]}",
         ),
     ])
     .await;

@@ -1,20 +1,38 @@
-//! Fortress-independent reference articles and optional Markdown drafts.
+//! Fortress-independent reference articles and optional Markdown research content.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     io::Write,
     path::{Path, PathBuf},
-    sync::{Mutex, RwLock},
+    sync::{Arc, Mutex, RwLock},
 };
 
 use serde::{Deserialize, Serialize};
 use snowstem::{Algorithm, Stemmer};
 
-const BUNDLED: [&str; 3] = [
-    include_str!("../kb/articles/zones.md"),
-    include_str!("../kb/articles/fuel.md"),
-    include_str!("../kb/articles/deaths.md"),
+const BUNDLED: &[(&str, &str)] = &[
+    (
+        "zones-and-locations.md",
+        include_str!("../kb/articles/zones-and-locations.md"),
+    ),
+    (
+        "fuel-and-magma-workshops.md",
+        include_str!("../kb/articles/fuel-and-magma-workshops.md"),
+    ),
+    (
+        "death-announcements.md",
+        include_str!("../kb/articles/death-announcements.md"),
+    ),
+    (
+        "farm-plot-yields-and-crop-mechanics.md",
+        include_str!("../kb/articles/farm-plot-yields-and-crop-mechanics.md"),
+    ),
+    (
+        "trade-depot-wagon-access-and-pathing.md",
+        include_str!("../kb/articles/trade-depot-wagon-access-and-pathing.md"),
+    ),
+    // END BUNDLED ARTICLES - used by tools/promote-kb-article.ps1
 ];
 const MAX_ARTICLE_BYTES: usize = 16 * 1024;
 const MAX_TITLE_BYTES: usize = 128;
@@ -38,7 +56,6 @@ pub struct Article {
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Metadata {
-    id: String,
     title: String,
     #[serde(default)]
     sources: Vec<String>,
@@ -47,7 +64,9 @@ struct Metadata {
 }
 
 impl Article {
-    pub fn from_markdown(input: &str) -> Result<Self, String> {
+    /// Reads TOML metadata and Markdown body, deriving the ID from the filename stem.
+    pub fn from_markdown(path: &Path, input: &str) -> Result<Self, String> {
+        let id = article_id(path)?;
         let input = input
             .strip_prefix("+++\n")
             .or_else(|| input.strip_prefix("+++\r\n"))
@@ -59,7 +78,7 @@ impl Article {
         let metadata: Metadata =
             toml::from_str(header).map_err(|error| format!("Invalid article metadata: {error}"))?;
         let article = Self {
-            id: metadata.id,
+            id,
             title: metadata.title,
             sources: metadata.sources,
             keywords: metadata.keywords,
@@ -72,7 +91,6 @@ impl Article {
     pub fn to_markdown(&self) -> Result<String, String> {
         validate(self)?;
         let metadata = Metadata {
-            id: self.id.clone(),
             title: self.title.clone(),
             sources: self.sources.clone(),
             keywords: self.keywords.clone(),
@@ -87,6 +105,7 @@ impl Article {
 struct Drafts {
     loaded: BTreeMap<String, Article>,
     pending: BTreeMap<String, Article>,
+    reservations: BTreeMap<String, Arc<()>>,
 }
 
 #[derive(Debug)]
@@ -95,10 +114,11 @@ pub struct KnowledgeBase {
     drafts: RwLock<Drafts>,
     persistence: Mutex<()>,
     directory: Option<PathBuf>,
+    articles_directory: Option<PathBuf>,
 }
 
 impl KnowledgeBase {
-    /// Enables research in a base directory with separate drafts and suggestions.
+    /// Enables research with separate drafts, unbundled articles, and suggestions.
     pub fn load_for_research(base: Option<PathBuf>) -> Result<Self, String> {
         let Some(base) = base else {
             return Self::load(None);
@@ -110,18 +130,25 @@ impl KnowledgeBase {
                 suggestions.display()
             )
         })?;
-        Self::load(Some(base.join("drafts")))
+        Self::load_directories(Some(base.join("drafts")), Some(base.join("articles")))
     }
 
     pub fn load(directory: Option<PathBuf>) -> Result<Self, String> {
+        Self::load_directories(directory, None)
+    }
+
+    fn load_directories(
+        directory: Option<PathBuf>,
+        articles_directory: Option<PathBuf>,
+    ) -> Result<Self, String> {
         let bundled = BUNDLED
             .iter()
-            .map(|text| Article::from_markdown(text))
+            .map(|(name, text)| Article::from_markdown(Path::new(name), text))
             .collect::<Result<Vec<_>, _>>()?;
-        if let Some(path) = &directory {
+        for path in directory.iter().chain(articles_directory.iter()) {
             fs::create_dir_all(path).map_err(|error| {
                 format!(
-                    "Could not create draft directory {}: {error}",
+                    "Could not create knowledge directory {}: {error}",
                     path.display()
                 )
             })?;
@@ -131,6 +158,7 @@ impl KnowledgeBase {
             drafts: RwLock::new(Drafts::default()),
             persistence: Mutex::new(()),
             directory,
+            articles_directory,
         };
         for error in base.refresh()? {
             tracing::warn!("{error}");
@@ -148,7 +176,7 @@ impl KnowledgeBase {
         &self.bundled
     }
 
-    /// Reload independently valid files; invalid files are reported without hiding other drafts.
+    /// Reload valid drafts and unbundled articles together; bundled files never override the binary.
     pub fn refresh(&self) -> Result<Vec<String>, String> {
         let Some(directory) = &self.directory else {
             return Ok(Vec::new());
@@ -159,46 +187,66 @@ impl KnowledgeBase {
             .map_err(|_| "Knowledge article persistence is unavailable.".to_owned())?;
         let mut loaded = BTreeMap::new();
         let mut errors = Vec::new();
-        let entries = fs::read_dir(directory).map_err(|error| {
-            format!(
-                "Could not read draft directory {}: {error}",
-                directory.display()
-            )
-        })?;
-        for entry in entries {
-            let entry =
-                entry.map_err(|error| format!("Could not read draft directory entry: {error}"))?;
-            let path = entry.path();
-            if path.extension().and_then(|s| s.to_str()) != Some("md") {
-                continue;
-            }
-            let result = fs::read_to_string(&path)
-                .map_err(|error| format!("Could not read {}: {error}", path.display()))
-                .and_then(|text| {
-                    Article::from_markdown(&text)
-                        .map_err(|error| format!("Invalid draft {}: {error}", path.display()))
-                });
-            match result {
-                Ok(article)
-                    if self.bundled.iter().any(|a| a.id == article.id)
-                        || loaded.contains_key(&article.id) =>
+        for directory in [Some(directory), self.articles_directory.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            let entries = fs::read_dir(directory).map_err(|error| {
+                format!(
+                    "Could not read knowledge directory {}: {error}",
+                    directory.display()
+                )
+            })?;
+            for entry in entries {
+                let entry = entry.map_err(|error| {
+                    format!("Could not read knowledge directory entry: {error}")
+                })?;
+                let path = entry.path();
+                if path.extension().and_then(|s| s.to_str()) != Some("md") {
+                    continue;
+                }
+                if self.articles_directory.as_ref() == Some(directory)
+                    && self.bundled.iter().any(|article| {
+                        path.file_stem().and_then(|name| name.to_str()) == Some(article.id.as_str())
+                    })
                 {
-                    errors.push(format!(
-                        "Duplicate article ID {} in {}.",
-                        article.id,
-                        path.display()
-                    ))
+                    continue;
                 }
-                Ok(article) => {
-                    loaded.insert(article.id.clone(), article);
+                let result = fs::read_to_string(&path)
+                    .map_err(|error| format!("Could not read {}: {error}", path.display()))
+                    .and_then(|text| {
+                        Article::from_markdown(&path, &text)
+                            .map_err(|error| format!("Invalid article {}: {error}", path.display()))
+                    });
+                match result {
+                    Ok(article)
+                        if self.bundled.iter().any(|a| a.id == article.id)
+                            || loaded.contains_key(&article.id) =>
+                    {
+                        errors.push(format!(
+                            "Duplicate article ID {} in {}.",
+                            article.id,
+                            path.display()
+                        ))
+                    }
+                    Ok(article) => {
+                        loaded.insert(article.id.clone(), article);
+                    }
+                    Err(error) => errors.push(error),
                 }
-                Err(error) => errors.push(error),
             }
         }
-        self.drafts
+        let mut drafts = self
+            .drafts
             .write()
-            .map_err(|_| "Knowledge articles are unavailable.".to_owned())?
-            .loaded = loaded;
+            .map_err(|_| "Knowledge articles are unavailable.".to_owned())?;
+        let Drafts {
+            loaded: previous,
+            reservations,
+            ..
+        } = &mut *drafts;
+        reservations.retain(|id, _| !loaded.contains_key(id) && !previous.contains_key(id));
+        drafts.loaded = loaded;
         Ok(errors)
     }
 
@@ -307,6 +355,18 @@ impl KnowledgeBase {
         {
             return Err(format!("Knowledge article {} already exists.", article.id));
         }
+        if self
+            .drafts
+            .read()
+            .map_err(|_| "Knowledge articles are unavailable.")?
+            .reservations
+            .contains_key(&article.id)
+        {
+            return Err(format!(
+                "Knowledge article {} is reserved by a researcher.",
+                article.id
+            ));
+        }
         Ok(())
     }
 
@@ -327,6 +387,7 @@ impl KnowledgeBase {
             if self.bundled.iter().any(|a| a.id == article.id)
                 || drafts.loaded.contains_key(&article.id)
                 || drafts.pending.contains_key(&article.id)
+                || drafts.reservations.contains_key(&article.id)
                 || !ids.insert(&article.id)
             {
                 return Err(format!("Knowledge article {} already exists.", article.id));
@@ -339,10 +400,6 @@ impl KnowledgeBase {
     }
 
     pub fn persist_candidates(&self) -> Result<(), String> {
-        self.persist_pending(None)
-    }
-
-    fn persist_pending(&self, only_id: Option<&str>) -> Result<(), String> {
         let directory = self
             .directory
             .as_ref()
@@ -357,7 +414,6 @@ impl KnowledgeBase {
             .map_err(|_| "Knowledge articles are unavailable.".to_owned())?
             .pending
             .values()
-            .filter(|article| only_id.is_none_or(|id| article.id == id))
             .cloned()
             .collect();
         let mut errors = Vec::new();
@@ -388,17 +444,151 @@ impl KnowledgeBase {
         })
     }
 
-    pub fn save_research_draft(&self, article: Article) -> Result<PathBuf, String> {
-        self.stage_candidates(std::slice::from_ref(&article), true)?;
-        self.persist_pending(Some(&article.id)).map_err(|error| {
-            format!("Draft remains available in memory but was not saved to disk: {error}")
-        })?;
-        Ok(self
+    pub fn research_drafts(self: &Arc<Self>) -> ResearchDrafts {
+        ResearchDrafts {
+            knowledge: self.clone(),
+            owner: Arc::new(()),
+        }
+    }
+}
+
+/// Job-owned reservations. Dropping a job releases its unused IDs, including on cancellation.
+pub struct ResearchDrafts {
+    knowledge: Arc<KnowledgeBase>,
+    owner: Arc<()>,
+}
+
+impl ResearchDrafts {
+    pub fn reserve(&self, id: &str) -> Result<(), String> {
+        validate_id(id)?;
+        let base = &self.knowledge;
+        let directory = base
             .directory
             .as_ref()
-            .expect("staging checked directory")
-            .join(format!("{}.md", article.id)))
+            .ok_or("Knowledge drafts are disabled.")?;
+        let mut drafts = base
+            .drafts
+            .write()
+            .map_err(|_| "Knowledge articles are unavailable.")?;
+        if base.bundled.iter().any(|a| a.id == id)
+            || drafts.loaded.contains_key(id)
+            || drafts.pending.contains_key(id)
+        {
+            return Err(format!(
+                "Knowledge article {id} already exists; read it before choosing another ID."
+            ));
+        }
+        if let Some(owner) = drafts.reservations.get(id) {
+            return if Arc::ptr_eq(owner, &self.owner) {
+                Ok(())
+            } else {
+                Err(format!(
+                    "Knowledge article {id} is reserved by another researcher."
+                ))
+            };
+        }
+        for directory in [Some(directory), base.articles_directory.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            let path = directory.join(format!("{id}.md"));
+            if path
+                .try_exists()
+                .map_err(|error| format!("Could not check {}: {error}", path.display()))?
+            {
+                return Err(format!(
+                    "Knowledge article file {} already exists.",
+                    path.display()
+                ));
+            }
+        }
+        drafts
+            .reservations
+            .insert(id.to_owned(), self.owner.clone());
+        Ok(())
     }
+
+    /// Saves only this job's reserved IDs, never overwriting an existing file.
+    pub fn save(&self, article: Article) -> Result<PathBuf, String> {
+        let base = &self.knowledge;
+        let directory = base
+            .directory
+            .as_ref()
+            .ok_or("Knowledge drafts are disabled.")?;
+        let _guard = base
+            .persistence
+            .lock()
+            .map_err(|_| "Knowledge article persistence is unavailable.")?;
+        let mut drafts = base
+            .drafts
+            .write()
+            .map_err(|_| "Knowledge articles are unavailable.")?;
+        if !drafts
+            .reservations
+            .get(&article.id)
+            .is_some_and(|owner| Arc::ptr_eq(owner, &self.owner))
+        {
+            return Err(format!(
+                "Knowledge article {} was not reserved by this researcher.",
+                article.id
+            ));
+        }
+        let path = directory.join(format!("{}.md", article.id));
+        let result = validate(&article).and_then(|()| {
+            if base.bundled.iter().any(|a| a.id == article.id)
+                || drafts.loaded.contains_key(&article.id)
+                || drafts.pending.contains_key(&article.id)
+            {
+                return Err(format!("Knowledge article {} already exists.", article.id));
+            }
+            if let Some(directory) = &base.articles_directory {
+                let promoted = directory.join(format!("{}.md", article.id));
+                if promoted
+                    .try_exists()
+                    .map_err(|error| format!("Could not check {}: {error}", promoted.display()))?
+                {
+                    return Err(format!(
+                        "Knowledge article file {} already exists.",
+                        promoted.display()
+                    ));
+                }
+            }
+            write_new_article(&path, &article)
+        });
+        if let Err(error) = result {
+            drafts.reservations.remove(&article.id);
+            return Err(error);
+        }
+        drafts.loaded.insert(article.id.clone(), article);
+        Ok(path)
+    }
+}
+
+impl Drop for ResearchDrafts {
+    fn drop(&mut self) {
+        match self.knowledge.drafts.write() {
+            Ok(mut drafts) => {
+                let Drafts {
+                    loaded,
+                    reservations,
+                    ..
+                } = &mut *drafts;
+                reservations.retain(|id, owner| {
+                    !Arc::ptr_eq(owner, &self.owner) || loaded.contains_key(id)
+                });
+            }
+            Err(error) => tracing::error!(%error, "Could not release researcher ID reservations"),
+        }
+    }
+}
+
+fn article_id(path: &Path) -> Result<String, String> {
+    let id = path
+        .file_stem()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| format!("Invalid article filename {}.", path.display()))?;
+    validate_id(id)?;
+    Ok(id.to_owned())
 }
 
 /// Splits text into lowercase alphanumeric word tokens, matching word
@@ -448,15 +638,7 @@ fn write_new_article(path: &Path, article: &Article) -> Result<(), String> {
 }
 
 fn validate(article: &Article) -> Result<(), String> {
-    if article.id.is_empty()
-        || article.id.len() > MAX_ID_BYTES
-        || !article
-            .id
-            .bytes()
-            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
-    {
-        return Err("Article ID must contain only lowercase ASCII letters, digits and hyphens (maximum 80 bytes).".to_owned());
-    }
+    validate_id(&article.id)?;
     if article.title.trim().is_empty() || article.title.len() > MAX_TITLE_BYTES {
         return Err("Article title must be nonempty and at most 128 bytes.".to_owned());
     }
@@ -482,6 +664,18 @@ fn validate(article: &Article) -> Result<(), String> {
         return Err(
             "Article keywords must be nonempty and at most 128 bytes each (maximum 32).".to_owned(),
         );
+    }
+    Ok(())
+}
+
+fn validate_id(id: &str) -> Result<(), String> {
+    if id.is_empty()
+        || id.len() > MAX_ID_BYTES
+        || !id
+            .bytes()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+    {
+        return Err("Article ID must contain only lowercase ASCII letters, digits and hyphens (maximum 80 bytes).".to_owned());
     }
     Ok(())
 }

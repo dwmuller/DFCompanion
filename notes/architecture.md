@@ -300,8 +300,17 @@ through `tool_help`, which remains usable when no fortress is loaded.
 Fortress-independent game knowledge in `kb/articles` is bundled in the executable
 and exposed through lexical search and read tools. With
 `--research <base-directory>`, individual Markdown files with TOML metadata
-under its `drafts` subdirectory are loaded into the same search space and
-polled for changes. Sources
+under its `drafts` and `articles` subdirectories are loaded into the same search
+space and polled for changes. Files in `articles` already embedded in the
+running binary are ignored, so disk edits cannot override bundled content.
+Promoting a draft therefore preserves access without a service or game restart.
+The filename stem is the internal article ID; TOML metadata contains title,
+sources and optional keywords, not a redundant ID. IDs use lowercase ASCII
+letters, digits and hyphens, at most 80 bytes, without random suffixes.
+`tools/promote-kb-article.ps1` moves reviewed drafts unchanged into the sibling
+`articles` directory and adds a filename/content pair to the marked `BUNDLED`
+slice for the next build; it never overwrites an existing article.
+Sources
 are separate citation strings excluded from relevance scoring. Drafts produced
 by the companion are staged until a turn succeeds; they are global and are not
 reverted by fortress chat rollback. Persistence and reload failures are
@@ -332,7 +341,19 @@ system-prompt text. The catalog lists names and arguments, not descriptions;
 details are available on demand, so a large tool-help dump is not sent on
 every job. This is read-only reference text, never live game state or the
 fortress conversation, and `tool_help` just reads a constant describing
-build-time tool metadata.
+build-time tool metadata. Researchers reuse the companion's `search_knowledge`
+and `read_knowledge` definitions and executor to inspect bundled articles,
+drafts and dynamically loaded articles. No live game tools are exposed.
+
+Before returning an article, the model must call `reserve_knowledge_id`.
+The shared registry uses the same write lock as loaded and pending knowledge:
+reservation checks include bundled, loaded, pending, reserved, and not-yet-polled
+files in both research directories. Reservations belong to a job guard that
+releases unused IDs on exit, failure, or cancellation. Blocking saves retain
+the guard even if the async job is cancelled. Successful saves publish immediately
+and hold the ID until directory discovery; failed saves release it without
+publishing an unsaved KR article. Refresh also clears saved reservations if their
+file disappears. Atomic no-overwrite publication is the final filesystem safeguard.
 
 Research decides the fix per problem and may produce any number of each:
 a `kb_article` for durable background knowledge no tool reports, or a
@@ -358,7 +379,7 @@ of inventing output. `kb_article`s publish to the shared knowledge base as
 before. `tool_suggestion`s are not knowledge content: each is a separate
 Markdown file containing the current description and proposed description
 and/or output changes in the research base's `tool-suggestions` directory.
-The `drafts` and `tool-suggestions` directories are created at startup when
+The `drafts`, `articles`, and `tool-suggestions` directories are created at startup when
 needed. Suggestions are for human review and manual application; they are
 never loaded by the knowledge base or searchable by the companion. The
 researcher cannot inspect live output or implementation. Review and licensing

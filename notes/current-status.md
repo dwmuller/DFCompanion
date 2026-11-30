@@ -8,6 +8,10 @@
   especially how recipe fuel appears in actual tool output and the causes of
   missing death announcements; check attribution and licensing before bundling
   additional material.
+- Verify suffix-free draft IDs, researcher knowledge search/read and reservation
+  conflicts with live providers. Exercise promotion using
+  `tools/promote-kb-article.ps1` while `--research` is enabled, confirming the
+  running companion keeps access before rebuilding.
 - Verify `/research-problem` end to end with a live provider: problems that
   should yield description and output `tool_suggestion`s, one that should
   yield a `kb_article`, one that should yield both, and one where research

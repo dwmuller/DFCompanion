@@ -9,9 +9,9 @@
   <body>
     <h1>Game knowledge</h1>
     <p><a href="/">Back to chat</a></p>
-    <p>Articles are fallible reference material. Edit candidate Markdown files outside DFCompanion.</p>
-    {% if !editing %}<p>Start with <code>--research &lt;base-directory&gt;</code> to enable drafts.</p>{% endif %}
-    <h2>Candidates</h2>
+    <p>Articles are fallible reference material. Edit draft and unbundled Markdown files outside DFCompanion.</p>
+    {% if !editing %}<p>Start with <code>--research &lt;base-directory&gt;</code> to enable drafts and unbundled articles.</p>{% endif %}
+    <h2>Drafts and unbundled articles</h2>
     {% for article in candidates %}
       <details><summary>{{ article.title }}</summary><pre>{{ article.text }}</pre><ul>{% for source in article.sources %}<li>{{ source }}</li>{% endfor %}</ul></details>
     {% endfor %}

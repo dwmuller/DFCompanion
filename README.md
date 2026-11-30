@@ -116,9 +116,11 @@ fallible reference material, not instructions.
 
 To collect candidate articles during development, start DFCompanion with
 `--research <base-directory>`. For example, from the repository root, use
-`--research kb`. The application creates `drafts` and `tool-suggestions`
+`--research kb`. The application creates `drafts`, `articles`, and `tool-suggestions`
 subdirectories as needed. Drafts are individual Markdown files in `kb/drafts`;
-creations, edits, and deletions are picked up automatically.
+unbundled articles are loaded from `kb/articles`. Creations, edits, deletions,
+and promotions are picked up automatically. Files already embedded in the
+running binary are ignored in `articles`, so they never override bundled content.
 The `kb/drafts` directory can be kept under source control as a review queue.
 They join bundled articles in the same search space and are not loaded without
 the flag. You can ask the companion to create a draft; it is staged until the
@@ -131,8 +133,16 @@ problem you observed in play (a wrong inference, a misread field, a gap in
 background knowledge) rather than a topic. Independent research jobs can run
 concurrently, using that profile, the Dwarf Fortress Wiki, and the
 companion's own tool catalog (as static reference text, not live access), not
-the fortress conversation. The problem description, retrieved wiki text, and
-any tool descriptions it looks up are sent to the profile's provider.
+the fortress conversation. Researchers can also search and read the shared
+knowledge base to avoid redundant articles. The problem description, retrieved
+wiki and knowledge text, and any tool descriptions it looks up are sent to the
+profile's provider.
+Before drafting, researchers reserve descriptive article IDs in a shared,
+job-owned registry. Conflicts are reported so the model can check existing
+coverage instead of creating duplicate topics. Unused reservations are released
+on job exit (including failure or cancellation); saved IDs are released on
+directory discovery, and failed saves release their IDs. Files are created
+atomically without overwriting existing files.
 
 Research decides the fix: a knowledge article for durable background
 knowledge no tool reports, a suggested tool-description change when a tool's
@@ -158,7 +168,6 @@ Each draft has TOML metadata between `+++` lines followed by a Markdown body:
 
 ```markdown
 +++
-id = "example"
 title = "Example"
 sources = ["Citation or source URL"]
 keywords = ["synonym", "inflection not already in the text"]
@@ -167,12 +176,27 @@ keywords = ["synonym", "inflection not already in the text"]
 Article text.
 ```
 
-IDs must be unique and use lowercase ASCII letters, digits, or hyphens.
+The filename stem is the article ID: for example, `example.md` has ID
+`example`. Do not include `id` in metadata. IDs must be unique, at most 80
+bytes, and use lowercase ASCII letters, digits, or hyphens. Draft filenames
+have no random suffix.
 Sources are citation strings and are not used in search scoring. Search
 stems words (so "deaths" matches body text that only says "death"); the
 optional `keywords` list covers synonyms stemming cannot bridge (for example
 "died", a different word from "death", not just an inflected form of it) and
 is scored like the title but, like sources, excluded from article content.
-To integrate a reviewed draft, move its Markdown file to `kb/articles` and
-add it to the embedded article list in `src/knowledge.rs`, preserving
-appropriate source attribution and license notices.
+To integrate a reviewed draft, use PowerShell 7:
+
+```powershell
+.\tools\promote-kb-article.ps1 -Draft C:\full\path\to\kb\drafts\example.md
+```
+
+The script moves the file unchanged into its sibling `articles` directory and
+registers it in `BUNDLED` in `src/knowledge.rs`, then uses `rustfmt` to format only
+that Rust file. Formatting failures are reported without undoing promotion.
+The draft must be inside the repository. Existing destinations or registrations
+are rejected; `-WhatIf`
+previews the operation. Preserve appropriate source attribution and license
+notices during review. With `--research`, the running companion keeps access
+to promoted articles without restarting the game or service; the next build
+embeds them. Nothing is committed automatically.
