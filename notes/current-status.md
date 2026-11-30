@@ -20,6 +20,9 @@
   and `tool_help` calls resolve without unnecessary iterations. No
   tool-suggestion file has been applied to an actual tool yet;
   do that only after reviewing a live-generated suggestion.
+- Exercise the KR's DFHack stable-documentation search/read tools with a live
+  provider, including a documentation-only article, citation/version handling,
+  and continuation reads of long pages.
 - `get_fortress_overview` no longer reports `save_name`: it caused the AI to
   misread an unrelated-to-gameplay change (for example a new timeline or
   autosave rotation) as significant, and it offered no value a Companion AI

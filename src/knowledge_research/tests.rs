@@ -87,9 +87,15 @@ async fn scripted_handler(
     request: Request<Body>,
 ) -> impl IntoResponse {
     if request.method() == axum::http::Method::GET {
+        if request.uri().path().ends_with("/searchindex.js") {
+            return "Search.setIndex({\"docnames\":[\"docs/tools/autolabor\"],\"titles\":[\"autolabor\"],\"terms\":{\"labor\":0},\"titleterms\":{\"autolabor\":0}})".into_response();
+        }
+        if request.uri().path().ends_with("/docs/tools/autolabor.html") {
+            return axum::response::Html("<title>autolabor &mdash; DFHack test documentation</title><div class=\"body\" role=\"main\"><h1>autolabor</h1><p>Documentation evidence about labor.</p></div>").into_response();
+        }
         return Json(
             json!({"query":{"pages":[{"title":"Fuel","revisions":[{"revid":42,"slots":{"main":{"content":"Wiki evidence about fuel."}}}]}]}}),
-        );
+        ).into_response();
     }
     let response = mock
         .responses
@@ -97,7 +103,7 @@ async fn scripted_handler(
         .unwrap()
         .pop_front()
         .expect("no more scripted responses");
-    Json(response)
+    Json(response).into_response()
 }
 
 async fn serve_script(
@@ -200,6 +206,7 @@ async fn should_research_with_wiki_tools_and_save_sourced_kb_article() {
         knowledge.clone(),
         "The companion is confused about fuel",
         &format!("http://{address}/wiki"),
+        DFHACK_DOCS,
     )
     .await
     .unwrap();
@@ -243,10 +250,74 @@ async fn should_search_and_read_existing_knowledge_without_live_game_access() {
         base,
         "Check existing knowledge.",
         &format!("http://{address}/wiki"),
+        DFHACK_DOCS,
     )
     .await
     .unwrap();
     assert!(result.saved.is_empty() && result.failed.is_empty());
+    server.abort();
+    remove_test_root(&drafts);
+}
+
+#[tokio::test]
+async fn should_save_article_when_dfhack_documentation_is_the_only_source() {
+    let (address, server) = serve_script(vec![
+        tool_call_response("search_dfhack_docs", "{\"query\":\"autolabor\"}"),
+        tool_call_response("read_dfhack_docs", "{\"path\":\"docs/tools/autolabor.html\"}"),
+        tool_call_response("reserve_knowledge_id", "{\"id\":\"labor-automation\"}"),
+        final_response("{\"kb_articles\":[{\"id\":\"labor-automation\",\"title\":\"Labor automation\",\"text\":\"A documented fact.\"}]}"),
+    ]).await;
+    let drafts = drafts_directory();
+    let knowledge = Arc::new(KnowledgeBase::load(Some(drafts.clone())).unwrap());
+    let outcome = research_with_profile(
+        &test_profile(address),
+        "test-secret",
+        knowledge.clone(),
+        "Explain labor automation.",
+        &format!("http://{address}/wiki"),
+        &format!("http://{address}/en/stable/"),
+    )
+    .await
+    .unwrap();
+    assert!(outcome.failed.is_empty(), "{:?}", outcome.failed);
+    assert_eq!(outcome.saved.len(), 1);
+    let article = knowledge.read("labor-automation").unwrap();
+    assert_eq!(article.sources.len(), 1);
+    assert!(article.sources[0].contains("DFHack stable documentation"));
+    assert!(article.sources[0].contains(&format!(
+        "http://{address}/en/stable/docs/tools/autolabor.html"
+    )));
+    assert!(article.sources[0].contains("DFHack test documentation"));
+    assert!(article.sources[0].contains("consulted"));
+    server.abort();
+    remove_test_root(&drafts);
+}
+
+#[tokio::test]
+async fn should_discard_article_when_only_searches_and_failed_documentation_reads_provide_sources()
+{
+    let (address, server) = serve_script(vec![
+        tool_call_response("search_dfhack_docs", "{\"query\":\"labor\"}"),
+        tool_call_response("read_dfhack_docs", "{\"path\":\"https://example.com/forbidden.html\"}"),
+        tool_call_response("tool_help", "{\"name\":\"list_zones\"}"),
+        tool_call_response("reserve_knowledge_id", "{\"id\":\"unsourced\"}"),
+        final_response("{\"kb_articles\":[{\"id\":\"unsourced\",\"title\":\"Unsourced\",\"text\":\"No page read.\"}]}"),
+    ]).await;
+    let drafts = drafts_directory();
+    let knowledge = Arc::new(KnowledgeBase::load(Some(drafts.clone())).unwrap());
+    let outcome = research_with_profile(
+        &test_profile(address),
+        "test-secret",
+        knowledge,
+        "Check sources.",
+        &format!("http://{address}/wiki"),
+        &format!("http://{address}/en/stable/"),
+    )
+    .await
+    .unwrap();
+    assert!(outcome.saved.is_empty());
+    assert_eq!(outcome.failed.len(), 1);
+    assert!(outcome.failed[0].contains("no wiki or DFHack documentation sources"));
     server.abort();
     remove_test_root(&drafts);
 }
@@ -269,6 +340,7 @@ async fn should_save_reserved_articles_and_report_unreserved_outputs_individuall
         base.clone(),
         "Research multiple facts.",
         &format!("http://{address}/wiki"),
+        DFHACK_DOCS,
     )
     .await
     .unwrap();
@@ -305,6 +377,7 @@ async fn should_release_reserved_id_when_research_output_is_invalid() {
         base.clone(),
         "Fail after reservation.",
         &format!("http://{address}/wiki"),
+        DFHACK_DOCS,
     )
     .await;
     assert!(result.unwrap_err().contains("invalid output JSON"));
@@ -327,6 +400,7 @@ async fn should_reject_other_jobs_reservations_and_existing_unmonitored_articles
         sources: BTreeSet::new(),
         researched_tools: BTreeSet::new(),
         read_knowledge: false,
+        dfhack_docs: dfhack_docs::DfhackDocs::new(DFHACK_DOCS).unwrap(),
     };
     let client = reqwest::Client::new();
     let occupied = research_tool(
@@ -384,14 +458,16 @@ async fn should_save_distinct_articles_when_research_jobs_run_concurrently() {
             "test-secret",
             knowledge.clone(),
             "First problem",
-            &wiki
+            &wiki,
+            DFHACK_DOCS
         ),
         research_with_profile(
             &profile,
             "test-secret",
             knowledge.clone(),
             "Second problem",
-            &wiki
+            &wiki,
+            DFHACK_DOCS
         )
     );
     let first = first.unwrap();
@@ -422,6 +498,7 @@ async fn should_save_tool_suggestion_when_tool_help_was_called_for_it() {
         knowledge,
         "The companion misreads list_zones output",
         &format!("http://{address}/wiki"),
+        DFHACK_DOCS,
     )
     .await
     .unwrap();
@@ -460,6 +537,7 @@ async fn should_save_multiple_output_and_description_suggestions_alongside_a_sea
         knowledge.clone(),
         "The companion misreads a field",
         &format!("http://{address}/wiki"),
+        DFHACK_DOCS,
     )
     .await
     .unwrap();
@@ -519,6 +597,7 @@ async fn should_report_invalid_output_suggestions_without_discarding_valid_ones(
         knowledge,
         "Some problem",
         &format!("http://{address}/wiki"),
+        DFHACK_DOCS,
     )
     .await
     .unwrap();
@@ -552,6 +631,7 @@ async fn should_discard_tool_suggestion_when_its_tool_was_never_queried_with_too
         knowledge,
         "Some problem",
         &format!("http://{address}/wiki"),
+        DFHACK_DOCS,
     )
     .await
     .unwrap();
@@ -564,7 +644,7 @@ async fn should_discard_tool_suggestion_when_its_tool_was_never_queried_with_too
 }
 
 #[tokio::test]
-async fn should_discard_kb_article_when_no_wiki_source_was_read() {
+async fn should_discard_kb_article_when_no_external_source_was_read() {
     let (address, server) = serve_script(vec![
         tool_call_response("tool_help", "{\"name\":\"list_zones\"}"),
         final_response(
@@ -581,13 +661,14 @@ async fn should_discard_kb_article_when_no_wiki_source_was_read() {
         knowledge,
         "Some problem",
         &format!("http://{address}/wiki"),
+        DFHACK_DOCS,
     )
     .await
     .unwrap();
     assert!(outcome.saved.is_empty());
     assert_eq!(outcome.failed.len(), 1);
     assert!(outcome.failed[0].contains("Unsourced"));
-    assert!(outcome.failed[0].contains("no wiki sources"));
+    assert!(outcome.failed[0].contains("no wiki or DFHack documentation sources"));
     remove_test_root(&drafts);
     server.abort();
 }
@@ -604,6 +685,7 @@ async fn should_fail_when_nothing_was_investigated() {
         knowledge,
         "Some problem",
         &format!("http://{address}/wiki"),
+        DFHACK_DOCS,
     )
     .await
     .unwrap_err();
@@ -628,6 +710,7 @@ async fn should_succeed_with_no_saved_files_when_research_finds_nothing_to_chang
         knowledge,
         "Some problem",
         &format!("http://{address}/wiki"),
+        DFHACK_DOCS,
     )
     .await
     .unwrap();

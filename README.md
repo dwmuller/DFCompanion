@@ -131,12 +131,21 @@ For autonomous research, create a model profile named **Knowledge Researcher**
 and enter `/research-problem <description>` in chat, describing a companion
 problem you observed in play (a wrong inference, a misread field, a gap in
 background knowledge) rather than a topic. Independent research jobs can run
-concurrently, using that profile, the Dwarf Fortress Wiki, and the
+concurrently, using that profile, the Dwarf Fortress Wiki,
+[DFHack's stable documentation](https://docs.dfhack.org/en/stable/), and the
 companion's own tool catalog (as static reference text, not live access), not
 the fortress conversation. Researchers can also search and read the shared
 knowledge base to avoid redundant articles. The problem description, retrieved
-wiki and knowledge text, and any tool descriptions it looks up are sent to the
-profile's provider.
+wiki, DFHack documentation and knowledge text, and any tool descriptions it looks
+up are sent to the profile's provider.
+
+The researcher has dedicated search/read tools for each allowed website, not
+general web access. DFHack searches use the site's Sphinx index; reads are
+restricted to stable-documentation pages, with redirects disabled. Large pages
+are read in chunks. Only pages actually read become article sources; DFHack
+citations include the page title (and version) and consultation date, since the
+stable documentation can change independently of the player's installed version.
+
 Before drafting, researchers reserve descriptive article IDs in a shared,
 job-owned registry. Conflicts are reported so the model can check existing
 coverage instead of creating duplicate topics. Unused reservations are released

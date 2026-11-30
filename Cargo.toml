@@ -36,6 +36,7 @@ zstd = "0.13"
 base64 = "0.22"
 toml = "0.8"
 snowstem = "0.1"
+scraper = { version = "0.29", default-features = false }
 
 [dev-dependencies]
 # Same prost version that dfhack-proto generates its messages with.
