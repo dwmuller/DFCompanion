@@ -55,6 +55,9 @@ Items that are primarily about the mechanics of AI interactions.
 - Add profile pricing and cost/budget visibility, then dynamic Companion model
   selection for game-report processing. Keep independent KR research outside
   Companion telemetry and cost tuning for now.
+- Compare Companion models before substantial limit tuning, retaining DeepSeek
+  as a baseline and evaluating free-model suitability for onboarding. See the
+  [trial matrix and evaluation criteria](./model-evaluation.md).
 - The optional periodic check-in with the AI is currently probably not effective
   -- it seems to only check for already-enqueued activity without generating a
   prompt to the AI.

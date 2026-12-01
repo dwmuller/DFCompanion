@@ -32,6 +32,10 @@ const BUNDLED: &[(&str, &str)] = &[
         "trade-depot-wagon-access-and-pathing.md",
         include_str!("../kb/articles/trade-depot-wagon-access-and-pathing.md"),
     ),
+    (
+        "noise-and-sleep.md",
+        include_str!("../kb/articles/noise-and-sleep.md"),
+    ),
     // END BUNDLED ARTICLES - used by tools/promote-kb-article.ps1
 ];
 const MAX_ARTICLE_BYTES: usize = 16 * 1024;
