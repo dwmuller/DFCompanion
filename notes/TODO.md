@@ -49,6 +49,11 @@ Items that are primarily about the mechanics of AI interactions.
   contribution, compaction savings/cache effects and automatic-turn yield;
   include failed, cancelled and guard-limited attempts rather than treating
   current ceilings as the full distribution.
+  - Investigate model- and adapter-dependent input-estimation error and
+    compaction headroom. Haiku via OpenAI Responses reported roughly 41–50%
+    more initial input tokens than estimated, causing even small roster results
+    to be omitted at the 32,768-token context setting. Compare protocols
+    separately before attributing the difference to the model.
 - Add deterministic synthetic/captured-tool replay with a small memory/correction
   rubric. Missing replay coverage is not a model failure; preserved fortress
   saves can supplement rather than block this work.
@@ -94,6 +99,12 @@ Items that are primarily about the mechanics of AI interactions.
   requirements with live tools when available; when evidence is missing, state
   uncertainty rather than repeatedly speculating from remembered game
   mechanics. Prefer a concise answer over extended unresolved deliberation.
+  - Evaluate how models handle missing evidence and player corrections. Haiku
+    concluded a resident was not a necromancer from a profession field that
+    cannot establish that, then treated stress 2,340 (category `fine`) as high.
+    It also treated earlier tool-budget failures as a current inability after
+    compaction, without retrying. Make tool-output caveats and stress categories
+    clear, and test that the AI respects them without adding unnecessary bulk.
   - Review and expand the initial fortress-independent knowledge articles,
     including zones versus locations, recipe fuel at magma versus non-magma
     workshops, and death announcements.
@@ -129,6 +140,11 @@ fortress-management questions.
 
 ### P0 — correctness blockers and broad question classes
 
+- Investigate exposing player-visible special identities such as necromancer
+  status in resident/unit details. Profession names may show noble titles and
+  cannot rule out such identities; strange moods are unrelated. Verify the
+  appropriate DFHack/game fields and visibility before exposing them, and
+  distinguish unknown or unavailable information from a confirmed absence.
 - Improve `diagnose_production_block` with a bounded per-requirement join
   between job inputs, actual item stock (including items inside containers),
   and directional workshop/stockpile links. Distinguish observed stock from

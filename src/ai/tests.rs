@@ -483,7 +483,44 @@ fn no_comment_is_recognized_only_as_the_whole_answer() {
     assert!(is_no_comment("NO_COMMENT"));
     assert!(is_no_comment("  no_comment.\n"));
     assert!(!is_no_comment("NO_COMMENT, but the dwarves are starving"));
+    assert!(!is_no_comment("The dwarves are starving.\n\nNO_COMMENT"));
     assert!(!is_no_comment("The drink is low."));
+}
+
+#[tokio::test]
+async fn should_send_silence_protocol_when_running_an_automatic_turn() {
+    let runtime = make_test_runtime();
+    let (url, mut requests, server) =
+        start_mock_provider(vec![summary_response("NO_COMMENT")]).await;
+    let mut configuration = prompt_configuration();
+    configuration.url = url;
+    configuration.persona_text = "Custom Persona instructions.".to_owned();
+
+    runtime
+        .run_turn_with_key(
+            &configuration,
+            "test-secret",
+            &History::default(),
+            &test_prompt(PromptKind::Automated, "periodic"),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let (_, _, _, request) = requests.recv().await.unwrap();
+    server.abort();
+
+    let system = request["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["role"] == "system")
+        .unwrap()["content"]
+        .as_str()
+        .unwrap();
+    assert!(system.contains("respond directly\nwithout NO_COMMENT"));
+    assert!(system.contains("reply with exactly NO_COMMENT and nothing else"));
+    assert!(system.contains("Never explain your decision to remain silent"));
+    assert!(system.contains("Custom Persona instructions."));
 }
 
 fn test_prompt(kind: PromptKind, content: &str) -> Prompt {
