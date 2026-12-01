@@ -26,7 +26,7 @@ use crate::geometry::{DEFAULT_PLAN_HEIGHT, DEFAULT_PLAN_WIDTH, MAX_PLAN_HEIGHT, 
 use crate::knowledge::{Article, KnowledgeBase};
 use crate::notes::NoteWorkspace;
 
-pub const MAX_TOOL_CALLS_PER_TURN: usize = 20;
+pub const MAX_TOOL_CALLS_PER_TURN: usize = if cfg!(debug_assertions) { 40 } else { 20 };
 
 /// The result sent back to the model when a tool needs a loaded fortress but
 /// none is loaded. Gating here, rather than refusing the turn, means the
@@ -1255,6 +1255,10 @@ impl ToolBudget {
         }
         self.remaining -= 1;
         Ok(())
+    }
+
+    pub fn exhausted(&self) -> bool {
+        self.remaining == 0
     }
 }
 

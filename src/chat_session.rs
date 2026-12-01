@@ -700,7 +700,6 @@ impl ChatSession {
                 to: InputState::Processing,
             });
         }
-        tracing::debug!(target: "dfcompanion::ai-usage", "{}", prompt.token_estimates_summary());
         let cancel = CancellationToken::new();
         self.in_flight = Some(InFlight {
             turn_id,
@@ -754,6 +753,10 @@ impl ChatSession {
             ..
         }) = self.in_flight.take_if(|f| f.turn_id == turn_id)
         else {
+            crate::telemetry::emit(
+                "turn_discarded",
+                serde_json::json!({"turn_id": turn_id, "reason": "stale"}),
+            );
             return; // Not the turn in flight: a stale report.
         };
         let finish_inputs = |to: InputState| {
@@ -772,6 +775,7 @@ impl ChatSession {
             Ok(TurnOutput {
                 history,
                 answer,
+                exploration_limited,
                 notes,
                 knowledge_candidates,
             }) => {
@@ -780,6 +784,10 @@ impl ChatSession {
                     let merged = match workspace.commit(&self.notes) {
                         Ok(merged) => merged,
                         Err(error) => {
+                            crate::telemetry::emit(
+                                "turn_rejected",
+                                serde_json::json!({"reason": "note_commit"}),
+                            );
                             effects.extend(finish_inputs(InputState::Pending));
                             self.block(
                                 failure_message(&format!("Note commit failed: {error}")),
@@ -794,6 +802,10 @@ impl ChatSession {
                         next_note_id: context.next_note_id,
                     };
                     if candidate.exceeds_snapshot_limit() {
+                        crate::telemetry::emit(
+                            "turn_rejected",
+                            serde_json::json!({"reason": "snapshot_limit"}),
+                        );
                         effects.extend(finish_inputs(InputState::Pending));
                         self.block("The turn could not be committed because the combined snapshot exceeds its size limit.".to_owned(), effects);
                         return;
@@ -824,6 +836,12 @@ impl ChatSession {
                 if prompt.included_restoration_note {
                     self.restoration_note_dates = None;
                 }
+                if exploration_limited {
+                    effects.push(ChatEffect::Notify(DisplayMessage::new(
+                        DisplayMessageKind::Warning,
+                        "The Companion reached a tool or input budget. Its answer may be incomplete; ask it to continue if needed.",
+                    )));
+                }
                 if is_user_interaction || !is_no_comment(&answer) {
                     effects.push(ChatEffect::Notify(
                         DisplayMessage::new(DisplayMessageKind::Companion, answer)
@@ -836,6 +854,15 @@ impl ChatSession {
                     notes_changed,
                     user_interaction = is_user_interaction,
                     "AI companion turn completed"
+                );
+                crate::telemetry::emit(
+                    "turn_committed",
+                    serde_json::json!({
+                        "turn_id": turn_id, "notes_changed": notes_changed,
+                        "exploration_limited": exploration_limited,
+                        "history_messages": self.history.len(),
+                        "pending_inputs": self.queue.len(),
+                    }),
                 );
                 effects.extend(finish_inputs(InputState::Done));
                 let state = self.persisted_state(context.next_note_id);
@@ -857,11 +884,19 @@ impl ChatSession {
                 }
             }
             Err(TurnError::Failed(error)) => {
+                crate::telemetry::emit(
+                    "turn_rejected",
+                    serde_json::json!({"turn_id": turn_id, "reason": "runtime_failure", "pending_inputs": self.queue.len()}),
+                );
                 tracing::error!(turn_id, error = %error, "AI turn failed");
                 effects.extend(finish_inputs(InputState::Pending));
                 self.block(failure_message(&error), effects);
             }
             Err(TurnError::Cancelled) => {
+                crate::telemetry::emit(
+                    "turn_discarded",
+                    serde_json::json!({"turn_id": turn_id, "reason": "cancelled", "discard_inputs": discard_on_cancel}),
+                );
                 if discard_on_cancel {
                     self.queue.drain(..prompt.included_inputs);
                 } else {
@@ -884,6 +919,10 @@ impl ChatSession {
             .in_flight_compaction
             .take_if(|c| c.compaction_id == compaction_id)
         else {
+            crate::telemetry::emit(
+                "compaction_discarded",
+                serde_json::json!({"compaction_id": compaction_id, "reason": "stale"}),
+            );
             tracing::debug!(compaction_id, "Ignoring stale history compaction result");
             return;
         };
@@ -903,6 +942,12 @@ impl ChatSession {
                 )));
                 let state = self.persisted_state(context.next_note_id);
                 if state.exceeds_snapshot_limit() {
+                    crate::telemetry::emit(
+                        "compaction_rejected",
+                        serde_json::json!({
+                            "compaction_id": compaction_id, "reason": "snapshot_limit",
+                        }),
+                    );
                     self.block(
                         "Chat history and notes still exceed the saved snapshot size limit after compaction."
                             .to_owned(),
@@ -916,6 +961,12 @@ impl ChatSession {
                         configuration,
                         &self.notes,
                     ) {
+                        crate::telemetry::emit(
+                            "compaction_rejected",
+                            serde_json::json!({
+                                "compaction_id": compaction_id, "reason": "input_limit",
+                            }),
+                        );
                         self.block(
                             "Chat history and notes still exceed the AI input budget after compaction.".to_owned(),
                             effects,
@@ -923,14 +974,26 @@ impl ChatSession {
                         return;
                     }
                 }
+                crate::telemetry::emit(
+                    "compaction_applied",
+                    serde_json::json!({"compaction_id": compaction_id}),
+                );
                 effects.push(ChatEffect::PersistChatState(state));
                 self.try_start_turn(context, effects);
             }
             Err(TurnError::Failed(error)) => {
+                crate::telemetry::emit(
+                    "compaction_rejected",
+                    serde_json::json!({"compaction_id": compaction_id}),
+                );
                 tracing::error!(compaction_id, error = %error, "History compaction failed");
                 self.block(format!("AI history compaction failed. {error}"), effects);
             }
             Err(TurnError::Cancelled) => {
+                crate::telemetry::emit(
+                    "compaction_discarded",
+                    serde_json::json!({"compaction_id": compaction_id, "reason": "cancelled"}),
+                );
                 tracing::debug!(compaction_id, "History compaction cancelled");
             }
         }
@@ -1008,6 +1071,14 @@ impl ChatSession {
             return;
         };
 
+        crate::telemetry::emit(
+            "rollback_applied",
+            serde_json::json!({
+                "dropped_inputs": inputs.len(), "history_messages_after": self.history.len(),
+                "profile_id": context.configuration.as_ref().ok()
+                    .and_then(Option::as_ref).map(|configuration| configuration.id.as_str()),
+            }),
+        );
         if let Some(from) = first_notification {
             effects.push(ChatEffect::TruncateLog(from));
         }

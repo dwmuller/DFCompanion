@@ -7,7 +7,13 @@ use std::{
 };
 
 use anyhow::{anyhow, Context};
-use dfcompanion::{app::CompanionApp, notifications::Notifier, user_events::UserEventLayer, web};
+use dfcompanion::{
+    app::CompanionApp,
+    notifications::{DisplayMessage, DisplayMessageKind, Notifier},
+    telemetry,
+    user_events::UserEventLayer,
+    web,
+};
 use tokio::net::TcpListener;
 use tracing_subscriber::{
     self, fmt::format::FmtSpan, fmt::MakeWriter, layer::SubscriberExt, registry::LookupSpan,
@@ -20,6 +26,8 @@ struct Options {
     trace_to_conversation: bool,
     trace_file: Option<PathBuf>,
     research: Option<PathBuf>,
+    no_telemetry: bool,
+    capture_ai_failures: bool,
 }
 
 fn parse_options(args: impl IntoIterator<Item = OsString>) -> anyhow::Result<Options> {
@@ -28,6 +36,10 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> anyhow::Result<Opt
     while let Some(arg) = args.next() {
         if arg == "--trace-http" {
             options.http_tracing = true;
+        } else if arg == "--no-telemetry" {
+            options.no_telemetry = true;
+        } else if arg == "--capture-ai-failures" {
+            options.capture_ai_failures = true;
         } else if arg == "--trace-to-conversation" {
             options.trace_to_conversation = true;
         } else if arg == "--trace-to-file" {
@@ -69,6 +81,9 @@ where
         .with_target(true)
         .with_span_events(FmtSpan::NEW | FmtSpan::CLOSE)
         .with_filter(filter)
+        .with_filter(tracing_subscriber::filter::filter_fn(|metadata| {
+            metadata.target() != telemetry::TARGET
+        }))
 }
 
 fn console_trace_layer<S, W>(writer: W) -> impl Layer<S>
@@ -97,7 +112,14 @@ where
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let options = parse_options(std::env::args_os().skip(1))?;
+    if options.capture_ai_failures {
+        dfcompanion::diagnostics::enable_ai_failure_captures();
+    }
     let http_address: SocketAddr = "127.0.0.1:3000".parse()?;
+    // Reserve the single-instance endpoint before opening/pruning telemetry files.
+    let http_listener = TcpListener::bind(http_address)
+        .await
+        .with_context(|| format!("Could not bind the localhost HTTP listener at {http_address}"))?;
 
     let (app, queue_rx) = CompanionApp::load_with_knowledge(options.research.clone())
         .map_err(std::io::Error::other)?;
@@ -114,27 +136,41 @@ async fn main() -> anyhow::Result<()> {
         app.notifier().clone(),
         filter,
     );
+    let notifier = app.notifier().clone();
+    let report = std::sync::Arc::new(move |message: &str| {
+        eprintln!("{message}");
+        notifier.notify(DisplayMessage::new(DisplayMessageKind::Warning, message));
+    });
+    let (telemetry_layer, _telemetry_guard) = if options.no_telemetry {
+        (None, None)
+    } else {
+        let directory = dfcompanion::ai_config::project_dir()
+            .data_local_dir()
+            .join("telemetry");
+        match telemetry::start(&directory, report.clone()) {
+            Ok((layer, guard)) => (Some(layer), Some(guard)),
+            Err(error) => {
+                report(&format!("Companion telemetry is unavailable: {error}"));
+                (None, None)
+            }
+        }
+    };
     tracing_subscriber::registry()
+        .with(telemetry_layer.map(|layer| {
+            layer.with_filter(tracing_subscriber::filter::filter_fn(|metadata| {
+                metadata.target() == telemetry::TARGET
+            }))
+        }))
         .with(file_layer)
         .with(fmt_layer)
         .with(user_event_layer)
         .init();
     tracing::info!(http_address = %http_address, "Starting DFCompanion");
+    tracing::info!(target: telemetry::TARGET, telemetry = r#"{"event":"process_started"}"#);
 
     let worker = tokio::spawn(app.clone().run_companion_worker(queue_rx));
     let lifecycle_poller = tokio::spawn(app.clone().run_lifecycle_poller());
     let knowledge_watcher = tokio::spawn(app.clone().run_knowledge_watcher());
-    let http_listener = match TcpListener::bind(http_address).await {
-        Ok(listener) => listener,
-        Err(error) => {
-            tracing::error!(
-                http_address = %http_address,
-                error = %error,
-                "Could not bind the localhost HTTP listener"
-            );
-            return Err(error.into());
-        }
-    };
     let http_service = if options.http_tracing {
         web::with_request_tracing(web::router(app.clone()))
     } else {
@@ -161,18 +197,28 @@ async fn main() -> anyhow::Result<()> {
             Ok(())
         },
     };
-    outcome?;
-
     worker.abort();
     lifecycle_poller.abort();
     knowledge_watcher.abort();
-    Ok(())
+    tracing::info!(target: telemetry::TARGET, telemetry = r#"{"event":"process_stopping","in_flight_may_be_interrupted":true}"#);
+    outcome
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::{io::Write, sync::Arc};
+
+    #[test]
+    fn should_parse_telemetry_and_explicit_payload_capture_options() {
+        let options = parse_options(
+            ["--no-telemetry", "--capture-ai-failures"]
+                .into_iter()
+                .map(OsString::from),
+        )
+        .unwrap();
+        assert!(options.no_telemetry && options.capture_ai_failures);
+    }
 
     #[test]
     fn should_parse_tracing_options() {
@@ -195,6 +241,8 @@ mod tests {
                 trace_to_conversation: true,
                 trace_file: Some(PathBuf::from("trace output.log")),
                 research: None,
+                no_telemetry: false,
+                capture_ai_failures: false,
             }
         );
     }
@@ -330,10 +378,10 @@ mod tests {
         let subscriber = tracing_subscriber::registry().with(conversation_trace_layer(
             true,
             Notifier::new(history.clone()),
-            EnvFilter::new("info,dfcompanion::ai-usage=debug"),
+            EnvFilter::new("info,dfcompanion::ai=debug"),
         ));
         tracing::subscriber::with_default(subscriber, || {
-            tracing::debug!(target: "dfcompanion::ai-usage", "usage");
+            tracing::debug!(target: "dfcompanion::ai", "provider diagnostic");
             tracing::debug!(target: "other", "filtered");
         });
 
@@ -343,6 +391,6 @@ mod tests {
             backlog[0].1.kind,
             dfcompanion::notifications::DisplayMessageKind::Tracing
         );
-        assert_eq!(backlog[0].1.text, "DEBUG: usage");
+        assert_eq!(backlog[0].1.text, "DEBUG: provider diagnostic");
     }
 }

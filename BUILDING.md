@@ -133,19 +133,19 @@ specify `--trace-to-conversation`. Both optional destinations use `RUST_LOG`
 (default `info`), for example:
 
 ```powershell
-$env:RUST_LOG = "info,dfcompanion::ai-usage=debug"
+$env:RUST_LOG = "info,dfcompanion::ai=debug"
 .\build\cargo\debug\dfcompanion.exe --trace-to-file .\dfcompanion-trace.log --trace-to-conversation
 ```
 
-AI usage messages are DEBUG events on the `dfcompanion::ai-usage` target, so
-they appear in the conversation only when that target is enabled and
-`--trace-to-conversation` is set. In the conversation they are Tracing messages
-prefixed with their log level. The Tracing visibility filter is off by default;
-enable it to show these messages in the window and Markdown copy.
-Prompt estimates and each provider response are logged as they become
-available, including for turns or compactions that later fail or are cancelled.
-Other matching tracing messages also enter the conversation. Trace output
-may contain sensitive diagnostic information; review it before sharing.
+Matching tracing events appear in the conversation as Tracing messages prefixed
+with their log level. The Tracing visibility filter is off by default; enable it
+to show these messages in the window and Markdown copy.
+Structured prompt estimates and provider-usage records use the default-on,
+metadata-only Companion telemetry rather than formatted usage messages, including
+for turns or compactions that later fail or are cancelled. Telemetry is independent
+of `RUST_LOG` and does not enter these tracing destinations; see
+[Companion telemetry and development limits](./README.md#companion-telemetry-and-development-limits).
+Trace output may contain sensitive diagnostic information; review it before sharing.
 
 ## VS Code
 

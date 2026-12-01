@@ -20,8 +20,8 @@ prepare underlying infrastructure.
     been lost.
 - Continue investigating "AI history compaction failed" events. One oversized
   context left chat unusable for the fortress until its history was deleted;
-  the failure has not recently been reproducible. Capture failure reasons and
-  relevant size and budget information without logging conversation content.
+  the failure has not recently been reproducible. Use Companion telemetry's
+  size, budget and recovery records without logging conversation content.
   When reproducible, investigate whether size limits need to be relaxed
   generally or situationally, and provide recovery that preserves history and
   pending user context where possible.
@@ -44,6 +44,17 @@ prepare underlying infrastructure.
 
 Items that are primarily about the mechanics of AI interactions.
 
+- Review live Companion telemetry distributions and quality before tightening
+  development limits. Add an analysis workflow for estimator error, per-tool
+  contribution, compaction savings/cache effects and automatic-turn yield;
+  include failed, cancelled and guard-limited attempts rather than treating
+  current ceilings as the full distribution.
+- Add deterministic synthetic/captured-tool replay with a small memory/correction
+  rubric. Missing replay coverage is not a model failure; preserved fortress
+  saves can supplement rather than block this work.
+- Add profile pricing and cost/budget visibility, then dynamic Companion model
+  selection for game-report processing. Keep independent KR research outside
+  Companion telemetry and cost tuning for now.
 - The optional periodic check-in with the AI is currently probably not effective
   -- it seems to only check for already-enqueued activity without generating a
   prompt to the AI.

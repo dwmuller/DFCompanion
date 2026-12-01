@@ -10,13 +10,13 @@ fn with_layer() -> (UserEventLayer, NotificationHistory) {
 }
 
 #[test]
-fn should_enqueue_ai_usage_events_as_tracing() {
+fn should_enqueue_tracing_events_at_multiple_levels() {
     let (layer, history) = with_layer();
     let subscriber = tracing_subscriber::registry().with(layer);
     tracing::subscriber::with_default(subscriber, || {
-        tracing::debug!(target: "dfcompanion::ai-usage", message = "debug");
-        tracing::info!(target: "dfcompanion::ai-usage", message = "info");
-        tracing::warn!(target: "dfcompanion::ai-usage", message = "warning");
+        tracing::debug!(target: "dfcompanion", message = "debug");
+        tracing::info!(target: "dfcompanion", message = "info");
+        tracing::warn!(target: "dfcompanion", message = "warning");
     });
     let subscription = history.subscribe_from(None);
 
@@ -94,7 +94,7 @@ fn should_enqueue_user_events_when_console_filter_is_none() {
     let subscriber = tracing_subscriber::registry().with(console).with(layer);
 
     tracing::subscriber::with_default(subscriber, || {
-        tracing::debug!(target: "dfcompanion::ai-usage", message = "visible");
+        tracing::debug!(target: "dfcompanion", message = "visible");
     });
 
     assert_eq!(

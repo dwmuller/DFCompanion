@@ -71,7 +71,11 @@ The provider-neutral [`genai` Rust library](https://github.com/jeremychone/rust-
 
 DFCompanion does not make AI calls just because reports arrive. It keeps reports in local memory until you ask a question, then sends the accumulated reports and chat context to the selected provider. Review the linked policy and data-use terms before using AI features. Provider policy pages are maintained by the providers and can change.
 
-If a request fails, the app displays the error and keeps your pending chat and reports in memory. Correct the configuration or key if needed, then use **Retry failed AI request**. The conversation and pending context are not saved when DFCompanion exits.
+Transient provider/network failures receive one automatic retry per turn or
+compaction operation. Authentication and invalid-request failures are not retried.
+If recovery fails, the app displays the error and keeps your pending chat and
+reports in memory. Correct the configuration or key if needed, then use **Retry
+failed AI request**. Pending context is not saved when DFCompanion exits.
 
 ### Getting AI API access
 
@@ -98,7 +102,13 @@ Treat these suggestions as perishable: the provider's current catalog and your o
 ## Current limitations
 
 - AI calls occur for player chat, a retry, and once when a configuration is selected or the service starts. If you tick "Let the companion check in on its own", they also occur within 5 seconds after a game event and every 30 seconds while the game is running; the page beeps when such a comment arrives. This is off by default because it uses your API quota. Automatic calls pause after an AI failure until you send a message or retry.
-- Input is limited to an estimated 16,000 tokens by dropping oldest pending reports first, then compacting older conversation turns into an AI-written rolling summary; output is capped at 8,192 tokens.
+- Input and reserved output budgets come from the selected model profile. Older
+  conversation is compacted into an AI-written summary; inputs that do not fit
+  remain queued. Tool results that exceed the remaining input budget are
+  explicitly reported as omitted. Exploration limits trigger a tools-disabled
+  final answer with a visible incomplete-investigation warning; output
+  exhaustion gets one concise-answer retry. A second
+  truncated answer is rejected rather than silently treated as complete.
 - `REPORT` is the only forwarded gameplay event type so far. The usefulness and coverage of other events have not been evaluated.
 - Conversation history and pending reports are held in memory only; they are not restored after restarting the Companion.
 - Enablement state is in memory; the Lua script does not persist state to the Dwarf Fortress save.
@@ -107,6 +117,67 @@ Treat these suggestions as perishable: the provider's current catalog and your o
 ## Developer setup
 
 Build, configure the DFHack install directory, install the Lua script, run tests, and set up VS Code using [BUILDING.md](./BUILDING.md).
+
+### Companion telemetry and development limits
+
+Metadata-only Companion telemetry is enabled by default in the `telemetry`
+subdirectory of the application's per-user local-data directory. Use
+`--no-telemetry` to disable it. It is independent of `RUST_LOG` and does not
+appear in ordinary trace files or conversation tracing.
+
+JSONL records contain schema version, UTC timestamp, process-run ID, application
+version and a source-content fingerprint (including uncommitted source changes).
+Turn and compaction operations have distinct IDs. Their records repeat the model,
+profile ID and effective settings, so retained file fragments remain identifiable.
+Records cover context estimates, provider attempts and latency, normalized token
+usage (including cache and reasoning counters when available), stop classification,
+tool result sizes and errors, omissions, compaction sizes, recovery, cancellation
+and commit/rejection outcomes. Missing usage is `null`, not zero. Request estimates
+use content/schema estimates initially, then reported usage plus estimated
+tool-round additions (estimating retained assistant content when usage is
+unavailable). A separate normalized-request-JSON estimate is recorded
+for comparison, not enforced as a context ceiling: JSON escaping can inflate it.
+Neither estimate is a provider tokenizer or ground truth.
+There is no dollar-cost calculation yet.
+Reasoning tokens are a breakdown of normalized output usage, not extra tokens
+to add to the output total.
+
+The writer uses a non-blocking 1,024-record queue, rotates at 8 MiB and retains up
+to eight files across runs (64 MiB total). Console/UI warnings report unavailable
+storage or lost records; a `telemetry_loss` record marks incomplete captures when
+writing is possible. Accepted records are drained and synced on orderly shutdown.
+Crashes and process termination can leave incomplete operations or a partial last
+line; do not score these as completed turns. Retention can also remove an operation's
+earlier records. Do not treat either kind of capture as complete.
+
+Routine telemetry excludes prompts, notes, game data, tool arguments/results,
+API URLs, credentials and provider error bodies. Existing no-text failure payload
+dumps now require `--capture-ai-failures`; they are separate files under
+`diagnostics`, can contain private conversation/game data, and are not covered by
+telemetry retention. Enable them deliberately and review before sharing.
+
+Debug builds use `development-v1`; release builds use `normal-v1`:
+
+| Policy knob | Development | Normal |
+|---|---:|---:|
+| Recent-history message threshold | 60 | 20 |
+| Soft history fraction of available history budget | 4/5 | 2/3 |
+| Individual tool calls per turn | 40 | 20 |
+| Provider request timeout | 120 s | 60 s |
+
+These are observable development choices, not empirically tuned recommendations.
+Profile context/output limits, snapshot byte limits, notes budgets and tool page
+sizes remain unchanged. Compaction retains four recent messages; hard budget
+pressure can still trigger it sooner. Provider retries are cancellation-aware,
+never rerun completed tools, and honor retry delays up to 30 seconds; longer
+provider delays leave the request pending for manual retry. A timeout/retry may
+still incur provider charges for the original attempt.
+
+The Knowledge Researcher emits no Companion telemetry and does not inherit these
+policies. Its separate generous circuit breakers allow at most 100 model requests,
+400 tool calls and 2,000,000 cumulative input/output tokens per job, with a
+120-second request timeout and the profile's context/output limits. Missing usage
+uses conservative estimates for this safety budget; these are not dollar caps.
 
 ### Game knowledge candidates
 

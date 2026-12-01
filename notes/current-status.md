@@ -2,6 +2,18 @@
 
 ## Current Focus
 
+- Collect Companion telemetry in live play before tightening limits. Review
+  per-request estimate error, long-latency tails, tool-result contributions,
+  guard hits, first-attempt versus recovered success, and compaction size/cache
+  effects by model/profile and source fingerprint. Check file rotation and
+  telemetry warnings during longer sessions. Debug builds intentionally use
+  looser development limits; KR jobs remain outside Companion telemetry.
+- Exercise bounded finalization, visible-text output exhaustion and transient
+  retries with live providers. Verify that final answers acknowledge incomplete
+  investigation and that unrecoverable failures keep pending player context.
+  Add deterministic synthetic/captured-tool replay and quality rubrics later;
+  full preserved-fortress fixtures are not a prerequisite for initial tuning.
+
 - Exercise knowledge search, companion drafting, and Knowledge Researcher
   jobs in live play. Verify external editing and reload, concurrent jobs, and
   VS Code notification links. Review and refine the initial sourced articles,

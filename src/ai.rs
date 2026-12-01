@@ -4,7 +4,7 @@ use genai::{
         ToolResponse,
     },
     resolver::{AuthData, Endpoint},
-    Client, ModelIden, ServiceTarget,
+    ModelIden, ServiceTarget,
 };
 use itertools::Itertools;
 use serde::{Deserialize, Serialize};
@@ -14,17 +14,26 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     ai_config::{AiConfiguration, ConfigurationRepository},
-    ai_usage::{tools_tokens_estimate, AiPromptTokenEstimates, AiTurnUsage},
     diagnostics::write_ai_failure_dump,
     events::GameEvent,
     game_state::GameState,
     notes::{NoteWorkspace, Notes},
     notifications::NotificationId,
+    telemetry::emit,
 };
+
+mod requests;
 
 pub const MAX_INPUT_TOKENS: usize = (crate::ai_config::DEFAULT_CONTEXT_WINDOW_TOKENS
     - crate::ai_config::DEFAULT_MAX_OUTPUT_TOKENS) as usize;
-pub const MAX_HISTORY_MESSAGES: usize = 20;
+pub const LIMIT_POLICY: &str = if cfg!(debug_assertions) {
+    "development-v1"
+} else {
+    "normal-v1"
+};
+pub const MAX_HISTORY_MESSAGES: usize = if cfg!(debug_assertions) { 60 } else { 20 };
+pub const HISTORY_SOFT_FRACTION: &str = if cfg!(debug_assertions) { "4/5" } else { "2/3" };
+pub const REQUEST_TIMEOUT_SECONDS: u64 = if cfg!(debug_assertions) { 120 } else { 60 };
 
 /// Number of most-recent messages kept verbatim outside the summary when
 /// compaction replaces older turns.
@@ -37,11 +46,13 @@ pub const COMPACTION_SUMMARY_TOKEN_TARGET: usize = 1_536;
 pub const COMPACTION_SUMMARY_TOKEN_HARD_LIMIT: usize = 5_120;
 const COMPACTION_MAX_OUTPUT_TOKENS: u32 = 2_560;
 const MIN_CURRENT_PROMPT_TOKENS: usize = 1_024;
-const COMPACTION_HISTORY_FRACTION_NUMERATOR: usize = 2;
-const COMPACTION_HISTORY_FRACTION_DENOMINATOR: usize = 3;
+const COMPACTION_HISTORY_FRACTION_NUMERATOR: usize = if cfg!(debug_assertions) { 4 } else { 2 };
+const COMPACTION_HISTORY_FRACTION_DENOMINATOR: usize = if cfg!(debug_assertions) { 5 } else { 3 };
 const TOOL_RESULT_OVERHEAD_TOKENS: usize = 128;
+const FINALIZATION_INPUT_RESERVE: usize = 512;
 pub const CHAT_HISTORY_SNAPSHOT_VERSION: u32 = 2;
-const MAX_SNAPSHOT_MESSAGES: usize = MAX_HISTORY_MESSAGES + 2;
+// Accept development-policy saves in release builds too; byte limits remain unchanged.
+const MAX_SNAPSHOT_MESSAGES: usize = 62;
 const MAX_SNAPSHOT_SUMMARY_BYTES: usize = 64 * 1024;
 const MAX_SNAPSHOT_MESSAGE_BYTES: usize = 128 * 1024;
 pub(crate) const MAX_SNAPSHOT_BYTES: usize = 1024 * 1024;
@@ -441,6 +452,8 @@ pub struct TurnOutput {
     /// if the turn is not to be remembered.
     pub history: History,
     pub answer: String,
+    /// Exploration stopped at a budget; the answer needs an explicit UI warning.
+    pub exploration_limited: bool,
     pub notes: Option<NoteWorkspace>,
     pub knowledge_candidates: Vec<crate::knowledge::Article>,
 }
@@ -510,6 +523,16 @@ impl PromptKind {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Serialize)]
+struct PromptTokenEstimates {
+    system_text_tokens: usize,
+    content_tokens: usize,
+    history_tokens: usize,
+    notes_tokens: usize,
+    tools_tokens: usize,
+    total_tokens: usize,
+}
+
 #[derive(Clone, Debug)]
 pub struct Prompt {
     pub kind: PromptKind,
@@ -527,7 +550,7 @@ pub struct Prompt {
     /// Whether this prompt tells the model that durable history was restored
     /// from an earlier point in game time.
     pub included_restoration_note: bool,
-    token_estimates: AiPromptTokenEstimates,
+    token_estimates: PromptTokenEstimates,
     notes_context: String,
 }
 
@@ -659,7 +682,7 @@ pub fn build_prompt_with_notes(
     let total_tokens =
         system_text_tokens + content_tokens + history_tokens + tools_tokens + notes_tokens;
     assert!(total_tokens <= configuration.input_token_budget());
-    let token_estimates = AiPromptTokenEstimates {
+    let token_estimates = PromptTokenEstimates {
         system_text_tokens,
         content_tokens,
         history_tokens,
@@ -677,22 +700,6 @@ pub fn build_prompt_with_notes(
         token_estimates,
         notes_context,
     })
-}
-
-impl Prompt {
-    /// Returns a single-line summary of the token estimates.
-    pub fn token_estimates_summary(&self) -> String {
-        let this = &self.token_estimates;
-        format!(
-            "Estimated prompt tokens: system {} + content {} + history {} + notes {} + tools {} = total {}",
-            this.system_text_tokens,
-            this.content_tokens,
-            this.history_tokens,
-            this.notes_tokens,
-            this.tools_tokens,
-            this.total_tokens
-        )
-    }
 }
 
 fn notes_context(notes: &Notes, budget: usize) -> String {
@@ -718,6 +725,21 @@ fn notes_context(notes: &Notes, budget: usize) -> String {
         }
     }
     result
+}
+
+fn tools_tokens_estimate() -> usize {
+    crate::ai_tools::definitions()
+        .iter()
+        .map(|def| {
+            def.schema
+                .as_ref()
+                .map_or(0, |schema| estimate_token_count(&schema.to_string()))
+                + def
+                    .description
+                    .as_ref()
+                    .map_or(0, |d| estimate_token_count(d))
+        })
+        .sum::<usize>()
 }
 
 /// The estimated tokens of a history: its summary plus its recent messages.
@@ -806,9 +828,6 @@ pub(crate) fn trace_compaction_decision(
     cooldown_turns: usize,
     queued_inputs: usize,
 ) {
-    if !tracing::enabled!(tracing::Level::DEBUG) {
-        return;
-    }
     let history_tokens = history_tokens_estimate(history);
     let notes_tokens = note_context_token_budget(configuration, notes);
     let fixed_tokens = estimate_token_count(&effective_system_text(configuration))
@@ -822,6 +841,16 @@ pub(crate) fn trace_compaction_decision(
     let snapshot_bytes = history.snapshot_size_bytes();
     let over_soft_token_limit = history_tokens > soft_limit;
     let over_history_byte_budget = snapshot_bytes > HISTORY_SNAPSHOT_BUDGET;
+    emit(
+        "compaction_decision",
+        serde_json::json!({
+            "history_messages": history.len(), "history_tokens": history_tokens,
+            "history_soft_limit": soft_limit, "history_hard_limit": history_budget,
+            "snapshot_bytes": snapshot_bytes, "snapshot_budget": HISTORY_SNAPSHOT_BUDGET,
+            "message_limit": MAX_HISTORY_MESSAGES, "combined_snapshot_over_limit": combined_snapshot_over_limit,
+            "cooldown_turns": cooldown_turns, "queued_inputs": queued_inputs,
+        }),
+    );
     if over_soft_token_limit || over_history_byte_budget || combined_snapshot_over_limit {
         tracing::warn!(
             history_messages = history.len(),
@@ -1075,9 +1104,19 @@ impl AiRuntime {
         cancel: &CancellationToken,
         mut workspace: Option<NoteWorkspace>,
     ) -> Result<TurnOutput, TurnError> {
-        let client = Client::new()
-            .map_err(|error| format!("Could not initialize the AI client: {error}"))?;
-        let target = service_target(configuration, key);
+        let mut provider = requests::Requests::new(service_target(configuration, key), cancel)?;
+        emit(
+            "turn_context",
+            serde_json::json!({
+                "user_interaction": prompt.kind.is_user_interaction(),
+                "included_inputs": prompt.included_inputs,
+                "estimates": prompt.token_estimates,
+                "summary_tokens": estimate_token_count(history.summary()),
+                "history_messages": history.len(),
+                "snapshot_bytes": history.snapshot_size_bytes(),
+                "finalization_input_reserve": FINALIZATION_INPUT_RESERVE,
+            }),
+        );
         let mut messages = Vec::with_capacity(history.messages().len() + 2);
         if !history.summary().is_empty() {
             // The summary stands in for turns compaction already folded away; it
@@ -1110,44 +1149,74 @@ impl AiRuntime {
         let mut purpose = "initial request".to_owned();
         let mut estimated_request_tokens = prompt.token_estimates.total_tokens;
         let mut max_tokens_recovery_attempted = false;
+        let mut finalizing = false;
+        let mut exploration_limited = false;
         loop {
             if cancel.is_cancelled() {
                 return Err(TurnError::Cancelled);
             }
-            let response = tokio::select! {
-                biased;
-                _ = cancel.cancelled() => return Err(TurnError::Cancelled),
-                response = tokio::time::timeout(
-                    std::time::Duration::from_secs(60),
-                    client.exec_chat(target.clone(), request.clone(), Some(&options)),
-                ) => response,
+            if estimated_request_tokens > configuration.input_token_budget() {
+                emit(
+                    "guard",
+                    serde_json::json!({"reason": "request_estimate_over_budget",
+                    "estimated_input": estimated_request_tokens,
+                    "input_budget": configuration.input_token_budget(), "enforced": false}),
+                );
             }
-            .map_err(|_| "AI request timed out after 60 seconds.".to_owned())?
-            .map_err(|error| {
-                format!(
-                    "{} request failed: {error}",
-                    configuration.interaction_method
-                )
-            })?;
+            let response = provider
+                .exec(&request, &options, &purpose, estimated_request_tokens)
+                .await?;
             let prompt_tokens = response
                 .usage
                 .prompt_tokens
-                .map_or(estimated_request_tokens, |tokens| tokens as usize);
-            let completion_tokens = response
-                .usage
-                .completion_tokens
-                .map_or(0, |tokens| tokens as usize);
-            tracing::debug!(
-                target: "dfcompanion::ai-usage",
-                "{}",
-                AiTurnUsage::from_genai_usage(&response.usage, &purpose).summary()
-            );
+                .and_then(|tokens| usize::try_from(tokens).ok())
+                .unwrap_or(estimated_request_tokens);
+            if matches!(
+                response.stop_reason,
+                Some(genai::chat::StopReason::ContentFilter(_))
+            ) {
+                return Err(
+                    "The AI provider filtered the response. Pending inputs have been retained."
+                        .to_owned()
+                        .into(),
+                );
+            }
 
             let tool_calls = response
                 .tool_calls()
                 .into_iter()
                 .cloned()
                 .collect::<Vec<_>>();
+            if matches!(
+                response.stop_reason,
+                Some(genai::chat::StopReason::MaxTokens(_))
+            ) {
+                emit(
+                    "guard",
+                    serde_json::json!({"reason": "output_limit", "visible_text": !response.texts().join("").trim().is_empty()}),
+                );
+                if max_tokens_recovery_attempted {
+                    return Err("The AI response was still truncated after a concise-answer retry. Pending inputs have been retained.".to_owned().into());
+                }
+                max_tokens_recovery_attempted = true;
+                finalizing = true;
+                // Do not execute potentially incomplete tool arguments or retain a
+                // truncated answer as if it were complete.
+                let instruction = "The previous response exhausted the output budget. Give a concise final answer now using only the evidence already gathered. State any missing evidence or unfinished work. Do not call tools.";
+                request = request.append_message(GenaiMessage::user(instruction));
+                options = options
+                    .clone()
+                    .with_reasoning_effort(ReasoningEffort::Zero)
+                    .with_tool_choice(ToolChoice::None);
+                estimated_request_tokens =
+                    prompt_tokens.saturating_add(estimate_token_count(instruction));
+                purpose = "output recovery".to_owned();
+                emit("recovery", serde_json::json!({"reason": "output_limit"}));
+                continue;
+            }
+            if finalizing && !tool_calls.is_empty() {
+                return Err("The AI continued requesting tools after being asked to finalize. Pending inputs have been retained.".to_owned().into());
+            }
             if tool_calls.is_empty() {
                 let stop_reason = response.stop_reason.clone();
                 let answer = response
@@ -1156,31 +1225,21 @@ impl AiRuntime {
                     .filter(|text| !text.trim().is_empty())
                     .join("\n\n");
                 if answer.is_empty() {
-                    if matches!(stop_reason, Some(genai::chat::StopReason::MaxTokens(_)))
-                        && !max_tokens_recovery_attempted
-                    {
-                        max_tokens_recovery_attempted = true;
-                        request = request.append_message(GenaiMessage::user(
-                            "The previous response exhausted the output budget before producing visible text. Give the player a concise final answer now, using the evidence already gathered. Do not call more tools.",
-                        ));
-                        options = options
-                            .clone()
-                            .with_reasoning_effort(ReasoningEffort::Zero)
-                            .with_tool_choice(ToolChoice::None);
-                        purpose = "output recovery".to_owned();
-                        continue;
-                    }
                     let stop_reason =
                         stop_reason.map_or("unknown".to_owned(), |reason| format!("{reason:?}"));
-                    let dump_msg = match write_ai_failure_dump(
-                        "No text response",
-                        configuration.interaction_method.as_str(),
-                        &configuration.model_id,
-                        &request,
-                        &response,
-                    ) {
-                        Ok(path) => format!("AI failure dump written to: {}", path.display()),
-                        Err(error) => format!("Failed to write AI failure dump: {}", error),
+                    let dump_msg = if crate::diagnostics::ai_failure_captures_enabled() {
+                        match write_ai_failure_dump(
+                            "No text response",
+                            configuration.interaction_method.as_str(),
+                            &configuration.model_id,
+                            &request,
+                            &response,
+                        ) {
+                            Ok(path) => format!("AI failure dump written to: {}", path.display()),
+                            Err(error) => format!("Failed to write AI failure dump: {}", error),
+                        }
+                    } else {
+                        "Payload capture is disabled (enable --capture-ai-failures for diagnostic dumps).".to_owned()
                     };
                     return Err(TurnError::Failed(format!(
                         "{} returned no text response (stop reason: {stop_reason}).\n\n{dump_msg}",
@@ -1193,21 +1252,45 @@ impl AiRuntime {
                         "AI provider output recovery succeeded"
                     );
                 }
+                let updated_history = history_after_turn(history, prompt, &answer);
+                emit(
+                    "answer",
+                    serde_json::json!({
+                        "no_comment": is_no_comment(&answer),
+                        "visible_tokens": estimate_token_count(&answer),
+                        "notes_changed": workspace.as_ref().is_some_and(|notes| notes.has_changes()),
+                        "knowledge_candidates": knowledge_candidates.len(),
+                        "history_tokens_after": history_tokens_estimate(&updated_history),
+                        "finalized_early": finalizing,
+                        "exploration_limited": exploration_limited,
+                    }),
+                );
                 return Ok(TurnOutput {
-                    history: history_after_turn(history, prompt, &answer),
+                    history: updated_history,
                     answer,
+                    exploration_limited,
                     notes: workspace,
                     knowledge_candidates,
                 });
             }
 
             // If we get here, there are tool calls to handle.
+            let reported_completion = response
+                .usage
+                .completion_tokens
+                .and_then(|tokens| usize::try_from(tokens).ok());
             let assistant_message =
                 response
                     .into_assistant_message_for_tool_use()
                     .ok_or_else(|| {
                         "The AI returned tool calls without an assistant turn.".to_owned()
                     })?;
+            let completion_tokens = reported_completion.unwrap_or_else(|| {
+                estimate_token_count(
+                    &serde_json::to_string(&assistant_message)
+                        .expect("ChatMessage is JSON serializable"),
+                )
+            });
             request = request.append_message(assistant_message);
             // All results must travel in one message: Anthropic-style APIs require every
             // tool_result for a turn in the single message after the tool_use turn.
@@ -1215,18 +1298,26 @@ impl AiRuntime {
             let fixed_next_request_tokens = prompt_tokens.saturating_add(completion_tokens);
             let mut tool_round_tokens =
                 tool_calls.len().saturating_mul(TOOL_RESULT_OVERHEAD_TOKENS);
-            purpose = format!(
-                "tool call(s) {}",
-                tool_calls.iter().map(|call| &call.fn_name).join(", ")
-            );
+            purpose = "tool round".to_owned();
+            let mut input_omitted = false;
             for call in &tool_calls {
-                let remaining = configuration
-                    .input_token_budget()
-                    .saturating_sub(fixed_next_request_tokens.saturating_add(tool_round_tokens));
+                if cancel.is_cancelled() {
+                    return Err(TurnError::Cancelled);
+                }
+                let started = std::time::Instant::now();
+                let remaining = configuration.input_token_budget().saturating_sub(
+                    fixed_next_request_tokens
+                        .saturating_add(tool_round_tokens)
+                        .saturating_add(FINALIZATION_INPUT_RESERVE),
+                );
                 let call_count_error = budget.take().err();
+                let mut attempted_tokens = None;
+                let mut omitted = false;
+                let mut executed = false;
                 let result = if let Some(message) = call_count_error {
                     serde_json::json!({"error": message}).to_string()
                 } else {
+                    executed = true;
                     let before = workspace.clone();
                     let knowledge_before = knowledge_candidates.clone();
                     let note_result = if crate::ai_tools::is_note_tool(&call.fn_name)
@@ -1256,10 +1347,16 @@ impl AiRuntime {
                         None => crate::ai_tools::execute(&self.game_state, call).await,
                     };
                     let result_tokens = estimate_token_count(&result);
+                    attempted_tokens = Some(result_tokens);
                     if result_tokens <= remaining {
-                        tool_round_tokens = tool_round_tokens.saturating_add(result_tokens);
                         result
                     } else {
+                        omitted = true;
+                        input_omitted = true;
+                        emit(
+                            "guard",
+                            serde_json::json!({"reason": "tool_result_omitted", "attempted_tokens": result_tokens, "remaining_tokens": remaining}),
+                        );
                         workspace = before;
                         knowledge_candidates = knowledge_before;
                         serde_json::json!({
@@ -1272,12 +1369,51 @@ impl AiRuntime {
                         .to_string()
                     }
                 };
+                let returned_tokens = estimate_token_count(&result);
+                tool_round_tokens = tool_round_tokens.saturating_add(returned_tokens);
+                let error = serde_json::from_str::<serde_json::Value>(&result)
+                    .ok()
+                    .is_some_and(|value| value.get("error").is_some());
+                let tool_name = if crate::ai_tools::tool_description(&call.fn_name).is_ok() {
+                    call.fn_name.as_str()
+                } else {
+                    "unknown"
+                };
+                emit(
+                    "tool_finished",
+                    serde_json::json!({
+                        "request": provider.sequence(),
+                        "tool": tool_name, "executed": executed, "error": error, "omitted": omitted,
+                        "attempted_tokens": attempted_tokens, "returned_tokens": returned_tokens,
+                        "returned_bytes": result.len(),
+                        "remaining_tokens": remaining,
+                        "latency_ms": started.elapsed().as_millis() as u64,
+                    }),
+                );
                 responses.push(ToolResponse::from_tool_call(call, result));
             }
-            estimated_request_tokens = prompt_tokens
-                .saturating_add(completion_tokens)
-                .saturating_add(tool_round_tokens);
             request = request.append_message(GenaiMessage::from(responses));
+            estimated_request_tokens = fixed_next_request_tokens.saturating_add(tool_round_tokens);
+            if budget.exhausted() || input_omitted {
+                finalizing = true;
+                exploration_limited = true;
+                if budget.exhausted() {
+                    emit("guard", serde_json::json!({"reason": "tool_call_limit"}));
+                }
+                options = options
+                    .clone()
+                    .with_reasoning_effort(ReasoningEffort::Zero)
+                    .with_tool_choice(ToolChoice::None);
+                let instruction = "Exploration has reached its safety budget. Give a concise final answer using the evidence available. State what could not be checked; do not imply unfinished work was completed. Do not call tools.";
+                request = request.append_message(GenaiMessage::user(instruction));
+                estimated_request_tokens =
+                    estimated_request_tokens.saturating_add(estimate_token_count(instruction));
+                emit(
+                    "recovery",
+                    serde_json::json!({"reason": if input_omitted { "tool_input_limit" } else { "tool_call_limit" }}),
+                );
+                purpose = "finalization".to_owned();
+            }
         }
     }
 
@@ -1290,12 +1426,13 @@ impl AiRuntime {
         recent: &[ChatMessage],
         cancel: &CancellationToken,
     ) -> Result<CompactionOutput, TurnError> {
-        let client = Client::new()
-            .map_err(|error| format!("Could not initialize the AI client: {error}"))?;
-        let target = service_target(configuration, key);
+        let mut provider = requests::Requests::new(service_target(configuration, key), cancel)?;
         let request_text = compaction_request_text(summary, older);
         let estimated_input_tokens =
             estimate_token_count(COMPACTION_SYSTEM_TEXT) + estimate_token_count(&request_text);
+        let request = ChatRequest::new(vec![GenaiMessage::user(request_text)])
+            .with_system(COMPACTION_SYSTEM_TEXT.to_owned())
+            .with_store(false);
         tracing::debug!(
             estimated_input_tokens,
             input_token_budget = configuration.input_token_budget(),
@@ -1305,53 +1442,54 @@ impl AiRuntime {
             "Prepared compaction provider request"
         );
         if estimated_input_tokens > configuration.input_token_budget() {
+            emit(
+                "guard",
+                serde_json::json!({
+                    "reason": "compaction_input_limit", "estimated_input": estimated_input_tokens,
+                    "input_budget": configuration.input_token_budget(),
+                }),
+            );
             return Err(TurnError::Failed(format!(
                 "Compaction input would exceed the configured input budget (estimated {estimated_input_tokens} of {} tokens).",
                 configuration.input_token_budget()
             )));
         }
-        let request = ChatRequest::new(vec![GenaiMessage::user(request_text)])
-            .with_system(COMPACTION_SYSTEM_TEXT.to_owned())
-            .with_store(false);
         let mut options = ChatOptions::default()
             .with_reasoning_effort(configuration.reasoning_mode.compaction_effort())
             .with_max_tokens(COMPACTION_MAX_OUTPUT_TOKENS.min(configuration.max_output_tokens));
         let mut recovery_attempted = false;
+        emit(
+            "compaction_context",
+            serde_json::json!({
+                "summary_tokens_before": estimate_token_count(summary),
+                "older_messages": older.len(), "retained_messages": recent.len(),
+                "estimated_input": estimated_input_tokens,
+                "history_tokens_before": estimate_token_count(summary)
+                    + older.iter().chain(recent).map(|message| estimate_token_count(&message.content)).sum::<usize>(),
+            }),
+        );
         loop {
             if cancel.is_cancelled() {
                 return Err(TurnError::Cancelled);
             }
-            let response = tokio::select! {
-                biased;
-                _ = cancel.cancelled() => return Err(TurnError::Cancelled),
-                response = tokio::time::timeout(
-                    std::time::Duration::from_secs(60),
-                    client.exec_chat(target.clone(), request.clone(), Some(&options)),
-                ) => response,
-            }
-            .map_err(|_| {
-                TurnError::Failed(
-                    "Compaction failed: request timed out after 60 seconds.".to_owned(),
-                )
-            })?
-            .map_err(|error| {
-                TurnError::Failed(format!(
-                    "Compaction failed: {} request failed: {error}",
-                    configuration.interaction_method
-                ))
-            })?;
-            tracing::debug!(
-                target: "dfcompanion::ai-usage",
-                "{}",
-                AiTurnUsage::from_genai_usage(
-                    &response.usage,
+            let response = provider
+                .exec(
+                    &request,
+                    &options,
                     if recovery_attempted {
-                        "history compaction recovery"
+                        "compaction recovery"
                     } else {
-                        "history compaction"
+                        "compaction"
                     },
-                ).summary()
-            );
+                    estimated_input_tokens,
+                )
+                .await?;
+            if matches!(
+                response.stop_reason,
+                Some(genai::chat::StopReason::ContentFilter(_))
+            ) {
+                return Err("The AI provider filtered the compaction response; the previous history was retained.".to_owned().into());
+            }
             let new_summary = response
                 .texts()
                 .iter()
@@ -1372,8 +1510,16 @@ impl AiRuntime {
                 response.stop_reason,
                 Some(genai::chat::StopReason::MaxTokens(_))
             ) {
+                emit(
+                    "guard",
+                    serde_json::json!({"reason": "compaction_output_limit"}),
+                );
                 if !recovery_attempted {
                     recovery_attempted = true;
+                    emit(
+                        "recovery",
+                        serde_json::json!({"reason": "compaction_output_limit"}),
+                    );
                     tracing::debug!(
                         recovery_output_limit = configuration.max_output_tokens,
                         "Compaction hit output limit; retrying with reasoning disabled"
@@ -1403,18 +1549,33 @@ impl AiRuntime {
                 )));
             }
             if summary_tokens > COMPACTION_SUMMARY_TOKEN_HARD_LIMIT {
+                emit(
+                    "guard",
+                    serde_json::json!({"reason": "summary_token_limit",
+                    "summary_tokens": summary_tokens, "limit": COMPACTION_SUMMARY_TOKEN_HARD_LIMIT}),
+                );
                 return Err(TurnError::Failed(format!(
                     "Compaction failed: summary exceeded the size limit (estimated {summary_tokens} tokens; limit {COMPACTION_SUMMARY_TOKEN_HARD_LIMIT}; provider-reported output tokens: {}).",
                     response.usage.completion_tokens.map_or_else(|| "unknown".to_owned(), |tokens| tokens.to_string())
                 )));
             }
             if new_summary.len() > MAX_SNAPSHOT_SUMMARY_BYTES {
+                emit(
+                    "guard",
+                    serde_json::json!({"reason": "summary_byte_limit",
+                    "bytes": new_summary.len(), "limit": MAX_SNAPSHOT_SUMMARY_BYTES}),
+                );
                 return Err(TurnError::Failed(format!(
                     "Compaction failed: summary exceeds the {MAX_SNAPSHOT_SUMMARY_BYTES}-byte snapshot limit."
                 )));
             }
             let history = History::from_summary_and_recent(new_summary, recent.to_vec());
             if history.snapshot_size_bytes() > MAX_SNAPSHOT_BYTES {
+                emit(
+                    "guard",
+                    serde_json::json!({"reason": "compaction_snapshot_limit",
+                    "bytes": history.snapshot_size_bytes(), "limit": MAX_SNAPSHOT_BYTES}),
+                );
                 return Err(TurnError::Failed(format!(
                     "Compaction failed: resulting snapshot exceeds the {MAX_SNAPSHOT_BYTES}-byte limit."
                 )));
@@ -1425,9 +1586,22 @@ impl AiRuntime {
                     "History compaction recovered after an output-limit retry"
                 );
             }
+            emit(
+                "compaction_result",
+                serde_json::json!({
+                    "summary_tokens_after": summary_tokens,
+                    "history_tokens_after": history_tokens_estimate(&history),
+                    "snapshot_bytes_after": history.snapshot_size_bytes(),
+                }),
+            );
             return Ok(CompactionOutput { history });
         }
     }
+}
+
+/// Telemetry-only estimate: JSON escaping is not model-visible token overhead.
+fn request_tokens(request: &ChatRequest) -> usize {
+    estimate_token_count(&serde_json::to_string(request).expect("ChatRequest is JSON serializable"))
 }
 
 #[cfg(test)]

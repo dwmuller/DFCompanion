@@ -15,9 +15,60 @@ use axum::{
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 
+#[derive(Clone, Default)]
+struct TelemetryCapture(Arc<std::sync::Mutex<Vec<Value>>>);
+
+impl TelemetryCapture {
+    fn records(&self, event: &str) -> Vec<Value> {
+        self.0
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|record| record["event"] == event)
+            .cloned()
+            .collect()
+    }
+}
+
+impl tracing::field::Visit for TelemetryCapture {
+    fn record_str(&mut self, field: &tracing::field::Field, value: &str) {
+        if field.name() == "telemetry" {
+            self.0
+                .lock()
+                .unwrap()
+                .push(serde_json::from_str(value).unwrap());
+        }
+    }
+
+    fn record_debug(&mut self, _field: &tracing::field::Field, _value: &dyn std::fmt::Debug) {}
+}
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for TelemetryCapture {
+    fn on_event(
+        &self,
+        event: &tracing::Event<'_>,
+        _context: tracing_subscriber::layer::Context<'_, S>,
+    ) {
+        if event.metadata().target() == crate::telemetry::TARGET {
+            event.record(&mut self.clone());
+        }
+    }
+}
+
+#[test]
+fn should_include_tool_schema_tokens_in_estimate() {
+    let description_tokens = crate::ai_tools::definitions()
+        .iter()
+        .filter_map(|definition| definition.description.as_ref())
+        .map(|description| estimate_token_count(description))
+        .sum::<usize>();
+
+    assert!(tools_tokens_estimate() > description_tokens);
+}
+
 #[derive(Clone)]
 struct MockProviderState {
-    responses: std::sync::Arc<Vec<Value>>,
+    responses: std::sync::Arc<Vec<(StatusCode, Value)>>,
     next_response: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     requests: tokio::sync::mpsc::UnboundedSender<(String, String, String, Value)>,
 }
@@ -45,17 +96,33 @@ async fn mock_provider(State(state): State<MockProviderState>, request: Request<
     let index = state
         .next_response
         .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let response = state
+    let (status, response) = state
         .responses
         .get(index)
         .or_else(|| state.responses.last())
         .cloned()
         .unwrap();
-    (StatusCode::OK, axum::Json(response)).into_response()
+    (status, axum::Json(response)).into_response()
 }
 
 async fn start_mock_provider(
     responses: Vec<Value>,
+) -> (
+    String,
+    tokio::sync::mpsc::UnboundedReceiver<(String, String, String, Value)>,
+    tokio::task::JoinHandle<()>,
+) {
+    start_status_provider(
+        responses
+            .into_iter()
+            .map(|response| (StatusCode::OK, response))
+            .collect(),
+    )
+    .await
+}
+
+async fn start_status_provider(
+    responses: Vec<(StatusCode, Value)>,
 ) -> (
     String,
     tokio::sync::mpsc::UnboundedReceiver<(String, String, String, Value)>,
@@ -77,6 +144,340 @@ async fn start_mock_provider(
     (format!("http://{address}/v1/"), requests_rx, task)
 }
 
+#[tokio::test]
+async fn should_replace_visible_truncated_answer_when_output_recovery_succeeds() {
+    let runtime = make_test_runtime();
+    let mut truncated = summary_response("Unfinished answer");
+    truncated["choices"][0]["finish_reason"] = json!("length");
+    let (url, mut requests, server) = start_mock_provider(vec![
+        truncated,
+        summary_response("Complete concise answer."),
+    ])
+    .await;
+    let configuration = compaction_configuration(url);
+    let result = runtime
+        .run_turn_with_key(
+            &configuration,
+            "secret",
+            &History::default(),
+            &test_prompt(PromptKind::UserRequest, "question"),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let _ = requests.recv().await.unwrap();
+    let (_, _, _, recovery) = requests.recv().await.unwrap();
+    server.abort();
+    assert_eq!(result.answer, "Complete concise answer.");
+    assert!(!result.exploration_limited);
+    assert!(!format!("{:?}", result.history).contains("Unfinished answer"));
+    assert_eq!(recovery["tool_choice"], "none");
+}
+
+#[tokio::test]
+async fn should_not_reject_fitting_content_when_json_escaping_inflates_telemetry_estimate() {
+    let runtime = make_test_runtime();
+    let (url, _, server) = start_mock_provider(vec![summary_response("Answer.")]).await;
+    let mut configuration = compaction_configuration(url);
+    let mut prompt = test_prompt(PromptKind::UserRequest, &"\\\n".repeat(4000));
+    let content_estimate = estimate_token_count(&prompt.content);
+    let system_estimate = estimate_token_count(&effective_system_text(&configuration));
+    let tools_estimate = tools_tokens_estimate();
+    let application_estimate = content_estimate + system_estimate + tools_estimate;
+    prompt.token_estimates = PromptTokenEstimates {
+        system_text_tokens: system_estimate,
+        content_tokens: content_estimate,
+        tools_tokens: tools_estimate,
+        total_tokens: application_estimate,
+        ..Default::default()
+    };
+    configuration.context_window_tokens =
+        configuration.max_output_tokens + application_estimate as u32 + 1;
+    let normalized = ChatRequest::new(vec![GenaiMessage::user(prompt.content.clone())])
+        .with_system(effective_system_text(&configuration))
+        .with_tools(crate::ai_tools::definitions())
+        .with_store(false);
+    assert!(request_tokens(&normalized) > configuration.input_token_budget());
+    let result = runtime
+        .run_turn_with_key(
+            &configuration,
+            "secret",
+            &History::default(),
+            &prompt,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    server.abort();
+    assert_eq!(result.answer, "Answer.");
+}
+
+#[tokio::test]
+async fn should_estimate_retained_tool_turns_when_provider_omits_usage() {
+    let runtime = make_test_runtime();
+    let mut response = tool_budget_response();
+    response["choices"][0]["message"]["tool_calls"]
+        .as_array_mut()
+        .unwrap()
+        .truncate(1);
+    response.as_object_mut().unwrap().remove("usage");
+    let mut responses = vec![response; 4];
+    responses.push(summary_response("Answer after four tools."));
+    let (url, _, server) = start_mock_provider(responses).await;
+    let result = runtime
+        .run_turn_with_key(
+            &compaction_configuration(url),
+            "secret",
+            &History::default(),
+            &test_prompt(PromptKind::UserRequest, "question"),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    server.abort();
+    assert!(!result.exploration_limited);
+}
+
+#[tokio::test]
+async fn should_fail_instead_of_accepting_partial_text_when_output_recovery_is_also_truncated() {
+    let runtime = make_test_runtime();
+    let mut truncated = summary_response("Unfinished answer");
+    truncated["choices"][0]["finish_reason"] = json!("length");
+    let (url, requests, server) = start_mock_provider(vec![truncated]).await;
+    let result = runtime
+        .run_turn_with_key(
+            &compaction_configuration(url),
+            "secret",
+            &History::default(),
+            &test_prompt(PromptKind::UserRequest, "question"),
+            &CancellationToken::new(),
+        )
+        .await;
+    server.abort();
+    assert!(
+        matches!(result, Err(TurnError::Failed(message)) if message.contains("still truncated"))
+    );
+    assert_eq!(requests.len(), 2);
+}
+
+fn tool_budget_response() -> Value {
+    let calls = (0..crate::ai_tools::MAX_TOOL_CALLS_PER_TURN)
+        .map(|index| {
+            json!({
+                "id": format!("call-{index}"), "type": "function",
+                "function": {"name": "unknown_test_tool", "arguments": "{}"}
+            })
+        })
+        .collect::<Vec<_>>();
+    json!({
+        "id": "tool-budget", "object": "chat.completion", "created": 1, "model": "test-model",
+        "choices": [{"index": 0, "message": {"role": "assistant", "content": null, "tool_calls": calls},
+            "finish_reason": "tool_calls"}],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 100}
+    })
+}
+
+#[tokio::test]
+async fn should_request_final_answer_when_individual_tool_budget_is_exhausted() {
+    let runtime = make_test_runtime();
+    let (url, mut requests, server) = start_mock_provider(vec![
+        tool_budget_response(),
+        summary_response("Answer with limitations."),
+    ])
+    .await;
+    let result = runtime
+        .run_turn_with_key(
+            &compaction_configuration(url),
+            "secret",
+            &History::default(),
+            &test_prompt(PromptKind::UserRequest, "question"),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let _ = requests.recv().await.unwrap();
+    let (_, _, _, finalization) = requests.recv().await.unwrap();
+    server.abort();
+    assert_eq!(result.answer, "Answer with limitations.");
+    assert!(result.exploration_limited);
+    assert_eq!(finalization["tool_choice"], "none");
+}
+
+#[tokio::test]
+async fn should_stop_when_provider_ignores_tools_disabled_finalization() {
+    let runtime = make_test_runtime();
+    let (url, requests, server) = start_mock_provider(vec![tool_budget_response()]).await;
+    let result = runtime
+        .run_turn_with_key(
+            &compaction_configuration(url),
+            "secret",
+            &History::default(),
+            &test_prompt(PromptKind::UserRequest, "question"),
+            &CancellationToken::new(),
+        )
+        .await;
+    server.abort();
+    assert!(
+        matches!(result, Err(TurnError::Failed(message)) if message.contains("continued requesting tools"))
+    );
+    assert_eq!(requests.len(), 2);
+}
+
+#[tokio::test]
+async fn should_retry_same_provider_request_once_when_service_is_temporarily_unavailable() {
+    let runtime = make_test_runtime();
+    let (url, mut requests, server) = start_status_provider(vec![
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({"error": {"message": "try later"}}),
+        ),
+        (StatusCode::OK, summary_response("Recovered.")),
+    ])
+    .await;
+    let result = runtime
+        .run_turn_with_key(
+            &compaction_configuration(url),
+            "secret",
+            &History::default(),
+            &test_prompt(PromptKind::UserRequest, "question"),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let first = requests.recv().await.unwrap().3;
+    let second = requests.recv().await.unwrap().3;
+    server.abort();
+    assert_eq!(result.answer, "Recovered.");
+    assert_eq!(first, second);
+}
+
+#[tokio::test]
+async fn should_not_retry_when_provider_rejects_authentication() {
+    let runtime = make_test_runtime();
+    let (url, requests, server) = start_status_provider(vec![(
+        StatusCode::UNAUTHORIZED,
+        json!({"error": {"message": "bad key"}}),
+    )])
+    .await;
+    let result = runtime
+        .run_turn_with_key(
+            &compaction_configuration(url),
+            "secret",
+            &History::default(),
+            &test_prompt(PromptKind::UserRequest, "question"),
+            &CancellationToken::new(),
+        )
+        .await;
+    server.abort();
+    assert!(matches!(result, Err(TurnError::Failed(_))));
+    assert_eq!(requests.len(), 1);
+}
+
+#[tokio::test]
+async fn should_retain_tool_context_without_replaying_tools_when_a_later_request_is_retried() {
+    let runtime = make_test_runtime();
+    let mut tool_response = tool_budget_response();
+    tool_response["choices"][0]["message"]["tool_calls"]
+        .as_array_mut()
+        .unwrap()
+        .truncate(1);
+    let (url, mut requests, server) = start_status_provider(vec![
+        (StatusCode::OK, tool_response),
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({"error": {"message": "try later"}}),
+        ),
+        (StatusCode::OK, summary_response("Recovered with evidence.")),
+    ])
+    .await;
+    let result = runtime
+        .run_turn_with_key(
+            &compaction_configuration(url),
+            "secret",
+            &History::default(),
+            &test_prompt(PromptKind::UserRequest, "question"),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let _ = requests.recv().await.unwrap();
+    let second = requests.recv().await.unwrap().3;
+    let third = requests.recv().await.unwrap().3;
+    server.abort();
+    assert_eq!(result.answer, "Recovered with evidence.");
+    assert_eq!(second, third);
+    assert!(second["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|message| message["role"] == "tool"));
+}
+
+#[tokio::test]
+async fn should_not_commit_visible_text_when_provider_filters_the_response() {
+    let runtime = make_test_runtime();
+    let mut response = summary_response("Partially filtered text.");
+    response["choices"][0]["finish_reason"] = json!("content_filter");
+    let (url, requests, server) = start_mock_provider(vec![response]).await;
+    let result = runtime
+        .run_turn_with_key(
+            &compaction_configuration(url),
+            "secret",
+            &History::default(),
+            &test_prompt(PromptKind::UserRequest, "question"),
+            &CancellationToken::new(),
+        )
+        .await;
+    server.abort();
+    assert!(matches!(result, Err(TurnError::Failed(message)) if message.contains("filtered")));
+    assert_eq!(requests.len(), 1);
+}
+
+#[tokio::test]
+async fn should_stop_after_one_transient_retry_when_provider_keeps_failing() {
+    let runtime = make_test_runtime();
+    let (url, requests, server) = start_status_provider(vec![(
+        StatusCode::SERVICE_UNAVAILABLE,
+        json!({"error": {"message": "try later"}}),
+    )])
+    .await;
+    let result = runtime
+        .run_turn_with_key(
+            &compaction_configuration(url),
+            "secret",
+            &History::default(),
+            &test_prompt(PromptKind::UserRequest, "question"),
+            &CancellationToken::new(),
+        )
+        .await;
+    server.abort();
+    assert!(matches!(result, Err(TurnError::Failed(_))));
+    assert_eq!(requests.len(), 2);
+}
+
+#[tokio::test]
+async fn should_cancel_without_retrying_when_cancellation_arrives_during_transient_failure() {
+    let runtime = make_test_runtime();
+    let (url, mut requests, server) = start_status_provider(vec![(
+        StatusCode::SERVICE_UNAVAILABLE,
+        json!({"error": {"message": "try later"}}),
+    )])
+    .await;
+    let configuration = compaction_configuration(url);
+    let history = History::default();
+    let prompt = test_prompt(PromptKind::UserRequest, "question");
+    let cancel = CancellationToken::new();
+    let turn = runtime.run_turn_with_key(&configuration, "secret", &history, &prompt, &cancel);
+    tokio::pin!(turn);
+    tokio::select! {
+        result = &mut turn => panic!("Turn finished before cancellation: {result:?}"),
+        _ = requests.recv() => cancel.cancel(),
+    }
+    assert!(matches!(turn.await, Err(TurnError::Cancelled)));
+    assert_eq!(requests.len(), 0);
+    server.abort();
+}
+
 #[test]
 fn no_comment_is_recognized_only_as_the_whole_answer() {
     assert!(is_no_comment("NO_COMMENT"));
@@ -93,7 +494,7 @@ fn test_prompt(kind: PromptKind, content: &str) -> Prompt {
         through: None,
         included_rollback_note: false,
         included_restoration_note: false,
-        token_estimates: AiPromptTokenEstimates::default(),
+        token_estimates: PromptTokenEstimates::default(),
         notes_context: String::new(),
     }
 }
@@ -648,16 +1049,12 @@ fn make_loaded_test_runtime() -> AiRuntime {
 }
 
 #[tokio::test]
-async fn should_trace_provider_usage_before_a_later_request_is_cancelled() {
+async fn should_record_provider_usage_before_a_later_request_is_cancelled() {
     use tracing::instrument::WithSubscriber;
     use tracing_subscriber::prelude::*;
 
-    let history = NotificationHistory::new();
-    let subscriber = tracing_subscriber::registry().with(
-        crate::user_events::UserEventLayer::new(Notifier::new(history.clone())).with_filter(
-            tracing_subscriber::EnvFilter::new("dfcompanion::ai-usage=debug"),
-        ),
-    );
+    let capture = TelemetryCapture::default();
+    let subscriber = tracing_subscriber::registry().with(capture.clone());
     let (second_tx, mut second_rx) = tokio::sync::mpsc::unbounded_channel();
     let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let app = Router::new().fallback(any(move || {
@@ -685,8 +1082,18 @@ async fn should_trace_provider_usage_before_a_later_request_is_cancelled() {
     configuration.url = format!("http://{}/v1/", listener.local_addr().unwrap());
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let runtime = make_test_runtime();
-    let prompt = test_prompt(PromptKind::UserRequest, "Use a tool");
     let previous_history = History::default();
+    let prompt = build_prompt(
+        &previous_history,
+        &VecDeque::from([AiInput::UserRequest {
+            text: "Use a tool".to_owned(),
+            id: None,
+        }]),
+        &configuration,
+        false,
+        None,
+    )
+    .unwrap();
     let cancel = CancellationToken::new();
     let mut turn = Box::pin(
         runtime
@@ -708,16 +1115,29 @@ async fn should_trace_provider_usage_before_a_later_request_is_cancelled() {
     })
     .await
     .unwrap();
-    let messages = history.subscribe_from(None).backlog;
-    assert_eq!(messages.len(), 1);
+    let records = capture.records("request_finished");
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0]["purpose"], "initial request");
+    assert_eq!(records[0]["usage"]["prompt_tokens"], 12);
+    assert_eq!(records[0]["usage"]["completion_tokens"], 3);
+    assert_eq!(records[0]["usage"]["total_reported"], 15);
+    let context = capture.records("turn_context");
+    assert_eq!(context.len(), 1);
     assert_eq!(
-        messages[0].1.kind,
-        crate::notifications::DisplayMessageKind::Tracing
+        context[0]["estimates"],
+        json!({
+            "system_text_tokens": prompt.token_estimates.system_text_tokens,
+            "content_tokens": prompt.token_estimates.content_tokens,
+            "history_tokens": prompt.token_estimates.history_tokens,
+            "notes_tokens": prompt.token_estimates.notes_tokens,
+            "tools_tokens": prompt.token_estimates.tools_tokens,
+            "total_tokens": prompt.token_estimates.total_tokens,
+        })
     );
-    assert!(messages[0].1.text.contains("Tokens for initial request:"));
-    assert!(messages[0].1.text.contains("12 input"));
-    assert!(messages[0].1.text.contains("3 output"));
-    assert!(messages[0].1.text.contains("15 total"));
+    assert_eq!(
+        capture.records("request_started")[0]["estimated_input"],
+        prompt.token_estimates.total_tokens
+    );
 
     cancel.cancel();
     assert!(matches!(turn.await, Err(TurnError::Cancelled)));
@@ -725,16 +1145,12 @@ async fn should_trace_provider_usage_before_a_later_request_is_cancelled() {
 }
 
 #[tokio::test]
-async fn should_trace_both_compaction_responses_when_recovery_fails() {
+async fn should_record_both_compaction_responses_when_recovery_fails() {
     use tracing::instrument::WithSubscriber;
     use tracing_subscriber::prelude::*;
 
-    let messages = NotificationHistory::new();
-    let subscriber = tracing_subscriber::registry().with(
-        crate::user_events::UserEventLayer::new(Notifier::new(messages.clone())).with_filter(
-            tracing_subscriber::EnvFilter::new("dfcompanion::ai-usage=debug"),
-        ),
-    );
+    let capture = TelemetryCapture::default();
+    let subscriber = tracing_subscriber::registry().with(capture.clone());
     let mut truncated = summary_response("partial");
     truncated["choices"][0]["finish_reason"] = json!("length");
     let (url, _, server) = start_mock_provider(vec![truncated.clone(), truncated]).await;
@@ -756,15 +1172,12 @@ async fn should_trace_both_compaction_responses_when_recovery_fails() {
     server.abort();
 
     assert!(matches!(result, Err(TurnError::Failed(_))));
-    let usage = messages.subscribe_from(None).backlog;
+    let usage = capture.records("request_finished");
     assert_eq!(usage.len(), 2);
-    assert!(usage[0].1.text.contains("Tokens for history compaction:"));
-    assert!(usage[1]
-        .1
-        .text
-        .contains("Tokens for history compaction recovery:"));
-    assert!(usage[0].1.text.contains("10 input"));
-    assert!(usage[1].1.text.contains("5 output"));
+    assert_eq!(usage[0]["purpose"], "compaction");
+    assert_eq!(usage[1]["purpose"], "compaction recovery");
+    assert_eq!(usage[0]["usage"]["prompt_tokens"], 10);
+    assert_eq!(usage[1]["usage"]["completion_tokens"], 5);
 }
 
 #[tokio::test]
@@ -941,7 +1354,7 @@ async fn genai_dispatches_to_each_configured_protocol_and_url() {
         through: None,
         included_rollback_note: false,
         included_restoration_note: false,
-        token_estimates: AiPromptTokenEstimates::default(),
+        token_estimates: PromptTokenEstimates::default(),
         notes_context: String::new(),
     };
     let responses = [
@@ -1000,13 +1413,8 @@ async fn genai_dispatches_to_each_configured_protocol_and_url() {
 
     for (method, response, expected_path, expected_auth_header) in responses {
         let (url, mut requests, server) = start_mock_provider(vec![response]).await;
-        let usage_history = NotificationHistory::new();
-        let subscriber = tracing_subscriber::registry().with(
-            crate::user_events::UserEventLayer::new(Notifier::new(usage_history.clone()))
-                .with_filter(tracing_subscriber::EnvFilter::new(
-                    "dfcompanion::ai-usage=debug",
-                )),
-        );
+        let capture = TelemetryCapture::default();
+        let subscriber = tracing_subscriber::registry().with(capture.clone());
         let configuration = AiConfiguration {
             id: "test-config".to_owned(),
             name: "Test".to_owned(),
@@ -1033,11 +1441,11 @@ async fn genai_dispatches_to_each_configured_protocol_and_url() {
         server.abort();
 
         assert_eq!(result.answer, "pong");
-        let usage = usage_history.subscribe_from(None).backlog;
+        let usage = capture.records("request_finished");
         assert_eq!(usage.len(), 1);
-        assert!(usage[0].1.text.contains("1 input"));
-        assert!(usage[0].1.text.contains("1 output"));
-        assert!(usage[0].1.text.contains("2 total"));
+        assert_eq!(usage[0]["usage"]["prompt_tokens"], 1);
+        assert_eq!(usage[0]["usage"]["completion_tokens"], 1);
+        assert_eq!(usage[0]["usage"]["total_reported"], 2);
         assert_eq!(path, expected_path);
         assert_eq!(auth_header, expected_auth_header);
         assert!(authorization.contains("test-secret"));
@@ -1097,7 +1505,7 @@ async fn anthropic_tool_results_share_one_message() {
         through: None,
         included_rollback_note: false,
         included_restoration_note: false,
-        token_estimates: AiPromptTokenEstimates::default(),
+        token_estimates: PromptTokenEstimates::default(),
         notes_context: String::new(),
     };
 
@@ -1179,7 +1587,7 @@ async fn genai_tool_calls_are_dispatched_and_returned_to_the_model() {
         through: None,
         included_rollback_note: false,
         included_restoration_note: false,
-        token_estimates: AiPromptTokenEstimates::default(),
+        token_estimates: PromptTokenEstimates::default(),
         notes_context: String::new(),
     };
 

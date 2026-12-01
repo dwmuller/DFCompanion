@@ -541,30 +541,44 @@ impl CompanionApp {
                 let this = self.clone();
                 let allocator = self.next_note_id.lock().unwrap().clone();
                 tokio::spawn(async move {
-                    let mut result = this
-                        .ai
-                        .run_turn_with_notes(
-                            &configuration,
-                            &history,
-                            &prompt,
-                            &cancel,
-                            notes,
-                            allocator,
-                        )
-                        .await;
-                    if result.as_ref().is_ok_and(|output| {
-                        output
-                            .notes
-                            .as_ref()
-                            .is_some_and(|notes| notes.has_changes())
-                    }) && !this.game_state.map_loaded()
-                    {
-                        result = Err(ai::TurnError::Failed(
+                    let _ = crate::telemetry::operation("turn", &configuration, async {
+                        crate::telemetry::emit(
+                            "turn_dispatched",
+                            serde_json::json!({"turn_id": turn_id}),
+                        );
+                        let mut result = this
+                            .ai
+                            .run_turn_with_notes(
+                                &configuration,
+                                &history,
+                                &prompt,
+                                &cancel,
+                                notes,
+                                allocator,
+                            )
+                            .await;
+                        if result.as_ref().is_ok_and(|output| {
+                            output
+                                .notes
+                                .as_ref()
+                                .is_some_and(|notes| notes.has_changes())
+                        }) && !this.game_state.map_loaded()
+                        {
+                            result = Err(ai::TurnError::Failed(
                             "The fortress was unloaded before the note changes could be committed."
                                 .to_owned(),
                         ));
-                    }
-                    this.dispatch(chat_session::ChatEvent::TurnFinished { turn_id, result });
+                        }
+                        let outcome = result.as_ref().map(|_| ()).map_err(|error| match error {
+                            ai::TurnError::Cancelled => ai::TurnError::Cancelled,
+                            ai::TurnError::Failed(message) => {
+                                ai::TurnError::Failed(message.clone())
+                            }
+                        });
+                        this.dispatch(chat_session::ChatEvent::TurnFinished { turn_id, result });
+                        outcome
+                    })
+                    .await;
                 });
             }
             ChatEffect::StartCompaction {
@@ -576,14 +590,28 @@ impl CompanionApp {
             } => {
                 let this = self.clone();
                 tokio::spawn(async move {
-                    let result = this
-                        .ai
-                        .compact_history(&configuration, &history, &cancel, &notes)
-                        .await;
-                    this.dispatch(chat_session::ChatEvent::CompactionFinished {
-                        compaction_id,
-                        result,
-                    });
+                    let _ = crate::telemetry::operation("compaction", &configuration, async {
+                        crate::telemetry::emit(
+                            "compaction_dispatched",
+                            serde_json::json!({"compaction_id": compaction_id}),
+                        );
+                        let result = this
+                            .ai
+                            .compact_history(&configuration, &history, &cancel, &notes)
+                            .await;
+                        let outcome = result.as_ref().map(|_| ()).map_err(|error| match error {
+                            ai::TurnError::Cancelled => ai::TurnError::Cancelled,
+                            ai::TurnError::Failed(message) => {
+                                ai::TurnError::Failed(message.clone())
+                            }
+                        });
+                        this.dispatch(chat_session::ChatEvent::CompactionFinished {
+                            compaction_id,
+                            result,
+                        });
+                        outcome
+                    })
+                    .await;
                 });
             }
             ChatEffect::QueryGameRunning => {

@@ -22,6 +22,9 @@ where
     S: Subscriber + for<'lookup> LookupSpan<'lookup>,
 {
     fn on_event(&self, event: &Event<'_>, _context: Context<'_, S>) {
+        if event.metadata().target() == crate::telemetry::TARGET {
+            return;
+        }
         let mut message = EventMessage::default();
         event.record(&mut message);
         let Some(text) = message.text else {

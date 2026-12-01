@@ -29,6 +29,10 @@ mod dfhack_docs;
 const WIKI_API: &str = "https://dwarffortresswiki.org/api.php";
 const DFHACK_DOCS: &str = "https://docs.dfhack.org/en/stable/";
 const MAX_WIKI_RESPONSE: usize = 512 * 1024;
+// Deliberately generous job-level circuit breakers, independent of Companion tuning.
+const MAX_RESEARCH_ROUNDS: usize = 100;
+const MAX_RESEARCH_TOOL_CALLS: usize = 400;
+const MAX_RESEARCH_TOKENS: usize = 2_000_000;
 const SYSTEM_PREFIX: &str = "
 
 You are the Knowledge Researcher for a Dwarf Fortress companion. You
@@ -520,7 +524,33 @@ async fn research_with_profile(
         read_knowledge: false,
         dfhack_docs: dfhack_docs::DfhackDocs::new(docs_base)?,
     };
+    let mut rounds = 0;
+    let mut tool_calls = 0;
+    let mut tokens = 0usize;
     loop {
+        let estimated_input = tokenx_rs::estimate_token_count(
+            &serde_json::to_string(&request)
+                .map_err(|error| format!("Could not estimate research request: {error}"))?,
+        );
+        if rounds >= MAX_RESEARCH_ROUNDS {
+            return Err(format!(
+                "Knowledge Researcher stopped at its {MAX_RESEARCH_ROUNDS}-request safety limit."
+            ));
+        }
+        if estimated_input > profile.input_token_budget() {
+            return Err(
+                "Knowledge Researcher stopped before exceeding its profile's input context budget."
+                    .to_owned(),
+            );
+        }
+        if tokens
+            .saturating_add(estimated_input)
+            .saturating_add(profile.max_output_tokens as usize)
+            > MAX_RESEARCH_TOKENS
+        {
+            return Err(format!("Knowledge Researcher stopped at its {MAX_RESEARCH_TOKENS}-token safety budget (reported usage where available, conservative estimates otherwise)."));
+        }
+        rounds += 1;
         let response = tokio::time::timeout(
             Duration::from_secs(120),
             client.exec_chat(target.clone(), request.clone(), Some(&options)),
@@ -528,6 +558,24 @@ async fn research_with_profile(
         .await
         .map_err(|_| "Knowledge Researcher model request timed out.".to_owned())?
         .map_err(|error| format!("Knowledge Researcher model request failed: {error}"))?;
+        tokens = tokens
+            .saturating_add(
+                response
+                    .usage
+                    .prompt_tokens
+                    .and_then(|tokens| usize::try_from(tokens).ok())
+                    .unwrap_or(estimated_input),
+            )
+            .saturating_add(
+                response
+                    .usage
+                    .completion_tokens
+                    .and_then(|tokens| usize::try_from(tokens).ok())
+                    .unwrap_or(profile.max_output_tokens as usize),
+            );
+        if tokens > MAX_RESEARCH_TOKENS {
+            return Err("Knowledge Researcher exceeded its cumulative token safety budget; no output was saved.".to_owned());
+        }
         let calls = response
             .tool_calls()
             .into_iter()
@@ -566,6 +614,10 @@ async fn research_with_profile(
         request = request.append_message(assistant);
         let mut results = Vec::with_capacity(calls.len());
         for call in &calls {
+            if tool_calls >= MAX_RESEARCH_TOOL_CALLS {
+                return Err(format!("Knowledge Researcher stopped at its {MAX_RESEARCH_TOOL_CALLS}-tool safety limit."));
+            }
+            tool_calls += 1;
             let result = research_tool(
                 &web,
                 wiki_api,

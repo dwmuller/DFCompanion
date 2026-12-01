@@ -189,6 +189,7 @@ fn answer(history: &History, prompt: &Prompt, text: &str) -> Result<TurnOutput, 
     Ok(TurnOutput {
         history: crate::ai::history_after_turn(history, prompt, text),
         answer: text.to_owned(),
+        exploration_limited: false,
         notes: None,
         knowledge_candidates: Vec::new(),
     })
@@ -196,6 +197,21 @@ fn answer(history: &History, prompt: &Prompt, text: &str) -> Result<TurnOutput, 
 
 fn finished(turn_id: u64, result: Result<TurnOutput, TurnError>) -> ChatEvent {
     ChatEvent::TurnFinished { turn_id, result }
+}
+
+#[test]
+fn should_warn_player_when_a_successful_answer_reached_an_exploration_budget() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new(now);
+    let (id, prompt, history, _) =
+        started_turn(&session.handle(&ctx, user("investigate", 1))).unwrap();
+    let mut result = answer(&history, &prompt, "Evidence so far.").unwrap();
+    result.exploration_limited = true;
+    let effects = session.handle(&ctx, finished(id, Ok(result)));
+    assert!(notified(&effects, DisplayMessageKind::Warning)
+        .iter()
+        .any(|message| message.contains("may be incomplete")));
 }
 
 #[test]
@@ -536,30 +552,6 @@ fn cancelling_returns_the_inputs_to_pending_without_blocking() {
     );
     assert_eq!(published(&effects), vec![ChatState::Idle]);
     assert_eq!(session.pending_user_message_count(), 1);
-}
-
-#[test]
-fn should_trace_prompt_estimates_when_a_turn_starts() {
-    use tracing_subscriber::prelude::*;
-
-    let history = crate::notifications::NotificationHistory::new();
-    let subscriber = tracing_subscriber::registry().with(
-        crate::user_events::UserEventLayer::new(crate::notifications::Notifier::new(
-            history.clone(),
-        ))
-        .with_filter(tracing_subscriber::EnvFilter::new(
-            "dfcompanion::ai-usage=debug",
-        )),
-    );
-    let now = Instant::now();
-    let mut session = ChatSession::new(now);
-    tracing::subscriber::with_default(subscriber, || {
-        session.handle(&context(now), user("hello", 1));
-    });
-
-    let messages = history.subscribe_from(None).backlog;
-    assert_eq!(messages.len(), 1);
-    assert!(messages[0].1.text.contains("Estimated prompt tokens"));
 }
 
 #[test]

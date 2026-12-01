@@ -10,6 +10,131 @@ use axum::{
 use std::{collections::VecDeque, sync::Mutex};
 use tokio::net::TcpListener;
 
+#[tokio::test]
+async fn should_not_emit_companion_telemetry_when_research_runs() {
+    use tracing::instrument::WithSubscriber;
+    use tracing_subscriber::prelude::*;
+    let (address, server) = serve_script(vec![
+        tool_call_response("tool_help", r#"{"name":"get_fortress_overview"}"#),
+        final_response(r#"{"kb_articles":[],"tool_suggestions":[]}"#),
+    ])
+    .await;
+    let drafts = drafts_directory();
+    let knowledge = Arc::new(KnowledgeBase::load(Some(drafts.clone())).unwrap());
+    let directory = drafts.parent().unwrap().join("telemetry");
+    let (layer, guard) =
+        crate::telemetry::start(&directory, Arc::new(|message| panic!("{message}"))).unwrap();
+    let result = research_with_profile(
+        &test_profile(address),
+        "secret",
+        knowledge,
+        "problem",
+        WIKI_API,
+        DFHACK_DOCS,
+    )
+    .with_subscriber(tracing_subscriber::registry().with(layer))
+    .await;
+    drop(guard);
+    server.abort();
+    let text = std::fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
+        .collect::<String>();
+    remove_test_root(&drafts);
+    assert!(result.is_ok());
+    assert!(text.is_empty());
+}
+
+#[tokio::test]
+async fn should_stop_research_when_reported_cumulative_tokens_exceed_safety_budget() {
+    let mut response = final_response(r#"{"kb_articles":[],"tool_suggestions":[]}"#);
+    response["usage"] = json!({"prompt_tokens": MAX_RESEARCH_TOKENS, "completion_tokens": 1});
+    let (address, server) = serve_script(vec![response]).await;
+    let drafts = drafts_directory();
+    let result = research_with_profile(
+        &test_profile(address),
+        "secret",
+        Arc::new(KnowledgeBase::load(Some(drafts.clone())).unwrap()),
+        "problem",
+        WIKI_API,
+        DFHACK_DOCS,
+    )
+    .await;
+    server.abort();
+    remove_test_root(&drafts);
+    assert!(result
+        .unwrap_err()
+        .contains("cumulative token safety budget"));
+}
+
+#[tokio::test]
+async fn should_stop_research_before_sending_input_larger_than_profile_context() {
+    let (address, server) = serve_script(vec![]).await;
+    let drafts = drafts_directory();
+    let mut profile = test_profile(address);
+    profile.context_window_tokens = 4097;
+    profile.max_output_tokens = 1;
+    let result = research_with_profile(
+        &profile,
+        "secret",
+        Arc::new(KnowledgeBase::load(Some(drafts.clone())).unwrap()),
+        &"problem ".repeat(8192),
+        WIKI_API,
+        DFHACK_DOCS,
+    )
+    .await;
+    server.abort();
+    remove_test_root(&drafts);
+    assert!(result.unwrap_err().contains("input context budget"));
+}
+
+#[tokio::test]
+async fn should_stop_research_when_provider_repeats_tool_requests_indefinitely() {
+    let mut response = tool_call_response("unknown", "{}");
+    response["usage"] = json!({"prompt_tokens": 0, "completion_tokens": 0});
+    let (address, server) = serve_script(vec![response; MAX_RESEARCH_ROUNDS]).await;
+    let drafts = drafts_directory();
+    let mut profile = test_profile(address);
+    profile.context_window_tokens = 1_000_000;
+    let result = research_with_profile(
+        &profile,
+        "secret",
+        Arc::new(KnowledgeBase::load(Some(drafts.clone())).unwrap()),
+        "problem",
+        WIKI_API,
+        DFHACK_DOCS,
+    )
+    .await;
+    server.abort();
+    remove_test_root(&drafts);
+    assert!(result.unwrap_err().contains("100-request safety limit"));
+}
+
+#[tokio::test]
+async fn should_stop_research_when_one_response_exceeds_the_job_tool_limit() {
+    let mut response = tool_call_response("unknown", "{}");
+    response["choices"][0]["message"]["tool_calls"] = json!((0..=MAX_RESEARCH_TOOL_CALLS)
+        .map(|index| json!({
+            "id": format!("call-{index}"), "type": "function",
+            "function": {"name": "unknown", "arguments": "{}"}
+        }))
+        .collect::<Vec<_>>());
+    let (address, server) = serve_script(vec![response]).await;
+    let drafts = drafts_directory();
+    let result = research_with_profile(
+        &test_profile(address),
+        "secret",
+        Arc::new(KnowledgeBase::load(Some(drafts.clone())).unwrap()),
+        "problem",
+        WIKI_API,
+        DFHACK_DOCS,
+    )
+    .await;
+    server.abort();
+    remove_test_root(&drafts);
+    assert!(result.unwrap_err().contains("400-tool safety limit"));
+}
+
 #[test]
 fn should_parse_tool_suggestions_and_kb_articles_from_fenced_json() {
     let output = parse_output(
