@@ -86,6 +86,13 @@ redaction note. Visible results are bounded and include terrain, building,
 zone, creature, and non-carried item information, with object-specific
 door/hatch/bridge state.
 
+Resident lists use DFHack's readable name as the name; unit details retain the
+unadorned name and include the readable name separately. The readable name can
+include syndrome-given descriptions such as necromancer, but a missing
+description does not establish a condition's absence. It is treated as
+player-visible, consistent with the game's resident listing; report any
+observed hidden-identity leak as a bug.
+
 Labor observations distinguish native current state from configuration:
 `get_unit_details` reports enabled `unit.status.labors` bits, matching work
 details, specialization, and active DFHack automation as contextual information.

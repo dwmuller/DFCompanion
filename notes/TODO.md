@@ -140,11 +140,11 @@ fortress-management questions.
 
 ### P0 — correctness blockers and broad question classes
 
-- Investigate exposing player-visible special identities such as necromancer
-  status in resident/unit details. Profession names may show noble titles and
-  cannot rule out such identities; strange moods are unrelated. Verify the
-  appropriate DFHack/game fields and visibility before exposing them, and
-  distinguish unknown or unavailable information from a confirmed absence.
+- Investigate player-visible special identities beyond DFHack's readable-name
+  descriptions in resident/unit details. Profession names and missing
+  descriptions cannot rule out such identities; strange moods are unrelated.
+  Verify visibility before exposing additional fields, and distinguish unknown
+  or unavailable information from a confirmed absence.
 - Improve `diagnose_production_block` with a bounded per-requirement join
   between job inputs, actual item stock (including items inside containers),
   and directional workshop/stockpile links. Distinguish observed stock from

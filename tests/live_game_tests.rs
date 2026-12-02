@@ -319,6 +319,107 @@ fn reload_lua_module() {
         .expect("Could not remotely reload the DFCompanion Lua module");
 }
 
+#[tokio::test]
+#[ignore = "requires a running game"]
+async fn should_return_readable_names_when_listing_residents_and_requesting_details() {
+    use dfcompanion::ai_tools::execute_named;
+    use dfcompanion::game_state::{GameState, LifecycleState, LifecycleStatus};
+
+    reload_lua_module();
+    let notifier = Notifier::new(NotificationHistory::new());
+    let bootstrap = GameState::new(
+        notifier.clone(),
+        tokio::sync::watch::channel(LifecycleStatus::default()).1,
+    );
+    let session_id = bootstrap
+        .query_lifecycle()
+        .expect("Could not query the fortress")
+        .session_id
+        .expect("No fortress session is loaded");
+    let lifecycle = tokio::sync::watch::channel(LifecycleStatus {
+        state: LifecycleState::MapLoaded,
+        fortress_name: None,
+        session_id: Some(session_id),
+        fortress_persona_id: None,
+    })
+    .1;
+    let game = GameState::new(notifier, lifecycle);
+
+    for tool in [
+        "list_residents",
+        "list_pets_livestock",
+        "list_other_creatures",
+    ] {
+        let list: serde_json::Value = serde_json::from_str(
+            &execute_named(&game, tool, serde_json::json!({"limit": 50})).await,
+        )
+        .unwrap();
+        assert!(list.get("error").is_none(), "{list}");
+        let rows = list["creatures"].as_array().unwrap();
+        let row = if tool == "list_residents" {
+            rows.iter()
+                .find(|row| {
+                    row["name"]
+                        .as_str()
+                        .is_some_and(|name| name.to_lowercase().contains("necromancer"))
+                })
+                .or_else(|| rows.first())
+        } else {
+            rows.first()
+        };
+        let Some(row) = row else {
+            assert_ne!(tool, "list_residents", "The fortress has no residents");
+            continue;
+        };
+        let id = row["id"].as_i64().unwrap();
+        let details: serde_json::Value = serde_json::from_str(
+            &execute_named(
+                &game,
+                "get_unit_details",
+                serde_json::json!({"unit_ids": [id]}),
+            )
+            .await,
+        )
+        .unwrap();
+        let readable = details["units"][0]["readable_name"]
+            .as_str()
+            .expect("Details should include a readable name");
+        assert!(!readable.is_empty(), "{details}");
+        assert!(!readable.contains('\u{fffd}'), "{details}");
+        if tool == "list_residents" {
+            assert_eq!(row["name"], readable, "{list}");
+            assert!(row.get("readable_name").is_none(), "{list}");
+            let unadorned = details["units"][0]["name"]
+                .as_str()
+                .expect("Resident details should include an unadorned name");
+            assert!(readable.starts_with(unadorned), "{details}");
+            if readable.to_lowercase().contains("necromancer") {
+                assert!(
+                    !unadorned.to_lowercase().contains("necromancer"),
+                    "{details}"
+                );
+            }
+            let term = if readable.to_lowercase().contains("necromancer") {
+                "necromancer"
+            } else {
+                readable
+            };
+            let search: serde_json::Value = serde_json::from_str(
+                &execute_named(&game, tool, serde_json::json!({"search": term})).await,
+            )
+            .unwrap();
+            assert!(
+                search["creatures"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|candidate| candidate["id"] == id),
+                "{search}"
+            );
+        }
+    }
+}
+
 /// Every AI tool, through the same dispatcher the model uses.
 #[tokio::test]
 #[ignore = "requires a running game"]

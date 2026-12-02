@@ -452,6 +452,7 @@ end
 -- can be limited to one class and a minimum level.
 local function add_details(row, unit, options, active_automation, automation_error)
     local parts = options.parts
+    row.readable_name = dfhack.df2utf(U.getReadableName(unit, true))
     if parts.skills then
         local skills = {}
         for _, skill in ipairs(skills_of(unit)) do
@@ -492,7 +493,7 @@ end
 -- {residents = [...], pets = [...], other = [...], dead = [...]}
 -- `options` (optional) selects creatures to give details for:
 -- {ids = {...}, parts = {skills = true, ...}, skill_class, min_skill_level}.
-local function known_creatures_data(options)
+local function known_creatures_data(options, readable_resident_names)
     local detail_ids = {}
     for _, id in ipairs(options and options.ids or {}) do
         detail_ids[id] = true
@@ -526,6 +527,8 @@ local function known_creatures_data(options)
         if row then
             if detail_ids[unit.id] then
                 add_details(row, unit, options, active_automation or {}, automation_error)
+            elseif readable_resident_names and group == result.residents then
+                row.name = dfhack.df2utf(U.getReadableName(unit, true))
             end
             table.insert(group, row)
         end
@@ -536,7 +539,7 @@ end
 -- `options_json` is "" for the plain lists, else the options described above.
 local function known_creatures(options_json)
     local options = options_json and options_json ~= '' and json.decode(options_json) or nil
-    return json.encode(known_creatures_data(options), {pretty = false})
+    return json.encode(known_creatures_data(options, not options), {pretty = false})
 end
 
 local function known_residents_by_id()
