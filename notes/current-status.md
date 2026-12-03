@@ -8,6 +8,11 @@
   effects by model/profile and source fingerprint. Check file rotation and
   telemetry warnings during longer sessions. Debug builds intentionally use
   looser development limits; KR jobs remain outside Companion telemetry.
+  At each review of supplied or explicitly inspected local captures, tell the
+  player when the evidence supports a change, explain the recommendation, and
+  distinguish actionable findings from questions needing more data. Do not
+  wait for an arbitrary session count. This is a review responsibility, not
+  unattended monitoring between development conversations.
 - Exercise bounded finalization, visible-text output exhaustion and transient
   retries with live providers. Verify that final answers acknowledge incomplete
   investigation and that unrecoverable failures keep pending player context.
