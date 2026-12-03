@@ -1,0 +1,24 @@
+{% if persona.fortress_loaded %}
+<details>
+  <summary title="Choose fortress Persona">Persona: {{ persona.label }}</summary>
+  <form class="popup"
+      hx-post="/fragments/ai-personas/fortress"
+      hx-target="#persona-selector"
+      hx-swap="innerHTML"
+      hx-confirm="Changing the Persona may prevent reuse of cached prompt context, increasing the cost of subsequent requests. Continue?"
+      hx-disable="find button">
+    <label for="chat-persona">Fortress Persona</label>
+    <select id="chat-persona" name="id">
+      <option value=""{% if persona.selected_id == "" %} selected{% endif %}>Use global Persona ({{ persona.global_name }})</option>
+      {% for item in persona.personas %}
+      <option value="{{ item.id }}"{% if item.id == persona.selected_id %} selected{% endif %}>{{ item.name }}</option>
+      {% endfor %}
+    </select>
+    <button type="submit">Select Persona</button>
+    <p><a href="/ai-personas">Manage Personas</a></p>
+  </form>
+</details>
+{% else %}
+<button type="button" disabled title="Load a fortress to select its Persona">Persona: {{ persona.label }}</button>
+{% endif %}
+{% if persona.error != "" %}<p role="alert">{{ persona.error }}</p>{% endif %}

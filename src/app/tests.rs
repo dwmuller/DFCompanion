@@ -348,6 +348,86 @@ fn a_chat_restore_installs_valid_history_for_the_current_session() {
     );
 }
 
+#[tokio::test]
+async fn should_send_restored_orientation_when_resuming_a_paused_companion() {
+    use axum::{routing::post, Json, Router};
+    use tokio::{net::TcpListener, sync::mpsc};
+
+    let (requests, mut received) = mpsc::unbounded_channel::<serde_json::Value>();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1/", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let route = post(move |Json(body): Json<serde_json::Value>| {
+            let requests = requests.clone();
+            async move {
+                requests.send(body).unwrap();
+                Json(serde_json::json!({
+                    "id": "test", "object": "chat.completion", "created": 1,
+                    "model": "test-model", "choices": [{
+                        "index": 0, "message": {"role": "assistant", "content": "Ready."},
+                        "finish_reason": "stop"
+                    }],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+                }))
+            }
+        });
+        axum::serve(listener, Router::new().route("/v1/chat/completions", route))
+            .await
+            .unwrap();
+    });
+
+    let (app, _) = CompanionApp::new();
+    let profile = app
+        .ai
+        .configurations
+        .create(
+            "Test",
+            genai::adapter::AdapterKind::OpenAI,
+            "test-model",
+            &url,
+            "Test Persona.",
+        )
+        .unwrap();
+    app.ai
+        .configurations
+        .save_api_key(&profile.id, "test-key")
+        .unwrap();
+    app.ai.configurations.set_active(Some(&profile.id)).unwrap();
+    app.set_paused(true);
+    app.update_lifecycle(true, true, Some("Bridgedmine".into()), Some("a".into()));
+    app.lifecycle_generation.store(1, Ordering::Relaxed);
+    let state = ai::History::with_test_summary("Preserved history.", &ai::History::default())
+        .to_snapshot_json("250-01-01:600")
+        .unwrap();
+    assert!(app.finish_chat_restore(
+        1,
+        "a",
+        Ok(Some(LoadedChatState {
+            state,
+            current_game_date: "250-02-03:400".into(),
+        })),
+        true
+    ));
+    assert_eq!(app.pending_user_message_count(), 1);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), received.recv())
+            .await
+            .is_err()
+    );
+
+    app.set_paused(false);
+    let body = tokio::time::timeout(std::time::Duration::from_secs(5), received.recv())
+        .await
+        .expect("orientation should be sent after resuming")
+        .unwrap()
+        .to_string();
+    assert!(body.contains(ORIENT_MESSAGE));
+    assert!(body.contains("Preserved history."));
+    assert!(body.contains("250-01-01:600"));
+    assert!(body.contains("250-02-03:400"));
+    server.abort();
+}
+
 #[test]
 fn should_start_fresh_without_warning_when_fortress_has_no_saved_chat() {
     let (app, _queue_rx) = CompanionApp::new();

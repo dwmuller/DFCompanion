@@ -76,6 +76,11 @@ struct PersonaSelectionForm {
 }
 
 #[derive(Deserialize)]
+struct PauseForm {
+    paused: bool,
+}
+
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AccountForm {
     name: String,
@@ -219,6 +224,11 @@ pub fn router(app: Arc<CompanionApp>) -> Router {
         .route("/chat/clear/cancel", get(|| async { "Clear cancelled." }))
         .route("/chat/resume", post(resume_chat))
         .route("/chat-state", get(chat_state_events))
+        .route("/api/companion-pause", put(set_companion_pause))
+        .route(
+            "/fragments/ai-personas/fortress",
+            post(select_fortress_persona_fragment),
+        )
         .route("/lifecycle-state", get(lifecycle_state_events))
         .route("/conversation.md", get(copy_conversation))
         .route("/rollback/:id", post(rollback))
@@ -516,18 +526,24 @@ fn configuration_items(
 
 /// Handles GET requests for the index page.
 async fn index(State(app): State<Arc<CompanionApp>>) -> Response {
-    match configuration_items(&app.ai.configurations) {
-        Ok((items, active_id)) => fragment_response(
+    match (
+        configuration_items(&app.ai.configurations),
+        app.ai.configurations.list_personas(),
+    ) {
+        (Ok((items, active_id)), Ok((personas, global_id))) => fragment_response(
             StatusCode::OK,
             templates::render_index(
                 &items,
                 active_id.as_deref(),
                 app.chat_state(),
                 &app.lifecycle(),
+                &personas,
+                global_id.as_deref(),
             ),
             "page",
         ),
-        Err(err) => render_error_response("index", err),
+        (Err(err), _) => render_error_response("index", err),
+        (_, Err(err)) => render_error_response("index", RenderError::new(&err)),
     }
 }
 
@@ -698,26 +714,60 @@ async fn select_fortress_persona(
     if let Err(status) = validate_local_origin(&headers) {
         return personas_page_response(&app, status, "Request origin not allowed.");
     }
-    let persona_id = (!form.id.is_empty()).then_some(form.id.as_str());
+    match apply_fortress_persona(&app, &form.id).await {
+        Ok(()) => personas_page_response(&app, StatusCode::OK, ""),
+        Err((status, error)) => personas_page_response(&app, status, &error),
+    }
+}
+
+async fn apply_fortress_persona(app: &CompanionApp, id: &str) -> Result<(), (StatusCode, String)> {
+    let persona_id = (!id.is_empty()).then_some(id);
     if let Some(persona_id) = persona_id {
-        let personas = match app.ai.configurations.list_personas() {
-            Ok((personas, _)) => personas,
-            Err(error) => {
-                return personas_page_response(&app, StatusCode::SERVICE_UNAVAILABLE, &error)
-            }
-        };
+        let (personas, _) = app
+            .ai
+            .configurations
+            .list_personas()
+            .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error))?;
         if !personas.iter().any(|persona| persona.id == persona_id) {
-            return personas_page_response(
-                &app,
+            return Err((
                 StatusCode::BAD_REQUEST,
-                "Choose an existing Persona.",
-            );
+                "Choose an existing Persona.".to_owned(),
+            ));
         }
     }
-    if let Err(error) = app.set_fortress_persona(persona_id).await {
-        return personas_page_response(&app, StatusCode::BAD_REQUEST, &error);
+    app.set_fortress_persona(persona_id)
+        .await
+        .map_err(|error| (StatusCode::BAD_REQUEST, error))
+}
+
+fn persona_selector_response(app: &CompanionApp, status: StatusCode, error: &str) -> Response {
+    match app.ai.configurations.list_personas() {
+        Ok((personas, global_id)) => fragment_response(
+            status,
+            templates::render_persona_selector(
+                &personas,
+                global_id.as_deref(),
+                &app.lifecycle(),
+                error,
+            ),
+            "Persona selector",
+        ),
+        Err(error) => render_error_response("Persona selector", RenderError::new(&error)),
     }
-    personas_page_response(&app, StatusCode::OK, "")
+}
+
+async fn select_fortress_persona_fragment(
+    State(app): State<Arc<CompanionApp>>,
+    headers: HeaderMap,
+    Form(form): Form<PersonaSelectionForm>,
+) -> Response {
+    if let Err(status) = validate_local_origin(&headers) {
+        return persona_selector_response(&app, status, "Request origin not allowed.");
+    }
+    match apply_fortress_persona(&app, &form.id).await {
+        Ok(()) => persona_selector_response(&app, StatusCode::OK, ""),
+        Err((status, error)) => persona_selector_response(&app, status, &error),
+    }
 }
 
 #[allow(clippy::result_large_err)]
@@ -1661,6 +1711,13 @@ async fn chat(
         return (status, "Request origin not allowed.").into_response();
     }
 
+    if app.is_paused() {
+        return (
+            StatusCode::CONFLICT,
+            "The companion is paused. Resume it before sending.",
+        )
+            .into_response();
+    }
     let message = form.message.trim();
     if message.is_empty() {
         return (StatusCode::BAD_REQUEST, "Enter a message.").into_response();
@@ -1765,6 +1822,18 @@ async fn resume_chat(State(app): State<Arc<CompanionApp>>, headers: HeaderMap) -
     StatusCode::NO_CONTENT.into_response()
 }
 
+async fn set_companion_pause(
+    State(app): State<Arc<CompanionApp>>,
+    headers: HeaderMap,
+    Form(form): Form<PauseForm>,
+) -> Response {
+    if let Err(status) = validate_local_origin(&headers) {
+        return (status, "Request origin not allowed.").into_response();
+    }
+    app.set_paused(form.paused);
+    StatusCode::NO_CONTENT.into_response()
+}
+
 /// Streams the current chat state and subsequent changes as server-rendered HTML.
 async fn chat_state_events(
     State(app): State<Arc<CompanionApp>>,
@@ -1777,7 +1846,12 @@ async fn chat_state_events(
             } else {
                 None
             }?;
-            let event = match templates::render_chat_state_content(chat_state) {
+            let html = templates::render_chat_state_content(chat_state).and_then(|status| {
+                templates::render_chat_actions(chat_state).map(|actions| {
+                    format!("{status}<div id=\"chat-actions\" hx-swap-oob=\"innerHTML\">{actions}</div>")
+                })
+            });
+            let event = match html {
                 Ok(html) => Event::default().data(html),
                 Err(error) => {
                     eprintln!("Could not render chat state: {error}");
@@ -1796,20 +1870,26 @@ async fn lifecycle_state_events(
     State(app): State<Arc<CompanionApp>>,
 ) -> Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>> {
     let stream = futures_util::stream::unfold(
-        (app.subscribe_lifecycle(), true),
-        |(mut receiver, initial)| async move {
+        (app.subscribe_lifecycle(), app, true),
+        |(mut receiver, app, initial)| async move {
             if !initial && receiver.changed().await.is_err() {
                 return None;
             }
             let lifecycle = receiver.borrow_and_update().clone();
-            let event = match templates::render_lifecycle_state_content(&lifecycle) {
+            let html = templates::render_lifecycle_state_content(&lifecycle).and_then(|status| {
+                let (personas, global_id) = app.ai.configurations.list_personas()
+                    .map_err(|error| RenderError::new(&error))?;
+                let selector = templates::render_persona_selector(&personas, global_id.as_deref(), &lifecycle, "")?;
+                Ok(format!("{status}<div id=\"persona-selector\" hx-swap-oob=\"innerHTML\">{selector}</div>"))
+            });
+            let event = match html {
                 Ok(html) => Event::default().data(html),
                 Err(error) => {
                     eprintln!("Could not render lifecycle state: {error}");
                     Event::default().data("Game status is unavailable. Refresh the page.")
                 }
             };
-            Some((Ok(event), (receiver, false)))
+            Some((Ok(event), (receiver, app, false)))
         },
     );
     Sse::new(stream).keep_alive(KeepAlive::default())

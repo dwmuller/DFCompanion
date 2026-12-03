@@ -13,11 +13,6 @@ prepare underlying infrastructure.
   `dfhack-config` via its Lua API. Consider startup and editing without a
   running game, multiple DF installations, portability, and failure handling.
   Keep API keys in the operating system credential vault, not DFHack data.
-- Review game state polling. In general it should be unnecessary: On DFC startup
-  it can be directly requested, and on fortress load DFC will be told by the
-  plugin.
-  - ? There might be some value in polling only when contact with the plugin has
-    been lost.
 - Continue investigating "AI history compaction failed" events. One oversized
   context left chat unusable for the fortress until its history was deleted;
   the failure has not recently been reproducible. Use Companion telemetry's
@@ -25,12 +20,6 @@ prepare underlying infrastructure.
   When reproducible, investigate whether size limits need to be relaxed
   generally or situationally, and provide recovery that preserves history and
   pending user context where possible.
-- Add functionality to the plugin to remove history (including notes). The
-  plugin disables itself in this state, and persists this state.
-- Add info, trace, and debug events to instrument critical program activity.
-- Emit user events directly to tracing when generated, rather than routing them
-  through the chat session's `ChatEffect` mechanism. Delayed emission loses
-  some of tracing's value.
 - Revisit the game time representation. Consider a machine-readable form of year
   plus ticks since the start of that year, and/or a fixed-width, zero-padded
   string format (for example `YYYYY-MM-DD:TTTT`) so that dates sort correctly as
@@ -63,8 +52,8 @@ Items that are primarily about the mechanics of AI interactions.
 - Compare Companion models before substantial limit tuning, retaining DeepSeek
   as a baseline and evaluating free-model suitability for onboarding. See the
   [trial matrix and evaluation criteria](./model-evaluation.md).
-- The optional periodic check-in with the AI is currently probably not effective
-  -- it seems to only check for already-enqueued activity without generating a
+- The optional periodic check-in with the AI is currently probably not effective.
+  It seems to only check for already-enqueued activity without generating a
   prompt to the AI.
   - Replace it with a check-in based on elapsed *game time*, which sends the
     current time to the AI and instruct it to take the opportunity to check for
@@ -72,9 +61,8 @@ Items that are primarily about the mechanics of AI interactions.
   - Run this once per game day.
 - Support for other media types in chat, both outgoing and incoming.
 - Optional ability of AI to maintain a fort history document.
-- Optional ability to log entire chat.
 - Support for Ollama (local model execution)
-- Support for intermediate "reasoning" output.
+- ? Support for intermediate "reasoning" output.
 - Investigate the use of foreign Dwarf Fortress MCP services.
   - See `notes/foreign_mcp_planning.md`
 - Add compact response modes for detail-heavy list tools:
@@ -281,6 +269,21 @@ fortress-management questions.
 
 ## Main page UI improvements
 
+- /tools output should be sorted alphabetically by tool name. After the list,
+  mention the /call command and provide a brief synopsis of argument syntax.
+- Help area at bottom:
+  - Wrap paragraphs, e.g. in tool descriptions.
+    - This could be achieved by simply wrapping the text in the Rust code, but
+      it might be better to wrap it dynamically based on browser tab sizing.
+  - Don't clear on next chat request, since it may be showing useful reference
+    information for whatever the user is doing.
+  - Make its usage more predictable by restructuring commands to tie it to /help
+    output:
+    - /tools => /help tools
+    - /tool => /help tool <tool-name>
+    - /help clear -- clears the help area
+- On the Knowledge page, render articles as Markdown so that (at least) text is
+  wrapped correctly.
 - Arrange the current drop-down options as a top-of-page menu bar.
   - Sort of did this with layout, but it doesn't really act or look quite like a
     typical menu bar yet.
@@ -291,8 +294,6 @@ fortress-management questions.
 
 ## Usability improvements for AI config
 
-- Provide a toggle to turn on/off AI on main page. Should have same effect as
-  setting active model profile to "None", without changing selected profile.
 - Arrange mgmt lists as tables.
   - Open forms will probably span all columns.
 - Token count limit editing

@@ -16,17 +16,12 @@
 - Check the revised automatic-turn silence instruction in live play, especially
   with Haiku: `NO_COMMENT` should appear alone and should not accompany a
   substantive answer.
-
 - Exercise knowledge search, companion drafting, and Knowledge Researcher
   jobs in live play. Verify external editing and reload, concurrent jobs, and
   VS Code notification links. Review and refine the initial sourced articles,
   especially how recipe fuel appears in actual tool output and the causes of
   missing death announcements; check attribution and licensing before bundling
   additional material.
-- Verify suffix-free draft IDs, researcher knowledge search/read and reservation
-  conflicts with live providers. Exercise promotion using
-  `tools/promote-kb-article.ps1` while `--research` is enabled, confirming the
-  running companion keeps access before rebuilding.
 - Verify `/research-problem` end to end with a live provider: problems that
   should yield description and output `tool_suggestion`s, one that should
   yield a `kb_article`, one that should yield both, and one where research

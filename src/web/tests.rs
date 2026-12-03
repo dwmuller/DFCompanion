@@ -553,6 +553,121 @@ async fn should_discover_openai_models_for_an_anthropic_chat_account() {
 }
 
 #[tokio::test]
+async fn should_reject_chat_without_returning_a_clear_swap_when_companion_is_paused() {
+    let (app, queue) = CompanionApp::new();
+    app.set_paused(true);
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/chat")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("message=keep+this"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let html = String::from_utf8(body.to_vec()).unwrap();
+    assert!(html.contains("paused"));
+    assert!(!html.contains("hx-partial"));
+    assert!(queue.is_empty());
+}
+
+#[tokio::test]
+async fn should_require_local_origin_and_update_control_stream_when_toggling_pause() {
+    let (app, _) = CompanionApp::new();
+    let service = router(app.clone());
+    let stream = service
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/chat-state")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let mut events = stream.into_body().into_data_stream();
+    let initial = events.next().await.unwrap().unwrap();
+    assert!(String::from_utf8_lossy(&initial).contains("Pause companion"));
+    let request = |origin: Option<&str>| {
+        let mut builder = Request::builder()
+            .method("PUT")
+            .uri("/api/companion-pause")
+            .header(header::HOST, HTTP_HOST)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
+        if let Some(origin) = origin {
+            builder = builder.header(header::ORIGIN, origin);
+        }
+        builder.body(Body::from("paused=true")).unwrap()
+    };
+    assert_eq!(
+        service
+            .clone()
+            .oneshot(request(None))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    assert!(!app.is_paused());
+    assert_eq!(
+        service
+            .oneshot(request(Some(HTTP_ORIGIN)))
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    let paused = tokio::time::timeout(std::time::Duration::from_secs(2), events.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let html = String::from_utf8_lossy(&paused);
+    assert!(html.contains("Resume companion"));
+    assert!(html.contains("disabled"));
+}
+
+#[tokio::test]
+async fn should_update_persona_selector_when_fortress_loads() {
+    let (app, _) = CompanionApp::new();
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .uri("/lifecycle-state")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let mut events = response.into_body().into_data_stream();
+    let first = events.next().await.unwrap().unwrap();
+    assert!(String::from_utf8_lossy(&first).contains("fortress not loaded"));
+    app.update_lifecycle(
+        true,
+        true,
+        Some("Test fortress".into()),
+        Some("session".into()),
+    );
+    let next = tokio::time::timeout(std::time::Duration::from_secs(2), events.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let html = String::from_utf8_lossy(&next);
+    assert!(html.contains("hx-swap-oob=\"innerHTML\""));
+    assert!(html.contains("Use global Persona"));
+    assert!(html.contains("/fragments/ai-personas/fortress"));
+}
+
+#[tokio::test]
 async fn should_require_confirmation_before_queueing_clear() {
     let (app, mut queue) = CompanionApp::new();
     app.update_lifecycle(true, true, None, Some("session-1".to_owned()));

@@ -304,11 +304,69 @@ struct IndexTemplate<'a> {
     active_id: Option<&'a str>,
     chat_state_message: &'static str,
     chat_state_blocked: bool,
+    chat_paused: bool,
+    persona: PersonaSelectorView<'a>,
     lifecycle: LifecycleStateView,
     oob: bool,
     value: &'a str,
     error: &'a str,
     notification_history_limit: usize,
+}
+
+struct PersonaSelectorView<'a> {
+    personas: &'a [PersonaSummary],
+    selected_id: &'a str,
+    fortress_loaded: bool,
+    label: String,
+    global_name: String,
+    error: &'a str,
+}
+
+impl<'a> PersonaSelectorView<'a> {
+    fn new(
+        personas: &'a [PersonaSummary],
+        global_id: Option<&str>,
+        lifecycle: &'a LifecycleStatus,
+        error: &'a str,
+    ) -> Self {
+        let global_name = global_id
+            .and_then(|id| personas.iter().find(|persona| persona.id == id))
+            .map_or("none selected", |persona| persona.name.as_str())
+            .to_owned();
+        let fortress_loaded = lifecycle.state == LifecycleState::MapLoaded;
+        let selected_id = lifecycle.fortress_persona_id.as_deref().unwrap_or("");
+        let label = if !fortress_loaded {
+            "fortress not loaded".to_owned()
+        } else if selected_id.is_empty() {
+            format!("{global_name} (global)")
+        } else {
+            personas
+                .iter()
+                .find(|persona| persona.id == selected_id)
+                .map_or("unavailable", |persona| persona.name.as_str())
+                .to_owned()
+        };
+        Self {
+            personas,
+            selected_id,
+            fortress_loaded,
+            label,
+            global_name,
+            error,
+        }
+    }
+}
+
+#[derive(Template)]
+#[template(path = "persona-selector.html")]
+struct PersonaSelectorTemplate<'a> {
+    persona: PersonaSelectorView<'a>,
+}
+
+#[derive(Template)]
+#[template(path = "chat-actions.html")]
+struct ChatActionsTemplate {
+    chat_paused: bool,
 }
 
 #[derive(Template)]
@@ -568,6 +626,8 @@ pub fn render_index(
     active_id: Option<&str>,
     chat_state: ChatState,
     lifecycle: &LifecycleStatus,
+    personas: &[PersonaSummary],
+    global_persona_id: Option<&str>,
 ) -> Result<String, RenderError> {
     let (chat_state_message, chat_state_blocked) = chat_state_content(chat_state);
     Ok(IndexTemplate {
@@ -576,12 +636,35 @@ pub fn render_index(
         notification_history_limit: NOTIFICATION_HISTORY_LIMIT,
         chat_state_message,
         chat_state_blocked,
+        chat_paused: chat_state == ChatState::Paused,
+        persona: PersonaSelectorView::new(personas, global_persona_id, lifecycle, ""),
         lifecycle: LifecycleStateView::new(lifecycle),
         oob: false,
         value: "",
         error: "",
     }
     .render()?)
+}
+
+pub fn render_persona_selector(
+    personas: &[PersonaSummary],
+    global_id: Option<&str>,
+    lifecycle: &LifecycleStatus,
+    error: &str,
+) -> Result<String, RenderError> {
+    Ok(PersonaSelectorTemplate {
+        persona: PersonaSelectorView::new(personas, global_id, lifecycle, error),
+    }
+    .render()?
+    .replace('\r', ""))
+}
+
+pub fn render_chat_actions(state: ChatState) -> Result<String, RenderError> {
+    Ok(ChatActionsTemplate {
+        chat_paused: state == ChatState::Paused,
+    }
+    .render()?
+    .replace('\r', ""))
 }
 
 pub fn render_lifecycle_state_content(lifecycle: &LifecycleStatus) -> Result<String, RenderError> {
@@ -607,6 +690,7 @@ fn chat_state_content(chat_state: ChatState) -> (&'static str, bool) {
         ChatState::Idle => ("", false),
         ChatState::Processing => ("Waiting for AI response", false),
         ChatState::Blocked => ("AI processing is blocked", true),
+        ChatState::Paused => ("Companion paused", false),
     }
 }
 
@@ -938,6 +1022,8 @@ mod test {
             Some("one"),
             ChatState::Idle,
             &LifecycleStatus::default(),
+            &[],
+            None,
         )
         .expect("index should render");
         assert!(index.contains("id=\"active-configuration\""));
@@ -999,6 +1085,38 @@ mod test {
         assert!(rendered.contains("This fortress references a Persona that no longer exists"));
         assert!(rendered.contains("Use global Persona"));
         assert!(rendered.contains("Chronicler"));
+    }
+
+    #[test]
+    fn should_render_the_fortress_persona_selector_only_when_loaded() {
+        let personas = [
+            PersonaSummary {
+                id: "global".to_owned(),
+                name: "Global".to_owned(),
+                persona_text: String::new(),
+                built_in: true,
+            },
+            PersonaSummary {
+                id: "fortress".to_owned(),
+                name: "Chronicler".to_owned(),
+                persona_text: String::new(),
+                built_in: false,
+            },
+        ];
+        let unloaded =
+            render_persona_selector(&personas, Some("global"), &LifecycleStatus::default(), "")
+                .unwrap();
+        assert!(unloaded.contains("disabled"));
+        assert!(!unloaded.contains("hx-post"));
+        let loaded = LifecycleStatus {
+            state: LifecycleState::MapLoaded,
+            fortress_persona_id: Some("fortress".to_owned()),
+            ..LifecycleStatus::default()
+        };
+        let html = render_persona_selector(&personas, Some("global"), &loaded, "").unwrap();
+        assert!(html.contains("Persona: Chronicler"));
+        assert!(html.contains("Use global Persona (Global)"));
+        assert!(html.contains("cached prompt context"));
     }
 
     #[test]

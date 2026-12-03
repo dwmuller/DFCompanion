@@ -112,7 +112,7 @@ document.addEventListener("keydown", (event) => {
     !event.isComposing
   ) {
     event.preventDefault();
-    if (event.target.value.trim() !== "") {
+    if (event.target.value.trim() !== "" && !document.getElementById("chat-send").disabled) {
       document.getElementById("chat-form").requestSubmit();
     }
   }

@@ -45,6 +45,7 @@ pub enum ChatState {
     Idle,
     Processing,
     Blocked,
+    Paused,
 }
 
 /// What the session needs to know about the world to handle an event.
@@ -105,9 +106,11 @@ pub enum ChatEvent {
     },
     /// Cancel the turn in flight, if there is one. Its inputs go back to pending.
     CancelTurn,
-    /// Cancel an in-flight turn made only of hidden inputs, such as the fortress
-    /// orientation prompt. Its inputs are discarded instead of retried.
+    /// Cancel hidden inputs, such as the fortress orientation prompt, which
+    /// have not started or are in an entirely hidden in-flight turn.
     CancelUnnotifiedTurn,
+    /// Pause or resume Companion AI work without discarding pending inputs.
+    SetPaused(bool),
     /// The player asked to resume after processing was blocked.
     Resume,
     /// The player is adding a note through `/remember`.
@@ -248,6 +251,7 @@ pub struct ChatSession {
     /// threshold again. Hard exhaustion overrides this.
     compaction_cooldown_turns: usize,
     blocked: bool,
+    paused: bool,
     clearing: bool,
     /// Whether the next turn should carry the "the conversation was rolled
     /// back" note. Cleared once a turn that included it succeeds.
@@ -283,6 +287,7 @@ impl ChatSession {
             in_flight_compaction: None,
             compaction_cooldown_turns: 0,
             blocked: false,
+            paused: false,
             clearing: false,
             rolled_back_note_due: false,
             restoration_note_dates: None,
@@ -296,7 +301,9 @@ impl ChatSession {
     }
 
     pub fn chat_state(&self) -> ChatState {
-        if self.blocked {
+        if self.paused {
+            ChatState::Paused
+        } else if self.blocked {
             ChatState::Blocked
         } else if self.in_flight.is_some() {
             ChatState::Processing
@@ -345,9 +352,12 @@ impl ChatSession {
         if let Some(compaction) = &self.in_flight_compaction {
             compaction.cancel.cancel();
         }
+        let paused = self.paused;
         let next_turn_id = self.next_turn_id;
         let next_compaction_id = self.next_compaction_id;
         *self = Self::new(now);
+        self.paused = paused;
+        self.published = self.chat_state();
         self.next_turn_id = next_turn_id;
         self.next_compaction_id = next_compaction_id;
     }
@@ -429,18 +439,28 @@ impl ChatSession {
                     "Handling game report"
                 );
                 self.queue.push_back(AiInput::GameReport { event, id });
-                self.flush_at.get_or_insert(context.now + EVENT_FLUSH_DELAY);
+                if !self.paused {
+                    self.flush_at.get_or_insert(context.now + EVENT_FLUSH_DELAY);
+                }
             }
             ChatEvent::FlushDue => {
                 self.flush_at = None;
-                if context.event_turns && !self.blocked && context.has_configuration() {
+                if context.event_turns
+                    && !self.paused
+                    && !self.blocked
+                    && context.has_configuration()
+                {
                     self.next_check = context.now + PERIODIC_CHECK_INTERVAL;
                     self.try_start_turn(context, effects);
                 }
             }
             ChatEvent::CheckDue => {
                 self.next_check = context.now + PERIODIC_CHECK_INTERVAL;
-                if context.periodic_turns && !self.blocked && context.has_configuration() {
+                if context.periodic_turns
+                    && !self.paused
+                    && !self.blocked
+                    && context.has_configuration()
+                {
                     effects.push(ChatEffect::QueryGameRunning);
                 }
             }
@@ -448,6 +468,7 @@ impl ChatSession {
                 tracing::trace!(?running, "Handling game running event");
                 if running == Some(true)
                     && context.periodic_turns
+                    && !self.paused
                     && !self.blocked
                     && context.has_configuration()
                 {
@@ -476,17 +497,51 @@ impl ChatSession {
                 }
             }
             ChatEvent::CancelUnnotifiedTurn => {
-                let Some(in_flight) = &mut self.in_flight else {
+                let in_flight_inputs = self
+                    .in_flight
+                    .as_ref()
+                    .map_or(0, |in_flight| in_flight.prompt.included_inputs);
+                let mut index = 0;
+                self.queue.retain(|input| {
+                    let keep = index < in_flight_inputs
+                        || !matches!(input, AiInput::UserRequest { id: None, .. });
+                    index += 1;
+                    keep
+                });
+                if let Some(in_flight) = &mut self.in_flight {
+                    let all_unnotified = self
+                        .queue
+                        .iter()
+                        .take(in_flight.prompt.included_inputs)
+                        .all(|input| input.notification_id().is_none());
+                    if all_unnotified {
+                        in_flight.discard_on_cancel = true;
+                        in_flight.cancel.cancel();
+                    }
+                }
+            }
+            ChatEvent::SetPaused(paused) => {
+                if self.paused == paused {
                     return;
-                };
-                let all_unnotified = self
-                    .queue
-                    .iter()
-                    .take(in_flight.prompt.included_inputs)
-                    .all(|input| input.notification_id().is_none());
-                if all_unnotified {
-                    in_flight.discard_on_cancel = true;
-                    in_flight.cancel.cancel();
+                }
+                self.paused = paused;
+                if paused {
+                    self.flush_at = None;
+                    if let Some(in_flight) = self.in_flight.take() {
+                        in_flight.cancel.cancel();
+                        if let Some(through) = in_flight.prompt.through {
+                            effects.push(ChatEffect::TransitionInputs {
+                                through,
+                                from: InputState::Processing,
+                                to: InputState::Pending,
+                            });
+                        }
+                    }
+                    if let Some(compaction) = self.in_flight_compaction.take() {
+                        compaction.cancel.cancel();
+                    }
+                } else if !self.queue.is_empty() && !matches!(context.configuration, Ok(None)) {
+                    self.try_start_turn(context, effects);
                 }
             }
             ChatEvent::Resume => {
@@ -633,6 +688,7 @@ impl ChatSession {
     /// is in flight, and there is something to send.
     fn try_start_turn(&mut self, context: &Context, effects: &mut Vec<ChatEffect>) {
         if self.clearing
+            || self.paused
             || self.blocked
             || self.in_flight.is_some()
             || self.in_flight_compaction.is_some()

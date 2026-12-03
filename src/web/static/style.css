@@ -225,6 +225,100 @@ textarea {
   resize: vertical;
 }
 
+.chat-controls {
+  align-items: center;
+  display: flex;
+  gap: 0.5rem;
+  position: relative;
+  width: 100%;
+}
+
+.chat-controls #persona-selector,
+.chat-controls #active-configuration {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.chat-controls details {
+  position: relative;
+}
+
+.chat-controls summary,
+.chat-controls #persona-selector > button {
+  box-sizing: border-box;
+  display: block;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  width: 100%;
+}
+
+.chat-controls .popup {
+  background: #fff;
+  border: 1px solid #bbb;
+  bottom: 100%;
+  box-sizing: border-box;
+  left: 0;
+  margin: 0;
+  max-width: calc(100vw - 2rem);
+  padding: 0.4rem 0.6rem;
+  position: absolute;
+  width: 24rem;
+  z-index: 2;
+}
+
+.chat-controls #active-configuration .popup {
+  left: auto;
+  max-width: calc(100vw - 2rem);
+  right: 0;
+  width: 24rem;
+}
+
+.chat-controls #active-configuration details {
+  position: static;
+}
+
+#chat-actions {
+  align-items: center;
+  display: flex;
+  flex: 0 0 auto;
+  gap: 0.3rem;
+}
+
+#chat-actions form {
+  margin: 0;
+}
+
+.chat-icon {
+  background: none;
+  border: 0;
+  cursor: pointer;
+  height: 2rem;
+  margin: 0;
+  padding: 0.15rem;
+  width: 2rem;
+}
+
+.chat-icon:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.chat-icon svg {
+  fill: currentColor;
+  height: 100%;
+  width: 100%;
+}
+
+.send-icon path {
+  fill: none;
+  stroke: white;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+}
+
 input[type="text"],
 input[type="password"],
 input[type="url"],

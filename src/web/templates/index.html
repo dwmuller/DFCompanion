@@ -73,7 +73,6 @@
           <p>The companion beeps when it has something to say on its own.</p>
         </form>
       </details>
-      {% include "active-configuration.html" %}
       <a href="/ai-personas">Manage Personas</a>
       <a href="/knowledge">Game knowledge</a>
     </div>
@@ -99,11 +98,19 @@
     <form id="chat-form"
         hx-post="/chat"
         hx-target="#chat-status"
-        hx-disable="find button">
+        hx-disable="find textarea">
       <label hidden for="message">Message</label>
       {% include "chat-message.html" %}
-      <button type="submit">Send</button>
     </form>
+    <div class="chat-controls">
+      <div id="persona-selector">
+        {% include "persona-selector.html" %}
+      </div>
+      {% include "active-configuration.html" %}
+      <div id="chat-actions">
+        {% include "chat-actions.html" %}
+      </div>
+    </div>
     <div id="chat-status" role="status"></div>
     <span id="rollback-status" role="status" aria-live="polite"></span>
   </body>

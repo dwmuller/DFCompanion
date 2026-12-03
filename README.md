@@ -101,6 +101,12 @@ Treat these suggestions as perishable: the provider's current catalog and your o
 
 ## Current limitations
 
+- The chat Pause control cancels active Companion requests and retains their
+  inputs for retry on Run. It also stops automatic report and periodic turns;
+  independent knowledge research is unaffected. Start DFCompanion with
+  `--start-paused` to defer the initial orientation request until you resume.
+  Changing the fortress Persona or model profile may prevent reuse of cached
+  prompt context and increase subsequent request cost.
 - AI calls occur for player chat, a retry, and once when a configuration is selected or the service starts. If you tick "Let the companion check in on its own", they also occur within 5 seconds after a game event and every 30 seconds while the game is running; the page beeps when such a comment arrives. This is off by default because it uses your API quota. Automatic calls pause after an AI failure until you send a message or retry.
 - Input and reserved output budgets come from the selected model profile. Older
   conversation is compacted into an AI-written summary; inputs that do not fit

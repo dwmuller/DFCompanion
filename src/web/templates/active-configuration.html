@@ -1,13 +1,13 @@
 {% if oob %}<hx-partial hx-target="#active-configuration" hx-swap="outerHTML">{% endif %}
 <div id="active-configuration">
   <details>
-    <summary>AI model: {% if let Some(active_id) = active_id %}{% for configuration in configurations %}{% if active_id == &configuration.id %}{{ configuration.model_id }} ({{ configuration.name }}){% endif %}{% endfor %}{% else %}none selected{% endif %}</summary>
+    <summary title="Choose model profile">Model: {% if let Some(active_id) = active_id %}{% for configuration in configurations %}{% if active_id == &configuration.id %}{{ configuration.name }}{% endif %}{% endfor %}{% else %}none selected{% endif %}</summary>
     <form class="popup"
         hx-put="/fragments/ai-configurations/active"
-        hx-trigger="change"
         hx-target="#active-configuration"
         hx-swap="outerHTML"
-        hx-disable="find input">
+        hx-confirm="Changing the model profile may prevent reuse of cached prompt context, increasing the cost of subsequent requests. Continue?"
+        hx-disable="find button">
       <p>
         <input type="radio" id="active-configuration-none" name="id" value=""{% if active_id.is_none() %} checked{% endif %}>
         <label for="active-configuration-none">{% if configurations.is_empty() %}No AI models configured{% else %}None{% endif %}</label>
@@ -18,6 +18,7 @@
         <label for="active-configuration-{{ configuration.id }}">{{ configuration.model_id }} — {{ configuration.name }} via {{ configuration.interaction_method }}{% if !configuration.api_key_saved %} (API key needed){% endif %}</label>
       </p>
       {% endfor %}
+      <button type="submit">Select model profile</button>
       <p><a href="/ai-configurations">Manage AI models</a></p>
       <p><a href="/ai-personas">Manage Personas</a></p>
     </form>

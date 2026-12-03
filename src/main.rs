@@ -28,6 +28,7 @@ struct Options {
     research: Option<PathBuf>,
     no_telemetry: bool,
     capture_ai_failures: bool,
+    start_paused: bool,
 }
 
 fn parse_options(args: impl IntoIterator<Item = OsString>) -> anyhow::Result<Options> {
@@ -36,6 +37,8 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> anyhow::Result<Opt
     while let Some(arg) = args.next() {
         if arg == "--trace-http" {
             options.http_tracing = true;
+        } else if arg == "--start-paused" {
+            options.start_paused = true;
         } else if arg == "--no-telemetry" {
             options.no_telemetry = true;
         } else if arg == "--capture-ai-failures" {
@@ -123,6 +126,9 @@ async fn main() -> anyhow::Result<()> {
 
     let (app, queue_rx) = CompanionApp::load_with_knowledge(options.research.clone())
         .map_err(std::io::Error::other)?;
+    if options.start_paused {
+        app.set_paused(true);
+    }
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     let trace_file = options
         .trace_file
@@ -210,6 +216,12 @@ mod tests {
     use std::{io::Write, sync::Arc};
 
     #[test]
+    fn should_start_paused_when_requested() {
+        let options = parse_options(["--start-paused"].into_iter().map(OsString::from)).unwrap();
+        assert!(options.start_paused);
+    }
+
+    #[test]
     fn should_parse_telemetry_and_explicit_payload_capture_options() {
         let options = parse_options(
             ["--no-telemetry", "--capture-ai-failures"]
@@ -243,6 +255,7 @@ mod tests {
                 research: None,
                 no_telemetry: false,
                 capture_ai_failures: false,
+                start_paused: false,
             }
         );
     }

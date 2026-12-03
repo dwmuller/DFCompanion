@@ -1,0 +1,10 @@
+<button id="chat-send" class="chat-icon send-icon" type="submit" form="chat-form" aria-label="Send message" title="Send message"{% if chat_paused %} disabled{% endif %}>
+  <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11"></circle><path d="M12 17V7m-4 4 4-4 4 4"></path></svg>
+</button>
+<form hx-put="/api/companion-pause" hx-swap="none" hx-disable="find button">
+  <input type="hidden" name="paused" value="{% if chat_paused %}false{% else %}true{% endif %}">
+  <button class="chat-icon" type="submit" aria-label="{% if chat_paused %}Resume companion{% else %}Pause companion{% endif %}" title="{% if chat_paused %}Resume companion{% else %}Pause companion{% endif %}">
+    {% if chat_paused %}<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M7 4v16l13-8z"></path></svg>
+    {% else %}<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M6 4h4v16H6zM14 4h4v16h-4z"></path></svg>{% endif %}
+  </button>
+</form>

@@ -189,6 +189,14 @@ impl CompanionApp {
         self.chat_state.subscribe()
     }
 
+    pub fn set_paused(self: &Arc<Self>, paused: bool) {
+        self.dispatch(chat_session::ChatEvent::SetPaused(paused));
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.chat_state() == ChatState::Paused
+    }
+
     /// The id of the oldest notification currently eligible for a rollback,
     /// if any. See [`session::Session::rollback_floor`].
     pub fn rollback_floor(&self) -> Option<NotificationId> {
@@ -967,10 +975,10 @@ impl CompanionApp {
                     {
                         let mut session = self.session.lock().unwrap();
                         session.reset_for_fortress(Instant::now());
+                        self.chat_state.send_replace(session.chat_state());
                         *self.next_note_id.lock().unwrap() = Arc::new(AtomicU64::new(1));
                     }
                     self.history.clear();
-                    self.chat_state.send_replace(ChatState::Idle);
                     self.rollback_floor.send_replace(None);
                 }
                 let session_id = snapshot.session_id.clone();

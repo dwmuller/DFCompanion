@@ -200,6 +200,68 @@ fn finished(turn_id: u64, result: Result<TurnOutput, TurnError>) -> ChatEvent {
 }
 
 #[test]
+fn should_cancel_and_retry_pending_inputs_when_paused_and_resumed() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new(now);
+    let (id, prompt, history, cancel) =
+        started_turn(&session.handle(&ctx, user("question", 1))).unwrap();
+
+    let paused = session.handle(&ctx, ChatEvent::SetPaused(true));
+    assert!(cancel.is_cancelled());
+    assert_eq!(session.chat_state(), ChatState::Paused);
+    assert_eq!(
+        transitions(&paused),
+        vec![(1, InputState::Processing, InputState::Pending)]
+    );
+    session.handle(&ctx, game_report("report", 2));
+    assert!(session.flush_deadline().is_none());
+    assert!(started_turn(&session.handle(&ctx, ChatEvent::FlushDue)).is_none());
+    assert!(!session
+        .handle(&ctx, ChatEvent::CheckDue)
+        .iter()
+        .any(|effect| matches!(effect, ChatEffect::QueryGameRunning)));
+    assert!(started_turn(&session.handle(&ctx, ChatEvent::GameRunning(Some(true)))).is_none());
+    session.handle(&ctx, finished(id, answer(&history, &prompt, "stale")));
+    assert!(session.history().is_empty());
+
+    let resumed = session.handle(&ctx, ChatEvent::SetPaused(false));
+    let (id, prompt, history, _) =
+        started_turn(&resumed).expect("pending user input should resume");
+    let next = session.handle(&ctx, finished(id, answer(&history, &prompt, "done")));
+    assert!(
+        started_turn(&next).is_some(),
+        "pending report should follow"
+    );
+}
+
+#[test]
+fn should_keep_pause_state_when_the_fortress_changes() {
+    let now = Instant::now();
+    let mut session = ChatSession::new(now);
+    session.handle(&context(now), ChatEvent::SetPaused(true));
+    session.reset_for_fortress(now);
+    assert_eq!(session.chat_state(), ChatState::Paused);
+    assert!(started_turn(&session.handle(&context(now), user("question", 1))).is_none());
+}
+
+#[test]
+fn should_preserve_failure_block_when_pausing_and_resuming() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new(now);
+    let (id, _, _, _) = started_turn(&session.handle(&ctx, user("question", 1))).unwrap();
+    session.handle(
+        &ctx,
+        finished(id, Err(TurnError::Failed("failure".to_owned()))),
+    );
+    session.handle(&ctx, ChatEvent::SetPaused(true));
+    let resumed = session.handle(&ctx, ChatEvent::SetPaused(false));
+    assert_eq!(session.chat_state(), ChatState::Blocked);
+    assert!(started_turn(&resumed).is_none());
+}
+
+#[test]
 fn should_warn_player_when_a_successful_answer_reached_an_exploration_budget() {
     let now = Instant::now();
     let ctx = context(now);
@@ -573,6 +635,51 @@ fn cancelling_an_unnotified_turn_discards_its_hidden_input() {
 
     assert_eq!(session.pending_user_message_count(), 0);
     assert_eq!(session.chat_state(), ChatState::Idle);
+}
+
+#[test]
+fn should_discard_deferred_orientation_without_losing_visible_inputs_when_unloaded() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new(now);
+    session.handle(&ctx, ChatEvent::SetPaused(true));
+    session.handle(
+        &ctx,
+        ChatEvent::UserRequest {
+            text: "[Automatic session start]".to_owned(),
+            id: None,
+        },
+    );
+    session.handle(&ctx, user("Keep this", 1));
+    session.handle(&ctx, game_report("Keep this report", 2));
+    session.handle(&ctx, ChatEvent::CancelUnnotifiedTurn);
+    assert_eq!(session.pending_user_message_count(), 1);
+    assert_eq!(session.pending_report_count(), 1);
+    let (_, prompt, _, _) = started_turn(&session.handle(&ctx, ChatEvent::SetPaused(false)))
+        .expect("visible input remains pending");
+    assert_eq!(prompt.through, Some(NotificationId(1)));
+}
+
+#[test]
+fn should_preserve_an_in_flight_user_request_when_discarding_queued_orientation() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new(now);
+    let (id, prompt, history, cancel) =
+        started_turn(&session.handle(&ctx, user("first", 1))).unwrap();
+    session.handle(
+        &ctx,
+        ChatEvent::UserRequest {
+            text: "[Automatic session start]".to_owned(),
+            id: None,
+        },
+    );
+    session.handle(&ctx, game_report("report", 2));
+    session.handle(&ctx, ChatEvent::CancelUnnotifiedTurn);
+    assert!(!cancel.is_cancelled());
+    let effects = session.handle(&ctx, finished(id, answer(&history, &prompt, "done")));
+    let (_, next, _, _) = started_turn(&effects).expect("report remains pending");
+    assert_eq!(next.through, Some(NotificationId(2)));
 }
 
 #[test]
@@ -1224,6 +1331,21 @@ fn drive_past_compaction_threshold(session: &mut ChatSession, now: Instant) {
         );
     }
     assert!(should_compact(session.history(), &configuration()));
+}
+
+#[test]
+fn should_cancel_compaction_and_retry_when_resuming() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new(now);
+    drive_past_compaction_threshold(&mut session, now);
+    let (id, history, cancel) =
+        started_compaction(&session.handle(&ctx, user("pending", 901))).unwrap();
+    session.handle(&ctx, ChatEvent::SetPaused(true));
+    assert!(cancel.is_cancelled());
+    session.handle(&ctx, compaction_finished(id, compacted("stale", &history)));
+    assert_ne!(session.history().summary(), "stale");
+    assert!(started_compaction(&session.handle(&ctx, ChatEvent::SetPaused(false))).is_some());
 }
 
 /// Completes whatever work the effects start — a turn or a compaction — until
