@@ -26,7 +26,13 @@
   full preserved-fortress fixtures are not a prerequisite for initial tuning.
 - Check the revised automatic-turn silence instruction in live play, especially
   with Haiku: `NO_COMMENT` should appear alone and should not accompany a
-  substantive answer.
+  substantive answer. Also check that potentially important concerns lead to
+  appropriate tool use, stale companion notes are maintained, repeated
+  unsupported warnings decrease, and application-supplied notes are not
+  attributed to a fresh player message. An earlier capture had no tool calls
+  in 81 game-report turns; a later live snapshot showed tool use and note edits
+  during report turns, but still contained unsupported conclusions and repeated
+  low-value commentary. Prompt changes are not proof of improvement.
 - Exercise knowledge search, companion drafting, and Knowledge Researcher
   jobs in live play. Verify external editing and reload, concurrent jobs, and
   VS Code notification links. Review and refine the initial sourced articles,

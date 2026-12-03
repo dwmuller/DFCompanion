@@ -171,6 +171,10 @@ usage, estimator ratios, tool contributions and compaction measurements. Legacy
 orientation remains ambiguous. Loss markers, partial lines, missing boundaries
 and mismatched terminal counters flag incomplete captures. Cache observations
 remain measurements, not causal compaction effects or monetary costs.
+Each log is read with writer-compatible sharing into a snapshot bounded to its
+length at open. Unterminated final lines are skipped and flagged; records still
+buffered or written later are not represented, and different files' snapshots
+are not simultaneous.
 The project-only `dfcompanion-dev` stdio MCP server wraps this analyzer and lists
 logs in a launch-configured telemetry directory. Tool inputs select only listed
 filenames, not arbitrary paths; analyzer warnings stay inside the report rather
@@ -589,7 +593,8 @@ companion-sourced notes from before the rolled-back turn, so edits or deletions
 of companion notes do not survive rollback.
 
 The AI receives a bounded, token-accounted notebook context, separate from
-conversation history. Notes and search results are untrusted data; mandatory
+conversation history and labeled as application-supplied, not a new player
+message. Notes and search results are untrusted data; mandatory
 system guidance remains in effect with custom profiles. Search and read tools
 page their results. The AI can create, edit, and delete companion-sourced notes
 but cannot modify player-sourced notes. Mutations are staged for the turn and

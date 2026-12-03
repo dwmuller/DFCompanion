@@ -175,7 +175,7 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
                         }
                         @{
                             name = 'analyze_telemetry_logs'
-                            description = 'Analyze Companion telemetry with the project analyzer. By default reads all available logs; optionally select filenames returned by list_telemetry_logs. Correlates rotated files and reports usage, latency, estimates, tools, compaction, suppressed turns and incomplete captures. Missing usage remains unknown; no monetary costs or inferred cache hits/misses.'
+                            description = 'Analyze Companion telemetry using bounded shared snapshots, including active logs. By default reads all available logs; optionally select filenames returned by list_telemetry_logs. Correlates rotated files and reports usage, latency, estimates, tools, compaction, suppressed turns and incomplete captures. Missing usage remains unknown; no monetary costs or inferred cache hits/misses.'
                             inputSchema = @{
                                 type = 'object'
                                 properties = @{

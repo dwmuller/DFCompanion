@@ -4,9 +4,11 @@ Summarizes metadata-only Companion JSONL captures without inferring missing usag
 .DESCRIPTION
 Reads files, wildcard paths, or directories (companion-*.jsonl). Correlates rotated
 fragments by run_id and operation_id and separates runs, builds and full effective
-settings. Returned objects can be filtered in PowerShell; -AsJson produces JSON.
-Loss markers, malformed records and missing operation/request boundaries make the
-capture incomplete. Terminal outcomes are observations, not proof of completeness.
+settings. Each file is read through a shared, length-bounded snapshot so active
+writers can continue; an unterminated final line is skipped and reported. Returned
+objects can be filtered in PowerShell; -AsJson produces JSON. Loss markers,
+malformed records and missing operation/request boundaries make the capture
+incomplete. Terminal outcomes are observations, not proof of completeness.
 .EXAMPLE
 .\tools\analyze-telemetry.ps1 -Path "$env:LOCALAPPDATA\DFCompanion\DFCompanion\data\telemetry" -AsJson
 #>
@@ -78,23 +80,61 @@ $issues = [Collections.Generic.List[object]]::new()
 $records = [Collections.Generic.List[object]]::new()
 foreach ($file in $files) {
     $lineNumber = 0
-    foreach ($line in [IO.File]::ReadLines($file.FullName)) {
-        $lineNumber++
-        if ([string]::IsNullOrWhiteSpace($line)) { continue }
-        try { $record = ConvertFrom-Json -InputObject $line }
-        catch {
-            $issues.Add([pscustomobject]@{ file = $file.FullName; line = $lineNumber; category = 'malformed_json' })
-            Write-Warning "$($file.FullName):${lineNumber}: malformed JSON; capture is incomplete."
-            continue
+    $snapshot = [IO.MemoryStream]::new()
+    try {
+        $stream = [IO.File]::Open($file.FullName, [IO.FileMode]::Open, [IO.FileAccess]::Read,
+            ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+        try {
+            $remaining = $stream.Length
+            $buffer = [byte[]]::new(65536)
+            while ($remaining -gt 0) {
+                $count = [int][Math]::Min($buffer.Length, $remaining)
+                $read = $stream.Read($buffer, 0, $count)
+                if ($read -eq 0) { throw "Telemetry file was truncated during snapshot: $($file.FullName)" }
+                $snapshot.Write($buffer, 0, $read)
+                $remaining -= $read
+            }
+        } finally {
+            $stream.Dispose()
         }
-        if ($record -isnot [pscustomobject] -or
-            $record.run_id -isnot [string] -or !$record.run_id -or
-            $record.event -isnot [string] -or !$record.event -or $record.schema_version -ne 1) {
-            $issues.Add([pscustomobject]@{ file = $file.FullName; line = $lineNumber; category = 'unsupported_or_missing_metadata' })
-            Write-Warning "$($file.FullName):${lineNumber}: unsupported schema or missing metadata; record skipped."
-            continue
+        $snapshot.Position = 0
+        $decoder = [IO.StreamReader]::new($snapshot, $true)
+        try {
+            $text = $decoder.ReadToEnd()
+        } finally {
+            $decoder.Dispose()
         }
-        $records.Add($record)
+        $unterminated = $text.Length -gt 0 -and !$text.EndsWith("`n") -and !$text.EndsWith("`r")
+        $reader = [IO.StringReader]::new($text)
+        try {
+            while ($null -ne ($line = $reader.ReadLine())) {
+                $lineNumber++
+                if ($unterminated -and $reader.Peek() -eq -1) {
+                    $issues.Add([pscustomobject]@{ file = $file.FullName; line = $lineNumber; category = 'incomplete_final_line' })
+                    Write-Warning "$($file.FullName):${lineNumber}: unterminated final line skipped; capture is incomplete."
+                    break
+                }
+                if ([string]::IsNullOrWhiteSpace($line)) { continue }
+                try { $record = ConvertFrom-Json -InputObject $line }
+                catch {
+                    $issues.Add([pscustomobject]@{ file = $file.FullName; line = $lineNumber; category = 'malformed_json' })
+                    Write-Warning "$($file.FullName):${lineNumber}: malformed JSON; capture is incomplete."
+                    continue
+                }
+                if ($record -isnot [pscustomobject] -or
+                    $record.run_id -isnot [string] -or !$record.run_id -or
+                    $record.event -isnot [string] -or !$record.event -or $record.schema_version -ne 1) {
+                    $issues.Add([pscustomobject]@{ file = $file.FullName; line = $lineNumber; category = 'unsupported_or_missing_metadata' })
+                    Write-Warning "$($file.FullName):${lineNumber}: unsupported schema or missing metadata; record skipped."
+                    continue
+                }
+                $records.Add($record)
+            }
+        } finally {
+            $reader.Dispose()
+        }
+    } finally {
+        $snapshot.Dispose()
     }
 }
 
@@ -297,6 +337,7 @@ $report = [pscustomobject]@{
         'Usage totals are sums of observed nonnegative counters, with missing observations explicit. Unfinished requests may have unreported provider usage.',
         'Cache counters are not inferred from absent data. No monetary costs or causal cache effects are calculated.',
         'Tool result tokens describe the returned payload, not provider billing or tokenizer ground truth.',
+        'Each file is a snapshot of bytes present at open; later or buffered records may be absent, and snapshots of multiple files are not simultaneous.',
         'No detected gaps is not proof that earlier operations or rotated files are present.',
         'Latency distributions include every observed terminal outcome, including failures and cancellations; inspect operation_details for censored/incomplete work.'
     )

@@ -593,6 +593,60 @@ fn should_include_and_account_for_player_notes_in_the_prompt() {
     );
 }
 
+#[tokio::test]
+async fn should_identify_notes_as_application_context_when_sending_a_player_request() {
+    let runtime = make_test_runtime();
+    let (url, mut requests, server) = start_mock_provider(vec![summary_response("Answer.")]).await;
+    let mut configuration = prompt_configuration();
+    configuration.url = url;
+    let notes = Notes::from_records(vec![Note::new(
+        "n1".to_owned(),
+        "Remember the metalworks".to_owned(),
+        NoteSource::Player,
+    )
+    .unwrap()])
+    .unwrap();
+    let prompt = build_prompt_with_notes(
+        &History::default(),
+        &VecDeque::from([AiInput::UserRequest {
+            text: "Where is the metalworks?".to_owned(),
+            id: None,
+        }]),
+        &configuration,
+        false,
+        None,
+        &notes,
+    )
+    .unwrap();
+
+    runtime
+        .run_turn_with_key(
+            &configuration,
+            "test-secret",
+            &History::default(),
+            &prompt,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+    let (_, _, _, request) = requests.recv().await.unwrap();
+    server.abort();
+
+    let messages = request["messages"].as_array().unwrap();
+    let context = &messages[messages.len() - 2];
+    let player_message = &messages[messages.len() - 1];
+    assert_eq!(context["role"], "user");
+    let context_text = context["content"].as_str().unwrap();
+    assert!(context_text.contains("supplied automatically by DFCompanion"));
+    assert!(context_text.contains("not a new player message"));
+    assert!(context_text.contains("Remember the metalworks"));
+    assert_eq!(player_message["role"], "user");
+    assert_eq!(
+        player_message["content"],
+        "Player messages:\n\nWhere is the metalworks?"
+    );
+}
+
 #[test]
 fn should_include_mandatory_rules_when_persona_instructions_are_customized() {
     let mut configuration = prompt_configuration();

@@ -187,7 +187,10 @@ guards/recoveries, compaction sizes, and reported usage by turn source and
 suppressed answer. Counter totals include observed failed/cancelled attempts;
 each usage field reports its observation/missing counts, with an all-missing sum
 remaining `null`. It flags loss markers, malformed lines, missing boundaries and
-terminal-count mismatches. Older captures retain ambiguous
+terminal-count mismatches. Active files are read with shared access, bounded to
+their length at open; unterminated final lines are skipped and flagged as
+incomplete. Files are sampled separately, and buffered or later records may be
+absent. Older captures retain ambiguous
 `legacy_user_or_orientation`/`legacy_automatic` labels; the first operation is not
 assumed to be orientation. No cache hits/misses, monetary costs or causal cache
 effects are inferred from absent counters. Inspect incomplete-capture flags

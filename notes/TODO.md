@@ -26,10 +26,6 @@ prepare underlying infrastructure.
   2,560-token limit and succeeded on retry at 2,885 and 2,834 reported output
   tokens. Compare summary quality and other models before choosing a general
   default; this is evidence for a candidate, not an empirically established cap.
-- Allow the local telemetry analyzer and development MCP server to read an
-  active Windows log without interrupting the writer. The current reader
-  conflicts with an open writer; handle concurrent partial lines and incomplete
-  operations explicitly and test that the snapshot does not block logging.
 - Revisit the game time representation. Consider a machine-readable form of year
   plus ticks since the start of that year, and/or a fixed-width, zero-padded
   string format (for example `YYYYY-MM-DD:TTTT`) so that dates sort correctly as
@@ -54,6 +50,12 @@ Items that are primarily about the mechanics of AI interactions.
     more initial input tokens than estimated, causing even small roster results
     to be omitted at the 32,768-token context setting. Compare protocols
     separately before attributing the difference to the model.
+- Investigate reducing redundant automatic report-turn requests while preserving
+  timely important alerts and queued context, for example through bounded
+  batching or later model selection. Two Haiku captures suppressed 58 of 81 and
+  67 of 72 report turns, with about 1.30 million and 1.38 million reported prompt
+  tokens respectively on those turns. Cache usage and monetary cost are unknown;
+  compare response quality and latency before choosing a change.
 - Add separate metadata-only Knowledge Researcher job telemetry so research
   budget stops can be investigated without mixing research with Companion
   tuning. Correlate jobs, provider requests, and tool calls; record model/profile,
@@ -114,7 +116,8 @@ Items that are primarily about the mechanics of AI interactions.
     clear, and test that the AI respects them without adding unnecessary bulk.
   - Review and expand the initial fortress-independent knowledge articles,
     including zones versus locations, recipe fuel at magma versus non-magma
-    workshops, and death announcements.
+    workshops, death announcements, and artifact rumors and visitor intrigue.
+    Avoid treating visitor status or a rumor as proof of innocence or a plot.
   - Lexical search now tokenizes title/id/keywords/body into word sets,
     stems with the `snowstem` crate (English Snowball), and scores an
     optional per-article `keywords` field like the title. A fixed
@@ -241,6 +244,10 @@ fortress-management questions.
   supported, sky-exposed status. Consider a convenience "above ground / surface
   exposure" query. This is especially useful for locating residents, livestock,
   or hostile creatures near an entrance.
+- Expose player-visible pen/pasture assignments, not just assigned counts or
+  current creature positions. A live session could not verify which animals
+  belonged to a grazing pen, and proximity was incorrectly treated as proof
+  of assignment. Keep assigned membership separate from current location.
 - Investigate reports where `inspect_tile` returns no creatures at a tile
   matching a creature's reported position. Clarify current versus last-observed
   position and visibility limits so callers do not treat an empty tile result

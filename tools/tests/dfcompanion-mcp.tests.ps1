@@ -106,6 +106,22 @@ try {
     $report = $selected.content[0].text | ConvertFrom-Json
     Assert (!$selected.isError -and $report.files.Count -eq 1 -and $report.groups[0].incomplete_requests -eq 1) 'Selected filenames must be treated literally and preserve missing boundaries.'
 
+    $writer = [IO.File]::Open($first, [IO.FileMode]::Append, [IO.FileAccess]::Write,
+        ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    try {
+        $selected = Invoke-Tool 'analyze_telemetry_logs' @{ files = @('companion-first [test].jsonl') }
+        $report = $selected.content[0].text | ConvertFrom-Json
+        Assert (!$selected.isError -and $report.records -eq 3) 'MCP analysis must read a log held open by its writer.'
+        $bytes = [Text.Encoding]::UTF8.GetBytes($rows[3] + "`n")
+        $writer.Write($bytes, 0, $bytes.Length)
+        $writer.Flush()
+        $selected = Invoke-Tool 'analyze_telemetry_logs' @{ files = @('companion-first [test].jsonl') }
+        $report = $selected.content[0].text | ConvertFrom-Json
+        Assert (!$selected.isError -and $report.records -eq 4) 'The writer must remain usable after MCP analysis.'
+    } finally {
+        $writer.Dispose()
+    }
+
     foreach ($arguments in @(
         @{ files = @('..\unrelated.jsonl') },
         @{ files = @($unrelated) },

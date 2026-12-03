@@ -92,6 +92,47 @@ try {
 
     $json = & $analyzer -Path $first -AsJson | ConvertFrom-Json
     Assert ($json.capture_incomplete -and $json.groups[0].incomplete_requests -eq 1) 'Started but unfinished requests must not score as completed.'
+
+    $unicode = Join-Path $directory 'companion-unicode.jsonl'
+    try {
+        [IO.File]::WriteAllText($unicode, (Record 'unicode' $null 'process_started') + "`n", [Text.Encoding]::Unicode)
+        $report = & $analyzer -Path $unicode
+        Assert ($report.records -eq 1 -and !$report.capture_incomplete) 'BOM-detected UTF-16 records must retain their newline boundary.'
+    } finally {
+        [IO.File]::Delete($unicode)
+    }
+
+    $live = Join-Path $directory 'companion-live.jsonl'
+    $writer = [IO.File]::Open($live, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write,
+        ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    try {
+        $text = (Record 'live' $null 'process_started') + "`n" + (Record 'live' $null 'process_stopping')
+        $bytes = [Text.Encoding]::UTF8.GetBytes($text)
+        $writer.Write($bytes, 0, $bytes.Length)
+        $writer.Flush()
+        $report = & $analyzer -Path $live -WarningAction SilentlyContinue
+        Assert ($report.records -eq 1 -and $report.capture_incomplete -and $report.issues[0].category -eq 'incomplete_final_line') 'A valid but unterminated line may be in progress and must not be counted.'
+
+        $bytes = [Text.Encoding]::UTF8.GetBytes("`n")
+        $writer.Write($bytes, 0, $bytes.Length)
+        $writer.Flush()
+        $report = & $analyzer -Path $live
+        Assert ($report.records -eq 2 -and !$report.capture_incomplete) 'A completed line must be included on the next snapshot while the writer remains open.'
+
+        $bytes = [Text.Encoding]::UTF8.GetBytes('{"partial":')
+        $writer.Write($bytes, 0, $bytes.Length)
+        $writer.Flush()
+        $report = & $analyzer -Path $live -WarningAction SilentlyContinue
+        Assert ($report.records -eq 2 -and $report.issues[0].category -eq 'incomplete_final_line') 'A partial final JSON record must be reported without parsing it.'
+        $bytes = [Text.Encoding]::UTF8.GetBytes("`n")
+        $writer.Write($bytes, 0, $bytes.Length)
+        $writer.Flush()
+        $report = & $analyzer -Path $live -WarningAction SilentlyContinue
+        Assert ($report.issues[0].category -eq 'malformed_json') 'A newline-terminated malformed record must remain a malformed JSON issue.'
+    } finally {
+        $writer.Dispose()
+        [IO.File]::Delete($live)
+    }
     Write-Output 'Telemetry analyzer regression tests passed.'
 }
 finally {

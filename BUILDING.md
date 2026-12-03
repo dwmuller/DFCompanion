@@ -179,7 +179,8 @@ your client after updating. Existing client tool-approval controls still apply.
 - `analyze_telemetry_logs` reuses the [local analyzer](./tools/analyze-telemetry.ps1).
   Omit arguments to analyze all retained logs together, or pass `files`, an array
   of filenames returned by the listing tool. It does not accept arbitrary paths.
-  Incomplete captures remain analyzable, with warnings represented in the report.
+  Active logs are read without blocking the writer. Incomplete captures remain
+  analyzable, with warnings represented in the report.
 
 Telemetry tools are read-only and do not require DFHack or a running game.
 To review a different capture directory, add `-TelemetryDirectory` and its path
