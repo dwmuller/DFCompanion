@@ -52,6 +52,10 @@ const BUNDLED: &[(&str, &str)] = &[
         "fish-preparation-and-cooking.md",
         include_str!("../kb/articles/fish-preparation-and-cooking.md"),
     ),
+    (
+        "production-flow-management.md",
+        include_str!("../kb/articles/production-flow-management.md"),
+    ),
     // END BUNDLED ARTICLES - used by tools/promote-kb-article.ps1
 ];
 const MAX_ARTICLE_BYTES: usize = 16 * 1024;
