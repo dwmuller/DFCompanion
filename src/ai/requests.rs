@@ -67,6 +67,9 @@ impl<'a> Requests<'a> {
                 _ = self.cancel.cancelled() => {
                     emit("request_finished", json!({
                         "request": self.sequence, "outcome": "cancelled",
+                        "purpose": purpose, "estimated_input": estimated_input,
+                        "estimate_method": "application_estimate-v1",
+                        "serialized_json_estimate": serialized_json_estimate,
                         "latency_ms": started.elapsed().as_millis() as u64,
                         "usage": null,
                     }));
@@ -105,13 +108,14 @@ impl<'a> Requests<'a> {
                     }),
                 );
             }
-            let (retryable, delay, status, timed_out, message) = match result {
+            let (retryable, delay, status, timed_out, category, message) = match result {
                 Ok(Ok(response)) => return Ok(response),
                 Err(_) => (
                     true,
                     Duration::from_secs(1),
                     None,
                     true,
+                    "timeout",
                     format!("AI request timed out after {REQUEST_TIMEOUT_SECONDS} seconds."),
                 ),
                 Ok(Err(error)) => (
@@ -119,6 +123,7 @@ impl<'a> Requests<'a> {
                     retry_delay(&error),
                     error.status().map(|s| s.as_u16()),
                     transport_error(&error).is_some_and(reqwest::Error::is_timeout),
+                    failure_category(&error),
                     format!("AI request failed: {error}"),
                 ),
             };
@@ -126,9 +131,12 @@ impl<'a> Requests<'a> {
                 "request_finished",
                 json!({
                     "request": self.sequence, "purpose": purpose, "outcome": "error",
+                    "estimated_input": estimated_input,
+                    "estimate_method": "application_estimate-v1",
+                    "serialized_json_estimate": serialized_json_estimate,
                     "latency_ms": started.elapsed().as_millis() as u64,
                     "retryable": retryable, "http_status": status,
-                    "timeout": timed_out, "usage": null,
+                    "timeout": timed_out, "error_category": category, "usage": null,
                 }),
             );
             if !retryable || self.retried || delay > Duration::from_secs(30) {
@@ -146,6 +154,29 @@ impl<'a> Requests<'a> {
                 _ = tokio::time::sleep(delay) => {}
             }
         }
+    }
+}
+
+fn failure_category(error: &genai::Error) -> &'static str {
+    if let Some(transport) = transport_error(error) {
+        if transport.is_timeout() {
+            return "timeout";
+        }
+        if transport.is_connect() {
+            return "connection";
+        }
+        if transport.is_body() || transport.is_decode() {
+            return "response_body";
+        }
+    }
+    match error.status().map(|status| status.as_u16()) {
+        Some(401 | 403) => "authentication_or_permission",
+        Some(429) => "rate_limit",
+        Some(408 | 504) => "timeout",
+        Some(400..=499) => "http_client",
+        Some(500..=599) => "http_server",
+        Some(_) => "http_other",
+        None => "unknown",
     }
 }
 

@@ -31,6 +31,31 @@ const FILE_BYTES: u64 = 8 * 1024 * 1024;
 const RETAINED_FILES: usize = 8;
 static NEXT_OPERATION: AtomicU64 = AtomicU64::new(1);
 
+#[derive(Clone, Copy, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CancellationCause {
+    PlayerCancel,
+    HiddenInputRemoved,
+    Paused,
+    Clear,
+    Rollback,
+    FortressChanged,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum ToolFailureCategory {
+    InvalidArguments,
+    FortressUnavailable,
+    SessionCheck,
+    UnknownTool,
+    UnavailableContext,
+    QueryTask,
+    ToolCallLimit,
+    InputBudget,
+    Unknown,
+}
+
 #[derive(serde::Serialize)]
 pub(crate) struct RequestUsage {
     purpose: String,

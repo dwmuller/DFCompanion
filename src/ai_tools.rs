@@ -25,6 +25,7 @@ use crate::game_state::{
 use crate::geometry::{DEFAULT_PLAN_HEIGHT, DEFAULT_PLAN_WIDTH, MAX_PLAN_HEIGHT, MAX_PLAN_WIDTH};
 use crate::knowledge::{Article, KnowledgeBase};
 use crate::notes::NoteWorkspace;
+use crate::telemetry::ToolFailureCategory;
 
 pub const MAX_TOOL_CALLS_PER_TURN: usize = if cfg!(debug_assertions) { 40 } else { 20 };
 
@@ -47,7 +48,35 @@ const DEFAULT_REACTION_LIMIT: usize = 10;
 /// visible instead of silently corrupting the schema sent to the model.
 const SHORT_DESCRIPTION_LIMIT: usize = 180;
 
-type Handler = Box<dyn Fn(&GameState, Value) -> Result<Value, String> + Send + Sync>;
+/// Failure metadata stays separate from the unchanged JSON sent to the model.
+pub(crate) struct ToolOutput {
+    pub text: String,
+    pub error_category: Option<ToolFailureCategory>,
+}
+
+impl ToolOutput {
+    fn from_result(result: Result<Value, String>) -> Self {
+        match result {
+            Ok(value) => Self {
+                error_category: value
+                    .get("error")
+                    .is_some()
+                    .then_some(ToolFailureCategory::Unknown),
+                text: value.to_string(),
+            },
+            Err(error) => Self::error(ToolFailureCategory::Unknown, error),
+        }
+    }
+
+    pub(crate) fn error(category: ToolFailureCategory, message: impl Into<String>) -> Self {
+        Self {
+            text: json!({"error": message.into()}).to_string(),
+            error_category: Some(category),
+        }
+    }
+}
+
+type Handler = Box<dyn Fn(&GameState, Value) -> ToolOutput + Send + Sync>;
 
 struct ToolSpec {
     name: &'static str,
@@ -102,12 +131,22 @@ fn tool<A: DeserializeOwned>(
             // Arguments are validated first so bad calls fail the same way
             // regardless of game state. Every current tool reads fort data, so
             // the fortress gate and session check apply to all of them.
-            let parsed = parse_args(arguments)?;
+            let parsed = match parse_args(arguments) {
+                Ok(parsed) => parsed,
+                Err(error) => {
+                    return ToolOutput::error(ToolFailureCategory::InvalidArguments, error)
+                }
+            };
             if !game.map_loaded() {
-                return Err(NO_FORTRESS_LOADED.to_owned());
+                return ToolOutput::error(
+                    ToolFailureCategory::FortressUnavailable,
+                    NO_FORTRESS_LOADED,
+                );
             }
-            game.check_session()?;
-            run(game, parsed)
+            if let Err(error) = game.check_session() {
+                return ToolOutput::error(ToolFailureCategory::SessionCheck, error);
+            }
+            ToolOutput::from_result(run(game, parsed))
         }),
     }
 }
@@ -122,9 +161,12 @@ fn note_tool(
         name,
         description,
         schema: json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false}),
-        handler: Box::new(
-            |_, _| Err("Note tools are available only during an AI turn.".to_owned()),
-        ),
+        handler: Box::new(|_, _| {
+            ToolOutput::error(
+                ToolFailureCategory::UnavailableContext,
+                "Note tools are available only during an AI turn.",
+            )
+        }),
     }
 }
 
@@ -1057,6 +1099,15 @@ pub fn execute_knowledge(
     name: &str,
     arguments: Value,
 ) -> Option<String> {
+    execute_knowledge_classified(base, staged, name, arguments).map(|output| output.text)
+}
+
+pub(crate) fn execute_knowledge_classified(
+    base: &KnowledgeBase,
+    staged: &mut Vec<Article>,
+    name: &str,
+    arguments: Value,
+) -> Option<ToolOutput> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Query {
@@ -1068,8 +1119,8 @@ pub fn execute_knowledge(
     struct Id {
         id: String,
     }
-    let result: Result<Value, String> = match name {
-        "search_knowledge" => parse_args::<Query>(arguments).and_then(|args| {
+    let result = match name {
+        "search_knowledge" => with_args::<Query>(arguments, |args| {
             let matches = base.search_with_staged(&args.query, staged)?;
             let offset = args.offset.unwrap_or(0);
             let page: Vec<_> = matches
@@ -1082,7 +1133,7 @@ pub fn execute_knowledge(
                 .then_some(offset.saturating_add(page.len()));
             Ok(json!({"articles": page, "next_offset": next_offset}))
         }),
-        "read_knowledge" => parse_args::<Id>(arguments).and_then(|args| {
+        "read_knowledge" => with_args::<Id>(arguments, |args| {
             staged
                 .iter()
                 .find(|article| article.id == args.id)
@@ -1090,7 +1141,7 @@ pub fn execute_knowledge(
                 .map_or_else(|| base.read(&args.id), Ok)
                 .map(|article| json!(article))
         }),
-        "create_knowledge" => parse_args::<Article>(arguments).and_then(|article| {
+        "create_knowledge" => with_args::<Article>(arguments, |article| {
             if !base.editing_enabled() {
                 return Err("Candidate article editing is disabled.".to_owned());
             }
@@ -1101,15 +1152,19 @@ pub fn execute_knowledge(
         }),
         _ => return None,
     };
-    Some(
-        result
-            .unwrap_or_else(|error| json!({"error": error}))
-            .to_string(),
-    )
+    Some(result)
 }
 
 /// Dispatches only the explicitly registered notebook tools.
 pub fn execute_note(workspace: &mut NoteWorkspace, name: &str, arguments: Value) -> Option<String> {
+    execute_note_classified(workspace, name, arguments).map(|output| output.text)
+}
+
+pub(crate) fn execute_note_classified(
+    workspace: &mut NoteWorkspace,
+    name: &str,
+    arguments: Value,
+) -> Option<ToolOutput> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Query {
@@ -1139,8 +1194,8 @@ pub fn execute_note(workspace: &mut NoteWorkspace, name: &str, arguments: Value)
         text: String,
     }
 
-    let result: Result<Value, String> = match name {
-        "search_notes" => parse_args::<Query>(arguments).map(|args| {
+    let result = match name {
+        "search_notes" => with_args::<Query>(arguments, |args| {
             let query = args.query.to_lowercase();
             let matches: Vec<_> = workspace.notes().iter()
                 .filter(|note| note.text().to_lowercase().contains(&query))
@@ -1148,10 +1203,11 @@ pub fn execute_note(workspace: &mut NoteWorkspace, name: &str, arguments: Value)
                 .take(11)
                 .map(|note| json!({"id": note.id(), "source": note.source(), "excerpt": note.text().chars().take(200).collect::<String>()}))
                 .collect();
-            let next_offset = (matches.len() > 10).then_some(args.offset.unwrap_or(0).saturating_add(10));
-            json!({"notes": &matches[..matches.len().min(10)], "next_offset": next_offset})
+            let next_offset =
+                (matches.len() > 10).then_some(args.offset.unwrap_or(0).saturating_add(10));
+            Ok(json!({"notes": &matches[..matches.len().min(10)], "next_offset": next_offset}))
         }),
-        "read_note" => parse_args::<Read>(arguments).and_then(|args| {
+        "read_note" => with_args::<Read>(arguments, |args| {
             workspace.notes().find(&args.id).map(|note| {
                 let offset = args.offset.unwrap_or(0);
                 let chunk: String = note.text().chars().skip(offset).take(1000).collect();
@@ -1161,16 +1217,35 @@ pub fn execute_note(workspace: &mut NoteWorkspace, name: &str, arguments: Value)
             })
                 .ok_or_else(|| format!("Note {} was not found.", args.id))
         }),
-        "create_note" => parse_args::<Text>(arguments).and_then(|args| workspace.create(args.text).map(|note| json!({"id": note.id(), "source": note.source()}))),
-        "edit_note" => parse_args::<Edit>(arguments).and_then(|args| workspace.edit(&args.id, args.text).map(|note| json!({"id": note.id(), "source": note.source()}))),
-        "delete_note" => parse_args::<Id>(arguments).and_then(|args| workspace.delete(&args.id).map(|()| json!({"deleted": args.id}))),
+        "create_note" => with_args::<Text>(arguments, |args| {
+            workspace
+                .create(args.text)
+                .map(|note| json!({"id": note.id(), "source": note.source()}))
+        }),
+        "edit_note" => with_args::<Edit>(arguments, |args| {
+            workspace
+                .edit(&args.id, args.text)
+                .map(|note| json!({"id": note.id(), "source": note.source()}))
+        }),
+        "delete_note" => with_args::<Id>(arguments, |args| {
+            workspace
+                .delete(&args.id)
+                .map(|()| json!({"deleted": args.id}))
+        }),
         _ => return None,
     };
-    Some(
-        result
-            .unwrap_or_else(|error| json!({"error": error}))
-            .to_string(),
-    )
+    Some(result)
+}
+
+/// Preserves validation categories before downstream string errors are flattened.
+fn with_args<T: DeserializeOwned>(
+    arguments: Value,
+    run: impl FnOnce(T) -> Result<Value, String>,
+) -> ToolOutput {
+    match parse_args(arguments) {
+        Ok(arguments) => ToolOutput::from_result(run(arguments)),
+        Err(error) => ToolOutput::error(ToolFailureCategory::InvalidArguments, error),
+    }
 }
 
 /// Deserializes tool arguments into a typed struct. Argument structs should use
@@ -1185,14 +1260,20 @@ fn parse_args<T: DeserializeOwned>(arguments: Value) -> Result<T, String> {
     serde_json::from_value(arguments).map_err(|error| format!("Invalid tool arguments: {error}"))
 }
 
-async fn run(game_state: &GameState, name: &str, arguments: Value) -> Result<Value, String> {
-    let spec = registry()
-        .iter()
-        .find(|spec| spec.name == name)
-        .ok_or_else(|| format!("Unknown tool: {name}"))?;
-    game_state
-        .run(move |game| (spec.handler)(game, arguments))
+async fn run(game_state: &GameState, name: &str, arguments: Value) -> ToolOutput {
+    let Some(spec) = registry().iter().find(|spec| spec.name == name) else {
+        return ToolOutput::error(
+            ToolFailureCategory::UnknownTool,
+            format!("Unknown tool: {name}"),
+        );
+    };
+    match game_state
+        .run(move |game| Ok((spec.handler)(game, arguments)))
         .await
+    {
+        Ok(output) => output,
+        Err(error) => ToolOutput::error(ToolFailureCategory::QueryTask, error),
+    }
 }
 
 /// Runs a tool call and returns the JSON text to send back to the model.
@@ -1202,19 +1283,27 @@ pub async fn execute(game_state: &GameState, call: &ToolCall) -> String {
 }
 
 pub async fn execute_named(game_state: &GameState, name: &str, arguments: Value) -> String {
-    if name == "tool_help" {
-        return execute_help(arguments).to_string();
-    }
-    if is_note_tool(name) {
-        return json!({"error": "Note tools are available only during an AI turn."}).to_string();
-    }
-    run(game_state, name, arguments)
-        .await
-        .unwrap_or_else(|error| json!({"error": error}))
-        .to_string()
+    execute_classified(game_state, name, arguments).await.text
 }
 
-fn execute_help(arguments: Value) -> Value {
+pub(crate) async fn execute_classified(
+    game_state: &GameState,
+    name: &str,
+    arguments: Value,
+) -> ToolOutput {
+    if name == "tool_help" {
+        return execute_help(arguments);
+    }
+    if is_note_tool(name) {
+        return ToolOutput::error(
+            ToolFailureCategory::UnavailableContext,
+            "Note tools are available only during an AI turn.",
+        );
+    }
+    run(game_state, name, arguments).await
+}
+
+fn execute_help(arguments: Value) -> ToolOutput {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct ToolHelpArgs {
@@ -1223,13 +1312,13 @@ fn execute_help(arguments: Value) -> Value {
 
     match parse_args::<ToolHelpArgs>(arguments) {
         Ok(args) => match describe_tool(&args.name) {
-            Ok(help) => json!({
+            Ok(help) => ToolOutput::from_result(Ok(json!({
                 "tool": args.name,
                 "help": help,
-            }),
-            Err(error) => json!({"error": error}),
+            }))),
+            Err(error) => ToolOutput::error(ToolFailureCategory::UnknownTool, error),
         },
-        Err(error) => json!({"error": error}),
+        Err(error) => ToolOutput::error(ToolFailureCategory::InvalidArguments, error),
     }
 }
 

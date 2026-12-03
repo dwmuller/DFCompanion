@@ -622,9 +622,8 @@ fn cancelling_an_unnotified_turn_discards_its_hidden_input() {
     let mut session = ChatSession::new(now);
     let effects = session.handle(
         &context(now),
-        ChatEvent::UserRequest {
+        ChatEvent::StartupOrientation {
             text: "[Automatic session start]".to_owned(),
-            id: None,
         },
     );
     let (turn_id, _, _, cancel) = started_turn(&effects).unwrap();
@@ -645,9 +644,8 @@ fn should_discard_deferred_orientation_without_losing_visible_inputs_when_unload
     session.handle(&ctx, ChatEvent::SetPaused(true));
     session.handle(
         &ctx,
-        ChatEvent::UserRequest {
+        ChatEvent::StartupOrientation {
             text: "[Automatic session start]".to_owned(),
-            id: None,
         },
     );
     session.handle(&ctx, user("Keep this", 1));
@@ -669,9 +667,8 @@ fn should_preserve_an_in_flight_user_request_when_discarding_queued_orientation(
         started_turn(&session.handle(&ctx, user("first", 1))).unwrap();
     session.handle(
         &ctx,
-        ChatEvent::UserRequest {
+        ChatEvent::StartupOrientation {
             text: "[Automatic session start]".to_owned(),
-            id: None,
         },
     );
     session.handle(&ctx, game_report("report", 2));
@@ -830,6 +827,8 @@ fn a_periodic_check_asks_whether_the_game_runs_before_starting_a_turn() {
 
     let effects = session.handle(&context(due), ChatEvent::GameRunning(Some(true)));
     let (_, prompt, ..) = started_turn(&effects).expect("a running game gets a check");
+    assert_eq!(prompt.kind.telemetry_source(), "periodic_check");
+    assert!(!prompt.kind.is_user_interaction());
     assert_eq!(prompt.included_inputs, 1);
     assert_eq!(session.flush_deadline(), None);
 }
@@ -1346,6 +1345,25 @@ fn should_cancel_compaction_and_retry_when_resuming() {
     session.handle(&ctx, compaction_finished(id, compacted("stale", &history)));
     assert_ne!(session.history().summary(), "stale");
     assert!(started_compaction(&session.handle(&ctx, ChatEvent::SetPaused(false))).is_some());
+}
+
+#[test]
+fn should_preserve_periodic_source_when_compaction_gates_report_processing() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new(now);
+    drive_past_compaction_threshold(&mut session, now);
+    session.handle(&ctx, game_report("pending", 901));
+    let (id, _, _) =
+        started_compaction(&session.handle(&ctx, ChatEvent::GameRunning(Some(true)))).unwrap();
+    let effects = session.handle(
+        &ctx,
+        compaction_finished(id, compacted("summary", &History::default())),
+    );
+    let (_, prompt, ..) = started_turn(&effects).unwrap();
+    assert_eq!(prompt.kind.telemetry_source(), "periodic_check");
+    assert!(!prompt.kind.is_user_interaction());
+    assert_eq!(prompt.included_inputs, 1);
 }
 
 /// Completes whatever work the effects start — a turn or a compaction — until

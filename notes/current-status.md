@@ -8,6 +8,12 @@
   effects by model/profile and source fingerprint. Check file rotation and
   telemetry warnings during longer sessions. Debug builds intentionally use
   looser development limits; KR jobs remain outside Companion telemetry.
+  Use the [local analyzer](../tools/analyze-telemetry.ps1) on supplied captures.
+  The latest live capture showed consistent orientation, player and report
+  source labels; validate periodic-check labels and known cancellation/tool-
+  failure categories in future live captures, including pause/resume and
+  fortress changes. Keep legacy orientation and missing cache observations
+  explicitly unknown.
   At each review of supplied or explicitly inspected local captures, tell the
   player when the evidence supports a change, explain the recommendation, and
   distinguish actionable findings from questions needing more data. Do not
@@ -71,8 +77,6 @@
 - Verify normal plugin event delivery after the Windows socket-timeout
   correction. The already-accepted test event was cleared from the pending
   retry slot with the player's approval.
-- Verify compaction recovery with the live provider after both the original and
-  no-reasoning retry exhausted the previous 2,560-token output cap.
 - Exercise geometry questions with one or more AI providers. Refine the compact
   representation only if live responses show ambiguity in directions, levels,
   or place relationships.

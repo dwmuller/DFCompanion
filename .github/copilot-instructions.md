@@ -18,6 +18,9 @@ Lua RPC and plugin scripts.
     - Rust cargo over shell-based cargo commands.
     - For DFHack CLI tasks, use the DFHack MCP tool when
       available; otherwise use shell commands.
+    - For Companion telemetry reviews, use `list_telemetry_logs` and
+      `analyze_telemetry_logs` from the project's `dfcompanion-dev` MCP server
+      when available. It also provides the existing `dfhack_run` tool.
   - Known exceptions:
     - Use shell commands for CMake tasks when no MCP equivalents are available.
     - If any MCP tool that replaces shell commands is failing, notify the user

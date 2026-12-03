@@ -20,6 +20,16 @@ prepare underlying infrastructure.
   When reproducible, investigate whether size limits need to be relaxed
   generally or situationally, and provide recovery that preserves history and
   pending user context where possible.
+- Investigate increasing the initial compaction output allowance while respecting
+  the configured profile limit and preserving bounded recovery. In the
+  2026-12-03 Haiku/OpenAI Responses capture, both compactions hit the initial
+  2,560-token limit and succeeded on retry at 2,885 and 2,834 reported output
+  tokens. Compare summary quality and other models before choosing a general
+  default; this is evidence for a candidate, not an empirically established cap.
+- Allow the local telemetry analyzer and development MCP server to read an
+  active Windows log without interrupting the writer. The current reader
+  conflicts with an open writer; handle concurrent partial lines and incomplete
+  operations explicitly and test that the snapshot does not block logging.
 - Revisit the game time representation. Consider a machine-readable form of year
   plus ticks since the start of that year, and/or a fixed-width, zero-padded
   string format (for example `YYYYY-MM-DD:TTTT`) so that dates sort correctly as
@@ -34,8 +44,9 @@ prepare underlying infrastructure.
 Items that are primarily about the mechanics of AI interactions.
 
 - Review live Companion telemetry distributions and quality before tightening
-  development limits. Add an analysis workflow for estimator error, per-tool
-  contribution, compaction savings/cache effects and automatic-turn yield;
+  development limits. Use the [analysis workflow](../tools/analyze-telemetry.ps1)
+  for estimator error, per-tool contribution, compaction savings/cache effects
+  and automatic-turn yield;
   include failed, cancelled and guard-limited attempts rather than treating
   current ceilings as the full distribution.
   - Investigate model- and adapter-dependent input-estimation error and
@@ -43,17 +54,6 @@ Items that are primarily about the mechanics of AI interactions.
     more initial input tokens than estimated, causing even small roster results
     to be omitted at the 32,768-token context setting. Compare protocols
     separately before attributing the difference to the model.
-  - Distinguish startup orientation, player requests, game-report turns, and
-    periodic checks in metadata-only telemetry. The current user-interaction
-    flag also includes orientation, complicating automatic-turn yield and
-    latency analysis.
-  - Record privacy-safe cancellation/discard and tool-failure categories where
-    they can be determined, without recording tool arguments, results, provider
-    error bodies, or conversation content. Preserve unknown as unknown; use
-    these categories to interpret retries and interrupted operations.
-  - Summarize reported prompt tokens per automatic turn and suppressed answer;
-    keep cache-token availability explicit and do not infer cache hits, misses,
-    or monetary costs from absent provider usage fields.
 - Add separate metadata-only Knowledge Researcher job telemetry so research
   budget stops can be investigated without mixing research with Companion
   tuning. Correlate jobs, provider requests, and tool calls; record model/profile,

@@ -501,6 +501,9 @@ pub(crate) fn history_after_turn(history: &History, prompt: &Prompt, answer: &st
 /// the AI.
 #[derive(Clone, Debug)]
 pub enum AiInput {
+    StartupOrientation {
+        text: String,
+    },
     UserRequest {
         text: String,
         id: Option<NotificationId>,
@@ -514,19 +517,38 @@ pub enum AiInput {
 impl AiInput {
     pub fn notification_id(&self) -> Option<NotificationId> {
         match self {
+            AiInput::StartupOrientation { .. } => None,
             AiInput::UserRequest { id, .. } | AiInput::GameReport { id, .. } => *id,
         }
+    }
+
+    pub fn is_request(&self) -> bool {
+        matches!(
+            self,
+            Self::UserRequest { .. } | Self::StartupOrientation { .. }
+        )
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PromptKind {
     UserRequest,
+    StartupOrientation,
     Automated,
+    PeriodicCheck,
 }
 impl PromptKind {
     pub fn is_user_interaction(&self) -> bool {
-        *self == PromptKind::UserRequest
+        matches!(self, Self::UserRequest | Self::StartupOrientation)
+    }
+
+    pub fn telemetry_source(&self) -> &'static str {
+        match self {
+            Self::UserRequest => "player_request",
+            Self::StartupOrientation => "startup_orientation",
+            Self::Automated => "game_report",
+            Self::PeriodicCheck => "periodic_check",
+        }
     }
 }
 
@@ -622,7 +644,7 @@ pub fn build_prompt_with_notes(
     let requests = pending_input
         .iter()
         .take_while(|&i| {
-            if let AiInput::UserRequest { text, .. } = i {
+            if let AiInput::UserRequest { text, .. } | AiInput::StartupOrientation { text } = i {
                 content.push('\n');
                 content.push_str(text);
                 // Note: We don't assume that summing estimates for
@@ -641,6 +663,13 @@ pub fn build_prompt_with_notes(
         })
         .collect::<Vec<_>>();
     let mut included_inputs = requests.len();
+    if included_inputs > 0
+        && requests
+            .iter()
+            .all(|input| matches!(input, AiInput::StartupOrientation { .. }))
+    {
+        kind = PromptKind::StartupOrientation;
+    }
     let mut through = requests.iter().rev().find_map(|i| i.notification_id());
     if included_inputs == 0 {
         kind = PromptKind::Automated;
@@ -655,10 +684,7 @@ pub fn build_prompt_with_notes(
             );
         }
         content_tokens = estimate_token_count(&content);
-        if pending_input
-            .iter()
-            .any(|i| matches!(i, AiInput::UserRequest { .. }))
-        {
+        if pending_input.iter().any(AiInput::is_request) {
             content.push_str(REPORT_PENDING_MSG);
         }
         let reports = pending_input
@@ -1116,6 +1142,7 @@ impl AiRuntime {
             "turn_context",
             serde_json::json!({
                 "user_interaction": prompt.kind.is_user_interaction(),
+                "turn_source": prompt.kind.telemetry_source(),
                 "included_inputs": prompt.included_inputs,
                 "estimates": prompt.token_estimates,
                 "summary_tokens": estimate_token_count(history.summary()),
@@ -1321,7 +1348,9 @@ impl AiRuntime {
                 let mut attempted_tokens = None;
                 let mut omitted = false;
                 let mut executed = false;
+                let mut error_category;
                 let result = if let Some(message) = call_count_error {
+                    error_category = Some(crate::telemetry::ToolFailureCategory::ToolCallLimit);
                     serde_json::json!({"error": message}).to_string()
                 } else {
                     executed = true;
@@ -1330,20 +1359,20 @@ impl AiRuntime {
                     let note_result = if crate::ai_tools::is_note_tool(&call.fn_name)
                         && !self.game_state.map_loaded()
                     {
-                        Some(
-                            serde_json::json!({"error": crate::ai_tools::NO_FORTRESS_LOADED})
-                                .to_string(),
-                        )
+                        Some(crate::ai_tools::ToolOutput::error(
+                            crate::telemetry::ToolFailureCategory::FortressUnavailable,
+                            crate::ai_tools::NO_FORTRESS_LOADED,
+                        ))
                     } else {
                         workspace.as_mut().and_then(|notes| {
-                            crate::ai_tools::execute_note(
+                            crate::ai_tools::execute_note_classified(
                                 notes,
                                 &call.fn_name,
                                 call.fn_arguments.clone(),
                             )
                         })
                     };
-                    let knowledge_result = crate::ai_tools::execute_knowledge(
+                    let knowledge_result = crate::ai_tools::execute_knowledge_classified(
                         &self.knowledge,
                         &mut knowledge_candidates,
                         &call.fn_name,
@@ -1351,14 +1380,24 @@ impl AiRuntime {
                     );
                     let result = match note_result.or(knowledge_result) {
                         Some(result) => result,
-                        None => crate::ai_tools::execute(&self.game_state, call).await,
+                        None => {
+                            crate::ai_tools::execute_classified(
+                                &self.game_state,
+                                &call.fn_name,
+                                call.fn_arguments.clone(),
+                            )
+                            .await
+                        }
                     };
+                    error_category = result.error_category;
+                    let result = result.text;
                     let result_tokens = estimate_token_count(&result);
                     attempted_tokens = Some(result_tokens);
                     if result_tokens <= remaining {
                         result
                     } else {
                         omitted = true;
+                        error_category = Some(crate::telemetry::ToolFailureCategory::InputBudget);
                         input_omitted = true;
                         emit(
                             "guard",
@@ -1391,6 +1430,7 @@ impl AiRuntime {
                     serde_json::json!({
                         "request": provider.sequence(),
                         "tool": tool_name, "executed": executed, "error": error, "omitted": omitted,
+                        "error_category": error_category,
                         "attempted_tokens": attempted_tokens, "returned_tokens": returned_tokens,
                         "returned_bytes": result.len(),
                         "remaining_tokens": remaining,

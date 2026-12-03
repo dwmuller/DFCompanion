@@ -1,5 +1,51 @@
 use super::*;
 
+#[tokio::test]
+async fn should_classify_known_dispatch_failures_without_changing_tool_responses() {
+    let game = game_state_with(LifecycleState::Unreachable);
+    for (name, arguments, category) in [
+        (
+            "get_fortress_overview",
+            json!({"unexpected": "private value"}),
+            ToolFailureCategory::InvalidArguments,
+        ),
+        (
+            "get_fortress_overview",
+            json!({}),
+            ToolFailureCategory::FortressUnavailable,
+        ),
+        (
+            "private_unknown_tool",
+            json!({}),
+            ToolFailureCategory::UnknownTool,
+        ),
+        (
+            "tool_help",
+            json!({}),
+            ToolFailureCategory::InvalidArguments,
+        ),
+        (
+            "tool_help",
+            json!({"name": "private_unknown_tool"}),
+            ToolFailureCategory::UnknownTool,
+        ),
+        (
+            "read_note",
+            json!({"id": "n1"}),
+            ToolFailureCategory::UnavailableContext,
+        ),
+    ] {
+        let output = execute_classified(&game, name, arguments.clone()).await;
+        assert_eq!(output.error_category, Some(category));
+        assert_eq!(output.text, execute_named(&game, name, arguments).await);
+        let payload: Value = serde_json::from_str(&output.text).unwrap();
+        assert_eq!(payload.as_object().unwrap().len(), 1);
+        assert!(payload["error"].is_string());
+    }
+    let opaque = ToolOutput::from_result(Err("private opaque error".to_owned()));
+    assert_eq!(opaque.error_category, Some(ToolFailureCategory::Unknown));
+}
+
 #[test]
 fn should_search_and_read_staged_knowledge_before_it_is_saved() {
     let path = std::env::temp_dir().join(format!(
@@ -36,6 +82,32 @@ fn should_search_and_read_staged_knowledge_before_it_is_saved() {
     assert!(result.contains("unique test article"));
     assert!(!path.join("test-subject.md").exists());
     std::fs::remove_dir(path).unwrap();
+}
+
+#[test]
+fn should_classify_local_tool_argument_failures_before_losing_error_structure() {
+    let mut workspace = NoteWorkspace::new(
+        crate::notes::Notes::default(),
+        std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1)),
+    );
+    let note = execute_note_classified(&mut workspace, "read_note", json!({})).unwrap();
+    assert_eq!(
+        note.error_category,
+        Some(ToolFailureCategory::InvalidArguments)
+    );
+    let unknown_note =
+        execute_note_classified(&mut workspace, "read_note", json!({"id": "missing"})).unwrap();
+    assert_eq!(
+        unknown_note.error_category,
+        Some(ToolFailureCategory::Unknown)
+    );
+    let base = KnowledgeBase::load(None).unwrap();
+    let knowledge =
+        execute_knowledge_classified(&base, &mut Vec::new(), "read_knowledge", json!({})).unwrap();
+    assert_eq!(
+        knowledge.error_category,
+        Some(ToolFailureCategory::InvalidArguments)
+    );
 }
 use crate::game_state::{LifecycleState, LifecycleStatus};
 use crate::notifications::{NotificationHistory, Notifier};

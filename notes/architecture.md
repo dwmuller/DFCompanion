@@ -147,6 +147,37 @@ for correlated turn telemetry, while the total also initializes runtime budgetin
 Telemetry owns provider-usage normalization and preserves the JSONL field names.
 This keeps operational estimates independent of whether telemetry is enabled.
 
+Startup orientation is an explicit input variant, not inferred from a missing
+notification ID. Prompt kinds preserve their existing interaction semantics while
+providing a separate telemetry source label. Report-only turns initiated by
+periodic checks are marked separately; no new periodic work is manufactured.
+Player requests take precedence in mixed orientation/request batches.
+The session emits bounded cancellation causes before signalling existing tokens.
+These events can occur outside the operation task: correlate their run ID and
+turn/compaction ID with dispatch or terminal records, not an ambient operation ID.
+Late stale results retain their existing discard semantics.
+
+Tool dispatch keeps typed failure categories alongside the unchanged JSON text
+returned to the model. Argument validation, fortress availability, session checks,
+unknown tools and missing context have known categories; opaque game/notebook/
+knowledge failures stay unknown. Runtime guards classify call-limit and omitted
+result errors. Provider categories derive from structured transport/status data,
+not error-message matching. Neither category path serializes private error text.
+
+The local PowerShell telemetry analyzer joins rotated files by run and operation
+ID and groups results by build fingerprint and full effective settings. It
+includes unsuccessful attempts, reported-usage coverage, suppressed-turn prompt
+usage, estimator ratios, tool contributions and compaction measurements. Legacy
+orientation remains ambiguous. Loss markers, partial lines, missing boundaries
+and mismatched terminal counters flag incomplete captures. Cache observations
+remain measurements, not causal compaction effects or monetary costs.
+The project-only `dfcompanion-dev` stdio MCP server wraps this analyzer and lists
+logs in a launch-configured telemetry directory. Tool inputs select only listed
+filenames, not arbitrary paths; analyzer warnings stay inside the report rather
+than corrupting JSON-RPC stdout. DFHack resolution is deferred to `dfhack_run`,
+so telemetry review has no game dependency. These are development tools, not
+tools exposed to the in-game Companion or Knowledge Researcher.
+
 `ai::requests` performs provider calls with one shared transient retry budget per
 turn/compaction, cancellation-aware delay and a finite request deadline. Only
 transport failures and selected transient statuses are eligible; explicit provider

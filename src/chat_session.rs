@@ -28,6 +28,7 @@ use crate::{
     events::GameEvent,
     notes::{Note, NoteSource, Notes},
     notifications::{DisplayMessage, DisplayMessageKind, InputState, NotificationId},
+    telemetry::CancellationCause,
 };
 
 /// How often the AI gets a turn on its own while the game is running.
@@ -77,6 +78,10 @@ pub enum ChatEvent {
     UserRequest {
         text: String,
         id: Option<NotificationId>,
+    },
+    /// Hidden orientation after restoring a fortress's saved chat state.
+    StartupOrientation {
+        text: String,
     },
     /// A game report for the AI. It waits for a turn started by something else
     /// or by the flush timer. `id` is the id of the notification that displays
@@ -207,6 +212,31 @@ struct InFlight {
 struct InFlightCompaction {
     compaction_id: u64,
     cancel: CancellationToken,
+    periodic_check: bool,
+}
+
+impl InFlight {
+    fn request_cancel(&self, cause: CancellationCause) {
+        if !self.cancel.is_cancelled() {
+            crate::telemetry::emit(
+                "cancellation_requested",
+                serde_json::json!({"kind": "turn", "turn_id": self.turn_id, "cause": cause}),
+            );
+        }
+        self.cancel.cancel();
+    }
+}
+
+impl InFlightCompaction {
+    fn request_cancel(&self, cause: CancellationCause) {
+        if !self.cancel.is_cancelled() {
+            crate::telemetry::emit(
+                "cancellation_requested",
+                serde_json::json!({"kind": "compaction", "compaction_id": self.compaction_id, "cause": cause}),
+            );
+        }
+        self.cancel.cancel();
+    }
 }
 
 /// A completed turn, retained so its inputs' user text can be recovered if the
@@ -347,10 +377,10 @@ impl ChatSession {
     /// mistaken for work in the new session.
     pub fn reset_for_fortress(&mut self, now: Instant) {
         if let Some(in_flight) = &self.in_flight {
-            in_flight.cancel.cancel();
+            in_flight.request_cancel(CancellationCause::FortressChanged);
         }
         if let Some(compaction) = &self.in_flight_compaction {
-            compaction.cancel.cancel();
+            compaction.request_cancel(CancellationCause::FortressChanged);
         }
         let paused = self.paused;
         let next_turn_id = self.next_turn_id;
@@ -380,10 +410,7 @@ impl ChatSession {
     }
 
     pub fn pending_user_message_count(&self) -> usize {
-        self.queue
-            .iter()
-            .filter(|i| matches!(i, AiInput::UserRequest { .. }))
-            .count()
+        self.queue.iter().filter(|i| i.is_request()).count()
     }
 
     /// The id of the newest queued input that has a notification. Everything
@@ -423,15 +450,20 @@ impl ChatSession {
     #[instrument(level = "trace", skip_all, fields(event = event.variant_name()))]
     fn step(&mut self, context: &Context, event: ChatEvent, effects: &mut Vec<ChatEffect>) {
         match event {
-            ChatEvent::UserRequest { text, id } => {
+            ChatEvent::UserRequest { .. } | ChatEvent::StartupOrientation { .. } => {
+                let input = match event {
+                    ChatEvent::UserRequest { text, id } => AiInput::UserRequest { text, id },
+                    ChatEvent::StartupOrientation { text } => AiInput::StartupOrientation { text },
+                    _ => unreachable!(),
+                };
                 tracing::trace!(
-                    user_request_id = ?id,
+                    user_request_id = ?input.notification_id(),
                     "Handling user request"
                 );
-                self.queue.push_back(AiInput::UserRequest { text, id });
+                self.queue.push_back(input);
                 self.flush_at = None;
                 self.next_check = context.now + PERIODIC_CHECK_INTERVAL;
-                self.try_start_turn(context, effects);
+                self.try_start_turn(context, effects, false);
             }
             ChatEvent::Report { event, id } => {
                 tracing::trace!(
@@ -451,7 +483,7 @@ impl ChatSession {
                     && context.has_configuration()
                 {
                     self.next_check = context.now + PERIODIC_CHECK_INTERVAL;
-                    self.try_start_turn(context, effects);
+                    self.try_start_turn(context, effects, false);
                 }
             }
             ChatEvent::CheckDue => {
@@ -473,7 +505,7 @@ impl ChatSession {
                     && context.has_configuration()
                 {
                     self.flush_at = None;
-                    self.try_start_turn(context, effects);
+                    self.try_start_turn(context, effects, true);
                 }
             }
             ChatEvent::TurnFinished { turn_id, result } => {
@@ -493,7 +525,7 @@ impl ChatSession {
             }
             ChatEvent::CancelTurn => {
                 if let Some(in_flight) = &self.in_flight {
-                    in_flight.cancel.cancel();
+                    in_flight.request_cancel(CancellationCause::PlayerCancel);
                 }
             }
             ChatEvent::CancelUnnotifiedTurn => {
@@ -504,7 +536,7 @@ impl ChatSession {
                 let mut index = 0;
                 self.queue.retain(|input| {
                     let keep = index < in_flight_inputs
-                        || !matches!(input, AiInput::UserRequest { id: None, .. });
+                        || !(input.is_request() && input.notification_id().is_none());
                     index += 1;
                     keep
                 });
@@ -516,7 +548,7 @@ impl ChatSession {
                         .all(|input| input.notification_id().is_none());
                     if all_unnotified {
                         in_flight.discard_on_cancel = true;
-                        in_flight.cancel.cancel();
+                        in_flight.request_cancel(CancellationCause::HiddenInputRemoved);
                     }
                 }
             }
@@ -528,7 +560,7 @@ impl ChatSession {
                 if paused {
                     self.flush_at = None;
                     if let Some(in_flight) = self.in_flight.take() {
-                        in_flight.cancel.cancel();
+                        in_flight.request_cancel(CancellationCause::Paused);
                         if let Some(through) = in_flight.prompt.through {
                             effects.push(ChatEffect::TransitionInputs {
                                 through,
@@ -538,10 +570,10 @@ impl ChatSession {
                         }
                     }
                     if let Some(compaction) = self.in_flight_compaction.take() {
-                        compaction.cancel.cancel();
+                        compaction.request_cancel(CancellationCause::Paused);
                     }
                 } else if !self.queue.is_empty() && !matches!(context.configuration, Ok(None)) {
-                    self.try_start_turn(context, effects);
+                    self.try_start_turn(context, effects, false);
                 }
             }
             ChatEvent::Resume => {
@@ -552,7 +584,7 @@ impl ChatSession {
             ChatEvent::BeginClear => {
                 self.clearing = true;
                 if let Some(in_flight) = self.in_flight.take() {
-                    in_flight.cancel.cancel();
+                    in_flight.request_cancel(CancellationCause::Clear);
                     if let Some(through) = in_flight.prompt.through {
                         effects.push(ChatEffect::TransitionInputs {
                             through,
@@ -562,7 +594,7 @@ impl ChatSession {
                     }
                 }
                 if let Some(compaction) = self.in_flight_compaction.take() {
-                    compaction.cancel.cancel();
+                    compaction.request_cancel(CancellationCause::Clear);
                 }
             }
             ChatEvent::FinishClear { target } => {
@@ -585,7 +617,7 @@ impl ChatSession {
             }
             ChatEvent::RestartPending => {
                 if self.pending_user_message_count() > 0 {
-                    self.try_start_turn(context, effects);
+                    self.try_start_turn(context, effects, false);
                 }
             }
             ChatEvent::RememberNote { id, text } => {
@@ -686,7 +718,12 @@ impl ChatSession {
 
     /// Starts a turn if nothing prevents it: processing is not blocked, no turn
     /// is in flight, and there is something to send.
-    fn try_start_turn(&mut self, context: &Context, effects: &mut Vec<ChatEffect>) {
+    fn try_start_turn(
+        &mut self,
+        context: &Context,
+        effects: &mut Vec<ChatEffect>,
+        periodic_check: bool,
+    ) {
         if self.clearing
             || self.paused
             || self.blocked
@@ -732,10 +769,10 @@ impl ChatSession {
                 self.compaction_cooldown_turns,
                 self.queue.len(),
             );
-            self.start_compaction(configuration, effects);
+            self.start_compaction(configuration, effects, periodic_check);
             return;
         }
-        let Some(prompt) = build_prompt_with_notes(
+        let Some(mut prompt) = build_prompt_with_notes(
             &self.history,
             &self.queue,
             &configuration,
@@ -747,6 +784,9 @@ impl ChatSession {
         ) else {
             return;
         };
+        if periodic_check && prompt.kind == crate::ai::PromptKind::Automated {
+            prompt.kind = crate::ai::PromptKind::PeriodicCheck;
+        }
         let turn_id = self.next_turn_id;
         self.next_turn_id += 1;
         if let Some(through) = prompt.through {
@@ -776,13 +816,19 @@ impl ChatSession {
 
     /// Starts a compaction job that reports back with
     /// [`Event::CompactionFinished`].
-    fn start_compaction(&mut self, configuration: AiConfiguration, effects: &mut Vec<ChatEffect>) {
+    fn start_compaction(
+        &mut self,
+        configuration: AiConfiguration,
+        effects: &mut Vec<ChatEffect>,
+        periodic_check: bool,
+    ) {
         let compaction_id = self.next_compaction_id;
         self.next_compaction_id += 1;
         let cancel = CancellationToken::new();
         self.in_flight_compaction = Some(InFlightCompaction {
             compaction_id,
             cancel: cancel.clone(),
+            periodic_check,
         });
         tracing::debug!(compaction_id, "Dispatching history compaction");
         effects.push(ChatEffect::StartCompaction {
@@ -898,7 +944,8 @@ impl ChatSession {
                         "The Companion reached a tool or input budget. Its answer may be incomplete; ask it to continue if needed.",
                     )));
                 }
-                if is_user_interaction || !is_no_comment(&answer) {
+                let answer_suppressed = !is_user_interaction && is_no_comment(&answer);
+                if !answer_suppressed {
                     effects.push(ChatEffect::Notify(
                         DisplayMessage::new(DisplayMessageKind::Companion, answer)
                             .with_beep(!is_user_interaction),
@@ -915,6 +962,8 @@ impl ChatSession {
                     "turn_committed",
                     serde_json::json!({
                         "turn_id": turn_id, "notes_changed": notes_changed,
+                        "turn_source": prompt.kind.telemetry_source(),
+                        "answer_suppressed": answer_suppressed,
                         "exploration_limited": exploration_limited,
                         "history_messages": self.history.len(),
                         "pending_inputs": self.queue.len(),
@@ -936,7 +985,7 @@ impl ChatSession {
                         .persisted_state(context.next_note_id)
                         .exceeds_snapshot_limit()
                 {
-                    self.try_start_turn(context, effects);
+                    self.try_start_turn(context, effects, false);
                 }
             }
             Err(TurnError::Failed(error)) => {
@@ -971,7 +1020,7 @@ impl ChatSession {
         result: Result<CompactionOutput, TurnError>,
         effects: &mut Vec<ChatEffect>,
     ) {
-        let Some(_) = self
+        let Some(InFlightCompaction { periodic_check, .. }) = self
             .in_flight_compaction
             .take_if(|c| c.compaction_id == compaction_id)
         else {
@@ -1035,7 +1084,7 @@ impl ChatSession {
                     serde_json::json!({"compaction_id": compaction_id}),
                 );
                 effects.push(ChatEffect::PersistChatState(state));
-                self.try_start_turn(context, effects);
+                self.try_start_turn(context, effects, periodic_check);
             }
             Err(TurnError::Failed(error)) => {
                 crate::telemetry::emit(
@@ -1067,7 +1116,7 @@ impl ChatSession {
         // A compaction in flight captured the pre-rollback history. Cancel it
         // so a late result cannot overwrite the history being restored.
         if let Some(compaction) = self.in_flight_compaction.take() {
-            compaction.cancel.cancel();
+            compaction.request_cancel(CancellationCause::Rollback);
         }
         // The inputs to drop, and the id to truncate the log from. `None` when
         // the target is not eligible.
@@ -1080,7 +1129,7 @@ impl ChatSession {
             // and drop it and everything newer, committing nothing new. Any
             // turn in flight postdates it and is cancelled.
             if let Some(in_flight) = self.in_flight.take() {
-                in_flight.cancel.cancel();
+                in_flight.request_cancel(CancellationCause::Rollback);
             }
             let dropped_records = self.records.split_off(index);
             self.history = dropped_records[0].history_before.clone();
@@ -1107,7 +1156,7 @@ impl ChatSession {
                 .is_some_and(|f| position < f.prompt.included_inputs);
             let cut = if in_flight_batch {
                 if let Some(in_flight) = self.in_flight.take() {
-                    in_flight.cancel.cancel();
+                    in_flight.request_cancel(CancellationCause::Rollback);
                 }
                 0
             } else {
@@ -1159,7 +1208,7 @@ impl ChatSession {
             self.flush_at = None;
         }
         if !self.queue.is_empty() {
-            self.try_start_turn(context, effects);
+            self.try_start_turn(context, effects, false);
         }
     }
 }

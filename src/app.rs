@@ -552,7 +552,7 @@ impl CompanionApp {
                     let _ = crate::telemetry::operation("turn", &configuration, async {
                         crate::telemetry::emit(
                             "turn_dispatched",
-                            serde_json::json!({"turn_id": turn_id}),
+                            serde_json::json!({"turn_id": turn_id, "turn_source": prompt.kind.telemetry_source()}),
                         );
                         let mut result = this
                             .ai
@@ -1223,9 +1223,8 @@ impl CompanionApp {
             debug!("Queuing automatic fortress orientation after chat restore");
             // The orientation prompt is not shown to the player, so it has no
             // notification.
-            self.dispatch(chat_session::ChatEvent::UserRequest {
+            self.dispatch(chat_session::ChatEvent::StartupOrientation {
                 text: ORIENT_MESSAGE.to_owned(),
-                id: None,
             });
         }
     }

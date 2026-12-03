@@ -435,6 +435,9 @@ async fn should_not_commit_visible_text_when_provider_filters_the_response() {
 
 #[tokio::test]
 async fn should_stop_after_one_transient_retry_when_provider_keeps_failing() {
+    use tracing::instrument::WithSubscriber;
+    use tracing_subscriber::prelude::*;
+    let capture = TelemetryCapture::default();
     let runtime = make_test_runtime();
     let (url, requests, server) = start_status_provider(vec![(
         StatusCode::SERVICE_UNAVAILABLE,
@@ -449,10 +452,21 @@ async fn should_stop_after_one_transient_retry_when_provider_keeps_failing() {
             &test_prompt(PromptKind::UserRequest, "question"),
             &CancellationToken::new(),
         )
+        .with_subscriber(tracing_subscriber::registry().with(capture.clone()))
         .await;
     server.abort();
     assert!(matches!(result, Err(TurnError::Failed(_))));
     assert_eq!(requests.len(), 2);
+    let failures = capture.records("request_finished");
+    assert_eq!(failures.len(), 2);
+    assert!(failures
+        .iter()
+        .all(|record| record["error_category"] == "http_server"
+            && record["http_status"] == 503
+            && record["purpose"] == "initial request"));
+    assert!(!serde_json::to_string(&failures)
+        .unwrap()
+        .contains("try later"));
 }
 
 #[tokio::test]
@@ -1162,6 +1176,13 @@ async fn should_record_provider_usage_before_a_later_request_is_cancelled() {
     assert_eq!(records[0]["usage"]["total_reported"], 15);
     let context = capture.records("turn_context");
     assert_eq!(context.len(), 1);
+    assert_eq!(context[0]["turn_source"], "player_request");
+    let tools = capture.records("tool_finished");
+    assert_eq!(tools[0]["tool"], "unknown");
+    assert_eq!(tools[0]["error_category"], "unknown_tool");
+    assert!(!serde_json::to_string(&tools)
+        .unwrap()
+        .contains("unknown_test_tool"));
     assert_eq!(
         context[0]["estimates"],
         json!({
@@ -1180,7 +1201,35 @@ async fn should_record_provider_usage_before_a_later_request_is_cancelled() {
 
     cancel.cancel();
     assert!(matches!(turn.await, Err(TurnError::Cancelled)));
+    let terminal = capture.records("request_finished");
+    assert_eq!(terminal[1]["outcome"], "cancelled");
+    assert_eq!(terminal[1]["purpose"], "tool round");
+    assert!(terminal[1]["estimated_input"].is_number());
+    assert!(terminal[1]["usage"].is_null());
     server.abort();
+}
+
+#[test]
+fn should_preserve_request_behavior_while_identifying_startup_orientation() {
+    let configuration = prompt_configuration();
+    let mut queue = VecDeque::from([AiInput::StartupOrientation {
+        text: "Orient after restore".to_owned(),
+    }]);
+    let orientation =
+        build_prompt(&History::default(), &queue, &configuration, false, None).unwrap();
+    assert_eq!(orientation.kind.telemetry_source(), "startup_orientation");
+    assert!(orientation.kind.is_user_interaction());
+    assert_eq!(orientation.included_inputs, 1);
+    assert_eq!(orientation.through, None);
+
+    queue.push_back(AiInput::UserRequest {
+        text: "Player request queued while paused".to_owned(),
+        id: Some(crate::notifications::NotificationId(1)),
+    });
+    let mixed = build_prompt(&History::default(), &queue, &configuration, false, None).unwrap();
+    assert_eq!(mixed.kind.telemetry_source(), "player_request");
+    assert_eq!(mixed.included_inputs, 2);
+    assert_eq!(mixed.through, Some(crate::notifications::NotificationId(1)));
 }
 
 #[tokio::test]

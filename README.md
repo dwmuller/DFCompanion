@@ -162,6 +162,41 @@ dumps now require `--capture-ai-failures`; they are separate files under
 `diagnostics`, can contain private conversation/game data, and are not covered by
 telemetry retention. Enable them deliberately and review before sharing.
 
+New captures distinguish startup orientation, player requests, game-report turns
+and report processing triggered by periodic checks. Periodic checks still only
+drain queued activity; they do not create an otherwise empty AI turn. A batch
+containing a player request takes precedence over orientation in its source label.
+Orientation's existing visibility/history behavior is unchanged.
+Known tool failures and provider errors have bounded categories, never raw error
+text. Cancellation requests record their cause (player cancellation, pause, clear,
+rollback, hidden-input removal or fortress change) separately from terminal
+discard outcomes; join them by run ID and turn/compaction ID. Unknown causes and
+opaque execution failures remain unknown.
+
+Use [the local analyzer](./tools/analyze-telemetry.ps1) to review one or more files
+or a directory:
+
+```powershell
+.\tools\analyze-telemetry.ps1 -Path "$env:LOCALAPPDATA\DFCompanion\DFCompanion\data\telemetry" -AsJson
+```
+
+Without `-AsJson`, it returns a PowerShell object for filtering. The report groups
+by run, source fingerprint and full effective settings, and summarizes outcomes,
+latency distributions, actual/estimated input ratios, per-tool contributions,
+guards/recoveries, compaction sizes, and reported usage by turn source and
+suppressed answer. Counter totals include observed failed/cancelled attempts;
+each usage field reports its observation/missing counts, with an all-missing sum
+remaining `null`. It flags loss markers, malformed lines, missing boundaries and
+terminal-count mismatches. Older captures retain ambiguous
+`legacy_user_or_orientation`/`legacy_automatic` labels; the first operation is not
+assumed to be orientation. No cache hits/misses, monetary costs or causal cache
+effects are inferred from absent counters. Inspect incomplete-capture flags
+before comparing distributions; usage for unfinished requests may be unreported.
+
+The project [development MCP server](./BUILDING.md#project-development-mcp-server)
+also exposes `list_telemetry_logs` and `analyze_telemetry_logs`, using this same
+analyzer without requiring DFHack or a running game.
+
 Debug builds use `development-v1`; release builds use `normal-v1`:
 
 | Policy knob | Development | Normal |

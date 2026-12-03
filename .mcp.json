@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "dfhack": {
+    "dfcompanion-dev": {
       "type": "stdio",
       "command": "pwsh",
       "args": [
@@ -9,7 +9,7 @@
         "-ExecutionPolicy",
         "Bypass",
         "-File",
-        "tools/dfhack-mcp.ps1"
+        "tools\\dfcompanion-mcp.ps1"
       ]
     }
   }

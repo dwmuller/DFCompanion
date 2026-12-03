@@ -291,3 +291,89 @@ async fn should_correlate_concurrent_operations_and_record_failed_attempts_witho
             && record["settings"]["profile_id"] == "profile"));
     assert!(!serde_json::to_string(&records).unwrap().contains("private"));
 }
+#[test]
+fn should_record_known_session_cancellation_causes_without_input_payloads() {
+    use crate::{
+        chat_session::{ChatEvent, ChatSession, Context},
+        notifications::NotificationId,
+    };
+    let directory = Directory::new();
+    let (layer, guard) = start(&directory.0, Arc::new(|message| panic!("{message}"))).unwrap();
+    let now = tokio::time::Instant::now();
+    let configuration = AiConfiguration {
+        id: "profile".to_owned(),
+        name: String::new(),
+        model_id: "model".to_owned(),
+        url: "http://localhost/".to_owned(),
+        persona_text: String::new(),
+        interaction_method: genai::adapter::AdapterKind::OpenAI,
+        context_window_tokens: crate::ai_config::DEFAULT_CONTEXT_WINDOW_TOKENS,
+        max_output_tokens: crate::ai_config::DEFAULT_MAX_OUTPUT_TOKENS,
+        reasoning_mode: crate::ai_config::ReasoningMode::Default,
+    };
+    let context = Context {
+        now,
+        configuration: Ok(Some(configuration)),
+        event_turns: true,
+        periodic_turns: true,
+        next_note_id: 1,
+    };
+    tracing::subscriber::with_default(tracing_subscriber::registry().with(layer), || {
+        for event in [
+            ChatEvent::CancelTurn,
+            ChatEvent::SetPaused(true),
+            ChatEvent::BeginClear,
+            ChatEvent::Rollback {
+                target: NotificationId(1),
+                editor_text: String::new(),
+            },
+            ChatEvent::CancelUnnotifiedTurn,
+        ] {
+            let mut session = ChatSession::new(now);
+            let input = if matches!(event, ChatEvent::CancelUnnotifiedTurn) {
+                ChatEvent::StartupOrientation {
+                    text: "private orientation".to_owned(),
+                }
+            } else {
+                ChatEvent::UserRequest {
+                    text: "private request".to_owned(),
+                    id: Some(NotificationId(1)),
+                }
+            };
+            session.handle(&context, input);
+            session.handle(&context, event);
+        }
+        let mut session = ChatSession::new(now);
+        session.handle(
+            &context,
+            ChatEvent::StartupOrientation {
+                text: "private orientation".to_owned(),
+            },
+        );
+        session.reset_for_fortress(now);
+    });
+    drop(guard);
+    let records = directory.records();
+    let cancellations = records
+        .iter()
+        .filter(|record| record["event"] == "cancellation_requested")
+        .collect::<Vec<_>>();
+    assert_eq!(
+        cancellations
+            .iter()
+            .map(|record| record["cause"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "player_cancel",
+            "paused",
+            "clear",
+            "rollback",
+            "hidden_input_removed",
+            "fortress_changed"
+        ]
+    );
+    assert!(cancellations
+        .iter()
+        .all(|record| record["kind"] == "turn" && record["turn_id"] == 0));
+    assert!(!serde_json::to_string(&records).unwrap().contains("private"));
+}
