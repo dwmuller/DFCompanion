@@ -409,6 +409,12 @@ const RETRIEVAL_CASES: &[(&str, &str)] = &[
     ("deaths", "death-announcements"),
     ("died", "death-announcements"),
     ("missing death announcement", "death-announcements"),
+    (
+        "can raw fish be cooked without a fishery",
+        "fish-preparation-and-cooking",
+    ),
+    ("pond turtle shells", "fish-preparation-and-cooking"),
+    ("do cooked fish meals rot", "fish-preparation-and-cooking"),
 ];
 
 #[test]

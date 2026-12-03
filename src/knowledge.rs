@@ -36,6 +36,22 @@ const BUNDLED: &[(&str, &str)] = &[
         "noise-and-sleep.md",
         include_str!("../kb/articles/noise-and-sleep.md"),
     ),
+    (
+        "miasma-propagation-and-control.md",
+        include_str!("../kb/articles/miasma-propagation-and-control.md"),
+    ),
+    (
+        "manager-work-order-mechanics.md",
+        include_str!("../kb/articles/manager-work-order-mechanics.md"),
+    ),
+    (
+        "workshop-stockpile-input-output-links.md",
+        include_str!("../kb/articles/workshop-stockpile-input-output-links.md"),
+    ),
+    (
+        "fish-preparation-and-cooking.md",
+        include_str!("../kb/articles/fish-preparation-and-cooking.md"),
+    ),
     // END BUNDLED ARTICLES - used by tools/promote-kb-article.ps1
 ];
 const MAX_ARTICLE_BYTES: usize = 16 * 1024;

@@ -406,12 +406,12 @@ fn registry() -> &'static [ToolSpec] {
                 "id": {"type": "string", "description": "Note ID."},
                 "offset": {"type": "integer", "minimum": 0, "description": "Character offset; defaults to zero."}
             }), &["id"]),
-            note_tool("create_note", "Create a durable companion note for useful long-term context.", json!({
-                "text": {"type": "string", "description": "Note text."}
+            note_tool("create_note", "Create a companion note, distinguishing observations and player statements from uncertain inferences.", json!({
+                "text": {"type": "string", "description": "Note text; label uncertainties and unresolved questions rather than stating guesses as facts."}
             }), &["text"]),
-            note_tool("edit_note", "Replace the text of a companion-sourced note; player notes cannot be changed.", json!({
+            note_tool("edit_note", "Update a companion note while preserving uncertainty; player notes cannot be changed.", json!({
                 "id": {"type": "string", "description": "Note ID."},
-                "text": {"type": "string", "description": "Replacement text."}
+                "text": {"type": "string", "description": "Replacement text; correct unsupported claims and distinguish observations, player statements, and inferences."}
             }), &["id", "text"]),
             note_tool("delete_note", "Delete a companion-sourced note; player notes cannot be deleted.", json!({
                 "id": {"type": "string", "description": "Note ID."}
@@ -718,7 +718,7 @@ fn registry() -> &'static [ToolSpec] {
             ),
             tool(
                 "get_food_drink_summary",
-                "Summarize revealed-tile food and drink stocks with totals, availability, varieties, and supply estimates. available excludes forbidden or rotten units; food categories are prepared meals, meat, fish, dairy and eggs, plus the most plentiful kinds. Counts match the game's status header; edible raw plants are reported separately, and the result states its consumption assumptions. Use search_items for details about a specific item or its location. This is read-only.",
+                "Summarize revealed-tile food and drink stocks and supply estimates, including raw fish that cannot be eaten as-is. available excludes forbidden or rotten units; food categories are prepared meals, meat, fish, dairy and eggs, plus the most plentiful kinds. The fish category combines prepared and unprepared fish, so food days of supply may include fish that need processing. Counts sum visible item stacks and may differ from the game's approximate bookkeeping; edible raw plants are reported separately, and the result states its consumption assumptions. Use search_items for details about a specific item or its location. This is read-only.",
                 json!({}),
                 |game, _: NoArgs| game.food_drink_summary(),
             ),

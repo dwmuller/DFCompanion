@@ -43,6 +43,17 @@ Items that are primarily about the mechanics of AI interactions.
     more initial input tokens than estimated, causing even small roster results
     to be omitted at the 32,768-token context setting. Compare protocols
     separately before attributing the difference to the model.
+  - Distinguish startup orientation, player requests, game-report turns, and
+    periodic checks in metadata-only telemetry. The current user-interaction
+    flag also includes orientation, complicating automatic-turn yield and
+    latency analysis.
+  - Record privacy-safe cancellation/discard and tool-failure categories where
+    they can be determined, without recording tool arguments, results, provider
+    error bodies, or conversation content. Preserve unknown as unknown; use
+    these categories to interpret retries and interrupted operations.
+  - Summarize reported prompt tokens per automatic turn and suppressed answer;
+    keep cache-token availability explicit and do not infer cache hits, misses,
+    or monetary costs from absent provider usage fields.
 - Add deterministic synthetic/captured-tool replay with a small memory/correction
   rubric. Missing replay coverage is not a model failure; preserved fortress
   saves can supplement rather than block this work.

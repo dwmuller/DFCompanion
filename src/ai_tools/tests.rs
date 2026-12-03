@@ -159,6 +159,42 @@ fn exposed_definitions_should_use_short_descriptions_and_offer_help() {
 }
 
 #[test]
+fn should_include_uncertainty_guidance_in_exposed_note_tools() {
+    let definitions = definitions();
+    for (name, expected_text_guidance) in [
+        ("create_note", "label uncertainties"),
+        ("edit_note", "inferences"),
+    ] {
+        let definition = definitions
+            .iter()
+            .find(|definition| definition.name == ToolName::Custom(name.to_owned()))
+            .unwrap();
+        let description = definition.description.as_deref().unwrap();
+        assert!(description.contains("uncertain") || description.contains("uncertainty"));
+        assert!(
+            definition.schema.as_ref().unwrap()["properties"]["text"]["description"]
+                .as_str()
+                .unwrap()
+                .contains(expected_text_guidance)
+        );
+    }
+}
+
+#[test]
+fn should_disclose_unprepared_fish_in_exposed_food_summary() {
+    let definitions = definitions();
+    let definition = definitions
+        .iter()
+        .find(|definition| definition.name == ToolName::Custom("get_food_drink_summary".to_owned()))
+        .unwrap();
+    assert!(definition
+        .description
+        .as_deref()
+        .unwrap()
+        .contains("raw fish that cannot be eaten as-is"));
+}
+
+#[test]
 fn should_keep_every_short_description_untruncated() {
     let violations: Vec<String> = definitions()
         .iter()
