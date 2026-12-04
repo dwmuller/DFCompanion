@@ -415,6 +415,14 @@ const RETRIEVAL_CASES: &[(&str, &str)] = &[
     ),
     ("pond turtle shells", "fish-preparation-and-cooking"),
     ("do cooked fish meals rot", "fish-preparation-and-cooking"),
+    (
+        "which stones are magma safe",
+        "stone-categories-flux-fuel-iron-magma-safe",
+    ),
+    (
+        "sheriff appointment requirements",
+        "justice-system-and-sheriff-appointment",
+    ),
 ];
 
 #[test]

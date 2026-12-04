@@ -56,6 +56,14 @@ const BUNDLED: &[(&str, &str)] = &[
         "production-flow-management.md",
         include_str!("../kb/articles/production-flow-management.md"),
     ),
+    (
+        "stone-categories-flux-fuel-iron-magma-safe.md",
+        include_str!("../kb/articles/stone-categories-flux-fuel-iron-magma-safe.md"),
+    ),
+    (
+        "justice-system-and-sheriff-appointment.md",
+        include_str!("../kb/articles/justice-system-and-sheriff-appointment.md"),
+    ),
     // END BUNDLED ARTICLES - used by tools/promote-kb-article.ps1
 ];
 const MAX_ARTICLE_BYTES: usize = 16 * 1024;
