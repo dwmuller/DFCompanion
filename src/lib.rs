@@ -9,6 +9,7 @@ pub mod diagnostics;
 pub mod events;
 pub mod game_state;
 mod geometry;
+pub mod inspection;
 pub mod knowledge;
 pub mod notes;
 pub mod notifications;

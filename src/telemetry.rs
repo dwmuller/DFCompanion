@@ -198,7 +198,12 @@ pub(crate) fn emit(event: &'static str, mut metadata: Value) {
         }
     });
     metadata["event"] = json!(event);
+    crate::inspection::record_metadata(&mut metadata);
     tracing::info!(target: TARGET, telemetry = metadata.to_string().as_str());
+}
+
+pub(crate) fn current_operation_id() -> Option<u64> {
+    OPERATION.try_with(|context| context.borrow().id).ok()
 }
 
 type Reporter = Arc<dyn Fn(&str) + Send + Sync>;

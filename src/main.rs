@@ -28,6 +28,7 @@ struct Options {
     research: Option<PathBuf>,
     no_telemetry: bool,
     capture_ai_failures: bool,
+    capture_tool_evidence: bool,
     start_paused: bool,
 }
 
@@ -43,6 +44,8 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> anyhow::Result<Opt
             options.no_telemetry = true;
         } else if arg == "--capture-ai-failures" {
             options.capture_ai_failures = true;
+        } else if arg == "--capture-tool-evidence" {
+            options.capture_tool_evidence = true;
         } else if arg == "--trace-to-conversation" {
             options.trace_to_conversation = true;
         } else if arg == "--trace-to-file" {
@@ -126,6 +129,9 @@ async fn main() -> anyhow::Result<()> {
 
     let (app, queue_rx) = CompanionApp::load_with_knowledge(options.research.clone())
         .map_err(std::io::Error::other)?;
+    if options.capture_tool_evidence {
+        app.inspection.enable_tool_capture();
+    }
     if options.start_paused {
         app.set_paused(true);
     }
@@ -224,12 +230,18 @@ mod tests {
     #[test]
     fn should_parse_telemetry_and_explicit_payload_capture_options() {
         let options = parse_options(
-            ["--no-telemetry", "--capture-ai-failures"]
-                .into_iter()
-                .map(OsString::from),
+            [
+                "--no-telemetry",
+                "--capture-ai-failures",
+                "--capture-tool-evidence",
+            ]
+            .into_iter()
+            .map(OsString::from),
         )
         .unwrap();
-        assert!(options.no_telemetry && options.capture_ai_failures);
+        assert!(
+            options.no_telemetry && options.capture_ai_failures && options.capture_tool_evidence
+        );
     }
 
     #[test]
@@ -255,6 +267,7 @@ mod tests {
                 research: None,
                 no_telemetry: false,
                 capture_ai_failures: false,
+                capture_tool_evidence: false,
                 start_paused: false,
             }
         );

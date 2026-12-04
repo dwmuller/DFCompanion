@@ -2,9 +2,11 @@
 
 ## Current Focus
 
-- Explore development MCP tools and localhost HTTP endpoints for on-demand
-  external review of recent conversation, telemetry, game state, and knowledge
-  gaps. Correlating conversation turns with telemetry remains an open question.
+- Exercise the development MCP eavesdrop workflow after rebuilding/restarting
+  Companion and reloading the project MCP server. Check recent activity,
+  operation/notification correlation, slow and suppressed turns, rollback and
+  fortress changes in live play. Use `--capture-tool-evidence` at launch when
+  tool payload excerpts are wanted; earlier interactions cannot be recovered.
 - Collect Companion telemetry in live play before tightening limits. Review
   per-request estimate error, long-latency tails, tool-result contributions,
   guard hits, first-attempt versus recovered success, and compaction size/cache

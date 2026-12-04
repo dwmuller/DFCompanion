@@ -182,6 +182,58 @@ than corrupting JSON-RPC stdout. DFHack resolution is deferred to `dfhack_run`,
 so telemetry review has no game dependency. These are development tools, not
 tools exposed to the in-game Companion.
 
+### On-demand external inspection
+
+The workspace/development AI replaces the removed in-app Knowledge Researcher.
+The development MCP server remains a small PowerShell transport; Rust owns
+runtime state and read-only tool execution. "Eavesdrop" is an on-demand review
+workflow documented in repository instructions, not a background agent or a
+second provider pipeline. Findings become proposed repository changes or TODO
+items; ordinary Git tracking replaces article draft/promotion machinery.
+
+`inspection` retains a per-application ring of 32 operation attempts, with a
+128 KiB event-data budget per operation. An async task-local scope wraps turn
+and compaction telemetry independently of tracing subscribers, so inspection
+still works with telemetry disabled. Summaries retain dispatch, settings and
+terminal metadata even when event data is dropped. Evictions and dropped-event
+counts are explicit. A random instance identity joins live operation IDs to
+disk telemetry's `inspection_instance_id`; notification IDs/epochs connect
+retained inputs and published outputs to those operations. Attempts may be
+cancelled, suppressed, rejected or unfinished rather than committed responses.
+
+Actual returned tool results and arguments are retained only with launch option
+`--capture-tool-evidence`, in memory, separate from metadata telemetry and saved
+chat state. Each argument/result excerpt is at most 8 KiB of UTF-8 text with
+original byte length and truncation status. Restart discards the ring. Unknown
+tool names/payloads are not captured. Ordinary telemetry still excludes payloads.
+
+The localhost `/api/inspect/` API provides activity, selected operation details,
+the running tool catalog and allowlisted read-only queries. Activity uses the
+existing bounded notification history, epoch and stale-cursor behavior, with
+process identity handling for restart. It returns the latest 40 non-tracing
+messages by default (maximum 100, 512 KiB serialized message budget). Notifications
+have no original timestamps: observation time is not historical message time.
+Independent lifecycle, pending-work and notification snapshots are observations,
+not an atomic reconstruction of a previous fortress state.
+
+Inspection queries reuse ordinary game safety gates, active knowledge overrides
+and cloned current notes. They never call a provider, add conversation inputs,
+edit notes or mutate the game. A single fail-fast semaphore bounds concurrent
+inspection work; an 8-second HTTP deadline does not release the slot while an
+underlying query is still running. Fortress lifecycle changes during the query
+invalidate its response.
+
+Exact Host validation, browser Origin/fetch-metadata rejection, `no-store` and
+no CORS protect this CLI-only surface without shared credentials. This does not
+authenticate other local processes. The MCP HTTP transport fixes the loopback
+host and launch-configured port, disables proxies/redirects and bounds responses
+to 2 MiB/10 seconds. Stale processes, missing operations and unavailable services
+are errors, not empty captures. Transcript and tool content are untrusted data.
+Current game queries cannot establish historical facts; reviewers must disclose
+capture gaps and must not infer costs or cache behavior from absent usage.
+
+### Provider execution
+
 `ai::requests` performs provider calls with one shared transient retry budget per
 turn/compaction, cancellation-aware delay and a finite request deadline. Only
 transport failures and selected transient statuses are eligible; explicit provider

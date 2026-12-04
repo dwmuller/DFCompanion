@@ -49,6 +49,7 @@ pub struct CompanionApp {
     notifier: Notifier,
     pub history: NotificationHistory,
     pub ai: ai::AiRuntime,
+    pub inspection: Arc<crate::inspection::Inspection>,
     /// The state of the AI conversation. All changes go through [`Self::dispatch`].
     session: Mutex<ChatSession>,
     /// Fortress-scoped next note ID. Rollback never restores this counter.
@@ -129,6 +130,7 @@ impl CompanionApp {
                 notifier,
                 history,
                 ai,
+                inspection: crate::inspection::Inspection::new(),
                 session: Mutex::new(ChatSession::new(Instant::now())),
                 next_note_id: Mutex::new(Arc::new(AtomicU64::new(1))),
                 lifecycle_generation: AtomicU64::new(0),
@@ -470,7 +472,12 @@ impl CompanionApp {
     fn perform(self: &Arc<Self>, effect: ChatEffect) {
         match effect {
             ChatEffect::Notify(message) => {
-                self.notifier.notify(message);
+                let kind = message.kind.key();
+                let id = self.notifier.notify(message);
+                crate::telemetry::emit(
+                    "notification_published",
+                    serde_json::json!({"notification_id": id.0, "kind": kind}),
+                );
             }
             ChatEffect::TransitionInputs { through, from, to } => {
                 self.notifier.transition_inputs(through, from, to);
@@ -520,11 +527,24 @@ impl CompanionApp {
             } => {
                 let this = self.clone();
                 let allocator = self.next_note_id.lock().unwrap().clone();
+                let snapshot = self.history.subscribe_from(None);
+                let input_ids: Vec<_> = snapshot
+                    .backlog
+                    .iter()
+                    .filter(|(id, message)| {
+                        message.input_state == Some(InputState::Processing)
+                            && prompt.through.is_some_and(|through| *id <= through.0)
+                    })
+                    .map(|(id, _)| *id)
+                    .collect();
+                let session_id = self.lifecycle().session_id;
+                let notification_epoch = snapshot.epoch;
                 tokio::spawn(async move {
-                    let _ = crate::telemetry::operation("turn", &configuration, async {
+                    let _ = this.inspection.scope(crate::telemetry::operation("turn", &configuration, async {
                         crate::telemetry::emit(
                             "turn_dispatched",
-                            serde_json::json!({"turn_id": turn_id, "turn_source": prompt.kind.telemetry_source()}),
+                            serde_json::json!({"turn_id": turn_id, "turn_source": prompt.kind.telemetry_source(),
+                                "input_notification_ids": input_ids, "notification_epoch": notification_epoch, "session_id": session_id}),
                         );
                         let mut result = this
                             .ai
@@ -557,7 +577,7 @@ impl CompanionApp {
                         });
                         this.dispatch(chat_session::ChatEvent::TurnFinished { turn_id, result });
                         outcome
-                    })
+                    }))
                     .await;
                 });
             }
@@ -569,29 +589,37 @@ impl CompanionApp {
                 notes,
             } => {
                 let this = self.clone();
+                let session_id = self.lifecycle().session_id;
                 tokio::spawn(async move {
-                    let _ = crate::telemetry::operation("compaction", &configuration, async {
-                        crate::telemetry::emit(
-                            "compaction_dispatched",
-                            serde_json::json!({"compaction_id": compaction_id}),
-                        );
-                        let result = this
-                            .ai
-                            .compact_history(&configuration, &history, &cancel, &notes)
-                            .await;
-                        let outcome = result.as_ref().map(|_| ()).map_err(|error| match error {
-                            ai::TurnError::Cancelled => ai::TurnError::Cancelled,
-                            ai::TurnError::Failed(message) => {
-                                ai::TurnError::Failed(message.clone())
-                            }
-                        });
-                        this.dispatch(chat_session::ChatEvent::CompactionFinished {
-                            compaction_id,
-                            result,
-                        });
-                        outcome
-                    })
-                    .await;
+                    let _ = this
+                        .inspection
+                        .scope(crate::telemetry::operation(
+                            "compaction",
+                            &configuration,
+                            async {
+                                crate::telemetry::emit(
+                                    "compaction_dispatched",
+                                    serde_json::json!({"compaction_id": compaction_id, "session_id": session_id}),
+                                );
+                                let result = this
+                                    .ai
+                                    .compact_history(&configuration, &history, &cancel, &notes)
+                                    .await;
+                                let outcome =
+                                    result.as_ref().map(|_| ()).map_err(|error| match error {
+                                        ai::TurnError::Cancelled => ai::TurnError::Cancelled,
+                                        ai::TurnError::Failed(message) => {
+                                            ai::TurnError::Failed(message.clone())
+                                        }
+                                    });
+                                this.dispatch(chat_session::ChatEvent::CompactionFinished {
+                                    compaction_id,
+                                    result,
+                                });
+                                outcome
+                            },
+                        ))
+                        .await;
                 });
             }
             ChatEffect::QueryGameRunning => {
@@ -1213,6 +1241,10 @@ impl CompanionApp {
 
     pub fn pending_report_count(&self) -> usize {
         self.session.lock().unwrap().pending_report_count()
+    }
+
+    pub(crate) fn inspection_notes(&self) -> crate::notes::Notes {
+        self.session.lock().unwrap().notes().clone()
     }
 
     /// Clears the blocked state. Returns whether chat was blocked.

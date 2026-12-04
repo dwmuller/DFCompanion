@@ -7,6 +7,67 @@ $marker = Join-Path $directory 'dfhack-resolved'
 $process = $null
 $started = $false
 $script:NextId = 0
+$listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+$http = $null
+
+function Start-InspectionFixture {
+    $listener.Start()
+    $fixture = [PowerShell]::Create()
+    [void]$fixture.AddScript({
+        param($Listener)
+        $ErrorActionPreference = 'Stop'
+        while ($true) {
+            try { $connection = $Listener.AcceptTcpClient() }
+            catch [Net.Sockets.SocketException] { break }
+            try {
+                $stream = $connection.GetStream()
+                $reader = [IO.StreamReader]::new($stream, [Text.Encoding]::UTF8, $false, 1024, $true)
+                $request = $reader.ReadLine()
+                $length = 0
+                while ($line = $reader.ReadLine()) {
+                    if ($line -match '^Content-Length: (\d+)$') { $length = [int]$Matches[1] }
+                }
+                $body = [char[]]::new($length)
+                $offset = 0
+                while ($offset -lt $length) {
+                    $read = $reader.Read($body, $offset, $length - $offset)
+                    if (!$read) { throw 'Incomplete HTTP request body.' }
+                    $offset += $read
+                }
+                $path = $request.Split(' ')[1]
+                $status = 200
+                $headers = ''
+                $json = @{ instance_id = 'a' * 32; request_path = $path; body = (-join $body) } | ConvertTo-Json -Compress
+                switch -Regex ($path) {
+                    'limit=1$' { $status = 302; $headers = "Location: http://127.0.0.1:1/not-followed`r`n" }
+                    'limit=2$' { $json = '"' + ('x' * (2 * 1024 * 1024)) + '"' }
+                    'limit=3$' { $json = 'not JSON' }
+                    'operations/99\?' { $status = 409; $json = '{"error":"Process changed"}' }
+                    'operations/98\?' { $status = 404; $json = '{"error":"Operation evicted"}' }
+                    'operations/97\?' { $status = 429; $json = '{"error":"Query already running"}' }
+                    '/query$' {
+                        $arguments = (-join $body) | ConvertFrom-Json
+                        if ($arguments.name -eq 'read_note') {
+                            $json = '{"instance_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","result":{"error":"Note not found"}}'
+                        }
+                    }
+                }
+                $bytes = [Text.Encoding]::UTF8.GetBytes($json)
+                $prefix = [Text.Encoding]::ASCII.GetBytes("HTTP/1.1 $status Test`r`n${headers}Content-Type: application/json`r`nContent-Length: $($bytes.Length)`r`nConnection: close`r`n`r`n")
+                try {
+                    $stream.Write($prefix)
+                    $stream.Write($bytes)
+                } catch [IO.IOException] {
+                    # The size-limit test deliberately disconnects before consuming the body.
+                    if ($path -notmatch 'limit=2$') { throw }
+                }
+                $reader.Dispose()
+            } finally { $connection.Dispose() }
+        }
+    }).AddArgument($listener)
+    [void]$fixture.BeginInvoke()
+    $fixture
+}
 
 function Assert($Condition, [string]$Message) {
     if (!$Condition) { throw $Message }
@@ -30,6 +91,7 @@ function Invoke-Tool([string]$Name, $Arguments = @{}) {
 }
 
 try {
+    $http = Start-InspectionFixture
     [void][IO.Directory]::CreateDirectory($directory)
     Copy-Item -LiteralPath (Join-Path $tools 'dfcompanion-mcp.ps1') -Destination $server
     Copy-Item -LiteralPath (Join-Path $tools 'analyze-telemetry.ps1') -Destination $directory
@@ -41,7 +103,8 @@ try {
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
     $start.WorkingDirectory = $directory
-    foreach ($argument in @('-NoProfile', '-NonInteractive', '-File', $server, '-TelemetryDirectory', $logs)) {
+    foreach ($argument in @('-NoProfile', '-NonInteractive', '-File', $server, '-TelemetryDirectory', $logs,
+            '-CompanionPort', $listener.LocalEndpoint.Port.ToString())) {
         $start.ArgumentList.Add($argument)
     }
     $process = [Diagnostics.Process]::new()
@@ -55,11 +118,42 @@ try {
     Assert ($initialize.result.serverInfo.name -eq 'dfcompanion-dev') 'Renamed server identity was not advertised.'
     $process.StandardInput.WriteLine('{"jsonrpc":"2.0","method":"notifications/initialized"}')
     $discovery = (Invoke-Rpc 'tools/list').result.tools
-    Assert ($discovery.Count -eq 3) 'Expected game execution and two telemetry tools.'
-    foreach ($name in @('dfhack_run', 'list_telemetry_logs', 'analyze_telemetry_logs')) {
+    Assert ($discovery.Count -eq 7) 'Expected game execution, two telemetry and four inspection tools.'
+    foreach ($name in @('dfhack_run', 'list_telemetry_logs', 'analyze_telemetry_logs',
+            'get_recent_activity', 'inspect_operation', 'list_companion_tools', 'query_companion')) {
         Assert (@($discovery | Where-Object name -EQ $name).Count -eq 1) "Missing tool: $name"
     }
     Assert (($discovery | Where-Object name -EQ 'analyze_telemetry_logs').annotations.readOnlyHint) 'Telemetry analysis must be declared read-only.'
+
+    $recent = Invoke-Tool 'get_recent_activity' @{ limit = 10; after_id = 4; epoch = 0; instance_id = 'a' * 32 }
+    $data = $recent.content[0].text | ConvertFrom-Json
+    Assert (!$recent.isError -and $data.request_path -match '^/api/inspect/activity\?' -and $data.request_path -match 'after_id=4') 'Activity must use the fixed localhost endpoint and preserve its cursor.'
+    $operation = Invoke-Tool 'inspect_operation' @{ operation_id = 1; instance_id = 'a' * 32 }
+    Assert (!$operation.isError -and $operation.content[0].text -match '/operations/1\?instance_id=') "Operation details must include the process identity: $($operation.content[0].text)"
+    Assert (!(Invoke-Tool 'list_companion_tools').isError) 'Running tool discovery should use HTTP without DFHack.'
+    $query = Invoke-Tool 'query_companion' @{ name = 'tool_help'; arguments = @{ name = 'inspect_tile' } }
+    $data = $query.content[0].text | ConvertFrom-Json
+    $posted = $data.body | ConvertFrom-Json
+    Assert (!$query.isError -and $data.request_path -eq '/api/inspect/query' -and $posted.arguments.name -eq 'inspect_tile') 'Read-only queries must POST the tool name and arguments as JSON.'
+    Assert ((Invoke-Tool 'query_companion' @{ name = 'read_note'; arguments = @{ id = 999 } }).isError) 'Companion tool failures must not look like successful MCP queries.'
+    foreach ($id in @(97, 98, 99)) {
+        Assert ((Invoke-Tool 'inspect_operation' @{ operation_id = $id; instance_id = 'a' * 32 }).isError) 'Busy, evicted and stale-process responses must be explicit errors.'
+    }
+    $redirect = Invoke-Tool 'get_recent_activity' @{ limit = 1 }
+    Assert ($redirect.isError -and $redirect.content[0].text -match 'HTTP 302') 'Redirects must never be followed.'
+    Assert ((Invoke-Tool 'get_recent_activity' @{ limit = 2 }).isError) 'Oversized HTTP replies must be rejected.'
+    Assert ((Invoke-Tool 'get_recent_activity' @{ limit = 3 }).isError) 'Malformed HTTP JSON must be rejected.'
+    foreach ($arguments in @(@{ limit = 101 }, @{ limit = 1.5 }, @{ after_id = 1 },
+            @{ epoch = -1; after_id = 0 }, @{ instance_id = 'bad' }, @{ url = 'http://example.invalid' })) {
+        Assert ((Invoke-Tool 'get_recent_activity' $arguments).isError) 'Invalid activity arguments must be rejected before making a request.'
+    }
+    Assert ((Invoke-Tool 'query_companion' @{ name = 'tool_help'; arguments = @() }).isError) 'Query arguments must be an object.'
+    Assert ((Invoke-Tool 'query_companion' @{ name = 'tool_help'; arguments = @{ name = 'x' * 20000 } }).isError) 'Query bodies must be bounded.'
+    Assert ((Invoke-Tool 'inspect_operation' @{ operation_id = 1 }).isError) 'Operation lookup must require a process identity.'
+    Assert (!(Test-Path -LiteralPath $marker)) 'Inspection must not resolve DFHack or execute a command.'
+    $listener.Stop()
+    $http.Stop()
+    Assert ((Invoke-Tool 'get_recent_activity').isError) 'An unavailable Companion must return an explicit tool error.'
 
     $listing = Invoke-Tool 'list_telemetry_logs'
     $data = $listing.content[0].text | ConvertFrom-Json
@@ -174,6 +268,8 @@ ConvertTo-Json -InputObject @($args) -Compress
     Write-Output 'DFCompanion MCP subprocess tests passed (no live game required).'
 }
 finally {
+    $listener.Stop()
+    if ($http) { $http.Stop(); $http.Dispose() }
     if ($process) {
         if ($started -and !$process.HasExited) { Stop-Process -Id $process.Id -Force }
         $process.Dispose()

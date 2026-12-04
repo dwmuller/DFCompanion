@@ -1438,6 +1438,15 @@ impl AiRuntime {
                         "latency_ms": started.elapsed().as_millis() as u64,
                     }),
                 );
+                if crate::ai_tools::is_known_tool(&call.fn_name) || call.fn_name == "tool_help" {
+                    crate::inspection::record_tool(
+                        crate::telemetry::current_operation_id(),
+                        provider.sequence(),
+                        &call.fn_name,
+                        &call.fn_arguments,
+                        &result,
+                    );
+                }
                 responses.push(ToolResponse::from_tool_call(call, result));
             }
             request = request.append_message(GenaiMessage::from(responses));

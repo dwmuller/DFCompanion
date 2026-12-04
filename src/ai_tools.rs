@@ -4,6 +4,8 @@
 //! define a `#[derive(Deserialize)]` argument struct (if it takes arguments), and
 //! add one [`tool`] entry to [`registry`]. Argument parsing, the strict schema
 //! wrapper, blocking-thread dispatch, and error reporting are handled here.
+//! Read-only tools intended for external review also need an explicit entry
+//! in [`is_inspection_tool`].
 //!
 //! Write each description's first sentence as a short, self-contained
 //! summary: it alone is sent with every request (see [`ToolSpec::short_description`]
@@ -1130,6 +1132,44 @@ pub fn describe_tools() -> String {
 
 pub(crate) fn is_known_tool(name: &str) -> bool {
     registry().iter().any(|spec| spec.name == name)
+}
+
+/// Inspection never stages notebook edits, invokes a provider, or dispatches unknown tools.
+pub(crate) fn is_inspection_tool(name: &str) -> bool {
+    matches!(
+        name,
+        "tool_help"
+            | "search_knowledge"
+            | "read_knowledge"
+            | "search_notes"
+            | "read_note"
+            | "get_fortress_overview"
+            | "get_fortress_geometry"
+            | "get_floor_plan"
+            | "inspect_tile"
+            | "list_residents"
+            | "list_pets_livestock"
+            | "list_other_creatures"
+            | "list_dead_missing"
+            | "get_unit_details"
+            | "list_work_details"
+            | "get_labor_coverage"
+            | "get_reaction"
+            | "list_work_orders"
+            | "find_candidates"
+            | "get_food_drink_summary"
+            | "get_housing"
+            | "list_zones"
+            | "list_squads"
+            | "list_stockpiles"
+            | "list_locations"
+            | "list_workshops"
+            | "get_building_counts"
+            | "get_dfhack_automation"
+            | "get_strange_moods"
+            | "search_items"
+            | "get_recent_reports"
+    )
 }
 
 /// Full description of one tool for the `/tool` command.

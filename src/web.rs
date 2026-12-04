@@ -1,3 +1,4 @@
+mod inspection;
 mod templates;
 
 use std::{convert::Infallible, sync::Arc};
@@ -183,6 +184,18 @@ pub fn with_request_tracing(router: Router) -> Router {
 
 pub fn router(app: Arc<CompanionApp>) -> Router {
     Router::new()
+        .nest(
+            "/api/inspect",
+            Router::new()
+                .route("/activity", get(inspection::activity))
+                .route("/operations/:id", get(inspection::operation))
+                .route("/tools", get(inspection::tools))
+                .route(
+                    "/query",
+                    post(inspection::query).layer(DefaultBodyLimit::max(16_384)),
+                )
+                .layer(middleware::from_fn(inspection::guard)),
+        )
         .route("/", get(index))
         .route("/ai-configurations", get(configurations_page))
         .route("/ai-accounts", get(accounts_page))

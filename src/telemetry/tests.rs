@@ -160,6 +160,36 @@ fn should_rotate_and_retain_bounded_files_without_deleting_unrelated_files() {
     assert_eq!(fs::read_to_string(unrelated).unwrap(), "keep");
 }
 
+#[tokio::test]
+async fn should_keep_opt_in_tool_evidence_out_of_disk_telemetry() {
+    use tracing::instrument::WithSubscriber;
+    let directory = Directory::new();
+    let (layer, guard) = start(&directory.0, Arc::new(|message| panic!("{message}"))).unwrap();
+    let inspection = crate::inspection::Inspection::new();
+    inspection.enable_tool_capture();
+    inspection
+        .scope(async {
+            emit("operation_started", json!({"operation_id": 1}));
+            crate::inspection::record_tool(
+                Some(1),
+                1,
+                "read_knowledge",
+                &json!({"id":"private argument"}),
+                "private result",
+            );
+        })
+        .with_subscriber(tracing_subscriber::registry().with(layer))
+        .await;
+    drop(guard);
+    let disk = directory.records();
+    assert_eq!(disk.len(), 1);
+    assert_eq!(disk[0]["inspection_instance_id"], inspection.instance_id);
+    assert!(!disk[0].to_string().contains("private"));
+    let operation = inspection.operation(1).unwrap().unwrap().to_string();
+    assert!(operation.contains("private argument"));
+    assert!(operation.contains("private result"));
+}
+
 #[test]
 fn should_drain_all_accepted_records_when_writer_guard_is_dropped() {
     let directory = Directory::new();

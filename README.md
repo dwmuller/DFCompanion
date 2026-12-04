@@ -203,7 +203,13 @@ before comparing distributions; usage for unfinished requests may be unreported.
 
 The project [development MCP server](./BUILDING.md#project-development-mcp-server)
 also exposes `list_telemetry_logs` and `analyze_telemetry_logs`, using this same
-analyzer without requiring DFHack or a running game.
+analyzer without requiring DFHack or a running game. Its runtime inspection tools
+support on-demand "eavesdrop" reviews of recent interactions, operation metadata,
+read-only game queries, effective knowledge and notes without calling a provider.
+Tool argument/result evidence requires launching Companion with
+`--capture-tool-evidence`; it is bounded, memory-only, off by default, and never
+written to telemetry or saved games. Restart Companion and reload the project
+MCP server after upgrading to discover and use the new tools.
 
 Debug builds use `development-v1`; release builds use `normal-v1`:
 
