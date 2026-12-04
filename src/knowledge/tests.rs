@@ -21,17 +21,6 @@ fn should_create_research_subdirectories_when_base_does_not_exist() {
     assert_eq!(base.directory(), Some(path.join("drafts").as_path()));
     assert!(path.join("drafts").is_dir());
     assert!(path.join("articles").is_dir());
-    assert!(path.join("tool-suggestions").is_dir());
-    fs::remove_dir_all(path).unwrap();
-}
-
-#[test]
-fn should_report_failure_when_suggestions_directory_cannot_be_created() {
-    let path = directory();
-    fs::create_dir_all(&path).unwrap();
-    fs::write(path.join("tool-suggestions"), "not a directory").unwrap();
-    let error = KnowledgeBase::load_for_research(Some(path.clone())).unwrap_err();
-    assert!(error.contains("Could not create tool-suggestions directory"));
     fs::remove_dir_all(path).unwrap();
 }
 
@@ -117,125 +106,6 @@ fn should_load_only_bundled_articles_when_research_is_disabled() {
     assert!(!base.editing_enabled());
     assert_eq!(base.articles().unwrap(), base.bundled());
     assert!(base.refresh().unwrap().is_empty());
-}
-
-#[test]
-fn should_allow_only_one_researcher_to_reserve_a_contended_id() {
-    let root = directory();
-    let base = Arc::new(KnowledgeBase::load_for_research(Some(root.clone())).unwrap());
-    let barrier = Arc::new(std::sync::Barrier::new(2));
-    std::thread::scope(|scope| {
-        let handles: Vec<_> = (0..2)
-            .map(|_| {
-                let barrier = barrier.clone();
-                let base = base.clone();
-                scope.spawn(move || {
-                    let job = base.research_drafts();
-                    barrier.wait();
-                    let reserved = job.reserve("contended").is_ok();
-                    barrier.wait();
-                    reserved
-                })
-            })
-            .collect();
-        assert_eq!(
-            handles
-                .into_iter()
-                .map(|handle| handle.join().unwrap())
-                .filter(|reserved| *reserved)
-                .count(),
-            1
-        );
-    });
-    assert!(base.drafts.read().unwrap().reservations.is_empty());
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn should_release_unused_reservations_only_for_the_job_that_ends() {
-    let root = directory();
-    let base = Arc::new(KnowledgeBase::load_for_research(Some(root.clone())).unwrap());
-    let first = base.research_drafts();
-    let second = base.research_drafts();
-    first.reserve("first").unwrap();
-    second.reserve("second").unwrap();
-    assert!(first.reserve("second").is_err());
-    drop(first);
-    let third = base.research_drafts();
-    assert!(third.reserve("first").is_ok());
-    assert!(third.reserve("second").is_err());
-    assert!(base
-        .stage_candidates(
-            &[Article {
-                id: "second".into(),
-                ..article()
-            }],
-            true
-        )
-        .is_err());
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn should_release_failed_save_reservations_without_overwriting_external_files() {
-    let root = directory();
-    let base = Arc::new(KnowledgeBase::load_for_research(Some(root.clone())).unwrap());
-    let job = base.research_drafts();
-    job.reserve("test-draft").unwrap();
-    let path = root.join("drafts").join("test-draft.md");
-    fs::write(&path, "external file").unwrap();
-    assert!(job.save(article()).is_err());
-    assert!(!base
-        .drafts
-        .read()
-        .unwrap()
-        .reservations
-        .contains_key("test-draft"));
-    assert_eq!(fs::read_to_string(&path).unwrap(), "external file");
-    assert!(base.read("test-draft").is_err());
-    fs::remove_file(path).unwrap();
-    assert!(base.research_drafts().reserve("test-draft").is_ok());
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn should_release_saved_reservations_when_directory_monitoring_loads_the_id() {
-    let root = directory();
-    let base = Arc::new(KnowledgeBase::load_for_research(Some(root.clone())).unwrap());
-    let job = base.research_drafts();
-    job.reserve("test-draft").unwrap();
-    let saved = job.save(article()).unwrap();
-    assert_eq!(saved.file_name().unwrap(), "test-draft.md");
-    assert!(base
-        .drafts
-        .read()
-        .unwrap()
-        .reservations
-        .contains_key("test-draft"));
-    assert!(base.refresh().unwrap().is_empty());
-    assert!(!base
-        .drafts
-        .read()
-        .unwrap()
-        .reservations
-        .contains_key("test-draft"));
-    assert_eq!(base.read("test-draft").unwrap(), article());
-    assert!(base.research_drafts().reserve("test-draft").is_err());
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn should_release_saved_reservation_when_file_is_deleted_before_monitoring() {
-    let root = directory();
-    let base = Arc::new(KnowledgeBase::load_for_research(Some(root.clone())).unwrap());
-    let job = base.research_drafts();
-    job.reserve("test-draft").unwrap();
-    let saved = job.save(article()).unwrap();
-    drop(job);
-    fs::remove_file(saved).unwrap();
-    base.refresh().unwrap();
-    assert!(base.research_drafts().reserve("test-draft").is_ok());
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -361,26 +231,6 @@ fn should_save_other_pending_drafts_when_one_write_fails() {
     );
     fs::remove_file(path.join("test-draft.md")).unwrap();
     fs::remove_file(path.join("z-other.md")).unwrap();
-    fs::remove_dir(path).unwrap();
-}
-
-#[test]
-fn should_save_research_draft_when_another_pending_draft_cannot_be_saved() {
-    let path = directory();
-    let base = Arc::new(KnowledgeBase::load(Some(path.clone())).unwrap());
-    base.stage_candidates(&[article()], true).unwrap();
-    fs::write(path.join("test-draft.md"), "existing file").unwrap();
-    let mut research = article();
-    research.id = "research".into();
-    let drafts = base.research_drafts();
-    drafts.reserve(&research.id).unwrap();
-    let saved = drafts.save(research.clone()).unwrap();
-    assert_eq!(
-        Article::from_markdown(&saved, &fs::read_to_string(&saved).unwrap()).unwrap(),
-        research
-    );
-    fs::remove_file(path.join("test-draft.md")).unwrap();
-    fs::remove_file(saved).unwrap();
     fs::remove_dir(path).unwrap();
 }
 

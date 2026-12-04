@@ -180,7 +180,7 @@ logs in a launch-configured telemetry directory. Tool inputs select only listed
 filenames, not arbitrary paths; analyzer warnings stay inside the report rather
 than corrupting JSON-RPC stdout. DFHack resolution is deferred to `dfhack_run`,
 so telemetry review has no game dependency. These are development tools, not
-tools exposed to the in-game Companion or Knowledge Researcher.
+tools exposed to the in-game Companion.
 
 `ai::requests` performs provider calls with one shared transient retry budget per
 turn/compaction, cancellation-aware delay and a finite request deadline. Only
@@ -208,11 +208,8 @@ Snapshot byte, provider context/output, notes and tool-output page limits remain
 unchanged. Both builds accept the development policy's snapshot message count so
 switching build modes does not invalidate saved conversations.
 
-The Knowledge Researcher is intentionally outside this telemetry/retry/policy
-pipeline. Separate job-level circuit breakers bound model requests, individual
-tools and cumulative reported-or-conservatively-estimated tokens; they prevent
-runaway work, not optimize research cost. Dynamic model selection, pricing,
-deliberate replay captures and quality evaluation remain future work.
+Dynamic model selection, pricing, deliberate replay captures and quality
+evaluation remain future work.
 
 The conversation window retains the same maximum of 500 notifications as the
 service history, including hidden notifications. Browser-local filters hide
@@ -422,6 +419,10 @@ reverted by fortress chat rollback. Persistence and reload failures are
 reported to the player. Articles are untrusted, fallible reference data, not
 instructions.
 
+The standalone in-app researcher has been removed. Knowledge drafting and
+review remain available independently of it through the Companion and the
+development knowledge directories.
+
 Search tokenizes the query and each article's title, ID, body, and optional
 `keywords` into lowercase word sets (not substrings), then stems each token
 with the `snowstem` crate's English Snowball algorithm, except tokens
@@ -434,76 +435,6 @@ title; it is retrieval metadata, not article content. A fixed
 `(query, expected article id)` table in `src/knowledge/tests.rs`
 (`RETRIEVAL_CASES`) is the regression check for retrieval behavior and the
 place to add player phrasing discovered in play.
-
-The development flag also enables `/research-problem`, which investigates a
-companion problem described by the player (a wrong inference, a misread
-field, a background gap), not an abstract topic. Each Knowledge Researcher
-job uses the profile named `Knowledge Researcher` and an independent
-short-lived conversation, with wiki and DFHack-documentation search/read tools,
-a `tool_help` tool returning the companion's full description of one of its own tools, and the
-companion's concise tool catalog (`ai_tools::describe_tools()`) as static
-system-prompt text. The catalog lists names and arguments, not descriptions;
-details are available on demand, so a large tool-help dump is not sent on
-every job. This is read-only reference text, never live game state or the
-fortress conversation, and `tool_help` just reads a constant describing
-build-time tool metadata. Researchers reuse the companion's `search_knowledge`
-and `read_knowledge` definitions and executor to inspect bundled articles,
-drafts and dynamically loaded articles. No live game tools are exposed.
-
-Before returning an article, the model must call `reserve_knowledge_id`.
-The shared registry uses the same write lock as loaded and pending knowledge:
-reservation checks include bundled, loaded, pending, reserved, and not-yet-polled
-files in both research directories. Reservations belong to a job guard that
-releases unused IDs on exit, failure, or cancellation. Blocking saves retain
-the guard even if the async job is cancelled. Successful saves publish immediately
-and hold the ID until directory discovery; failed saves release it without
-publishing an unsaved KR article. Refresh also clears saved reservations if their
-file disappears. Atomic no-overwrite publication is the final filesystem safeguard.
-
-Research decides the fix per problem and may produce any number of each:
-a `kb_article` for durable background knowledge no tool reports, or a
-`tool_suggestion` proposing a clearer description for a tool whose output
-already answers the problem but whose description does not explain it well
-(preferred when it applies, since it costs nothing extra to call a tool the
-companion already calls, and keeps one source of truth), or suggesting a
-tool-output change. A suggestion can include both kinds of change. Any
-combination, or none, may result from one job. A `kb_article` is only
-accepted if at least one wiki or DFHack documentation source was read during
-the job; a `tool_suggestion` is only accepted if `tool_help` was actually
-called for that tool, so the "current
-description" quoted in the suggestion file is always the tool's real text,
-not the model's possibly stale recollection of it. Web requests are
-restricted to the Dwarf Fortress Wiki API and `https://docs.dfhack.org/en/stable/`.
-Successfully read wiki revisions and DFHack pages
-become source citations on every `kb_article` from that job (the model
-reports its output once at the end, so sources are not attributed per
-article).
-
-DFHack search parses the Sphinx JSON search index without executing JavaScript,
-caches it for the job, and ranks matching terms with title boosts. The
-`scraper` crate extracts the rendered page's main content (including expanded
-Sphinx includes), excluding navigation, scripts and styles. Relative HTML paths
-are validated before joining the constant stable base; arbitrary URLs, traversal,
-query strings and redirects are rejected. Requests have a 30-second timeout;
-wiki responses are limited to 512 KiB, documentation responses to 2 MiB.
-Documentation search results and page text are paginated (10 results and
-16,000 characters, respectively). Search alone adds no citation; successful
-reads include the page title/version, URL and UTC consultation date. The stable
-alias is not an immutable revision, so the researcher must qualify version
-differences rather than assume the player runs the documented version.
-
-Jobs run concurrently; each saved file gets its own notification with a
-generated VS Code URI, failures are reported individually, and a job that
-investigated but found nothing worth changing reports a plain status instead
-of inventing output. `kb_article`s publish to the shared knowledge base as
-before. `tool_suggestion`s are not knowledge content: each is a separate
-Markdown file containing the current description and proposed description
-and/or output changes in the research base's `tool-suggestions` directory.
-The `drafts`, `articles`, and `tool-suggestions` directories are created at startup when
-needed. Suggestions are for human review and manual application; they are
-never loaded by the knowledge base or searchable by the companion. The
-researcher cannot inspect live output or implementation. Review and licensing
-remain human responsibilities.
 
 If a response exhausts the output budget without producing text, the runtime
 retries once with tools disabled and reasoning explicitly turned off, asking for

@@ -56,20 +56,11 @@ Items that are primarily about the mechanics of AI interactions.
   67 of 72 report turns, with about 1.30 million and 1.38 million reported prompt
   tokens respectively on those turns. Cache usage and monetary cost are unknown;
   compare response quality and latency before choosing a change.
-- Add separate metadata-only Knowledge Researcher job telemetry so research
-  budget stops can be investigated without mixing research with Companion
-  tuning. Correlate jobs, provider requests, and tool calls; record model/profile,
-  latency, request/tool counts, estimated versus reported token usage, budget
-  accounting (including fallback estimates and pre-request reservations),
-  stop/failure categories, and article/suggestion save counts. Do not log research
-  prompts, page contents, tool arguments/results, credentials, or raw provider
-  errors. A budget-stop warning alone cannot explain how the job used its budget.
 - Add deterministic synthetic/captured-tool replay with a small memory/correction
   rubric. Missing replay coverage is not a model failure; preserved fortress
   saves can supplement rather than block this work.
 - Add profile pricing and cost/budget visibility, then dynamic Companion model
-  selection for game-report processing. Keep independent KR research outside
-  Companion telemetry and cost tuning for now.
+  selection for game-report processing.
 - Compare Companion models before substantial limit tuning, retaining DeepSeek
   as a baseline and evaluating free-model suitability for onboarding. See the
   [trial matrix and evaluation criteria](./model-evaluation.md).

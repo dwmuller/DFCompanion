@@ -5,7 +5,7 @@ use std::{
     fs,
     io::Write,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, RwLock},
+    sync::{Mutex, RwLock},
 };
 
 use serde::{Deserialize, Serialize};
@@ -129,7 +129,6 @@ impl Article {
 struct Drafts {
     loaded: BTreeMap<String, Article>,
     pending: BTreeMap<String, Article>,
-    reservations: BTreeMap<String, Arc<()>>,
 }
 
 #[derive(Debug)]
@@ -142,18 +141,11 @@ pub struct KnowledgeBase {
 }
 
 impl KnowledgeBase {
-    /// Enables research with separate drafts, unbundled articles, and suggestions.
+    /// Loads separate draft and unbundled article directories under the base.
     pub fn load_for_research(base: Option<PathBuf>) -> Result<Self, String> {
         let Some(base) = base else {
             return Self::load(None);
         };
-        let suggestions = base.join("tool-suggestions");
-        fs::create_dir_all(&suggestions).map_err(|error| {
-            format!(
-                "Could not create tool-suggestions directory {}: {error}",
-                suggestions.display()
-            )
-        })?;
         Self::load_directories(Some(base.join("drafts")), Some(base.join("articles")))
     }
 
@@ -264,12 +256,6 @@ impl KnowledgeBase {
             .drafts
             .write()
             .map_err(|_| "Knowledge articles are unavailable.".to_owned())?;
-        let Drafts {
-            loaded: previous,
-            reservations,
-            ..
-        } = &mut *drafts;
-        reservations.retain(|id, _| !loaded.contains_key(id) && !previous.contains_key(id));
         drafts.loaded = loaded;
         Ok(errors)
     }
@@ -379,18 +365,6 @@ impl KnowledgeBase {
         {
             return Err(format!("Knowledge article {} already exists.", article.id));
         }
-        if self
-            .drafts
-            .read()
-            .map_err(|_| "Knowledge articles are unavailable.")?
-            .reservations
-            .contains_key(&article.id)
-        {
-            return Err(format!(
-                "Knowledge article {} is reserved by a researcher.",
-                article.id
-            ));
-        }
         Ok(())
     }
 
@@ -411,7 +385,6 @@ impl KnowledgeBase {
             if self.bundled.iter().any(|a| a.id == article.id)
                 || drafts.loaded.contains_key(&article.id)
                 || drafts.pending.contains_key(&article.id)
-                || drafts.reservations.contains_key(&article.id)
                 || !ids.insert(&article.id)
             {
                 return Err(format!("Knowledge article {} already exists.", article.id));
@@ -466,143 +439,6 @@ impl KnowledgeBase {
         self.persist_candidates().map_err(|error| {
             format!("Changes remain available in memory but were not saved to disk: {error}")
         })
-    }
-
-    pub fn research_drafts(self: &Arc<Self>) -> ResearchDrafts {
-        ResearchDrafts {
-            knowledge: self.clone(),
-            owner: Arc::new(()),
-        }
-    }
-}
-
-/// Job-owned reservations. Dropping a job releases its unused IDs, including on cancellation.
-pub struct ResearchDrafts {
-    knowledge: Arc<KnowledgeBase>,
-    owner: Arc<()>,
-}
-
-impl ResearchDrafts {
-    pub fn reserve(&self, id: &str) -> Result<(), String> {
-        validate_id(id)?;
-        let base = &self.knowledge;
-        let directory = base
-            .directory
-            .as_ref()
-            .ok_or("Knowledge drafts are disabled.")?;
-        let mut drafts = base
-            .drafts
-            .write()
-            .map_err(|_| "Knowledge articles are unavailable.")?;
-        if base.bundled.iter().any(|a| a.id == id)
-            || drafts.loaded.contains_key(id)
-            || drafts.pending.contains_key(id)
-        {
-            return Err(format!(
-                "Knowledge article {id} already exists; read it before choosing another ID."
-            ));
-        }
-        if let Some(owner) = drafts.reservations.get(id) {
-            return if Arc::ptr_eq(owner, &self.owner) {
-                Ok(())
-            } else {
-                Err(format!(
-                    "Knowledge article {id} is reserved by another researcher."
-                ))
-            };
-        }
-        for directory in [Some(directory), base.articles_directory.as_ref()]
-            .into_iter()
-            .flatten()
-        {
-            let path = directory.join(format!("{id}.md"));
-            if path
-                .try_exists()
-                .map_err(|error| format!("Could not check {}: {error}", path.display()))?
-            {
-                return Err(format!(
-                    "Knowledge article file {} already exists.",
-                    path.display()
-                ));
-            }
-        }
-        drafts
-            .reservations
-            .insert(id.to_owned(), self.owner.clone());
-        Ok(())
-    }
-
-    /// Saves only this job's reserved IDs, never overwriting an existing file.
-    pub fn save(&self, article: Article) -> Result<PathBuf, String> {
-        let base = &self.knowledge;
-        let directory = base
-            .directory
-            .as_ref()
-            .ok_or("Knowledge drafts are disabled.")?;
-        let _guard = base
-            .persistence
-            .lock()
-            .map_err(|_| "Knowledge article persistence is unavailable.")?;
-        let mut drafts = base
-            .drafts
-            .write()
-            .map_err(|_| "Knowledge articles are unavailable.")?;
-        if !drafts
-            .reservations
-            .get(&article.id)
-            .is_some_and(|owner| Arc::ptr_eq(owner, &self.owner))
-        {
-            return Err(format!(
-                "Knowledge article {} was not reserved by this researcher.",
-                article.id
-            ));
-        }
-        let path = directory.join(format!("{}.md", article.id));
-        let result = validate(&article).and_then(|()| {
-            if base.bundled.iter().any(|a| a.id == article.id)
-                || drafts.loaded.contains_key(&article.id)
-                || drafts.pending.contains_key(&article.id)
-            {
-                return Err(format!("Knowledge article {} already exists.", article.id));
-            }
-            if let Some(directory) = &base.articles_directory {
-                let promoted = directory.join(format!("{}.md", article.id));
-                if promoted
-                    .try_exists()
-                    .map_err(|error| format!("Could not check {}: {error}", promoted.display()))?
-                {
-                    return Err(format!(
-                        "Knowledge article file {} already exists.",
-                        promoted.display()
-                    ));
-                }
-            }
-            write_new_article(&path, &article)
-        });
-        if let Err(error) = result {
-            drafts.reservations.remove(&article.id);
-            return Err(error);
-        }
-        drafts.loaded.insert(article.id.clone(), article);
-        Ok(path)
-    }
-}
-
-impl Drop for ResearchDrafts {
-    fn drop(&mut self) {
-        match self.knowledge.drafts.write() {
-            Ok(mut drafts) => {
-                let Drafts {
-                    loaded,
-                    reservations,
-                    ..
-                } = &mut *drafts;
-                reservations.retain(|id, owner| {
-                    !Arc::ptr_eq(owner, &self.owner) || loaded.contains_key(id)
-                });
-            }
-            Err(error) => tracing::error!(%error, "Could not release researcher ID reservations"),
-        }
     }
 }
 

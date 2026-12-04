@@ -7,8 +7,7 @@ reasoning habits. Keep direct DeepSeek `deepseek-flash` as a regression baseline
 not the sole driver of testing. Evaluate both answer quality and the practicality
 of sustained interactive play.
 
-This concerns the Companion, not the independent Knowledge Researcher. Dynamic
-model selection for game-report processing remains a later goal; manual model
+Dynamic model selection for game-report processing remains a later goal; manual model
 comparisons should establish which roles different models can handle first.
 
 ## Initial trial matrix
@@ -80,8 +79,7 @@ limits before presenting these numbers to users.
 Quotas apply to provider requests, not player turns. The first telemetry sample
 used 15 requests across three turns: at that workload, a 50-request daily
 allowance would cover roughly ten turns before retries or other requests.
-Automatic Companion turns and any KR use of a shared allowance would also
-consume capacity.
+Automatic Companion turns would also consume capacity.
 
 A future wizard should:
 

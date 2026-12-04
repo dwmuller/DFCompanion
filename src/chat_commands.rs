@@ -16,10 +16,6 @@ pub enum ChatCommand {
     ListTools,
     /// Describes one AI tool in full.
     DescribeTool { name: String },
-    /// Starts an independent Knowledge Researcher job investigating a
-    /// companion problem. It may write knowledge drafts, tool
-    /// suggestions, both, or neither, as it sees fit.
-    ResearchProblem { problem: String },
     /// Lists the saved player notebook.
     ListNotes,
     /// Displays one saved note.
@@ -59,7 +55,6 @@ pub const HELP: &str = "\
 /help, /? - list chat commands
 /tools - list AI tools
 /tool <name> - describe an AI tool
-/research-problem <description> - research a companion problem
 /call <tool> [arguments] - call an AI tool
 /notes - list notes
 /note <id> - show a note
@@ -104,10 +99,6 @@ impl ChatCommand {
                 })
             }
             "tool" => Err("Usage: /tool <tool name>".to_owned()),
-            "research-problem" if !rest.is_empty() => Ok(ChatCommand::ResearchProblem {
-                problem: rest.to_owned(),
-            }),
-            "research-problem" => Err("Usage: /research-problem <problem description>".to_owned()),
             "notes" if rest.is_empty() => Ok(ChatCommand::ListNotes),
             "notes" => Err("Usage: /notes".to_owned()),
             "note" if !rest.is_empty() && !rest.contains(char::is_whitespace) => {
@@ -222,17 +213,6 @@ fn parse_call_arguments(text: &str) -> Result<Value, String> {
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn should_parse_research_problem_when_command_has_arguments() {
-        assert_eq!(
-            ChatCommand::parse("/research-problem magma fuel confusion"),
-            Some(Ok(ChatCommand::ResearchProblem {
-                problem: "magma fuel confusion".to_owned()
-            }))
-        );
-        assert!(ChatCommand::parse("/research-problem").unwrap().is_err());
-    }
 
     #[test]
     fn should_parse_help_and_recovery_commands_when_arguments_are_valid() {

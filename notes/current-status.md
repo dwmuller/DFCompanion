@@ -2,12 +2,15 @@
 
 ## Current Focus
 
+- Explore development MCP tools and localhost HTTP endpoints for on-demand
+  external review of recent conversation, telemetry, game state, and knowledge
+  gaps. Correlating conversation turns with telemetry remains an open question.
 - Collect Companion telemetry in live play before tightening limits. Review
   per-request estimate error, long-latency tails, tool-result contributions,
   guard hits, first-attempt versus recovered success, and compaction size/cache
   effects by model/profile and source fingerprint. Check file rotation and
   telemetry warnings during longer sessions. Debug builds intentionally use
-  looser development limits; KR jobs remain outside Companion telemetry.
+  looser development limits.
   Use the [local analyzer](../tools/analyze-telemetry.ps1) on supplied captures.
   The latest live capture showed consistent orientation, player and report
   source labels; validate periodic-check labels and known cancellation/tool-
@@ -33,29 +36,16 @@
   in 81 game-report turns; a later live snapshot showed tool use and note edits
   during report turns, but still contained unsupported conclusions and repeated
   low-value commentary. Prompt changes are not proof of improvement.
-- Exercise knowledge search, companion drafting, and Knowledge Researcher
-  jobs in live play. Verify external editing and reload, concurrent jobs, and
-  VS Code notification links. Review and refine the initial sourced articles,
+- Exercise knowledge search and companion drafting in live play. Verify external
+  editing and reload. Review and refine the initial sourced articles,
   especially how recipe fuel appears in actual tool output and the causes of
   missing death announcements; check attribution and licensing before bundling
   additional material.
-- Verify `/research-problem` end to end with a live provider: problems that
-  should yield description and output `tool_suggestion`s, one that should
-  yield a `kb_article`, one that should yield both, and one where research
-  correctly finds nothing to change. Confirm the companion's tool catalog
-  reaches the model as intended
-  and `tool_help` calls resolve without unnecessary iterations. No
-  tool-suggestion file has been applied to an actual tool yet;
-  do that only after reviewing a live-generated suggestion.
-- Exercise the KR's DFHack stable-documentation search/read tools with a live
-  provider, including a documentation-only article, citation/version handling,
-  and continuation reads of long pages.
 - `get_fortress_overview` no longer reports `save_name`: it caused the AI to
   misread an unrelated-to-gameplay change (for example a new timeline or
   autosave rotation) as significant, and it offered no value a Companion AI
-  needs. `world_name` remains as the stable identifier. The KR trial draft
-  this previously prompted is deleted; a KB article was not the right fix
-  for a field already in the model's context on every overview call.
+  needs. `world_name` remains as the stable identifier. A KB article was not
+  the right fix for a field already in the model's context on every overview call.
   Confirm in live play that the removal resolves the original confusion.
 - Verify fortress Persona override persistence across a save/reload and
   deleted-reference recovery with a live fortress. Verify the custom

@@ -232,7 +232,6 @@ struct NotificationTemplate<'a> {
     markdown: bool,
     input_state: Option<&'a str>,
     rollback_eligible: bool,
-    vscode_file_uri: Option<&'a str>,
 }
 
 /// An out-of-band replacement for the state badge of an already-rendered
@@ -563,7 +562,6 @@ pub fn render_notification(
         markdown: is_markdown,
         input_state: message.input_state.map(|state| state.key()),
         rollback_eligible,
-        vscode_file_uri: message.vscode_file_uri.as_deref(),
     }
     .render()?
     .trim()
@@ -944,16 +942,6 @@ mod test {
     }
 
     #[test]
-    fn should_render_generated_vscode_link_for_research_notification() {
-        let message = DisplayMessage::new(DisplayMessageKind::Research, "Draft ready")
-            .with_vscode_file(std::path::Path::new("draft with spaces.md"))
-            .unwrap();
-        let rendered = render_notification(1, &message, false).unwrap();
-        assert!(rendered.contains("href=\"vscode://file/"));
-        assert!(rendered.contains("draft%20with%20spaces.md"));
-    }
-
-    #[test]
     fn speech_categories_render_markdown_and_have_stable_kinds() {
         let rendered = render_notification(
             2,
@@ -1220,7 +1208,6 @@ mod test {
         let cases = [
             (DisplayMessageKind::GameEvent, "Game event", "game-event"),
             (DisplayMessageKind::Status, "Status", "status"),
-            (DisplayMessageKind::Research, "Research", "research"),
             (DisplayMessageKind::Warning, "Warning", "warning"),
             (DisplayMessageKind::Diagnostic, "Diagnostic", "diagnostic"),
             (DisplayMessageKind::Tracing, "Tracing", "tracing"),

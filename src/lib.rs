@@ -10,7 +10,6 @@ pub mod events;
 pub mod game_state;
 mod geometry;
 pub mod knowledge;
-pub mod knowledge_research;
 pub mod notes;
 pub mod notifications;
 pub mod telemetry;

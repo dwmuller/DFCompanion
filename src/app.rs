@@ -1307,18 +1307,6 @@ async fn run_chat_command(
     command: Result<chat_commands::ChatCommand, String>,
 ) {
     match command {
-        Ok(chat_commands::ChatCommand::ResearchProblem { problem }) => {
-            let app = state.clone();
-            tokio::spawn(async move {
-                let result = crate::knowledge_research::research(
-                    &app.ai.configurations,
-                    app.ai.knowledge.clone(),
-                    &problem,
-                )
-                .await;
-                notify_research_result(&app.notifier, &problem, result);
-            });
-        }
         Ok(chat_commands::ChatCommand::Help) => {
             state.notifier.notify(DisplayMessage::new(
                 DisplayMessageKind::Status,
@@ -1439,72 +1427,6 @@ impl CompanionApp {
             })
             .map_err(|_| "The note ID space is exhausted.".to_owned())?;
         Ok(format!("n{id}"))
-    }
-}
-
-/// Reports a research job's outcome, with one beep regardless of file count.
-fn notify_research_result(
-    notifier: &crate::notifications::Notifier,
-    problem: &str,
-    result: Result<crate::knowledge_research::ResearchOutcome, String>,
-) {
-    let outcome = match result {
-        Ok(outcome) => outcome,
-        Err(error) => {
-            notifier.notify(
-                DisplayMessage::new(
-                    DisplayMessageKind::Warning,
-                    format!("Knowledge Researcher failed for {problem}: {error}"),
-                )
-                .with_beep(true),
-            );
-            return;
-        }
-    };
-    if outcome.saved.is_empty() && outcome.failed.is_empty() {
-        notifier.notify(
-            DisplayMessage::new(
-                DisplayMessageKind::Research,
-                format!("Knowledge Researcher found nothing to change for: {problem}"),
-            )
-            .with_beep(true),
-        );
-        return;
-    }
-    let mut beep = true;
-    for path in &outcome.saved {
-        let kind = if path
-            .parent()
-            .and_then(|parent| parent.file_name())
-            .is_some_and(|name| name == "tool-suggestions")
-        {
-            "tool suggestion"
-        } else {
-            "knowledge article"
-        };
-        let message = DisplayMessage::new(
-            DisplayMessageKind::Research,
-            format!("Knowledge Researcher saved a {kind} for: {problem}"),
-        );
-        let message = message.with_vscode_file(path).unwrap_or_else(|error| {
-            DisplayMessage::new(
-                DisplayMessageKind::Warning,
-                format!(
-                    "Saved {kind} at {} but its VS Code link failed: {error}",
-                    path.display()
-                ),
-            )
-        });
-        notifier.notify(message.with_beep(std::mem::take(&mut beep)));
-    }
-    for error in &outcome.failed {
-        notifier.notify(
-            DisplayMessage::new(
-                DisplayMessageKind::Warning,
-                format!("Knowledge Researcher issue for {problem}: {error}"),
-            )
-            .with_beep(std::mem::take(&mut beep)),
-        );
     }
 }
 

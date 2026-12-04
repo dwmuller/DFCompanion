@@ -107,8 +107,8 @@ Treat these suggestions as perishable: the provider's current catalog and your o
 ## Current limitations
 
 - The chat Pause control cancels active Companion requests and retains their
-  inputs for retry on Run. It also stops automatic report and periodic turns;
-  independent knowledge research is unaffected. Start DFCompanion with
+  inputs for retry on Run. It also stops automatic report and periodic turns.
+  Start DFCompanion with
   `--start-paused` to defer the initial orientation request until you resume.
   Changing the fortress Persona or model profile may prevent reuse of cached
   prompt context and increase subsequent request cost.
@@ -222,12 +222,6 @@ never rerun completed tools, and honor retry delays up to 30 seconds; longer
 provider delays leave the request pending for manual retry. A timeout/retry may
 still incur provider charges for the original attempt.
 
-The Knowledge Researcher emits no Companion telemetry and does not inherit these
-policies. Its separate generous circuit breakers allow at most 100 model requests,
-400 tool calls and 2,000,000 cumulative input/output tokens per job, with a
-120-second request timeout and the profile's context/output limits. Missing usage
-uses conservative estimates for this safety budget; these are not dollar caps.
-
 ### Game knowledge candidates
 
 The **Game knowledge** page shows bundled reference articles. They are also
@@ -236,7 +230,7 @@ fallible reference material, not instructions.
 
 To collect candidate articles during development, start DFCompanion with
 `--research <base-directory>`. For example, from the repository root, use
-`--research kb`. The application creates `drafts`, `articles`, and `tool-suggestions`
+`--research kb`. The application creates `drafts` and `articles`
 subdirectories as needed. Drafts are individual Markdown files in `kb/drafts`;
 unbundled articles are loaded from `kb/articles`. Creations, edits, deletions,
 and promotions are picked up automatically. Files already embedded in the
@@ -246,52 +240,6 @@ They join bundled articles in the same search space and are not loaded without
 the flag. You can ask the companion to create a draft; it is staged until the
 turn succeeds. Drafts are global, not fortress notes, and are not undone by
 chat rollback. Save failures are reported.
-
-For autonomous research, create a model profile named **Knowledge Researcher**
-and enter `/research-problem <description>` in chat, describing a companion
-problem you observed in play (a wrong inference, a misread field, a gap in
-background knowledge) rather than a topic. Independent research jobs can run
-concurrently, using that profile, the Dwarf Fortress Wiki,
-[DFHack's stable documentation](https://docs.dfhack.org/en/stable/), and the
-companion's own tool catalog (as static reference text, not live access), not
-the fortress conversation. Researchers can also search and read the shared
-knowledge base to avoid redundant articles. The problem description, retrieved
-wiki, DFHack documentation and knowledge text, and any tool descriptions it looks
-up are sent to the profile's provider.
-
-The researcher has dedicated search/read tools for each allowed website, not
-general web access. DFHack searches use the site's Sphinx index; reads are
-restricted to stable-documentation pages, with redirects disabled. Large pages
-are read in chunks. Only pages actually read become article sources; DFHack
-citations include the page title (and version) and consultation date, since the
-stable documentation can change independently of the player's installed version.
-
-Before drafting, researchers reserve descriptive article IDs in a shared,
-job-owned registry. Conflicts are reported so the model can check existing
-coverage instead of creating duplicate topics. Unused reservations are released
-on job exit (including failure or cancellation); saved IDs are released on
-directory discovery, and failed saves release their IDs. Files are created
-atomically without overwriting existing files.
-
-Research decides the fix: a knowledge article for durable background
-knowledge no tool reports, a suggested tool-description change when a tool's
-existing output already answers the problem but its description does not
-explain it well, or a proposed change to the tool's output when that would
-better address the problem. A job can produce any combination, or none if
-nothing is worth changing. A job
-notifies once per file it saves, each with a VS Code link, plus any issues
-and a message when nothing was saved. Research completion messages have a
-distinct appearance and remain visible when status messages are hidden.
-The page beeps once when a job finishes, including on failure, if the browser
-allows audio; replayed notifications do not beep. Knowledge articles are saved into
-the `drafts` subdirectory as usual; tool-change suggestions
-are saved as separate Markdown files, each quoting the tool's current
-description and proposing description and/or output changes, in the
-`tool-suggestions` subdirectory (for example `kb/tool-suggestions`).
-Suggestions are not knowledge content and are not loaded by the companion;
-apply changes manually after review. The researcher cannot inspect live tool
-output or implementation. Review every output and its sources before relying
-on it or applying it.
 
 Each draft has TOML metadata between `+++` lines followed by a Markdown body:
 
