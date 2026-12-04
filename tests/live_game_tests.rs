@@ -465,6 +465,131 @@ async fn should_return_readable_names_when_listing_residents_and_requesting_deta
     }
 }
 
+/// Exercises the installed stockpile reader with local settings, not live pile edits.
+fn stockpile_filter_fixture(setup: &str) -> serde_json::Value {
+    let script = format!(
+        r#"
+        local settings, raw_material_count
+        local ok, result = xpcall(function()
+            {setup}
+            local pile = {{
+                id = 1, name = 'Filter fixture', x1 = 0, x2 = 0,
+                y1 = 0, y2 = 0, z = 0, room = {{}}, settings = settings,
+                stockpile_flag = {{use_links_only = false}},
+                getStockpileLinks = function() return nil end,
+            }}
+            local environment = setmetatable({{
+                df = {{global = {{world = {{
+                    raws = df.global.world.raws,
+                    buildings = {{other = {{STOCKPILE = {{pile}}}}}},
+                }}}}}},
+                dfhack = setmetatable({{buildings = {{
+                    getName = function(building) return building.name end,
+                    getStockpileContents = function() return {{}} end,
+                }}}}, {{__index = dfhack}}),
+            }}, {{__index = _ENV}})
+            local path = dfhack.getHackPath() .. '/lua/dfcompanion/internal/places.lua'
+            local places = assert(loadfile(path, 't', environment))()
+            local page = require('json').decode(places.list_stockpiles('', '', 0, 1))
+            return {{pile = page.stockpiles[1], raw_material_count = raw_material_count}}
+        end, debug.traceback)
+        if settings and settings.delete then settings:delete() end
+        if not ok then error(result) end
+        print(require('json').encode(result))
+        "#
+    );
+    let response = connect()
+        .core()
+        .run_command(dfhack_remote::CoreRunCommandRequest {
+            command: "lua".to_owned(),
+            arguments: vec![script],
+        })
+        .expect("Could not run stockpile filter fixture");
+    let output: String = response
+        .fragments
+        .iter()
+        .map(|part| part.text.as_str())
+        .collect();
+    serde_json::from_str(output.trim())
+        .unwrap_or_else(|error| panic!("Invalid stockpile fixture reply: {error}: {output}"))
+}
+
+#[test]
+#[ignore = "requires a running game with fortress raws loaded"]
+fn should_count_numeric_stockpile_selectors_without_treating_zero_as_enabled() {
+    let result = stockpile_filter_fixture(
+        r#"
+        settings = {
+            flags = {animals = true},
+            animals = {enabled = {0, 1, false, true}, empty_cages = true, empty_traps = false},
+        }
+        "#,
+    );
+    assert_eq!(
+        result["pile"]["subfilters"]["animals"],
+        serde_json::json!({
+            "enabled": {"enabled": 2, "total": 4},
+            "empty_cages": true, "empty_traps": false,
+        }),
+        "{result}"
+    );
+}
+
+#[test]
+#[ignore = "requires a running game with fortress raws loaded"]
+fn should_exclude_unused_material_slots_when_a_stone_stockpile_is_restricted() {
+    let result = stockpile_filter_fixture(
+        r#"
+        settings = df.stockpile_settings:new()
+        settings.flags.stone = true
+        raw_material_count = #df.global.world.raws.inorganics.all
+        settings.stone.mats:resize(raw_material_count)
+        for i = 0, raw_material_count - 1 do settings.stone.mats[i] = 0 end
+        settings.stone.mats[assert(dfhack.matinfo.find('INORGANIC:IRON')).index] = 1
+        settings.stone.mats[assert(dfhack.matinfo.find('INORGANIC:LIMESTONE')).index] = 1
+        "#,
+    );
+    let stone = &result["pile"]["subfilters"]["stone"]["mats"];
+    assert_eq!(stone["enabled"], 1, "{result}");
+    assert_eq!(
+        stone["selected_materials"],
+        serde_json::json!(["limestone"]),
+        "{result}"
+    );
+    assert_eq!(stone["more_selected_materials"], 0, "{result}");
+    assert!(stone["ignored_entries"].as_u64().unwrap() > 0, "{result}");
+    assert_eq!(
+        stone["total"].as_u64().unwrap() + stone["ignored_entries"].as_u64().unwrap(),
+        result["raw_material_count"].as_u64().unwrap(),
+        "{result}"
+    );
+}
+
+#[test]
+#[ignore = "requires a running game with fortress raws loaded"]
+fn should_bound_selected_stone_names_when_a_stockpile_accepts_many_materials() {
+    let result = stockpile_filter_fixture(
+        r#"
+        settings = df.stockpile_settings:new()
+        settings.flags.stone = true
+        raw_material_count = #df.global.world.raws.inorganics.all
+        settings.stone.mats:resize(raw_material_count)
+        for i = 0, raw_material_count - 1 do settings.stone.mats[i] = 1 end
+        settings.stone.mats[assert(dfhack.matinfo.find('INORGANIC:LIMESTONE')).index] = 0
+        "#,
+    );
+    let stone = &result["pile"]["subfilters"]["stone"]["mats"];
+    let named = stone["selected_materials"].as_array().unwrap().len() as u64;
+    let enabled = stone["enabled"].as_u64().unwrap();
+    assert_eq!(named, enabled.min(10), "{result}");
+    assert_eq!(
+        stone["more_selected_materials"].as_u64().unwrap(),
+        enabled - named,
+        "{result}"
+    );
+    assert_eq!(enabled + 1, stone["total"].as_u64().unwrap(), "{result}");
+}
+
 /// Every AI tool, through the same dispatcher the model uses.
 #[tokio::test]
 #[ignore = "requires a running game"]

@@ -65,6 +65,53 @@ local function stockpile_links(building)
     }
 end
 
+local MATERIAL_FILTER_RULES = {
+    ammo = {mats = 'metal'},
+    armor = {mats = 'metal'},
+    bars_blocks = {bars_mats = 'metal', blocks_mats = 'metal_stone'},
+    coins = {mats = 'any'},
+    finished_goods = {mats = 'craft'},
+    furniture = {mats = 'metal_stone'},
+    gems = {rough_mats = 'gem', cut_mats = 'gem_stone'},
+    stone = {mats = 'stone'},
+    weapons = {mats = 'metal_stone'},
+    wood = {mats = 'wood'},
+}
+local MAX_SELECTED_STONE_MATERIALS = 10
+
+local function selector_enabled(value)
+    return value == true or (type(value) == 'number' and value ~= 0)
+end
+
+-- Material vectors include unused slots set to 1. Match DFHack stockpiles'
+-- category eligibility rules before interpreting these as enabled choices.
+local function material_filter_allows(rule, index)
+    if rule == 'wood' then
+        local plant = assert(df.global.world.raws.plants.all[index], 'Unknown stockpile plant')
+        return plant.flags.TREE
+    end
+    local material = assert(dfhack.matinfo.decode(0, index), 'Unknown stockpile inorganic')
+    local flags = material.material.flags
+    if rule == 'stone' then
+        local raw_flags = material.inorganic.flags
+        return (flags.IS_STONE and not flags.NO_STONE_STOCKPILE)
+            or (raw_flags.SOIL and not raw_flags.AQUIFER), material
+    elseif rule == 'metal' then
+        return flags.IS_METAL, material
+    elseif rule == 'metal_stone' then
+        return flags.IS_METAL or flags.IS_STONE, material
+    elseif rule == 'gem' then
+        return flags.IS_GEM, material
+    elseif rule == 'gem_stone' then
+        return flags.IS_GEM or flags.IS_STONE, material
+    elseif rule == 'craft' then
+        return flags.IS_GEM or flags.IS_METAL or flags.IS_STONE, material
+    elseif rule == 'any' then
+        return true, material
+    end
+    error('Unknown stockpile material rule: ' .. tostring(rule))
+end
+
 local function subfilter_summary(settings, accepts)
     local result = {}
     for category, group in pairs(settings) do
@@ -74,12 +121,36 @@ local function subfilter_summary(settings, accepts)
                 if type(value) == 'boolean' then
                     filters[name] = value
                 else
-                    local enabled = 0
-                    for _, selected in ipairs(value) do
-                        if selected then enabled = enabled + 1 end
+                    local enabled, total = 0, 0
+                    local rule = MATERIAL_FILTER_RULES[category]
+                        and MATERIAL_FILTER_RULES[category][name]
+                    local names = rule == 'stone' and {} or nil
+                    for index, selected in ipairs(value) do
+                        local allowed, material = true, nil
+                        if rule then
+                            allowed, material = material_filter_allows(rule, index)
+                        end
+                        if allowed then
+                            total = total + 1
+                            if selector_enabled(selected) then
+                                enabled = enabled + 1
+                                if names and #names < MAX_SELECTED_STONE_MATERIALS then
+                                    table.insert(names, text(material:toString()))
+                                end
+                            end
+                        end
                     end
                     if #value > 0 then
-                        filters[name] = {enabled = enabled, total = #value}
+                        local summary = {enabled = enabled, total = total}
+                        if rule then
+                            summary.ignored_entries = #value - total
+                        end
+                        if names and enabled < total then
+                            table.sort(names)
+                            summary.selected_materials = names
+                            summary.more_selected_materials = enabled - #names
+                        end
+                        filters[name] = summary
                     end
                 end
             end
@@ -659,7 +730,7 @@ local function list_stockpiles(category, name, offset, limit)
     end
     return reply(paged({
         empty_in_selection = empty_count,
-        notes = 'tiles_in_use counts tiles holding at least one item; bins, barrels and other containers hold more than one item per tile, so a pile can be full at less than 100%. accepts lists the categories enabled (not every sub-filter).',
+        notes = 'tiles_in_use counts tiles holding at least one item; bins, barrels and other containers hold more than one item per tile, so a pile can be full at less than 100%. accepts lists the categories enabled (not every sub-filter). Inorganic and wood material counts exclude category-inapplicable entries, reported as ignored_entries. Restricted stone filters list up to 10 selected_materials, with more_selected_materials reporting omitted names. Existing contents need not match current acceptance settings.',
     }, 'stockpiles', rows, offset, limit))
 end
 

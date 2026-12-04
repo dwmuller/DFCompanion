@@ -103,9 +103,14 @@ resident roster for one labor with status and applicable detail summaries.
 Stockpile routing is read from the game's bidirectional link structures.
 Workshop tools expose give/take stockpile targets; stockpile tools expose
 give/take links to both stockpiles and workshops, links-only mode, and compact
-enabled/total sub-filter counts for accepted categories. These are observations
-of routing configuration, not a diagnosis of whether a specific job is
-currently satisfiable.
+enabled/total sub-filter counts for accepted categories. Numeric selector zero
+means disabled, not Lua truthiness. Inorganic and wood material summaries apply
+DFHack stockpile category eligibility rules before counting; unused raw-vector
+slots are reported separately as `ignored_entries`, not accepted materials.
+Restricted stone filters include up to ten selected material names with an
+explicit omitted-name count. Existing stockpile contents need not match current
+acceptance settings. These are observations of routing configuration, not a
+diagnosis of whether a specific job is currently satisfiable.
 
 With `--trace-to-conversation`, a layer converts matching tracing events into
 Tracing `DisplayMessage` entries in notification history, prefixed with their log
