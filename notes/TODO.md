@@ -115,6 +115,8 @@ Items that are primarily about the mechanics of AI interactions.
     including zones versus locations, recipe fuel at magma versus non-magma
     workshops, death announcements, and artifact rumors and visitor intrigue.
     Avoid treating visitor status or a rumor as proof of innocence or a plot.
+  - Publish article additions and updates to the Companion AI, handled similarly
+    to game reports.
   - Lexical search now tokenizes title/id/keywords/body into word sets,
     stems with the `snowstem` crate (English Snowball), and scores an
     optional per-article `keywords` field like the title. A fixed

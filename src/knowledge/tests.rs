@@ -10,32 +10,47 @@ fn article() -> Article {
     }
 }
 
+fn markdown(article: &Article) -> String {
+    format!(
+        "+++\ntitle = {:?}\nsources = {:?}\nkeywords = {:?}\n+++\n\n{}\n",
+        article.title, article.sources, article.keywords, article.text
+    )
+}
+
 fn directory() -> PathBuf {
     std::env::temp_dir().join(format!("dfcompanion-kb-{}", rand::random::<u64>()))
 }
 
+fn write_article(root: &Path, article: &Article) {
+    fs::write(
+        root.join("articles").join(format!("{}.md", article.id)),
+        markdown(article),
+    )
+    .unwrap();
+}
+
 #[test]
-fn should_create_research_subdirectories_when_base_does_not_exist() {
+fn should_create_only_articles_directory_when_research_base_does_not_exist() {
     let path = directory();
-    let base = KnowledgeBase::load_for_research(Some(path.clone())).unwrap();
-    assert_eq!(base.directory(), Some(path.join("drafts").as_path()));
-    assert!(path.join("drafts").is_dir());
+    let base = KnowledgeBase::load(Some(path.clone())).unwrap();
+    assert!(base.live_loading_enabled());
     assert!(path.join("articles").is_dir());
+    assert!(!path.join("drafts").exists());
     fs::remove_dir_all(path).unwrap();
 }
 
 #[test]
-fn should_round_trip_markdown_metadata_and_body() {
+fn should_parse_markdown_metadata_and_body() {
     let value = article();
     assert_eq!(
-        Article::from_markdown(Path::new("test-draft.md"), &value.to_markdown().unwrap()).unwrap(),
+        Article::from_markdown(Path::new("test-draft.md"), &markdown(&value)).unwrap(),
         value
     );
 }
 
 #[test]
 fn should_derive_id_from_filename_without_id_metadata() {
-    let text = article().to_markdown().unwrap();
+    let text = markdown(&article());
     assert!(!text.contains("\nid = "));
     let parsed = Article::from_markdown(Path::new("renamed-article.md"), &text).unwrap();
     assert_eq!(parsed.id, "renamed-article");
@@ -43,57 +58,38 @@ fn should_derive_id_from_filename_without_id_metadata() {
 }
 
 #[test]
-fn should_keep_promoted_articles_searchable_and_reload_edits_and_deletions() {
+fn should_reload_added_edited_and_deleted_unbundled_articles() {
     let root = directory();
-    let base = KnowledgeBase::load_for_research(Some(root.clone())).unwrap();
-    let original = article();
-    base.save_candidates(std::slice::from_ref(&original), true)
-        .unwrap();
-    let promoted = root.join("articles").join("test-draft.md");
-    fs::rename(root.join("drafts").join("test-draft.md"), &promoted).unwrap();
+    let base = KnowledgeBase::load(Some(root.clone())).unwrap();
+    let mut value = article();
+    write_article(&root, &value);
     assert!(base.refresh().unwrap().is_empty());
-    assert_eq!(base.read("test-draft").unwrap(), original);
-    assert!(base.search("mechanic").unwrap().contains(&original));
-    let mut edited = original;
-    edited.text = "Updated promoted knowledge".into();
-    fs::write(&promoted, edited.to_markdown().unwrap()).unwrap();
+    assert!(base.search("mechanic").unwrap().contains(&value));
+    value.text = "Updated external knowledge".into();
+    write_article(&root, &value);
     assert!(base.refresh().unwrap().is_empty());
-    assert_eq!(base.read("test-draft").unwrap(), edited);
-    fs::remove_file(promoted).unwrap();
+    assert_eq!(base.read(&value.id).unwrap(), value);
+    fs::remove_file(root.join("articles").join(format!("{}.md", value.id))).unwrap();
     base.refresh().unwrap();
-    assert!(base.read("test-draft").is_err());
+    assert!(base.read(&value.id).is_err());
     fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
-fn should_ignore_bundled_article_files_and_report_duplicate_dynamic_ids() {
+fn should_use_valid_disk_article_instead_of_bundled_article() {
     let root = directory();
-    let base = KnowledgeBase::load_for_research(Some(root.clone())).unwrap();
-    let bundled = base.bundled()[0].clone();
-    fs::write(
-        root.join("articles").join(format!("{}.md", bundled.id)),
-        "ignored disk edit",
-    )
-    .unwrap();
-    fs::write(
-        root.join("articles").join("test-draft.md"),
-        article().to_markdown().unwrap(),
-    )
-    .unwrap();
-    fs::write(
-        root.join("drafts").join("test-draft.md"),
-        article().to_markdown().unwrap(),
-    )
-    .unwrap();
-    let errors = base.refresh().unwrap();
-    assert_eq!(errors.len(), 1);
-    assert!(errors[0].contains("Duplicate article ID test-draft"));
-    assert_eq!(base.read(&bundled.id).unwrap(), bundled);
+    let base = KnowledgeBase::load(Some(root.clone())).unwrap();
+    let mut updated = base.bundled[0].clone();
+    updated.text = "Distinctive external replacement".into();
+    write_article(&root, &updated);
+    assert!(base.refresh().unwrap().is_empty());
+    assert_eq!(base.read(&updated.id).unwrap(), updated);
+    assert!(base.search("distinctive").unwrap().contains(&updated));
     assert_eq!(
-        base.search("Relevant mechanic")
+        base.articles()
             .unwrap()
             .iter()
-            .filter(|a| a.id == "test-draft")
+            .filter(|a| a.id == updated.id)
             .count(),
         1
     );
@@ -101,38 +97,68 @@ fn should_ignore_bundled_article_files_and_report_duplicate_dynamic_ids() {
 }
 
 #[test]
-fn should_load_only_bundled_articles_when_research_is_disabled() {
-    let base = KnowledgeBase::load_for_research(None).unwrap();
-    assert!(!base.editing_enabled());
-    assert_eq!(base.articles().unwrap(), base.bundled());
-    assert!(base.refresh().unwrap().is_empty());
+fn should_restore_bundled_article_when_disk_override_is_removed() {
+    let root = directory();
+    let base = KnowledgeBase::load(Some(root.clone())).unwrap();
+    let bundled = base.bundled[0].clone();
+    let mut updated = bundled.clone();
+    updated.text = "Changed version".into();
+    write_article(&root, &updated);
+    base.refresh().unwrap();
+    fs::remove_file(root.join("articles").join(format!("{}.md", bundled.id))).unwrap();
+    base.refresh().unwrap();
+    assert_eq!(base.read(&bundled.id).unwrap(), bundled);
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
-fn should_reload_edited_and_deleted_draft_files() {
-    let path = directory();
-    let base = KnowledgeBase::load(Some(path.clone())).unwrap();
-    base.save_candidates(&[article()], true).unwrap();
-    let file = path.join("test-draft.md");
-    let mut edited = article();
-    edited.text = "Changed mechanic".into();
-    fs::write(&file, edited.to_markdown().unwrap()).unwrap();
-    assert!(base.refresh().unwrap().is_empty());
-    assert_eq!(base.read("test-draft").unwrap(), edited);
-    fs::remove_file(file).unwrap();
+fn should_report_invalid_override_and_restore_bundled_article() {
+    let root = directory();
+    let base = KnowledgeBase::load(Some(root.clone())).unwrap();
+    let bundled = base.bundled[0].clone();
+    let mut updated = bundled.clone();
+    updated.text = "Changed version".into();
+    write_article(&root, &updated);
     base.refresh().unwrap();
-    assert!(base.read("test-draft").is_err());
-    fs::remove_dir(path).unwrap();
+    fs::write(
+        root.join("articles").join(format!("{}.md", bundled.id)),
+        "invalid",
+    )
+    .unwrap();
+    assert_eq!(base.refresh().unwrap().len(), 1);
+    assert_eq!(base.read(&bundled.id).unwrap(), bundled);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn should_keep_loaded_articles_when_directory_cannot_be_read() {
+    let root = directory();
+    let base = KnowledgeBase::load(Some(root.clone())).unwrap();
+    let value = article();
+    write_article(&root, &value);
+    base.refresh().unwrap();
+    fs::rename(root.join("articles"), root.join("unavailable")).unwrap();
+    assert!(base.refresh().is_err());
+    assert_eq!(base.read(&value.id).unwrap(), value);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn should_load_only_bundled_articles_when_research_is_disabled() {
+    let base = KnowledgeBase::load(None).unwrap();
+    assert!(!base.live_loading_enabled());
+    assert_eq!(base.articles().unwrap(), base.bundled);
+    assert!(base.refresh().unwrap().is_empty());
 }
 
 #[test]
 fn should_exclude_sources_from_search_results() {
     let path = directory();
     let base = KnowledgeBase::load(Some(path.clone())).unwrap();
-    base.save_candidates(&[article()], true).unwrap();
+    write_article(&path, &article());
+    base.refresh().unwrap();
     assert!(base.search("citation").unwrap().is_empty());
-    fs::remove_file(path.join("test-draft.md")).unwrap();
-    fs::remove_dir(path).unwrap();
+    fs::remove_dir_all(path).unwrap();
 }
 
 #[test]
@@ -143,10 +169,10 @@ fn should_find_article_when_query_uses_plural_of_singular_body_term() {
     singular.id = "death-note".into();
     singular.keywords = Vec::new();
     singular.text = "A death can go unreported.".into();
-    base.save_candidates(&[singular.clone()], true).unwrap();
+    write_article(&path, &singular);
+    base.refresh().unwrap();
     assert!(base.search("deaths").unwrap().contains(&singular));
-    fs::remove_file(path.join("death-note.md")).unwrap();
-    fs::remove_dir(path).unwrap();
+    fs::remove_dir_all(path).unwrap();
 }
 
 #[test]
@@ -157,10 +183,10 @@ fn should_not_match_substring_inside_unrelated_word() {
     unrelated.id = "unrelated-note".into();
     unrelated.keywords = Vec::new();
     unrelated.text = "The workshop was refueled yesterday.".into();
-    base.save_candidates(&[unrelated.clone()], true).unwrap();
+    write_article(&path, &unrelated);
+    base.refresh().unwrap();
     assert!(!base.search("fuel").unwrap().contains(&unrelated));
-    fs::remove_file(path.join("unrelated-note.md")).unwrap();
-    fs::remove_dir(path).unwrap();
+    fs::remove_dir_all(path).unwrap();
 }
 
 #[test]
@@ -175,79 +201,34 @@ fn should_boost_results_with_matching_keyword() {
     plain.id = "plain-note".into();
     plain.keywords = Vec::new();
     plain.text = "Timeline is mentioned only once in passing here.".into();
-    base.save_candidates(&[keyworded.clone(), plain.clone()], true)
-        .unwrap();
+    write_article(&path, &keyworded);
+    write_article(&path, &plain);
+    base.refresh().unwrap();
     assert_eq!(base.search("timeline").unwrap(), vec![keyworded, plain]);
-    fs::remove_file(path.join("keyworded-note.md")).unwrap();
-    fs::remove_file(path.join("plain-note.md")).unwrap();
-    fs::remove_dir(path).unwrap();
+    fs::remove_dir_all(path).unwrap();
 }
 
 #[test]
-fn should_preserve_other_drafts_when_one_file_is_invalid() {
+fn should_preserve_other_articles_when_one_file_is_invalid() {
     let path = directory();
     let base = KnowledgeBase::load(Some(path.clone())).unwrap();
-    base.save_candidates(&[article()], true).unwrap();
-    fs::write(path.join("bad.md"), "invalid").unwrap();
+    write_article(&path, &article());
+    fs::write(path.join("articles").join("bad.md"), "invalid").unwrap();
     assert_eq!(base.refresh().unwrap().len(), 1);
     assert_eq!(base.read("test-draft").unwrap(), article());
-    fs::remove_file(path.join("bad.md")).unwrap();
-    fs::remove_file(path.join("test-draft.md")).unwrap();
-    fs::remove_dir(path).unwrap();
-}
-
-#[test]
-fn should_not_overwrite_existing_draft_when_file_appears_after_staging() {
-    let path = directory();
-    let base = KnowledgeBase::load(Some(path.clone())).unwrap();
-    base.stage_candidates(&[article()], true).unwrap();
-    let file = path.join("test-draft.md");
-    fs::write(&file, "existing file").unwrap();
-    assert!(base.persist_candidates().is_err());
-    assert_eq!(fs::read_to_string(&file).unwrap(), "existing file");
-    assert_eq!(base.read("test-draft").unwrap(), article());
-    fs::remove_file(file).unwrap();
-    fs::remove_dir(path).unwrap();
-}
-
-#[test]
-fn should_save_other_pending_drafts_when_one_write_fails() {
-    let path = directory();
-    let base = KnowledgeBase::load(Some(path.clone())).unwrap();
-    let blocked = article();
-    let mut other = article();
-    other.id = "z-other".into();
-    base.stage_candidates(&[blocked, other.clone()], true)
-        .unwrap();
-    fs::write(path.join("test-draft.md"), "existing file").unwrap();
-    assert!(base.persist_candidates().is_err());
-    assert_eq!(
-        Article::from_markdown(
-            &path.join("z-other.md"),
-            &fs::read_to_string(path.join("z-other.md")).unwrap()
-        )
-        .unwrap(),
-        other
-    );
-    fs::remove_file(path.join("test-draft.md")).unwrap();
-    fs::remove_file(path.join("z-other.md")).unwrap();
-    fs::remove_dir(path).unwrap();
+    fs::remove_dir_all(path).unwrap();
 }
 
 #[test]
 fn should_parse_crlf_markdown() {
-    let markdown = article().to_markdown().unwrap().replace('\n', "\r\n");
+    let text = markdown(&article()).replace('\n', "\r\n");
     assert_eq!(
-        Article::from_markdown(Path::new("test-draft.md"), &markdown).unwrap(),
+        Article::from_markdown(Path::new("test-draft.md"), &text).unwrap(),
         article()
     );
 }
 
-/// Fixed (query, expected article id) pairs covering the bundled articles,
-/// including deliberate plurals/paraphrases/synonyms the exact wording does
-/// not already contain. This is the regression check for retrieval changes
-/// (stemming, keywords, or eventually embeddings): every query here must
-/// return its expected article somewhere in the top 5 results.
+/// Fixed queries guard retrieval across bundled articles, including synonyms and inflections.
 const RETRIEVAL_CASES: &[(&str, &str)] = &[
     ("zones", "zones-and-locations"),
     ("locations", "zones-and-locations"),

@@ -1,11 +1,10 @@
-//! Fortress-independent reference articles and optional Markdown research content.
+//! Fortress-independent reference articles and optional live Markdown content.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
-    io::Write,
     path::{Path, PathBuf},
-    sync::{Mutex, RwLock},
+    sync::RwLock,
 };
 
 use serde::{Deserialize, Serialize};
@@ -64,7 +63,6 @@ const BUNDLED: &[(&str, &str)] = &[
         "justice-system-and-sheriff-appointment.md",
         include_str!("../kb/articles/justice-system-and-sheriff-appointment.md"),
     ),
-    // END BUNDLED ARTICLES - used by tools/promote-kb-article.ps1
 ];
 const MAX_ARTICLE_BYTES: usize = 16 * 1024;
 const MAX_TITLE_BYTES: usize = 128;
@@ -85,7 +83,7 @@ pub struct Article {
     pub text: String,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Metadata {
     title: String,
@@ -119,57 +117,24 @@ impl Article {
         validate(&article)?;
         Ok(article)
     }
-
-    pub fn to_markdown(&self) -> Result<String, String> {
-        validate(self)?;
-        let metadata = Metadata {
-            title: self.title.clone(),
-            sources: self.sources.clone(),
-            keywords: self.keywords.clone(),
-        };
-        let header = toml::to_string(&metadata)
-            .map_err(|error| format!("Could not encode article metadata: {error}"))?;
-        Ok(format!("+++\n{header}+++\n\n{}\n", self.text.trim()))
-    }
-}
-
-#[derive(Default, Debug)]
-struct Drafts {
-    loaded: BTreeMap<String, Article>,
-    pending: BTreeMap<String, Article>,
 }
 
 #[derive(Debug)]
 pub struct KnowledgeBase {
     bundled: Vec<Article>,
-    drafts: RwLock<Drafts>,
-    persistence: Mutex<()>,
+    loaded: RwLock<BTreeMap<String, Article>>,
     directory: Option<PathBuf>,
-    articles_directory: Option<PathBuf>,
 }
 
 impl KnowledgeBase {
-    /// Loads separate draft and unbundled article directories under the base.
-    pub fn load_for_research(base: Option<PathBuf>) -> Result<Self, String> {
-        let Some(base) = base else {
-            return Self::load(None);
-        };
-        Self::load_directories(Some(base.join("drafts")), Some(base.join("articles")))
-    }
-
-    pub fn load(directory: Option<PathBuf>) -> Result<Self, String> {
-        Self::load_directories(directory, None)
-    }
-
-    fn load_directories(
-        directory: Option<PathBuf>,
-        articles_directory: Option<PathBuf>,
-    ) -> Result<Self, String> {
+    /// Loads bundled articles and, when enabled, the base's articles directory.
+    pub fn load(base: Option<PathBuf>) -> Result<Self, String> {
+        let directory = base.map(|path| path.join("articles"));
         let bundled = BUNDLED
             .iter()
             .map(|(name, text)| Article::from_markdown(Path::new(name), text))
             .collect::<Result<Vec<_>, _>>()?;
-        for path in directory.iter().chain(articles_directory.iter()) {
+        if let Some(path) = &directory {
             fs::create_dir_all(path).map_err(|error| {
                 format!(
                     "Could not create knowledge directory {}: {error}",
@@ -179,10 +144,8 @@ impl KnowledgeBase {
         }
         let base = Self {
             bundled,
-            drafts: RwLock::new(Drafts::default()),
-            persistence: Mutex::new(()),
+            loaded: RwLock::new(BTreeMap::new()),
             directory,
-            articles_directory,
         };
         for error in base.refresh()? {
             tracing::warn!("{error}");
@@ -190,113 +153,72 @@ impl KnowledgeBase {
         Ok(base)
     }
 
-    pub fn editing_enabled(&self) -> bool {
+    pub fn live_loading_enabled(&self) -> bool {
         self.directory.is_some()
     }
-    pub fn directory(&self) -> Option<&Path> {
-        self.directory.as_deref()
-    }
-    pub fn bundled(&self) -> &[Article] {
-        &self.bundled
-    }
 
-    /// Reload valid drafts and unbundled articles together; bundled files never override the binary.
+    /// Reload valid disk articles, allowing them to override bundled articles.
     pub fn refresh(&self) -> Result<Vec<String>, String> {
         let Some(directory) = &self.directory else {
             return Ok(Vec::new());
         };
-        let _guard = self
-            .persistence
-            .lock()
-            .map_err(|_| "Knowledge article persistence is unavailable.".to_owned())?;
         let mut loaded = BTreeMap::new();
         let mut errors = Vec::new();
-        for directory in [Some(directory), self.articles_directory.as_ref()]
-            .into_iter()
-            .flatten()
-        {
-            let entries = fs::read_dir(directory).map_err(|error| {
-                format!(
-                    "Could not read knowledge directory {}: {error}",
-                    directory.display()
-                )
-            })?;
-            for entry in entries {
-                let entry = entry.map_err(|error| {
-                    format!("Could not read knowledge directory entry: {error}")
-                })?;
-                let path = entry.path();
-                if path.extension().and_then(|s| s.to_str()) != Some("md") {
-                    continue;
+        let entries = fs::read_dir(directory).map_err(|error| {
+            format!(
+                "Could not read knowledge directory {}: {error}",
+                directory.display()
+            )
+        })?;
+        for entry in entries {
+            let entry = entry
+                .map_err(|error| format!("Could not read knowledge directory entry: {error}"))?;
+            let path = entry.path();
+            if path.extension().and_then(|s| s.to_str()) != Some("md") {
+                continue;
+            }
+            let result = fs::read_to_string(&path)
+                .map_err(|error| format!("Could not read {}: {error}", path.display()))
+                .and_then(|text| {
+                    Article::from_markdown(&path, &text)
+                        .map_err(|error| format!("Invalid article {}: {error}", path.display()))
+                });
+            match result {
+                Ok(article) if loaded.contains_key(&article.id) => {
+                    errors.push(format!(
+                        "Duplicate article ID {} in {}.",
+                        article.id,
+                        path.display()
+                    ));
                 }
-                if self.articles_directory.as_ref() == Some(directory)
-                    && self.bundled.iter().any(|article| {
-                        path.file_stem().and_then(|name| name.to_str()) == Some(article.id.as_str())
-                    })
-                {
-                    continue;
+                Ok(article) => {
+                    loaded.insert(article.id.clone(), article);
                 }
-                let result = fs::read_to_string(&path)
-                    .map_err(|error| format!("Could not read {}: {error}", path.display()))
-                    .and_then(|text| {
-                        Article::from_markdown(&path, &text)
-                            .map_err(|error| format!("Invalid article {}: {error}", path.display()))
-                    });
-                match result {
-                    Ok(article)
-                        if self.bundled.iter().any(|a| a.id == article.id)
-                            || loaded.contains_key(&article.id) =>
-                    {
-                        errors.push(format!(
-                            "Duplicate article ID {} in {}.",
-                            article.id,
-                            path.display()
-                        ))
-                    }
-                    Ok(article) => {
-                        loaded.insert(article.id.clone(), article);
-                    }
-                    Err(error) => errors.push(error),
-                }
+                Err(error) => errors.push(error),
             }
         }
-        let mut drafts = self
-            .drafts
+        let mut current = self
+            .loaded
             .write()
             .map_err(|_| "Knowledge articles are unavailable.".to_owned())?;
-        drafts.loaded = loaded;
+        *current = loaded;
         Ok(errors)
     }
 
     pub fn articles(&self) -> Result<Vec<Article>, String> {
-        let drafts = self
-            .drafts
+        let loaded = self
+            .loaded
             .read()
             .map_err(|_| "Knowledge articles are unavailable.".to_owned())?;
         Ok(self
             .bundled
             .iter()
+            .map(|article| loaded.get(&article.id).unwrap_or(article))
             .chain(
-                drafts
-                    .loaded
+                loaded
                     .values()
-                    .filter(|article| !drafts.pending.contains_key(&article.id)),
+                    .filter(|article| !self.bundled.iter().any(|a| a.id == article.id)),
             )
-            .chain(drafts.pending.values())
-            .cloned()
-            .collect())
-    }
-
-    pub fn candidates(&self) -> Result<Vec<Article>, String> {
-        let drafts = self
-            .drafts
-            .read()
-            .map_err(|_| "Knowledge articles are unavailable.".to_owned())?;
-        Ok(drafts
-            .loaded
-            .values()
-            .filter(|article| !drafts.pending.contains_key(&article.id))
-            .chain(drafts.pending.values())
             .cloned()
             .collect())
     }
@@ -309,14 +231,6 @@ impl KnowledgeBase {
     }
 
     pub fn search(&self, query: &str) -> Result<Vec<Article>, String> {
-        self.search_with_staged(query, &[])
-    }
-
-    pub fn search_with_staged(
-        &self,
-        query: &str,
-        staged: &[Article],
-    ) -> Result<Vec<Article>, String> {
         if query.len() > 1024 {
             return Err("Search query exceeds 1024 bytes.".to_owned());
         }
@@ -327,9 +241,8 @@ impl KnowledgeBase {
         if terms.is_empty() {
             return Err("Enter at least one search term.".to_owned());
         }
-        let mut articles = self.articles()?;
-        articles.extend_from_slice(staged);
-        let mut matches: Vec<_> = articles
+        let mut matches: Vec<_> = self
+            .articles()?
             .into_iter()
             .filter_map(|article| {
                 let title_tokens: BTreeSet<_> = tokenize(&article.title)
@@ -362,92 +275,6 @@ impl KnowledgeBase {
         matches.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.id.cmp(&b.1.id)));
         Ok(matches.into_iter().map(|(_, article)| article).collect())
     }
-
-    pub fn validate_candidate(&self, article: &Article, staged: &[Article]) -> Result<(), String> {
-        validate(article)?;
-        if self
-            .articles()?
-            .iter()
-            .chain(staged)
-            .any(|existing| existing.id == article.id)
-        {
-            return Err(format!("Knowledge article {} already exists.", article.id));
-        }
-        Ok(())
-    }
-
-    pub fn stage_candidates(&self, updates: &[Article], create_only: bool) -> Result<(), String> {
-        if !self.editing_enabled() {
-            return Err("Candidate article editing is disabled.".to_owned());
-        }
-        if !create_only {
-            return Err("Edit draft files directly.".to_owned());
-        }
-        let mut drafts = self
-            .drafts
-            .write()
-            .map_err(|_| "Knowledge articles are unavailable.".to_owned())?;
-        let mut ids = BTreeSet::new();
-        for article in updates {
-            validate(article)?;
-            if self.bundled.iter().any(|a| a.id == article.id)
-                || drafts.loaded.contains_key(&article.id)
-                || drafts.pending.contains_key(&article.id)
-                || !ids.insert(&article.id)
-            {
-                return Err(format!("Knowledge article {} already exists.", article.id));
-            }
-        }
-        for article in updates {
-            drafts.pending.insert(article.id.clone(), article.clone());
-        }
-        Ok(())
-    }
-
-    pub fn persist_candidates(&self) -> Result<(), String> {
-        let directory = self
-            .directory
-            .as_ref()
-            .ok_or("Candidate article editing is disabled.")?;
-        let _guard = self
-            .persistence
-            .lock()
-            .map_err(|_| "Knowledge article persistence is unavailable.".to_owned())?;
-        let pending: Vec<_> = self
-            .drafts
-            .read()
-            .map_err(|_| "Knowledge articles are unavailable.".to_owned())?
-            .pending
-            .values()
-            .cloned()
-            .collect();
-        let mut errors = Vec::new();
-        for article in pending {
-            let path = directory.join(format!("{}.md", article.id));
-            if let Err(error) = write_new_article(&path, &article) {
-                errors.push(error);
-                continue;
-            }
-            let mut drafts = self
-                .drafts
-                .write()
-                .map_err(|_| "Knowledge articles are unavailable.".to_owned())?;
-            drafts.pending.remove(&article.id);
-            drafts.loaded.insert(article.id.clone(), article);
-        }
-        if errors.is_empty() {
-            Ok(())
-        } else {
-            Err(errors.join("\n"))
-        }
-    }
-
-    pub fn save_candidates(&self, updates: &[Article], create_only: bool) -> Result<(), String> {
-        self.stage_candidates(updates, create_only)?;
-        self.persist_candidates().map_err(|error| {
-            format!("Changes remain available in memory but were not saved to disk: {error}")
-        })
-    }
 }
 
 fn article_id(path: &Path) -> Result<String, String> {
@@ -477,32 +304,6 @@ fn normalize_term(stemmer: &Stemmer, term: String) -> String {
     } else {
         stemmer.stem(&term).into_owned()
     }
-}
-
-fn write_new_article(path: &Path, article: &Article) -> Result<(), String> {
-    let data = article.to_markdown()?;
-    let temp = path.with_extension(format!("{}.tmp", rand::random::<u64>()));
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp)
-        .map_err(|error| {
-            format!(
-                "Could not create temporary draft {}: {error}",
-                temp.display()
-            )
-        })?;
-    let result = (|| {
-        file.write_all(data.as_bytes())?;
-        file.sync_all()?;
-        drop(file);
-        fs::hard_link(&temp, path)?;
-        Ok::<(), std::io::Error>(())
-    })();
-    if let Err(error) = fs::remove_file(&temp) {
-        tracing::warn!(path = %temp.display(), %error, "Could not remove temporary knowledge draft");
-    }
-    result.map_err(|error| format!("Could not create draft {}: {error}", path.display()))
 }
 
 fn validate(article: &Article) -> Result<(), String> {

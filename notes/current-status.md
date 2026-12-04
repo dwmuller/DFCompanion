@@ -40,8 +40,8 @@
   in 81 game-report turns; a later live snapshot showed tool use and note edits
   during report turns, but still contained unsupported conclusions and repeated
   low-value commentary. Prompt changes are not proof of improvement.
-- Exercise knowledge search and companion drafting in live play. Verify external
-  editing and reload. Review and refine the initial sourced articles,
+- Exercise knowledge search in live play. Verify external editing and reload,
+  including updates to bundled articles. Review and refine the sourced articles,
   especially how recipe fuel appears in actual tool output and the causes of
   missing death announcements; check attribution and licensing before bundling
   additional material.

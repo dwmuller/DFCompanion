@@ -19,20 +19,17 @@ use crate::{
 #[derive(Template)]
 #[template(path = "knowledge.html")]
 struct KnowledgePageTemplate<'a> {
-    bundled: &'a [crate::knowledge::Article],
-    candidates: &'a [crate::knowledge::Article],
-    editing: bool,
+    articles: &'a [crate::knowledge::Article],
+    live_loading: bool,
 }
 
 pub fn render_knowledge_page(
-    bundled: &[crate::knowledge::Article],
-    candidates: &[crate::knowledge::Article],
-    editing: bool,
+    articles: &[crate::knowledge::Article],
+    live_loading: bool,
 ) -> Result<String, RenderError> {
     Ok(KnowledgePageTemplate {
-        bundled,
-        candidates,
-        editing,
+        articles,
+        live_loading,
     }
     .render()?)
 }

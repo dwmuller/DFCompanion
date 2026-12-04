@@ -580,17 +580,13 @@ async fn accounts_page(State(app): State<Arc<CompanionApp>>) -> Response {
 }
 
 async fn knowledge_page(State(app): State<Arc<CompanionApp>>) -> Response {
-    let candidates = match app.ai.knowledge.candidates() {
-        Ok(candidates) => candidates,
+    let articles = match app.ai.knowledge.articles() {
+        Ok(articles) => articles,
         Err(error) => return (StatusCode::SERVICE_UNAVAILABLE, error).into_response(),
     };
     fragment_response(
         StatusCode::OK,
-        templates::render_knowledge_page(
-            app.ai.knowledge.bundled(),
-            &candidates,
-            app.ai.knowledge.editing_enabled(),
-        ),
+        templates::render_knowledge_page(&articles, app.ai.knowledge.live_loading_enabled()),
         "knowledge page",
     )
 }

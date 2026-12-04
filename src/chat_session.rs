@@ -148,7 +148,6 @@ pub enum ChatEvent {
 #[derive(Debug)]
 pub enum ChatEffect {
     Notify(DisplayMessage),
-    SaveKnowledgeCandidates(Vec<crate::knowledge::Article>),
     /// Change the state of the inputs up to and including `through`.
     TransitionInputs {
         through: NotificationId,
@@ -879,7 +878,6 @@ impl ChatSession {
                 answer,
                 exploration_limited,
                 notes,
-                knowledge_candidates,
             }) => {
                 let notes_changed = notes.as_ref().is_some_and(|notes| notes.has_changes());
                 if let Some(workspace) = notes.filter(|notes| notes.has_changes()) {
@@ -913,9 +911,6 @@ impl ChatSession {
                         return;
                     }
                     self.notes = merged;
-                }
-                if !knowledge_candidates.is_empty() {
-                    effects.push(ChatEffect::SaveKnowledgeCandidates(knowledge_candidates));
                 }
                 let is_user_interaction = prompt.kind.is_user_interaction();
                 let inputs = self.queue.drain(..prompt.included_inputs).collect();

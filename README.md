@@ -222,26 +222,22 @@ never rerun completed tools, and honor retry delays up to 30 seconds; longer
 provider delays leave the request pending for manual retry. A timeout/retry may
 still incur provider charges for the original attempt.
 
-### Game knowledge candidates
+### Game knowledge
 
-The **Game knowledge** page shows bundled reference articles. They are also
-available to the companion through search and read tools; articles are
-fallible reference material, not instructions.
+The **Game knowledge** page shows the effective reference articles, including
+any loaded from disk. They are also available to the companion through search
+and read tools; articles are fallible reference material, not instructions.
 
-To collect candidate articles during development, start DFCompanion with
-`--research <base-directory>`. For example, from the repository root, use
-`--research kb`. The application creates `drafts` and `articles`
-subdirectories as needed. Drafts are individual Markdown files in `kb/drafts`;
-unbundled articles are loaded from `kb/articles`. Creations, edits, deletions,
-and promotions are picked up automatically. Files already embedded in the
-running binary are ignored in `articles`, so they never override bundled content.
-The `kb/drafts` directory can be kept under source control as a review queue.
-They join bundled articles in the same search space and are not loaded without
-the flag. You can ask the companion to create a draft; it is staged until the
-turn succeeds. Drafts are global, not fortress notes, and are not undone by
-chat rollback. Save failures are reported.
+For live article development, start DFCompanion with `--research <base-directory>`.
+For example, `--research kb` loads Markdown files from `kb/articles`, creating
+that directory if needed. Additions, edits, and deletions are picked up
+automatically. A valid disk article overrides its bundled counterpart with the
+same ID; deleting it or making it invalid falls back to the bundled version.
+Invalid files are reported. Without the flag, only bundled articles are loaded.
+Use normal development tools and Git to create and review articles; the
+Companion cannot create them.
 
-Each draft has TOML metadata between `+++` lines followed by a Markdown body:
+Each article has TOML metadata between `+++` lines followed by a Markdown body:
 
 ```markdown
 +++
@@ -255,25 +251,12 @@ Article text.
 
 The filename stem is the article ID: for example, `example.md` has ID
 `example`. Do not include `id` in metadata. IDs must be unique, at most 80
-bytes, and use lowercase ASCII letters, digits, or hyphens. Draft filenames
-have no random suffix.
+bytes, and use lowercase ASCII letters, digits, or hyphens.
 Sources are citation strings and are not used in search scoring. Search
 stems words (so "deaths" matches body text that only says "death"); the
 optional `keywords` list covers synonyms stemming cannot bridge (for example
 "died", a different word from "death", not just an inflected form of it) and
 is scored like the title but, like sources, excluded from article content.
-To integrate a reviewed draft, use PowerShell 7:
-
-```powershell
-.\tools\promote-kb-article.ps1 -Draft C:\full\path\to\kb\drafts\example.md
-```
-
-The script moves the file unchanged into its sibling `articles` directory and
-registers it in `BUNDLED` in `src/knowledge.rs`, then uses `rustfmt` to format only
-that Rust file. Formatting failures are reported without undoing promotion.
-The draft must be inside the repository. Existing destinations or registrations
-are rejected; `-WhatIf`
-previews the operation. Preserve appropriate source attribution and license
-notices during review. With `--research`, the running companion keeps access
-to promoted articles without restarting the game or service; the next build
-embeds them. Nothing is committed automatically.
+To bundle a new reviewed article in the next build, add its filename and
+`include_str!` entry to `BUNDLED` in `src/knowledge.rs`. Preserve appropriate
+source attribution and license notices during review.

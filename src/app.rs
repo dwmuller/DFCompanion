@@ -91,9 +91,7 @@ impl CompanionApp {
         let configurations = ai_config::ConfigurationRepository::load_default()?;
         // Build a fresh NotificationHistory for the loaded configuration.
         let history = NotificationHistory::new();
-        let knowledge = Arc::new(crate::knowledge::KnowledgeBase::load_for_research(
-            research_base,
-        )?);
+        let knowledge = Arc::new(crate::knowledge::KnowledgeBase::load(research_base)?);
         Ok(Self::with_config_channels_and_knowledge(
             configurations,
             history,
@@ -154,7 +152,7 @@ impl CompanionApp {
     }
 
     pub async fn run_knowledge_watcher(self: Arc<Self>) {
-        if !self.ai.knowledge.editing_enabled() {
+        if !self.ai.knowledge.live_loading_enabled() {
             return;
         }
         let mut previous = std::collections::BTreeSet::new();
@@ -471,32 +469,6 @@ impl CompanionApp {
 
     fn perform(self: &Arc<Self>, effect: ChatEffect) {
         match effect {
-            ChatEffect::SaveKnowledgeCandidates(articles) => {
-                let knowledge = self.ai.knowledge.clone();
-                let notifier = self.notifier.clone();
-                if let Err(error) = knowledge.stage_candidates(&articles, true) {
-                    let drafts = articles
-                        .iter()
-                        .map(|article| {
-                            format!("{} ({})\n{}", article.title, article.id, article.text)
-                        })
-                        .collect::<Vec<_>>()
-                        .join("\n\n");
-                    notifier.notify(DisplayMessage::new(
-                        DisplayMessageKind::Warning,
-                        format!("Could not stage knowledge articles: {error}\n\nDrafts for recovery:\n{drafts}"),
-                    ));
-                    return;
-                }
-                tokio::task::spawn_blocking(move || {
-                    if let Err(error) = knowledge.persist_candidates() {
-                        notifier.notify(DisplayMessage::new(
-                            DisplayMessageKind::Warning,
-                            format!("Knowledge articles remain available in memory but were not saved to disk: {error}. Create another draft after correcting the problem to retry."),
-                        ));
-                    }
-                });
-            }
             ChatEffect::Notify(message) => {
                 self.notifier.notify(message);
             }

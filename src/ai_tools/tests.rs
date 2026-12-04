@@ -47,41 +47,46 @@ async fn should_classify_known_dispatch_failures_without_changing_tool_responses
 }
 
 #[test]
-fn should_search_and_read_staged_knowledge_before_it_is_saved() {
-    let path = std::env::temp_dir().join(format!(
-        "dfcompanion-tools-knowledge-{}.json",
-        rand::random::<u64>()
-    ));
-    let base = KnowledgeBase::load(Some(path.clone())).unwrap();
-    let mut staged = Vec::new();
-    let result = execute_knowledge(
-        &base,
-        &mut staged,
-        "create_knowledge",
-        json!({
-            "id": "test-subject", "title": "Test subject", "text": "A unique test article."
-        }),
+fn should_not_expose_knowledge_creation_to_the_companion() {
+    let base = KnowledgeBase::load(None).unwrap();
+    assert!(execute_knowledge(&base, "create_knowledge", json!({})).is_none());
+    assert!(!registry()
+        .iter()
+        .any(|spec| spec.name == "create_knowledge"));
+}
+
+#[test]
+fn should_expose_live_article_override_through_knowledge_tools() {
+    let root = std::env::temp_dir().join(format!("dfcompanion-kb-tools-{}", rand::random::<u64>()));
+    let base = KnowledgeBase::load(Some(root.clone())).unwrap();
+    std::fs::write(
+        root.join("articles").join("death-announcements.md"),
+        "+++\ntitle = \"External death reference\"\nsources = [\"Test source\"]\n+++\n\nQuarryspecific replacement.\n",
     )
     .unwrap();
-    assert!(result.contains("staged"));
-    let result = execute_knowledge(
-        &base,
-        &mut staged,
-        "search_knowledge",
-        json!({"query": "unique"}),
+    assert!(base.refresh().unwrap().is_empty());
+
+    let search: Value = serde_json::from_str(
+        &execute_knowledge(
+            &base,
+            "search_knowledge",
+            json!({"query": "quarryspecific"}),
+        )
+        .unwrap(),
     )
     .unwrap();
-    assert!(result.contains("test-subject"));
-    let result = execute_knowledge(
-        &base,
-        &mut staged,
-        "read_knowledge",
-        json!({"id": "test-subject"}),
+    let article: Value = serde_json::from_str(
+        &execute_knowledge(
+            &base,
+            "read_knowledge",
+            json!({"id": "death-announcements"}),
+        )
+        .unwrap(),
     )
     .unwrap();
-    assert!(result.contains("unique test article"));
-    assert!(!path.join("test-subject.md").exists());
-    std::fs::remove_dir(path).unwrap();
+    assert_eq!(search["articles"][0]["id"], "death-announcements");
+    assert_eq!(article["text"], "Quarryspecific replacement.");
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -102,8 +107,7 @@ fn should_classify_local_tool_argument_failures_before_losing_error_structure() 
         Some(ToolFailureCategory::Unknown)
     );
     let base = KnowledgeBase::load(None).unwrap();
-    let knowledge =
-        execute_knowledge_classified(&base, &mut Vec::new(), "read_knowledge", json!({})).unwrap();
+    let knowledge = execute_knowledge_classified(&base, "read_knowledge", json!({})).unwrap();
     assert_eq!(
         knowledge.error_category,
         Some(ToolFailureCategory::InvalidArguments)

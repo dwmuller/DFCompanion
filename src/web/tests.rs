@@ -5,6 +5,75 @@ use axum::body::to_bytes;
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn should_show_effective_articles_when_live_loading_is_enabled() {
+    let root = std::env::temp_dir().join(format!("dfcompanion-kb-web-{}", rand::random::<u64>()));
+    let knowledge = crate::knowledge::KnowledgeBase::load(Some(root.clone())).unwrap();
+    let bundled_title = knowledge.read("death-announcements").unwrap().title;
+    std::fs::write(
+        root.join("articles").join("death-announcements.md"),
+        "+++\ntitle = \"External death reference\"\nsources = [\"Test source\"]\n+++\n\nReplacement content.\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("articles").join("external-reference.md"),
+        "+++\ntitle = \"Additional reference\"\n+++\n\nAdditional content.\n",
+    )
+    .unwrap();
+    assert!(knowledge.refresh().unwrap().is_empty());
+    let (mut app, _) = CompanionApp::new();
+    Arc::get_mut(&mut app).unwrap().ai.knowledge = Arc::new(knowledge);
+
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .uri("/knowledge")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert_eq!(html.matches("External death reference").count(), 1);
+    assert!(html.contains("Replacement content."));
+    assert!(html.contains("Additional reference"));
+    assert!(!html.contains(&bundled_title));
+    assert!(!html.contains("Start with <code>--research"));
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn should_explain_live_loading_when_it_is_disabled() {
+    let (app, _) = CompanionApp::new();
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .uri("/knowledge")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("Start with <code>--research"));
+}
+
+#[tokio::test]
 async fn should_ignore_connection_fields_when_editing_a_profile() {
     let (app, _) = CompanionApp::new();
     let profile = app

@@ -191,7 +191,6 @@ fn answer(history: &History, prompt: &Prompt, text: &str) -> Result<TurnOutput, 
         answer: text.to_owned(),
         exploration_limited: false,
         notes: None,
-        knowledge_candidates: Vec::new(),
     })
 }
 
@@ -274,46 +273,6 @@ fn should_warn_player_when_a_successful_answer_reached_an_exploration_budget() {
     assert!(notified(&effects, DisplayMessageKind::Warning)
         .iter()
         .any(|message| message.contains("may be incomplete")));
-}
-
-#[test]
-fn should_save_staged_knowledge_only_when_turn_succeeds() {
-    let now = Instant::now();
-    let ctx = context(now);
-    let mut session = ChatSession::new(now);
-    let (id, prompt, history, _) = started_turn(&session.handle(&ctx, user("save", 1))).unwrap();
-    let mut result = answer(&history, &prompt, "done").unwrap();
-    result.knowledge_candidates.push(crate::knowledge::Article {
-        id: "test".to_owned(),
-        title: "Test".to_owned(),
-        sources: Vec::new(),
-        keywords: Vec::new(),
-        text: "Text".to_owned(),
-    });
-    let effects = session.handle(&ctx, finished(id, Ok(result)));
-    assert!(effects.iter().any(|effect| matches!(effect, ChatEffect::SaveKnowledgeCandidates(articles) if articles.len() == 1)));
-}
-
-#[test]
-fn should_discard_staged_knowledge_when_turn_is_cancelled() {
-    let now = Instant::now();
-    let ctx = context(now);
-    let mut session = ChatSession::new(now);
-    let (id, prompt, history, cancel) =
-        started_turn(&session.handle(&ctx, user("save", 1))).unwrap();
-    let mut result = answer(&history, &prompt, "done").unwrap();
-    result.knowledge_candidates.push(crate::knowledge::Article {
-        id: "test".to_owned(),
-        title: "Test".to_owned(),
-        sources: Vec::new(),
-        keywords: Vec::new(),
-        text: "Text".to_owned(),
-    });
-    cancel.cancel();
-    let effects = session.handle(&ctx, finished(id, Ok(result)));
-    assert!(!effects
-        .iter()
-        .any(|effect| matches!(effect, ChatEffect::SaveKnowledgeCandidates(_))));
 }
 
 #[test]

@@ -476,7 +476,6 @@ pub struct TurnOutput {
     /// Exploration stopped at a budget; the answer needs an explicit UI warning.
     pub exploration_limited: bool,
     pub notes: Option<NoteWorkspace>,
-    pub knowledge_candidates: Vec<crate::knowledge::Article>,
 }
 
 /// What a completed history compaction produces.
@@ -974,7 +973,7 @@ fn compaction_request_text(summary: &str, older_messages: &[ChatMessage]) -> Str
 }
 
 /// Resolves the selected model and connection without inferring either from the model name.
-pub(crate) fn service_target(configuration: &AiConfiguration, key: &str) -> ServiceTarget {
+fn service_target(configuration: &AiConfiguration, key: &str) -> ServiceTarget {
     ServiceTarget {
         model: ModelIden::new(
             configuration.interaction_method,
@@ -1024,15 +1023,9 @@ impl AiRuntime {
     /// Runs a tool directly, as the model would, for manual testing.
     /// Returns the JSON text the model would receive.
     pub async fn call_tool(&self, name: &str, arguments: serde_json::Value) -> String {
-        if name == "create_knowledge" {
-            return serde_json::json!({"error": "Create articles during a chat turn or in the editor."}).to_string();
-        }
-        if let Some(result) = crate::ai_tools::execute_knowledge(
-            &self.knowledge,
-            &mut Vec::new(),
-            name,
-            arguments.clone(),
-        ) {
+        if let Some(result) =
+            crate::ai_tools::execute_knowledge(&self.knowledge, name, arguments.clone())
+        {
             return result;
         }
         crate::ai_tools::execute_named(&self.game_state, name, arguments).await
@@ -1193,7 +1186,6 @@ impl AiRuntime {
             options = options.with_reasoning_effort(effort);
         }
         let mut budget = crate::ai_tools::ToolBudget::new();
-        let mut knowledge_candidates = Vec::new();
         let mut purpose = "initial request".to_owned();
         let mut estimated_request_tokens = prompt.token_estimates.total_tokens;
         let mut max_tokens_recovery_attempted = false;
@@ -1307,7 +1299,6 @@ impl AiRuntime {
                         "no_comment": is_no_comment(&answer),
                         "visible_tokens": estimate_token_count(&answer),
                         "notes_changed": workspace.as_ref().is_some_and(|notes| notes.has_changes()),
-                        "knowledge_candidates": knowledge_candidates.len(),
                         "history_tokens_after": history_tokens_estimate(&updated_history),
                         "finalized_early": finalizing,
                         "exploration_limited": exploration_limited,
@@ -1318,7 +1309,6 @@ impl AiRuntime {
                     answer,
                     exploration_limited,
                     notes: workspace,
-                    knowledge_candidates,
                 });
             }
 
@@ -1369,7 +1359,6 @@ impl AiRuntime {
                 } else {
                     executed = true;
                     let before = workspace.clone();
-                    let knowledge_before = knowledge_candidates.clone();
                     let note_result = if crate::ai_tools::is_note_tool(&call.fn_name)
                         && !self.game_state.map_loaded()
                     {
@@ -1388,7 +1377,6 @@ impl AiRuntime {
                     };
                     let knowledge_result = crate::ai_tools::execute_knowledge_classified(
                         &self.knowledge,
-                        &mut knowledge_candidates,
                         &call.fn_name,
                         call.fn_arguments.clone(),
                     );
@@ -1418,7 +1406,6 @@ impl AiRuntime {
                             serde_json::json!({"reason": "tool_result_omitted", "attempted_tokens": result_tokens, "remaining_tokens": remaining}),
                         );
                         workspace = before;
-                        knowledge_candidates = knowledge_before;
                         serde_json::json!({
                             "error": "Tool result omitted because this round would exceed the configured input token budget.",
                             "tool": call.fn_name,
@@ -1434,7 +1421,7 @@ impl AiRuntime {
                 let error = serde_json::from_str::<serde_json::Value>(&result)
                     .ok()
                     .is_some_and(|value| value.get("error").is_some());
-                let tool_name = if crate::ai_tools::tool_description(&call.fn_name).is_ok() {
+                let tool_name = if crate::ai_tools::is_known_tool(&call.fn_name) {
                     call.fn_name.as_str()
                 } else {
                     "unknown"

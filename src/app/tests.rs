@@ -29,6 +29,45 @@ async fn recv_kind(
     }
 }
 
+#[tokio::test]
+async fn should_reload_article_when_an_invalid_disk_file_is_corrected() {
+    let root = std::env::temp_dir().join(format!("dfcompanion-kb-watch-{}", rand::random::<u64>()));
+    let knowledge = crate::knowledge::KnowledgeBase::load(Some(root.clone())).unwrap();
+    let path = root.join("articles").join("external-reference.md");
+    std::fs::write(&path, "invalid").unwrap();
+    let (mut app, _) = CompanionApp::new();
+    Arc::get_mut(&mut app).unwrap().ai.knowledge = Arc::new(knowledge);
+    let mut notifications = app.history.subscribe(None).1;
+    let watcher = tokio::spawn(app.clone().run_knowledge_watcher());
+    let warning = tokio::time::timeout(
+        Duration::from_secs(8),
+        recv_kind(&mut notifications, DisplayMessageKind::Warning),
+    )
+    .await
+    .unwrap();
+    assert!(warning.text.contains("Invalid article"));
+
+    std::fs::write(
+        path,
+        "+++\ntitle = \"External reference\"\n+++\n\nCorrected content.\n",
+    )
+    .unwrap();
+    let article = tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            if let Ok(article) = app.ai.knowledge.read("external-reference") {
+                break article;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(article.text, "Corrected content.");
+    watcher.abort();
+    let _ = watcher.await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn blocked_warning_does_not_claim_to_pause_an_already_paused_game() {
     let paused = blocked_warning_message("AI request failed.", Ok(true));

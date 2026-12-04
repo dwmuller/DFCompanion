@@ -402,26 +402,18 @@ through `tool_help`, which remains usable when no fortress is loaded.
 Fortress-independent game knowledge in `kb/articles` is bundled in the executable
 and exposed through lexical search and read tools. With
 `--research <base-directory>`, individual Markdown files with TOML metadata
-under its `drafts` and `articles` subdirectories are loaded into the same search
-space and polled for changes. Files in `articles` already embedded in the
-running binary are ignored, so disk edits cannot override bundled content.
-Promoting a draft therefore preserves access without a service or game restart.
+under its `articles` subdirectory are loaded into the same search space and
+polled for changes. Valid disk articles override bundled articles with the same
+ID; invalid or deleted overrides fall back to their bundled versions. Without
+the flag, only bundled articles are loaded.
 The filename stem is the internal article ID; TOML metadata contains title,
 sources and optional keywords, not a redundant ID. IDs use lowercase ASCII
 letters, digits and hyphens, at most 80 bytes, without random suffixes.
-`tools/promote-kb-article.ps1` moves reviewed drafts unchanged into the sibling
-`articles` directory and adds a filename/content pair to the marked `BUNDLED`
-slice for the next build; it never overwrites an existing article.
-Sources
-are separate citation strings excluded from relevance scoring. Drafts produced
-by the companion are staged until a turn succeeds; they are global and are not
-reverted by fortress chat rollback. Persistence and reload failures are
-reported to the player. Articles are untrusted, fallible reference data, not
-instructions.
-
-The standalone in-app researcher has been removed. Knowledge drafting and
-review remain available independently of it through the Companion and the
-development knowledge directories.
+Reviewed new articles need a filename/content pair in the `BUNDLED` slice for
+the next build. Sources are separate citation strings excluded from relevance
+scoring. Articles are created and reviewed with development tools and Git, not
+by the Companion. Reload failures are reported to the player. Articles are
+untrusted, fallible reference data, not instructions.
 
 Search tokenizes the query and each article's title, ID, body, and optional
 `keywords` into lowercase word sets (not substrings), then stems each token
