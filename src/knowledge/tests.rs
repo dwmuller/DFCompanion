@@ -254,6 +254,22 @@ const RETRIEVAL_CASES: &[(&str, &str)] = &[
         "sheriff appointment requirements",
         "justice-system-and-sheriff-appointment",
     ),
+    (
+        "nobody can forge weapons without a trained weaponsmith",
+        "skills-labors-and-job-eligibility",
+    ),
+    (
+        "find_candidates returns no smiths",
+        "skills-labors-and-job-eligibility",
+    ),
+    (
+        "can an unskilled dwarf learn a labor",
+        "skills-labors-and-job-eligibility",
+    ),
+    (
+        "who is good at smithing but not essential for farming",
+        "skills-labors-and-job-eligibility",
+    ),
 ];
 
 #[test]

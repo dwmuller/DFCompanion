@@ -63,6 +63,10 @@ const BUNDLED: &[(&str, &str)] = &[
         "justice-system-and-sheriff-appointment.md",
         include_str!("../kb/articles/justice-system-and-sheriff-appointment.md"),
     ),
+    (
+        "skills-labors-and-job-eligibility.md",
+        include_str!("../kb/articles/skills-labors-and-job-eligibility.md"),
+    ),
 ];
 const MAX_ARTICLE_BYTES: usize = 16 * 1024;
 const MAX_TITLE_BYTES: usize = 128;
