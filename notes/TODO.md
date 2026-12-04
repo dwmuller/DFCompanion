@@ -78,7 +78,27 @@ Items that are primarily about the mechanics of AI interactions.
     significant for changes.
   - Run this once per game day.
 - Support for other media types in chat, both outgoing and incoming.
-- Optional ability of AI to maintain a fort history document.
+- Implement [append-only notes and fortress history](./append-only-notes.md)
+  using the existing notebook, a predefined `fort-history` note, serialized
+  lossless appends, short prefix/suffix prompt excerpts, and larger bounds for
+  append-only notes.
+  - Later add player chat commands to create append-only notes or mark existing
+    notes append-only; initially only the predefined history uses this mode.
+- Review note structure and maintenance to reduce stale or contradictory memory.
+  Discourage omnibus notes in AI instructions; prefer focused topics so a
+  correction can update the relevant note without rewriting unrelated facts.
+  - Consider distinct timestamped observations (mandatory observation game
+    date/source), long-lived directives, and medium-longevity goals. Define
+    freshness and completion expectations before choosing metadata or tools;
+    an edit timestamp is not necessarily an observation timestamp.
+  - Consider explicit supersession/retirement, retaining old notes for
+    historical searches while excluding them from ordinary automatic context.
+    Partial corrections to an omnibus note must not retire unrelated content.
+  - Consider revision-checked targeted patches to make small corrections cheap
+    and safe, rather than creating competing notes or replacing entire notes.
+  - Keep append-only history distinct from authoritative current-state memory.
+    These are design ideas, not a plan for automatic free-text contradiction
+    detection; compare them against simpler focused-note guidance first.
 - Support for Ollama (local model execution)
 - ? Support for intermediate "reasoning" output.
 - Investigate the use of foreign Dwarf Fortress MCP services.
@@ -180,6 +200,13 @@ fortress-management questions.
 
 ### P1 — high-value joins and compact diagnostics
 
+- Review `list_residents` and `get_unit_details` for efficient, targeted
+  searches combining "who is good at tasks X?" with "who is not essential
+  for tasks Y?". Consider compact skill/assignment summaries and the
+  availability of replacement workers, rather than full-roster detail dumps
+  and repeated model round trips. Treat essentiality as an evidence-backed
+  judgment with explicit uncertainty; assess feasibility before choosing
+  filtering or ranking behavior.
 - Add edge-case tests for the `relations` part in unit details, including units
   with no guild, religion, or deity links and units for which relation data is
   unavailable. Live use has confirmed populated affiliations and deity links.
