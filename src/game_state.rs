@@ -649,6 +649,23 @@ fn production_block_signals(workshops: &[Value], work_orders: &[Value]) -> Vec<V
     signals
 }
 
+pub(crate) fn validate_production_selector(
+    search: Option<&str>,
+    workshop_id: Option<i64>,
+    order_id: Option<i64>,
+) -> Result<(), String> {
+    if search.is_none_or(|search| search.trim().is_empty())
+        && workshop_id.is_none()
+        && order_id.is_none()
+    {
+        return Err("Provide search, workshop_id, or order_id.".to_owned());
+    }
+    if workshop_id.is_some_and(|id| id < 0) || order_id.is_some_and(|id| id < 0) {
+        return Err("workshop_id and order_id must be non-negative.".to_owned());
+    }
+    Ok(())
+}
+
 fn validate_detail_parts(include: &[String]) -> Result<(), String> {
     if let Some(part) = include.iter().find(|p| !DETAIL_PARTS.contains(&p.as_str())) {
         return Err(format!(
@@ -1791,15 +1808,7 @@ impl GameState {
         workshop_id: Option<i64>,
         order_id: Option<i64>,
     ) -> Result<Value, String> {
-        if search.is_none_or(|search| search.trim().is_empty())
-            && workshop_id.is_none()
-            && order_id.is_none()
-        {
-            return Err("Provide search, workshop_id, or order_id.".to_owned());
-        }
-        if workshop_id.is_some_and(|id| id < 0) || order_id.is_some_and(|id| id < 0) {
-            return Err("workshop_id and order_id must be non-negative.".to_owned());
-        }
+        validate_production_selector(search, workshop_id, order_id)?;
 
         let workshops = self.list_workshops(None, true, 0, 50)?;
         let work_orders = self.list_work_orders(None, 0, 50)?;

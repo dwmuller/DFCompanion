@@ -396,8 +396,11 @@ for that tool, so it can answer from the remaining evidence without blocking the
 conversation. Tool calls are also bounded in number; tools should still return
 compact data to preserve useful evidence within the available budget.
 Tool definitions include concise descriptions and argument schemas in each
-request. Detailed semantics, caveats, and argument guidance are available
-through `tool_help`, which remains usable when no fortress is loaded.
+request. The dispatcher checks argument types, advertised bounds and enums,
+and applicable cross-field constraints before the fortress/session guard;
+checks that depend on the loaded map or game data still require DFHack.
+Detailed semantics, caveats, and argument guidance are available through
+`tool_help`, which remains usable when no fortress is loaded.
 
 Fortress-independent game knowledge in `kb/articles` is bundled in the executable
 and exposed through lexical search and read tools. With

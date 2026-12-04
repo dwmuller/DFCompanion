@@ -350,14 +350,23 @@ fn tool_names_are_unique() {
 
 #[tokio::test]
 async fn bad_arguments_are_rejected_before_touching_the_game() {
-    let game = game_state();
-    for (name, args) in [
+    let cases = [
         ("list_residents", json!({"offset": 5001})),
+        ("list_residents", json!({"offset": u64::MAX})),
         ("list_pets_livestock", json!({"limit": 0})),
         ("list_other_creatures", json!({"limit": 51})),
         ("list_dead_missing", json!({"offset": -1})),
         ("list_residents", json!({"query": "dwarf"})),
         ("get_unit_details", json!({})),
+        ("get_unit_details", json!({"unit_ids": []})),
+        (
+            "get_unit_details",
+            json!({"unit_ids": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]}),
+        ),
+        (
+            "get_unit_details",
+            json!({"unit_ids": [1], "include": ["unknown"]}),
+        ),
         ("list_work_details", json!({"offset": 5001})),
         ("list_work_details", json!({"unit_id": -1})),
         ("list_work_details", json!({"unrecognized": true})),
@@ -385,6 +394,7 @@ async fn bad_arguments_are_rejected_before_touching_the_game() {
         ("get_floor_plan", json!({})),
         ("get_floor_plan", json!({"z": 0, "width": 97})),
         ("get_floor_plan", json!({"z": 0, "height": 0})),
+        ("get_floor_plan", json!({"z": 0, "x": -1})),
         ("inspect_tile", json!({"x": 1, "y": 1})),
         ("inspect_tile", json!({"x": -1, "y": 1, "z": 1})),
         (
@@ -393,18 +403,44 @@ async fn bad_arguments_are_rejected_before_touching_the_game() {
         ),
         ("find_candidates", json!({"limit": 26})),
         ("find_candidates", json!({"skill_class": "combat"})),
+        ("find_candidates", json!({"sort_by": "skill"})),
         ("find_candidates", json!({"unknown": true})),
         ("get_fortress_overview", json!({"x": 1})),
         ("get_recent_reports", json!({"limit": 0})),
+        ("get_recent_reports", json!({"from": "not a date"})),
+        ("diagnose_production_block", json!({})),
+    ];
+    for state in [LifecycleState::Unreachable, LifecycleState::MapLoaded] {
+        let game = game_state_with(state);
+        for (name, args) in &cases {
+            let result = execute_classified(&game, name, args.clone()).await;
+            assert_eq!(
+                result.error_category,
+                Some(ToolFailureCategory::InvalidArguments),
+                "{state:?} {name} {args}: {}",
+                result.text
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn should_preserve_fortress_gate_for_valid_boundary_arguments() {
+    let game = game_state_with(LifecycleState::Unreachable);
+    for (name, args) in [
+        ("list_residents", json!({"offset": 5000, "limit": 1})),
+        ("get_recent_reports", json!({"category": "", "from": null})),
+        (
+            "get_unit_details",
+            json!({"unit_ids": [1], "include": ["skills"]}),
+        ),
     ] {
-        let result = execute_named(&game, name, args.clone()).await;
-        let error = serde_json::from_str::<Value>(&result).unwrap()["error"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
-        assert!(
-            !error.is_empty() && !error.contains("DFHack"),
-            "{name} {args}: {error}"
+        let result = execute_classified(&game, name, args.clone()).await;
+        assert_eq!(
+            result.error_category,
+            Some(ToolFailureCategory::FortressUnavailable),
+            "{name} {args}: {}",
+            result.text
         );
     }
 }

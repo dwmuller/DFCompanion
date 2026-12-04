@@ -319,6 +319,51 @@ fn reload_lua_module() {
         .expect("Could not remotely reload the DFCompanion Lua module");
 }
 
+/// Finds a revealed door and a hidden tile, if the current map has them.
+fn map_test_tiles() -> serde_json::Value {
+    let mut client = connect();
+    let response = client
+        .core()
+        .run_command(dfhack_remote::CoreRunCommandRequest {
+            command: "lua".to_owned(),
+            arguments: vec![r#"
+                local zoff = df.global.world.map.region_z - 100
+                local door, hidden
+                for _, b in ipairs(df.global.world.buildings.all) do
+                    if b:getType() == df.building_type.Door then
+                        local flags = dfhack.maps.getTileFlags(b.centerx, b.centery, b.z)
+                        if flags and not flags.hidden then
+                            door = {x = b.centerx, y = b.centery, z = b.z + zoff}
+                            break
+                        end
+                    end
+                end
+                for _, block in ipairs(df.global.world.map.map_blocks) do
+                    for x = 0, 15 do
+                        for y = 0, 15 do
+                            if block.designation[x][y].hidden then
+                                hidden = {x = block.map_pos.x + x, y = block.map_pos.y + y,
+                                          z = block.map_pos.z + zoff}
+                                break
+                            end
+                        end
+                        if hidden then break end
+                    end
+                    if hidden then break end
+                end
+                print(require('json').encode({door = door or false, hidden = hidden or false}))
+            "#
+            .to_owned()],
+        })
+        .expect("Could not find map test tiles");
+    let output: String = response
+        .fragments
+        .iter()
+        .map(|part| part.text.as_str())
+        .collect();
+    serde_json::from_str(output.trim()).expect("Could not parse map test tiles")
+}
+
 #[tokio::test]
 #[ignore = "requires a running game"]
 async fn should_return_readable_names_when_listing_residents_and_requesting_details() {
@@ -473,28 +518,37 @@ async fn ai_tools_end_to_end() {
         viewport_plan["symbol_counts"]["?"].as_u64().unwrap() < 32 * 32,
         "the default plan should center on the visible viewport, not its top-left: {viewport_plan}"
     );
-    let visible_door = call(
-        "inspect_tile",
-        serde_json::json!({"x": 129, "y": 34, "z": -99}),
-    )
-    .await;
-    assert_eq!(visible_door["hidden"], false, "{visible_door}");
-    assert_eq!(
-        visible_door["buildings"][0]["type"], "door",
-        "{visible_door}"
-    );
-    assert!(
-        visible_door["buildings"][0]["state"]["closed"].is_boolean(),
-        "{visible_door}"
-    );
-    let hidden_tile = call(
-        "inspect_tile",
-        serde_json::json!({"x": 0, "y": 0, "z": -99}),
-    )
-    .await;
-    assert_eq!(hidden_tile["hidden"], true, "{hidden_tile}");
-    assert!(hidden_tile.get("tile").is_none(), "{hidden_tile}");
-    assert!(hidden_tile.get("buildings").is_none(), "{hidden_tile}");
+    let tiles = map_test_tiles();
+    match &tiles["door"] {
+        serde_json::Value::Object(_) => {
+            let visible_door = call("inspect_tile", tiles["door"].clone()).await;
+            assert_eq!(visible_door["hidden"], false, "{visible_door}");
+            assert_eq!(
+                visible_door["buildings"][0]["type"], "door",
+                "{visible_door}"
+            );
+            assert!(
+                visible_door["buildings"][0]["state"]["closed"].is_boolean(),
+                "{visible_door}"
+            );
+        }
+        serde_json::Value::Bool(false) => {
+            println!("No visible door; skipping door-specific inspection.");
+        }
+        value => panic!("Invalid door position: {value}"),
+    }
+    match &tiles["hidden"] {
+        serde_json::Value::Object(_) => {
+            let hidden_tile = call("inspect_tile", tiles["hidden"].clone()).await;
+            assert_eq!(hidden_tile["hidden"], true, "{hidden_tile}");
+            assert!(hidden_tile.get("tile").is_none(), "{hidden_tile}");
+            assert!(hidden_tile.get("buildings").is_none(), "{hidden_tile}");
+        }
+        serde_json::Value::Bool(false) => {
+            println!("No hidden tile; skipping redaction inspection.")
+        }
+        value => panic!("Invalid hidden tile position: {value}"),
+    }
     let pile_page = call("list_stockpiles", serde_json::json!({"limit": 1})).await;
     let pile = &pile_page["stockpiles"][0];
     let z = pile["z"]

@@ -19,8 +19,8 @@ use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
 
 use crate::game_state::{
-    CandidateQuery, CreatureGroup, GameState, MAX_CREATURE_PAGE_SIZE, MAX_ITEM_PAGE_SIZE,
-    MAX_REPORTS,
+    CandidateQuery, CreatureGroup, GameState, MAX_CREATURE_PAGE_SIZE, MAX_DETAIL_UNITS,
+    MAX_ITEM_PAGE_SIZE, MAX_REPORTS,
 };
 use crate::geometry::{DEFAULT_PLAN_HEIGHT, DEFAULT_PLAN_WIDTH, MAX_PLAN_HEIGHT, MAX_PLAN_WIDTH};
 use crate::knowledge::KnowledgeBase;
@@ -119,6 +119,17 @@ fn tool<A: DeserializeOwned>(
     properties: Value,
     run: impl Fn(&GameState, A) -> Result<Value, String> + Send + Sync + 'static,
 ) -> ToolSpec {
+    tool_with_validation(name, description, properties, |_| Ok(()), run)
+}
+
+fn tool_with_validation<A: DeserializeOwned>(
+    name: &'static str,
+    description: &'static str,
+    properties: Value,
+    validate: impl Fn(&A) -> Result<(), String> + Send + Sync + 'static,
+    run: impl Fn(&GameState, A) -> Result<Value, String> + Send + Sync + 'static,
+) -> ToolSpec {
+    let constraints = properties.clone();
     ToolSpec {
         name,
         description,
@@ -131,12 +142,17 @@ fn tool<A: DeserializeOwned>(
             // Arguments are validated first so bad calls fail the same way
             // regardless of game state. Every current tool reads fort data, so
             // the fortress gate and session check apply to all of them.
-            let parsed = match parse_args(arguments) {
+            let parsed = match parse_args(arguments.clone()) {
                 Ok(parsed) => parsed,
                 Err(error) => {
                     return ToolOutput::error(ToolFailureCategory::InvalidArguments, error)
                 }
             };
+            if let Err(error) = validate_constraints(name, &constraints, &arguments)
+                .and_then(|()| validate(&parsed))
+            {
+                return ToolOutput::error(ToolFailureCategory::InvalidArguments, error);
+            }
             if !game.map_loaded() {
                 return ToolOutput::error(
                     ToolFailureCategory::FortressUnavailable,
@@ -149,6 +165,71 @@ fn tool<A: DeserializeOwned>(
             ToolOutput::from_result(run(game, parsed))
         }),
     }
+}
+
+/// Enforces the bounds and enums advertised by the tool's argument schema.
+fn validate_constraints(name: &str, properties: &Value, arguments: &Value) -> Result<(), String> {
+    let Some(arguments) = arguments.as_object() else {
+        return Ok(());
+    };
+    for (field, value) in arguments {
+        let schema = properties
+            .get(field)
+            .ok_or_else(|| format!("Unknown tool argument: {field}."))?;
+        if value.is_null() {
+            continue;
+        }
+        // An empty report category is an existing alias for no filter.
+        if !(name == "get_recent_reports" && field == "category" && value == "") {
+            validate_enum(field, value, schema)?;
+        }
+        if let Some(number) = value
+            .as_i64()
+            .map(i128::from)
+            .or_else(|| value.as_u64().map(i128::from))
+        {
+            if let Some(minimum) = schema.get("minimum").and_then(Value::as_i64) {
+                if number < i128::from(minimum) {
+                    return Err(format!("{field} must be at least {minimum}."));
+                }
+            }
+            if let Some(maximum) = schema.get("maximum").and_then(Value::as_i64) {
+                if number > i128::from(maximum) {
+                    return Err(format!("{field} must be at most {maximum}."));
+                }
+            }
+        }
+        if let Some(items) = value.as_array() {
+            if let Some(minimum) = schema.get("minItems").and_then(Value::as_u64) {
+                if items.len() < minimum as usize {
+                    return Err(format!("{field} must contain at least {minimum} items."));
+                }
+            }
+            if let Some(maximum) = schema.get("maxItems").and_then(Value::as_u64) {
+                if items.len() > maximum as usize {
+                    return Err(format!("{field} must contain at most {maximum} items."));
+                }
+            }
+            if let Some(item_schema) = schema.get("items") {
+                for item in items {
+                    validate_enum(field, item, item_schema)?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_enum(field: &str, value: &Value, schema: &Value) -> Result<(), String> {
+    if let Some(allowed) = schema.get("enum").and_then(Value::as_array) {
+        if !allowed.contains(value) {
+            return Err(format!(
+                "{field} must be one of {}.",
+                Value::Array(allowed.clone())
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn note_tool(
@@ -238,9 +319,6 @@ fn list_tool(name: &'static str, description: &'static str, group: CreatureGroup
             }
         }),
         move |game, args: ListCreaturesArgs| {
-            if args.offset > MAX_CREATURE_OFFSET {
-                return Err("offset exceeds the maximum supported list index.".to_owned());
-            }
             game.list_creatures(group, args.offset, args.limit, args.search.as_deref())
         },
     )
@@ -473,10 +551,12 @@ fn registry() -> &'static [ToolSpec] {
                     },
                     "x": {
                         "type": "integer",
+                        "minimum": 0,
                         "description": "Approximate centre tile x. Defaults to the current view."
                     },
                     "y": {
                         "type": "integer",
+                        "minimum": 0,
                         "description": "Approximate centre tile y. Defaults to the current view."
                     },
                     "width": {
@@ -549,6 +629,8 @@ fn registry() -> &'static [ToolSpec] {
                     "unit_ids": {
                         "type": "array",
                         "items": {"type": "integer"},
+                        "minItems": 1,
+                        "maxItems": MAX_DETAIL_UNITS,
                         "description": "1 to 10 unit IDs."
                     },
                     "include": {
@@ -596,9 +678,6 @@ fn registry() -> &'static [ToolSpec] {
                     }
                 })),
                 |game, args: ListWorkDetailsArgs| {
-                    if args.offset > MAX_CREATURE_OFFSET {
-                        return Err("offset exceeds the maximum supported list index.".to_owned());
-                    }
                     game.list_work_details(
                         args.search.as_deref(),
                         args.labor.as_deref(),
@@ -608,7 +687,7 @@ fn registry() -> &'static [ToolSpec] {
                     )
                 },
             ),
-            tool(
+            tool_with_validation(
                 "get_labor_coverage",
                 "Show a compact roster of known residents whose current native labor toggle enables one exact normalized DF labor. Each entry also has applicable work details, specialization, current status, and position. Use idle_only to focus on available workers. The labor filter accepts names such as furnace_operate or stone_cutting. This is current configuration and state, not a prediction of which resident will take a job next. This is read-only.",
                 with_paging(json!({
@@ -621,13 +700,13 @@ fn registry() -> &'static [ToolSpec] {
                         "description": "Only include residents currently without a job or social activity."
                     }
                 })),
-                |game, args: LaborCoverageArgs| {
-                    if args.offset > MAX_CREATURE_OFFSET {
-                        return Err("offset exceeds the maximum supported list index.".to_owned());
-                    }
+                |args: &LaborCoverageArgs| {
                     if args.labor.trim().is_empty() {
                         return Err("labor cannot be empty.".to_owned());
                     }
+                    Ok(())
+                },
+                |game, args: LaborCoverageArgs| {
                     game.labor_coverage(
                         &args.labor,
                         args.idle_only,
@@ -637,7 +716,7 @@ fn registry() -> &'static [ToolSpec] {
                 },
             )
             .required(&["labor"]),
-            tool(
+            tool_with_validation(
                 "get_reaction",
                 "Look up a reaction definition by exact code or search its name, code, reagents, and products. Input requirements are reported in DF material dimensions, not item counts; available means permitted by the current civilization or generated for it, not currently in stock or workshop-enabled. This is read-only.",
                 {
@@ -660,15 +739,17 @@ fn registry() -> &'static [ToolSpec] {
                         json!("Maximum number of matching reactions to return. Defaults to 10.");
                     properties
                 },
-                |game, args: GetReactionArgs| {
-                    if args.offset > MAX_REACTION_OFFSET {
-                        return Err("offset exceeds the maximum supported list index.".to_owned());
-                    }
+                |args: &GetReactionArgs| {
                     let code = args.code.as_deref().map(str::trim).filter(|s| !s.is_empty());
                     let search = args.search.as_deref().map(str::trim).filter(|s| !s.is_empty());
                     if code.is_some() == search.is_some() {
                         return Err("Provide exactly one of code or search.".to_owned());
                     }
+                    Ok(())
+                },
+                |game, args: GetReactionArgs| {
+                    let code = args.code.as_deref().map(str::trim).filter(|s| !s.is_empty());
+                    let search = args.search.as_deref().map(str::trim).filter(|s| !s.is_empty());
                     game.get_reaction(
                         code,
                         search,
@@ -691,9 +772,6 @@ fn registry() -> &'static [ToolSpec] {
                     "List manager orders and their requirements and conditions; IDs are internal, so identify orders to players by description. Results include quantities, stored activity flags, recurrence, and workshop restrictions. Requirements report quantity, item type/subtype, material, reaction/reagent identity, reaction class/product, tool use, and native restrictions, with truncation metadata. Prefer this to determine whether production has already been ordered. This is distinct from workshop job queues (list_workshops), a resident's current job/status, and labor/work-detail assignments. Conditions are reported, not independently evaluated. This is read-only.",
                     properties,
                     |game, args: ListWorkOrdersArgs| {
-                        if args.offset > MAX_WORK_ORDER_OFFSET {
-                            return Err("offset exceeds the maximum supported list index.".to_owned());
-                        }
                         game.list_work_orders(
                             args.search.as_deref(),
                             args.offset,
@@ -702,7 +780,7 @@ fn registry() -> &'static [ToolSpec] {
                     },
                 )
             },
-            tool(
+            tool_with_validation(
                 "find_candidates",
                 "Search the fortress's living residents for those matching ALL the given filters, ranked best first, with compact evidence per match (matching skills, mood, squad, current status). Use it instead of checking residents one by one, e.g. squad candidates: skill_class military_weapon, min_skill_level 1, unassigned_to_squad, adults_only, healthy. Returns total_matching and up to limit candidates. Skill filters need at least one skill to qualify (default min level 1). Use get_unit_details for more on the shortlist. This is read-only.",
                 json!({
@@ -749,6 +827,15 @@ fn registry() -> &'static [ToolSpec] {
                         "description": "Number of candidates to return. Default 10."
                     }
                 }),
+                |args: &CandidateQuery| {
+                    if args.sort_by.as_deref() == Some("skill")
+                        && args.skill_class.is_none()
+                        && args.skill.is_none()
+                    {
+                        return Err("sort_by skill needs skill_class or skill.".to_owned());
+                    }
+                    Ok(())
+                },
                 |game, args: CandidateQuery| game.find_candidates(&args),
             ),
             tool(
@@ -837,7 +924,7 @@ fn registry() -> &'static [ToolSpec] {
                     game.list_workshops(args.name.as_deref(), args.only_with_jobs, args.offset, args.limit)
                 },
             ),
-            tool(
+            tool_with_validation(
                 "diagnose_production_block",
                 "Diagnose production blockers; IDs are internal, so identify workshops and stockpiles to players by name and location. Joins queued-job wait reasons and material delivery with matching manager orders, conditions, reaction inputs, and workshop/stockpile links and filters. Search matches workshop/job/order details. Supply search, workshop_id, or order_id. Signals are factual evidence, not a guaranteed complete cause.",
                 json!({
@@ -856,6 +943,13 @@ fn registry() -> &'static [ToolSpec] {
                         "description": "Restrict the diagnostic to one internal manager-order ID from another tool."
                     }
                 }),
+                |args: &DiagnoseProductionBlockArgs| {
+                    crate::game_state::validate_production_selector(
+                        args.search.as_deref(),
+                        args.workshop_id,
+                        args.order_id,
+                    )
+                },
                 |game, args: DiagnoseProductionBlockArgs| {
                     game.diagnose_production_block(
                         args.search.as_deref(),
@@ -908,9 +1002,6 @@ fn registry() -> &'static [ToolSpec] {
                     }
                 }),
                 |game, args: SearchItemsArgs| {
-                    if args.offset > MAX_CREATURE_OFFSET {
-                        return Err("offset exceeds the maximum supported list index.".to_owned());
-                    }
                     game.search_items(
                         args.search.as_deref(),
                         args.item_type.as_deref(),
@@ -919,7 +1010,7 @@ fn registry() -> &'static [ToolSpec] {
                     )
                 },
             ),
-            tool(
+            tool_with_validation(
                 "get_recent_reports",
                 "Get in-game announcements; death announcements can be delayed or absent, so they are not a complete record of deaths. Returns the newest `limit` announcements, optionally restricted to a game-date range. Each report has a unique, increasing `id`, and the result includes `latest_id`; use `since_id` (and `until_id`) to fetch exactly the reports after a known id, for example to check for new reports or to confirm none were missed. Dates are written YYYY-MM-DD or YYYY-MM-DD:T, where T is the tick within the day (0-1199); a date without ticks covers the whole day. This is read-only.",
                 json!({
@@ -953,6 +1044,15 @@ fn registry() -> &'static [ToolSpec] {
                         "description": "Only return reports of this category: death (citizen/pet deaths), combat (ambushes, sieges, attacks, thefts), mood (strange moods, berserk, stress), arrivals (migrants, caravans, visitors), jobs (cancelled jobs, quotas, masterworks, artifacts), mining (ore and gem strikes, discoveries), population (births, military and noble changes), environment (weather, seasons)."
                     }
                 }),
+                |args: &ReportsArgs| {
+                    for (name, value) in [("from", args.from.as_deref()), ("to", args.to.as_deref())] {
+                        if let Some(value) = value.filter(|value| !value.is_empty()) {
+                            crate::game_state::validate_game_date(value)
+                                .map_err(|error| format!("Invalid {name}: {error}"))?;
+                        }
+                    }
+                    Ok(())
+                },
                 |game, args: ReportsArgs| {
                     game.recent_reports(
                         args.limit,
