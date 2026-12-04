@@ -154,6 +154,13 @@ without a provider or game:
 .\tools\tests\dfcompanion-mcp.tests.ps1
 ```
 
+The chat draft behavior also has a browser-script regression test, requiring
+Node.js:
+
+```powershell
+node --test .\tools\tests\chat-draft.tests.js
+```
+
 Trace output may contain sensitive diagnostic information; review it before sharing.
 
 ## VS Code

@@ -100,6 +100,46 @@ for (const id of ["event-turns", "periodic-turns"]) {
   checkbox.addEventListener("change", () => localStorage.setItem(id, checkbox.checked));
 }
 
+const chatDraftKey = "dfcompanion-chat-draft";
+const chatDraftStatus = document.getElementById("chat-draft-status");
+let chatMessage = document.getElementById("message");
+
+function saveChatDraft() {
+  try {
+    if (chatMessage.value === "") {
+      sessionStorage.removeItem(chatDraftKey);
+    } else {
+      sessionStorage.setItem(chatDraftKey, chatMessage.value);
+    }
+    chatDraftStatus.textContent = "";
+  } catch {
+    chatDraftStatus.textContent = "The chat draft could not be saved or cleared in this browser.";
+  }
+}
+
+try {
+  const draft = sessionStorage.getItem(chatDraftKey);
+  if (draft !== null) {
+    chatMessage.value = draft;
+  }
+} catch {
+  chatDraftStatus.textContent = "The chat draft could not be restored in this browser.";
+}
+
+document.addEventListener("input", (event) => {
+  if (event.target === chatMessage) {
+    saveChatDraft();
+  }
+});
+
+document.addEventListener("htmx:after:swap", () => {
+  const currentMessage = document.getElementById("message");
+  if (currentMessage && currentMessage !== chatMessage) {
+    chatMessage = currentMessage;
+    saveChatDraft();
+  }
+});
+
 // Sending clears the box through an out-of-band swap in the server's reply.
 // Enter-to-send stays here: htmx trigger filters need eval, which the CSP forbids.
 // Delegated, because a successful send replaces the textarea element.

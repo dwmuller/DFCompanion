@@ -16,6 +16,11 @@ The current Lua event prototype has been tested with Dwarf Fortress 53.16 and DF
 5. Select the configuration on the main page. Review the selected service's privacy policy and data-use terms before chatting.
 6. Ask a question in the web app's Chat box. Reports received since the previous AI answer are sent along with your question.
 
+Unsent chat text is kept in the current browser tab's session storage so it
+survives navigation and reloads. It is cleared when the chat box is cleared
+after a successful send; it is not saved in DFCompanion or the game save.
+Browsers may retain session storage when restoring a closed tab.
+
 DFCompanion and DFHack accept connections from localhost only; there is no shared secret.
 
 ## Using the DFHack script
