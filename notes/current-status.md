@@ -19,6 +19,10 @@
   distinguish actionable findings from questions needing more data. Do not
   wait for an arbitrary session count. This is a review responsibility, not
   unattended monitoring between development conversations.
+  A small low-reasoning OpenRouter DeepSeek sample showed stronger investigative
+  tool use but long multi-round player turns; the slowest took 85 seconds, with
+  12 provider requests and 36 tool calls. Investigate grouped material queries
+  and unnecessary round trips without assuming all those calls were redundant.
 - Exercise bounded finalization, visible-text output exhaustion and transient
   retries with live providers. Verify that final answers acknowledge incomplete
   investigation and that unrecoverable failures keep pending player context.

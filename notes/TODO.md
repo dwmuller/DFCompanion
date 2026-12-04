@@ -73,6 +73,12 @@ Items that are primarily about the mechanics of AI interactions.
 - Compare Companion models before substantial limit tuning, retaining DeepSeek
   as a baseline and evaluating free-model suitability for onboarding. See the
   [trial matrix and evaluation criteria](./model-evaluation.md).
+  A small OpenRouter `deepseek/deepseek-v4.1-flash` low-reasoning sample had
+  four player turns; the slowest took 85 seconds across 12 provider requests
+  and 36 tool calls, including 17 `search_items` and 9 `get_reaction` calls.
+  The provider reported 14,377 reasoning tokens across that turn. Investigate
+  whether more targeted or grouped queries can reduce round trips without
+  sacrificing answer quality; call counts alone do not prove redundancy.
 - The optional periodic check-in with the AI is currently probably not effective.
   It seems to only check for already-enqueued activity without generating a
   prompt to the AI.
@@ -227,7 +233,8 @@ fortress-management questions.
 - Make material and reaction classes searchable. `search_items` and
   `list_work_orders` should share vocabulary for concepts such as flux, and a
   zero-result search should distinguish no matches from an unknown
-  skill/material term.
+  skill/material term. Evaluate grouped material queries for questions that
+  otherwise require separate searches for multiple ores or flux stones.
 - Add a stockpile-contents query that includes items inside bins and
   containers, rather than only container objects or top-level contents. Report
   coverage/truncation clearly; container contents obscured a discrepancy
