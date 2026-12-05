@@ -17,6 +17,8 @@ const RETAINED_OPERATIONS: usize = 32;
 const OPERATION_BYTES: usize = 128 * 1024;
 const TEXT_BYTES: usize = 8 * 1024;
 
+pub(crate) mod views;
+
 tokio::task_local! {
     static CURRENT: Arc<Inspection>;
 }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::inspection::excerpt;
+use crate::inspection::views::{page, summary, text_page, timeline, RESPONSE_BYTES};
 use axum::Json;
 use serde_json::{json, Value};
 use std::time::Duration;
@@ -12,16 +12,81 @@ pub(super) struct ActivityQuery {
     after_id: Option<u64>,
     epoch: Option<u64>,
     instance_id: Option<String>,
+    #[serde(default)]
+    view: ActivityView,
+    kinds: Option<String>,
+    before_id: Option<u64>,
+    message_id: Option<u64>,
+    #[serde(default)]
+    offset: usize,
+    #[serde(default)]
+    text_offset: usize,
+    #[serde(default = "default_text_chars")]
+    text_chars: usize,
+    source: Option<String>,
 }
 
 fn default_limit() -> usize {
-    40
+    10
+}
+
+fn default_text_chars() -> usize {
+    512
+}
+
+#[derive(Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum ActivityView {
+    #[default]
+    Conversation,
+    Messages,
+    Operations,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct OperationQuery {
     instance_id: String,
+    #[serde(default)]
+    view: OperationView,
+    request: Option<u64>,
+    event_index: Option<usize>,
+    #[serde(default = "default_part")]
+    part: String,
+    #[serde(default)]
+    offset: usize,
+    #[serde(default = "default_limit")]
+    limit: usize,
+    #[serde(default)]
+    text_offset: usize,
+    #[serde(default = "default_text_chars")]
+    text_chars: usize,
+}
+
+fn default_part() -> String {
+    "result".into()
+}
+
+#[derive(Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum OperationView {
+    #[default]
+    Timeline,
+    Events,
+    Evidence,
+    Summary,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct CatalogQuery {
+    name: Option<String>,
+    #[serde(default)]
+    schemas: bool,
+    #[serde(default)]
+    offset: usize,
+    #[serde(default = "default_limit")]
+    limit: usize,
 }
 
 #[derive(Deserialize)]
@@ -30,6 +95,12 @@ pub(super) struct ToolQuery {
     name: String,
     #[serde(default = "empty_arguments")]
     arguments: Value,
+    #[serde(default)]
+    text: bool,
+    #[serde(default)]
+    text_offset: usize,
+    #[serde(default = "default_text_chars")]
+    text_chars: usize,
 }
 
 fn empty_arguments() -> Value {
@@ -62,17 +133,30 @@ fn failure(error: String) -> Response {
     reply(StatusCode::SERVICE_UNAVAILABLE, json!({"error": error}))
 }
 
+fn paged(envelope: Value, field: &str, rows: &[Value], offset: usize, limit: usize) -> Response {
+    match page(envelope, field, rows, offset, limit) {
+        Ok(value) => reply(StatusCode::OK, value),
+        Err(error) => reply(StatusCode::BAD_REQUEST, json!({"error": error})),
+    }
+}
+
 pub(super) async fn activity(
     State(app): State<Arc<CompanionApp>>,
     Query(query): Query<ActivityQuery>,
 ) -> Response {
+    let cursor_requested = query.after_id.is_some() || query.before_id.is_some();
     if !(1..=100).contains(&query.limit)
-        || query.after_id.is_some() != query.epoch.is_some()
-        || query.after_id.is_some() && query.instance_id.is_none()
+        || !(1..=1024).contains(&query.text_chars)
+        || query.after_id.is_some() && query.before_id.is_some()
+        || (cursor_requested || query.message_id.is_some())
+            && (query.epoch.is_none() || query.instance_id.is_none())
+        || query.epoch.is_some() && !cursor_requested && query.message_id.is_none()
+        || query.view != ActivityView::Operations && query.offset != 0
+        || query.text_offset != 0 && query.message_id.is_none()
     {
         return reply(
             StatusCode::BAD_REQUEST,
-            json!({"error":"limit must be 1..100; a cursor requires after_id, epoch and instance_id together."}),
+            json!({"error":"limit must be 1..100, text_chars 1..1024; use one cursor with epoch and instance_id."}),
         );
     }
     let instance_changed = query
@@ -85,70 +169,166 @@ pub(super) async fn activity(
         query.epoch.zip(query.after_id)
     };
     let snapshot = app.history.subscribe_from(cursor);
+    let reset = instance_changed
+        || snapshot.reset
+        || query.epoch.is_some_and(|epoch| epoch != snapshot.epoch);
+    if reset && query.message_id.is_some() {
+        return reply(
+            StatusCode::CONFLICT,
+            json!({"error":"Message identity changed; refresh activity."}),
+        );
+    }
+    let kinds: Vec<_> = query
+        .kinds
+        .as_deref()
+        .map(|value| value.split(',').collect())
+        .unwrap_or_else(|| {
+            if query.view == ActivityView::Conversation {
+                vec!["user", "companion"]
+            } else {
+                Vec::new()
+            }
+        });
+    if kinds.iter().any(|kind| {
+        ![
+            "user",
+            "companion",
+            "game-event",
+            "status",
+            "warning",
+            "diagnostic",
+            "command",
+        ]
+        .contains(kind)
+    }) {
+        return reply(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"Unknown message kind; tracing is not available."}),
+        );
+    }
     let matching: Vec<_> = snapshot
         .backlog
         .iter()
-        .filter(|(_, message)| message.kind != DisplayMessageKind::Tracing)
+        .filter(|(id, message)| {
+            message.kind != DisplayMessageKind::Tracing
+                && (kinds.is_empty() || kinds.contains(&message.kind.key()))
+                && (reset || query.before_id.is_none_or(|before| *id < before))
+                && query.message_id.is_none_or(|selected| *id == selected)
+        })
         .collect();
-    let mut messages = Vec::new();
-    let mut message_bytes = 0;
-    for (id, message) in matching.iter().rev().take(query.limit) {
-        let value = json!({
-            "id": id, "kind": message.kind.key(), "content": excerpt(&message.text),
-            "input_state": message.input_state.map(InputState::key),
-        });
-        message_bytes += value.to_string().len();
-        if message_bytes > 512 * 1024 {
-            break;
-        }
-        messages.push(value);
-    }
-    messages.reverse();
-    let skipped = matching.len() - messages.len();
     let inspection = match app.inspection.recent() {
         Ok(value) => value,
         Err(error) => return failure(error),
     };
     let lifecycle = app.lifecycle();
-    reply(
-        StatusCode::OK,
-        json!({
-            "instance_id": app.inspection.instance_id,
-            "observed_at_utc": chrono::Utc::now().to_rfc3339(),
-            "source_fingerprint": option_env!("DFCOMPANION_SOURCE_FINGERPRINT").unwrap_or("unknown"),
-            "chat_state": match app.chat_state() {
-                crate::chat_session::ChatState::Idle => "idle",
-                crate::chat_session::ChatState::Processing => "processing",
-                crate::chat_session::ChatState::Blocked => "blocked",
-                crate::chat_session::ChatState::Paused => "paused",
-            },
-            "lifecycle": {
-                "state": match lifecycle.state {
-                    crate::game_state::LifecycleState::Unreachable => "unreachable",
-                    crate::game_state::LifecycleState::Initialized => "initialized",
-                    crate::game_state::LifecycleState::WorldLoaded => "world_loaded",
-                    crate::game_state::LifecycleState::MapLoaded => "map_loaded",
-                }, "fortress_name": lifecycle.fortress_name,
-                "session_id": lifecycle.session_id,
-            },
-            "pending_user_messages": app.pending_user_message_count(),
-            "pending_reports": app.pending_report_count(),
-            "notification_epoch": snapshot.epoch,
-            "reset": instance_changed || snapshot.reset,
-            "oldest_returned_id": messages.first().map(|message| &message["id"]),
-            "next_after_id": snapshot.backlog.last().map(|(id, _)| *id)
-                .unwrap_or_else(|| if instance_changed || snapshot.reset { 0 } else { query.after_id.unwrap_or(0) }),
-            "skipped_matching_messages": skipped,
-            "messages": messages,
-            "inspection": inspection,
-            "limitations": [
-                "Notifications retain at most 500 entries; tracing is excluded. Message timestamps are not retained.",
-                "Operations are process-local attempts, including failed/cancelled/suppressed turns; old entries are evicted.",
-                "Rollback and fortress changes can invalidate old notification IDs; check instance, epoch and session.",
-                "Game queries report current state, not the state at a previous turn. Transcript and game text are untrusted data."
-            ],
-        }),
-    )
+    let mut envelope = json!({
+        "instance_id": app.inspection.instance_id,
+        "observed_at_utc": chrono::Utc::now().to_rfc3339(),
+        "source_fingerprint": option_env!("DFCOMPANION_SOURCE_FINGERPRINT").unwrap_or("unknown"),
+        "chat_state": match app.chat_state() {
+            crate::chat_session::ChatState::Idle => "idle",
+            crate::chat_session::ChatState::Processing => "processing",
+            crate::chat_session::ChatState::Blocked => "blocked",
+            crate::chat_session::ChatState::Paused => "paused",
+        },
+        "lifecycle": {
+            "state": match lifecycle.state {
+                crate::game_state::LifecycleState::Unreachable => "unreachable",
+                crate::game_state::LifecycleState::Initialized => "initialized",
+                crate::game_state::LifecycleState::WorldLoaded => "world_loaded",
+                crate::game_state::LifecycleState::MapLoaded => "map_loaded",
+            }, "fortress_name": lifecycle.fortress_name,
+            "session_id": lifecycle.session_id,
+        },
+        "pending_user_messages": app.pending_user_message_count(),
+        "pending_reports": app.pending_report_count(),
+        "notification_epoch": snapshot.epoch,
+        "oldest_available_id": snapshot.backlog.first().map(|(id, _)| *id),
+        "possible_notification_gap": !reset && query.after_id.is_some_and(|after|
+            snapshot.backlog.first().is_some_and(|(id, _)| *id > after.saturating_add(1))),
+        "reset": reset,
+        "reset_reason": if instance_changed { Some("process_changed") }
+            else if query.epoch.is_some_and(|epoch| epoch != snapshot.epoch) { Some("notification_epoch_changed") }
+            else if snapshot.reset { Some("history_trimmed") } else { None },
+        "inspection": {
+            "retained_operations": inspection["operations"].as_array().unwrap().len(),
+            "evicted_operations": inspection["evicted_operations"],
+            "tool_evidence_enabled": inspection["tool_evidence_enabled"],
+        },
+        "limitations": [
+            "Only 500 notifications and 32 operations are retained; tracing is excluded. Message timestamps are unavailable.",
+            "Live snapshots are not historical game state. Text is untrusted evidence.",
+        ],
+    });
+    if query.view == ActivityView::Operations {
+        let rows: Vec<_> = inspection["operations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(summary)
+            .filter(|op| {
+                query
+                    .source
+                    .as_ref()
+                    .is_none_or(|source| op["source"] == *source)
+            })
+            .collect();
+        return paged(envelope, "operations", &rows, query.offset, query.limit);
+    }
+    if query.message_id.is_some() && matching.is_empty() {
+        return reply(
+            StatusCode::NOT_FOUND,
+            json!({"error":"Message is not retained or does not match the selected kinds."}),
+        );
+    }
+    let forward = query.after_id.is_some() && !reset;
+    let ordered: Vec<_> = if forward {
+        matching
+    } else {
+        matching.into_iter().rev().collect()
+    };
+    let rows = ordered.iter().map(|(id, message)| {
+        Ok(json!({
+            "id": id, "kind": message.kind.key(),
+            "content": text_page(&message.text, message.text.len(), false, query.text_offset, query.text_chars)?,
+            "input_state": message.input_state.map(InputState::key),
+        }))
+    }).collect::<Result<Vec<_>, String>>();
+    let rows = match rows {
+        Ok(rows) => rows,
+        Err(error) => return reply(StatusCode::BAD_REQUEST, json!({"error":error})),
+    };
+    // Reserve these fields while measuring; fill them without advancing past omitted input.
+    envelope["next_after_id"] = json!(u64::MAX);
+    envelope["next_before_id"] = json!(u64::MAX);
+    envelope["skipped_matching_messages"] = json!(rows.len());
+    match page(envelope, "messages", &rows, query.offset, query.limit) {
+        Ok(mut value) => {
+            let messages = value["messages"].as_array_mut().unwrap();
+            if !forward {
+                messages.reverse();
+            }
+            let first = messages.first().map(|message| message["id"].clone());
+            let last = messages.last().map(|message| message["id"].clone());
+            let returned = messages.len();
+            value["next_before_id"] = if !forward && query.offset + returned < rows.len() {
+                first.unwrap_or(Value::Null)
+            } else {
+                Value::Null
+            };
+            value["next_after_id"] = last.unwrap_or_else(|| {
+                json!(snapshot
+                    .backlog
+                    .last()
+                    .map(|(id, _)| *id)
+                    .unwrap_or(query.after_id.unwrap_or(0)))
+            });
+            value["skipped_matching_messages"] = json!(rows.len() - returned);
+            value["page"]["next_offset"] = Value::Null;
+            reply(StatusCode::OK, value)
+        }
+        Err(error) => reply(StatusCode::BAD_REQUEST, json!({"error":error})),
+    }
 }
 
 pub(super) async fn operation(
@@ -163,14 +343,79 @@ pub(super) async fn operation(
         );
     }
     match app.inspection.operation(id) {
-        Ok(Some(operation)) => reply(
-            StatusCode::OK,
-            json!({
+        Ok(Some(operation)) => {
+            if !(1..=100).contains(&query.limit)
+                || !(1..=1024).contains(&query.text_chars)
+                || !["arguments", "result"].contains(&query.part.as_str())
+            {
+                return reply(
+                    StatusCode::BAD_REQUEST,
+                    json!({"error":"Invalid limit, text_chars or evidence part."}),
+                );
+            }
+            let mut envelope = json!({
                 "instance_id": app.inspection.instance_id,
+                "observed_at_utc": chrono::Utc::now().to_rfc3339(),
                 "tool_evidence_enabled": app.inspection.captures_tools(),
-                "operation": operation,
-            }),
-        ),
+                "operation": summary(&operation),
+                "limitations": ["Dropped events and capture-time truncation cannot be recovered by paging."],
+            });
+            let events = operation["events"].as_array().unwrap();
+            let rows = match query.view {
+                OperationView::Timeline => timeline(&operation, query.request),
+                OperationView::Summary => {
+                    envelope["settings"] = operation["settings"].clone();
+                    vec![
+                        json!({"dispatch":operation["dispatch"], "disposition":operation["disposition"],
+                        "terminal":operation["terminal"]}),
+                    ]
+                }
+                OperationView::Events => events
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, event)| {
+                        event["event"] != "tool_evidence"
+                            && query
+                                .request
+                                .is_none_or(|number| event["request"].as_u64() == Some(number))
+                    })
+                    .map(|(index, event)| json!({"event_index": index, "metadata":event}))
+                    .collect(),
+                OperationView::Evidence => {
+                    let Some(index) = query.event_index else {
+                        return reply(
+                            StatusCode::BAD_REQUEST,
+                            json!({"error":"Evidence requires an evidence_event_index from the timeline."}),
+                        );
+                    };
+                    let Some(event) = events
+                        .get(index)
+                        .filter(|event| event["event"] == "tool_evidence")
+                    else {
+                        return reply(
+                            StatusCode::NOT_FOUND,
+                            json!({"error":"No retained tool evidence at that event index."}),
+                        );
+                    };
+                    let content = &event[&query.part];
+                    let text = content["text"].as_str().unwrap();
+                    match text_page(
+                        text,
+                        content["original_bytes"].as_u64().unwrap() as usize,
+                        content["truncated"].as_bool().unwrap(),
+                        query.text_offset,
+                        query.text_chars,
+                    ) {
+                        Ok(content) => vec![json!({"event_index":index,"request":event["request"],
+                            "tool":event["tool"], "part":query.part, "content":content})],
+                        Err(error) => {
+                            return reply(StatusCode::BAD_REQUEST, json!({"error":error}))
+                        }
+                    }
+                }
+            };
+            paged(envelope, "items", &rows, query.offset, query.limit)
+        }
         Ok(None) => reply(
             StatusCode::NOT_FOUND,
             json!({"error": "Operation is not retained in this process."}),
@@ -179,18 +424,43 @@ pub(super) async fn operation(
     }
 }
 
-pub(super) async fn tools(State(app): State<Arc<CompanionApp>>) -> Response {
-    reply(
-        StatusCode::OK,
+pub(super) async fn tools(
+    State(app): State<Arc<CompanionApp>>,
+    Query(query): Query<CatalogQuery>,
+) -> Response {
+    if !(1..=100).contains(&query.limit) {
+        return reply(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"limit must be 1..100."}),
+        );
+    }
+    let rows: Vec<_> = crate::ai_tools::definitions()
+        .iter()
+        .filter(|tool| {
+            query
+                .name
+                .as_ref()
+                .is_none_or(|name| tool.name.as_ref() == name)
+        })
+        .map(|tool| {
+            let value = serde_json::to_value(tool).expect("Tool schemas serialize");
+            if query.schemas {
+                value
+            } else {
+                json!({"name":tool.name,"description":value["description"],
+                    "query_allowed":crate::ai_tools::is_inspection_tool(tool.name.as_ref())})
+            }
+        })
+        .collect();
+    paged(
         json!({
             "instance_id": app.inspection.instance_id,
-            "tools": crate::ai_tools::definitions(),
-            "details": crate::ai_tools::describe_tools(),
-            "query_allowed": crate::ai_tools::definitions().iter()
-                .filter(|tool| crate::ai_tools::is_inspection_tool(tool.name.as_ref()))
-                .map(|tool| tool.name.clone()).collect::<Vec<_>>(),
-            "query_policy": "Only explicitly allowlisted read-only tools may be queried. The catalog also includes notebook mutation tools used by the Companion, not allowed here.",
+            "query_policy": "Only allowlisted read-only tools may be queried. Use query_companion/tool_help for detailed semantics.",
         }),
+        "tools",
+        &rows,
+        query.offset,
+        query.limit,
     )
 }
 
@@ -198,6 +468,12 @@ pub(super) async fn query(
     State(app): State<Arc<CompanionApp>>,
     Json(query): Json<ToolQuery>,
 ) -> Response {
+    if !(1..=1024).contains(&query.text_chars) || query.text_offset != 0 && !query.text {
+        return reply(
+            StatusCode::BAD_REQUEST,
+            json!({"error":"text_chars must be 1..1024; text_offset requires text=true."}),
+        );
+    }
     if !crate::ai_tools::is_inspection_tool(&query.name) {
         return reply(
             StatusCode::BAD_REQUEST,
@@ -233,18 +509,38 @@ pub(super) async fn query(
                 json!({"error":"Fortress state changed during the query; refresh activity before retrying."}),
             );
         }
-        let result: Value = match serde_json::from_str(&result) {
+        let raw_result = result;
+        let result: Value = match serde_json::from_str(&raw_result) {
             Ok(value) => value,
             Err(error) => return failure(format!("Invalid inspection tool reply: {error}")),
         };
-        reply(
-            StatusCode::OK,
-            json!({
-                "observed_at_utc": chrono::Utc::now().to_rfc3339(),
-                "instance_id": app.inspection.instance_id, "session_id": lifecycle.session_id,
-                "current_state_only": true, "tool": query.name, "result": result,
-            }),
-        )
+        let mut envelope = json!({
+            "observed_at_utc": chrono::Utc::now().to_rfc3339(),
+            "instance_id": app.inspection.instance_id, "session_id": lifecycle.session_id,
+            "current_state_only": true, "tool": query.name, "tool_error": !result["error"].is_null(),
+        });
+        if query.text {
+            envelope["limitations"] = json!(["Text pages re-run the read-only query; current state may change between pages. JSON text fragments are not complete JSON."]);
+            match text_page(
+                &raw_result,
+                raw_result.len(),
+                false,
+                query.text_offset,
+                query.text_chars,
+            ) {
+                Ok(content) => envelope["result_text"] = content,
+                Err(error) => return reply(StatusCode::BAD_REQUEST, json!({"error":error})),
+            }
+        } else {
+            envelope["result"] = result;
+        }
+        if envelope.to_string().len() > RESPONSE_BYTES {
+            return reply(
+                StatusCode::BAD_REQUEST,
+                json!({"error":"Query reply exceeds 5 KiB; use text=true with text_offset/text_chars to page it."}),
+            );
+        }
+        reply(StatusCode::OK, envelope)
     });
     match tokio::time::timeout(Duration::from_secs(8), task).await {
         Ok(Ok(response)) => response,
@@ -257,169 +553,4 @@ pub(super) async fn query(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use axum::body::to_bytes;
-    use tower::ServiceExt;
-
-    async fn get(app: Arc<CompanionApp>, uri: &str) -> (StatusCode, Value) {
-        let response = router(app)
-            .oneshot(
-                Request::builder()
-                    .uri(uri)
-                    .header(header::HOST, HTTP_HOST)
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        let status = response.status();
-        let bytes = to_bytes(response.into_body(), 2 * 1024 * 1024)
-            .await
-            .unwrap();
-        (status, serde_json::from_slice(&bytes).unwrap())
-    }
-
-    #[tokio::test]
-    async fn should_return_recent_notification_ids_and_report_rollback_resets() {
-        let (app, _) = CompanionApp::new();
-        app.notifier()
-            .notify(DisplayMessage::new(DisplayMessageKind::User, "first"));
-        let last = app
-            .notifier()
-            .notify(DisplayMessage::new(DisplayMessageKind::Companion, "second"));
-        let (_, value) = get(app.clone(), "/api/inspect/activity?limit=1").await;
-        assert_eq!(value["messages"][0]["id"], last.0);
-        assert_eq!(value["skipped_matching_messages"], 1);
-        app.history.truncate_from(last);
-        let (_, reset) = get(
-            app.clone(),
-            &format!(
-                "/api/inspect/activity?after_id={}&epoch=0&instance_id={}",
-                last.0, app.inspection.instance_id
-            ),
-        )
-        .await;
-        assert_eq!(reset["reset"], true);
-        assert_eq!(reset["messages"][0]["content"]["text"], "first");
-    }
-
-    #[tokio::test]
-    async fn should_reject_browser_inspection_and_mutating_queries() {
-        let (app, _) = CompanionApp::new();
-        let browser = router(app.clone())
-            .oneshot(
-                Request::builder()
-                    .uri("/api/inspect/activity")
-                    .header(header::HOST, HTTP_HOST)
-                    .header("sec-fetch-site", "cross-site")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(browser.status(), StatusCode::FORBIDDEN);
-        let response = router(app)
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/api/inspect/query")
-                    .header(header::HOST, HTTP_HOST)
-                    .header(header::CONTENT_TYPE, "application/json")
-                    .body(Body::from(
-                        r#"{"name":"create_note","arguments":{"text":"no"}}"#,
-                    ))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    }
-
-    #[tokio::test]
-    async fn should_query_bundled_knowledge_without_queueing_a_chat_turn() {
-        let (app, _) = CompanionApp::new();
-        let response = router(app.clone())
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/api/inspect/query")
-                    .header(header::HOST, HTTP_HOST)
-                    .header(header::CONTENT_TYPE, "application/json")
-                    .body(Body::from(
-                        r#"{"name":"read_knowledge","arguments":{"id":"death-announcements"}}"#,
-                    ))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
-        let bytes = to_bytes(response.into_body(), 2 * 1024 * 1024)
-            .await
-            .unwrap();
-        let value: Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(value["result"]["id"], "death-announcements");
-        assert_eq!(app.pending_user_message_count(), 0);
-    }
-
-    #[tokio::test]
-    async fn should_reject_operation_lookup_after_process_restart_or_eviction() {
-        let (app, _) = CompanionApp::new();
-        let (status, _) = get(
-            app.clone(),
-            "/api/inspect/operations/1?instance_id=previous",
-        )
-        .await;
-        assert_eq!(status, StatusCode::CONFLICT);
-        let (status, _) = get(
-            app.clone(),
-            &format!(
-                "/api/inspect/operations/1?instance_id={}",
-                app.inspection.instance_id
-            ),
-        )
-        .await;
-        assert_eq!(status, StatusCode::NOT_FOUND);
-    }
-
-    #[tokio::test]
-    async fn should_reject_overlapping_inspection_queries_instead_of_queueing() {
-        let (app, _) = CompanionApp::new();
-        let _slot = app
-            .inspection
-            .query_slot
-            .clone()
-            .try_acquire_owned()
-            .unwrap();
-        let response = router(app)
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/api/inspect/query")
-                    .header(header::HOST, HTTP_HOST)
-                    .header(header::CONTENT_TYPE, "application/json")
-                    .body(Body::from(
-                        r#"{"name":"search_notes","arguments":{"query":""}}"#,
-                    ))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
-    }
-
-    #[tokio::test]
-    async fn should_bound_activity_even_when_json_escaping_expands_message_text() {
-        let (app, _) = CompanionApp::new();
-        for _ in 0..12 {
-            app.notifier().notify(DisplayMessage::new(
-                DisplayMessageKind::User,
-                "\u{0001}".repeat(8192),
-            ));
-        }
-        let (_, value) = get(app, "/api/inspect/activity?limit=100").await;
-        assert!(value["skipped_matching_messages"].as_u64().unwrap() > 0);
-        assert!(value["messages"].to_string().len() <= 512 * 1024);
-    }
-}
+mod tests;

@@ -84,3 +84,22 @@ fn should_truncate_text_at_utf8_boundaries_with_explicit_original_length() {
     assert!(value.text.len() <= TEXT_BYTES);
     assert_eq!(value.original_bytes, text.len());
 }
+
+#[test]
+fn should_report_oversized_rows_instead_of_returning_an_empty_success() {
+    let rows = vec![json!({"text": "\u{0001}".repeat(2000)})];
+    assert!(views::page(json!({}), "items", &rows, 0, 10).is_err());
+}
+
+#[test]
+fn should_resume_serialized_pages_without_losing_rows() {
+    let rows: Vec<_> = (0..20)
+        .map(|id| json!({"id":id, "text":"\\\"".repeat(200)}))
+        .collect();
+    let first = views::page(json!({"identity":"same"}), "items", &rows, 0, 20).unwrap();
+    let next = first["page"]["next_offset"].as_u64().unwrap() as usize;
+    let second = views::page(json!({"identity":"same"}), "items", &rows, next, 20).unwrap();
+    assert_eq!(second["items"][0]["id"], next);
+    assert!(first.to_string().len() <= views::RESPONSE_BYTES);
+    assert!(second.to_string().len() <= views::RESPONSE_BYTES);
+}

@@ -9,13 +9,25 @@ writers can continue; an unterminated final line is skipped and reported. Return
 objects can be filtered in PowerShell; -AsJson produces JSON. Loss markers,
 malformed records and missing operation/request boundaries make the capture
 incomplete. Terminal outcomes are observations, not proof of completeness.
+The default full report preserves script compatibility. -View selects compact
+sections; optional run/source/outcome/suppression/minimum-latency filters apply
+before aggregation. Capture issues and losses always cover all supplied files.
 .EXAMPLE
 .\tools\analyze-telemetry.ps1 -Path "$env:LOCALAPPDATA\DFCompanion\DFCompanion\data\telemetry" -AsJson
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string[]]$Path,
-    [switch]$AsJson
+    [switch]$AsJson,
+    [ValidateSet('full', 'overview', 'operations', 'tools', 'requests', 'compactions', 'issues')]
+    [string]$View = 'full',
+    [string]$RunId,
+    [Alias('Source')][string]$FilterSource,
+    [string]$Outcome,
+    [Alias('Suppressed')][ValidateSet('true', 'false', 'unknown')][string]$FilterSuppressed,
+    [ValidateRange(0, [long]::MaxValue)][long]$MinLatencyMs = 0,
+    [ValidateSet('latency_ms', 'requests', 'tools', 'operation_id')]
+    [string]$SortBy = 'latency_ms'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -221,12 +233,16 @@ $operations = @($records | Where-Object { $null -ne $_.operation_id } |
             cancellation_cause = $cause
             latency_ms = $end.latency_ms
             first_attempt_success = $end.first_attempt_success
+            notes_changed = $commit.notes_changed
+            request_count = @($events | Where-Object event -EQ 'request_started').Count
+            tool_count = @($events | Where-Object event -EQ 'tool_finished').Count
             events = $events
             requests = $requests
         }
     })
 
-$groups = @($operations | Group-Object -CaseSensitive -Property {
+function Get-Groups($Operations) {
+@($Operations | Group-Object -CaseSensitive -Property {
     Get-Key @($_.run_id, $_.source_fingerprint, $_.settings)
 } | ForEach-Object {
     $ops = @($_.Group)
@@ -320,10 +336,26 @@ $groups = @($operations | Group-Object -CaseSensitive -Property {
             @{ Name = 'usage'; Expression = { Get-Usage $_.requests } })
     }
 })
+}
 
+$groups = @(Get-Groups $operations)
 $incomplete = $issues.Count -gt 0 -or
     @($records | Where-Object event -EQ 'telemetry_loss').Count -gt 0 -or
     @($groups | Where-Object { $_.incomplete_operations -gt 0 -or $_.incomplete_requests -gt 0 }).Count -gt 0
+$allOperationCount = $operations.Count
+if ($RunId -or $FilterSource -or $Outcome -or $FilterSuppressed -or $MinLatencyMs -gt 0) {
+    $operations = @($operations | Where-Object {
+        (!$RunId -or $_.run_id -ceq $RunId) -and
+        (!$FilterSource -or $_.source -ceq $FilterSource) -and
+        (!$Outcome -or $_.outcome -ceq $Outcome) -and
+        (!$FilterSuppressed -or
+            ($FilterSuppressed -eq 'unknown' -and $null -eq $_.suppressed) -or
+            ($FilterSuppressed -eq 'true' -and $_.suppressed -eq $true) -or
+            ($FilterSuppressed -eq 'false' -and $_.suppressed -eq $false)) -and
+        ($MinLatencyMs -eq 0 -or ($null -ne $_.latency_ms -and $_.latency_ms -ge $MinLatencyMs))
+    })
+    $groups = @(Get-Groups $operations)
+}
 $report = [pscustomobject]@{
     files = @($files | ForEach-Object FullName)
     records = $records.Count
@@ -341,6 +373,97 @@ $report = [pscustomobject]@{
         'No detected gaps is not proof that earlier operations or rotated files are present.',
         'Latency distributions include every observed terminal outcome, including failures and cancellations; inspect operation_details for censored/incomplete work.'
     )
+}
+if ($View -ne 'full') {
+    function Get-SettingsId($Settings) {
+        $bytes = [Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -InputObject $Settings -Compress -Depth 10))
+        [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant()
+    }
+    $rows = @(
+        switch ($View) {
+            'overview' {
+                foreach ($group in $groups) {
+                    [pscustomobject]@{
+                        run_id = $group.run_id; source_fingerprint = $group.source_fingerprint
+                        settings_id = Get-SettingsId $group.settings; settings = $group.settings
+                        operations = $group.operations; incomplete_operations = $group.incomplete_operations
+                        incomplete_requests = $group.incomplete_requests; outcomes = $group.outcomes
+                        requests = $group.requests_started; usage = $group.usage
+                        request_latency_ms = $group.request_latency_ms
+                        estimates_by_purpose = $group.estimates_by_purpose
+                        guards = $group.guards; recoveries = $group.recoveries
+                        first_attempt_success = $group.first_attempt_success
+                        success_after_recovery = $group.success_after_recovery
+                        sources = @($group.turns_by_source | Select-Object source, attempts, committed,
+                            suppressed, visible, visibility_unknown)
+                    }
+                }
+            }
+            'operations' {
+                $property = @{ requests = 'request_count'; tools = 'tool_count'; latency_ms = 'latency_ms'; operation_id = 'operation_id' }[$SortBy]
+                foreach ($op in $operations | Sort-Object @{ Expression = $property; Descending = $true }, run_id, operation_id) {
+                    [pscustomobject]@{
+                        run_id = $op.run_id; source_fingerprint = $op.source_fingerprint
+                        settings_id = Get-SettingsId $op.settings; operation_id = $op.operation_id
+                        source = $op.source; outcome = $op.outcome; records_complete = $op.records_complete
+                        committed = $op.committed; suppressed = $op.suppressed; notes_changed = $op.notes_changed
+                        cancellation_cause = $op.cancellation_cause; latency_ms = $op.latency_ms
+                        requests = $op.request_count; tools = $op.tool_count
+                        usage = Get-Usage $op.requests
+                        inspection_instance_id = ($op.events | Where-Object inspection_instance_id | Select-Object -First 1).inspection_instance_id
+                    }
+                }
+            }
+            'requests' {
+                foreach ($op in $operations | Sort-Object run_id, operation_id) {
+                    foreach ($request in $op.requests | Sort-Object request) {
+                        [pscustomobject]@{
+                            run_id = $op.run_id; operation_id = $op.operation_id
+                            settings_id = Get-SettingsId $op.settings; source_fingerprint = $op.source_fingerprint
+                            request = $request.request; purpose = $request.purpose
+                            outcome = $request.outcome; error_category = $request.error_category
+                            latency_ms = $request.latency_ms; estimated_input = $request.estimated_input
+                            stop = $request.stop; usage = Get-Usage @($request)
+                        }
+                    }
+                }
+            }
+            { $_ -in @('tools', 'compactions') } {
+                foreach ($group in $groups) {
+                    foreach ($item in $group.$View | Sort-Object tool, operation_id) {
+                        $row = [ordered]@{ run_id = $group.run_id; source_fingerprint = $group.source_fingerprint
+                            settings_id = Get-SettingsId $group.settings }
+                        foreach ($property in $item.PSObject.Properties) { $row[$property.Name] = $property.Value }
+                        [pscustomobject]$row
+                    }
+                }
+            }
+            'issues' {
+                $report.issues
+                $report.losses | Select-Object @{ Name = 'category'; Expression = { 'telemetry_loss' } }, run_id, lost_records, capture_incomplete
+            }
+        }
+    )
+    $report = [pscustomobject]@{
+        section = $View; observed_at_utc = [datetime]::UtcNow.ToString('o')
+        files = $report.files; records = $report.records; capture_incomplete = $incomplete
+        scope = @{
+            run_id = $RunId; source = $FilterSource; outcome = $Outcome; suppressed = $FilterSuppressed
+            min_latency_ms = $MinLatencyMs; sort_by = $SortBy
+            all_operations = $allOperationCount; matching_operations = $operations.Count
+            aggregates = 'Selected operations, separated by run/build/full settings. Issues/losses cover all selected files regardless of filters.'
+        }
+        issue_count = $report.issues.Count; loss_marker_count = $report.losses.Count
+        issues_by_category = @(Get-Counts @($report.issues | ForEach-Object category))
+        lost_records = if ($report.losses.Count) { ($report.losses | Measure-Object lost_records -Sum).Sum } else { 0 }
+        items = $rows
+        limitations = @(
+            'Missing usage/costs/cache data remain unknown; only nonnegative observed counters are summed.',
+            'Live file snapshots may change between pages, and multiple files are not simultaneous. No detected gaps is not proof of full retention.',
+            'Use section=issues for global malformed/loss details; request counts include starts and requests view includes only observed finishes.',
+            'Legacy source labels and cancelled/incomplete latency samples do not imply completed or visible answers.'
+        )
+    }
 }
 if ($AsJson) { ConvertTo-Json -InputObject $report -Depth 30 }
 else { $report }

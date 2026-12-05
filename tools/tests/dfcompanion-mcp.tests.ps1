@@ -42,6 +42,8 @@ function Start-InspectionFixture {
                     'limit=1$' { $status = 302; $headers = "Location: http://127.0.0.1:1/not-followed`r`n" }
                     'limit=2$' { $json = '"' + ('x' * (2 * 1024 * 1024)) + '"' }
                     'limit=3$' { $json = 'not JSON' }
+                    'limit=4$' { $json = @{ instance_id = 'a' * 32; text = '"' * 6000 } | ConvertTo-Json -Compress }
+                    'limit=5$' { $json = @{ instance_id = 'a' * 32; text = '\"' * 1000 } | ConvertTo-Json -Compress }
                     'operations/99\?' { $status = 409; $json = '{"error":"Process changed"}' }
                     'operations/98\?' { $status = 404; $json = '{"error":"Operation evicted"}' }
                     'operations/97\?' { $status = 429; $json = '{"error":"Query already running"}' }
@@ -82,6 +84,9 @@ function Invoke-Rpc([string]$Method, $Parameters = @{}) {
     $line = $read.GetAwaiter().GetResult()
     if ($null -eq $line) { throw "MCP server closed stdout during $Method." }
     $response = ConvertFrom-Json -InputObject $line
+    if ($Method -eq 'tools/call') {
+        Assert ([Text.Encoding]::UTF8.GetByteCount($line) -le 12288) 'Final serialized MCP envelope exceeds 12 KiB.'
+    }
     Assert ($response.jsonrpc -eq '2.0' -and $response.id -eq $script:NextId) 'Invalid JSON-RPC response envelope.'
     $response
 }
@@ -131,6 +136,13 @@ try {
     $operation = Invoke-Tool 'inspect_operation' @{ operation_id = 1; instance_id = 'a' * 32 }
     Assert (!$operation.isError -and $operation.content[0].text -match '/operations/1\?instance_id=') "Operation details must include the process identity: $($operation.content[0].text)"
     Assert (!(Invoke-Tool 'list_companion_tools').isError) 'Running tool discovery should use HTTP without DFHack.'
+    $filtered = Invoke-Tool 'get_recent_activity' @{ view = 'messages'; kinds = 'warning,diagnostic'; before_id = 40; epoch = 0; instance_id = 'a' * 32; text_chars = 128 }
+    $data = $filtered.content[0].text | ConvertFrom-Json
+    Assert (!$filtered.isError -and $data.request_path -match 'kinds=warning%2Cdiagnostic' -and $data.request_path -match 'before_id=40') 'Filtered backfill options must be forwarded as encoded query fields.'
+    $evidence = Invoke-Tool 'inspect_operation' @{ operation_id = 1; instance_id = 'a' * 32; view = 'evidence'; event_index = 7; text_offset = 1024; text_chars = 256 }
+    Assert (!$evidence.isError -and $evidence.content[0].text -match 'event_index=7') 'Selected evidence pages must preserve the stable event index.'
+    $catalog = Invoke-Tool 'list_companion_tools' @{ name = 'read_note'; schemas = $true }
+    Assert (!$catalog.isError -and $catalog.content[0].text -match 'schemas=true') 'Selected schema options must be forwarded.'
     $query = Invoke-Tool 'query_companion' @{ name = 'tool_help'; arguments = @{ name = 'inspect_tile' } }
     $data = $query.content[0].text | ConvertFrom-Json
     $posted = $data.body | ConvertFrom-Json
@@ -143,13 +155,19 @@ try {
     Assert ($redirect.isError -and $redirect.content[0].text -match 'HTTP 302') 'Redirects must never be followed.'
     Assert ((Invoke-Tool 'get_recent_activity' @{ limit = 2 }).isError) 'Oversized HTTP replies must be rejected.'
     Assert ((Invoke-Tool 'get_recent_activity' @{ limit = 3 }).isError) 'Malformed HTTP JSON must be rejected.'
+    $escaped = Invoke-Tool 'get_recent_activity' @{ limit = 4 }
+    Assert ($escaped.isError -and $escaped.content[0].text -match '12 KiB') 'Double-escaped oversized MCP output must return an explicit error.'
+    Assert (!(Invoke-Tool 'get_recent_activity' @{ limit = 5 }).isError) 'An escaped result below the final serialized budget should remain available.'
     foreach ($arguments in @(@{ limit = 101 }, @{ limit = 1.5 }, @{ after_id = 1 },
             @{ epoch = -1; after_id = 0 }, @{ instance_id = 'bad' }, @{ url = 'http://example.invalid' })) {
-        Assert ((Invoke-Tool 'get_recent_activity' $arguments).isError) 'Invalid activity arguments must be rejected before making a request.'
+        $invalid = Invoke-Tool 'get_recent_activity' $arguments
+        Assert $invalid.isError "Invalid activity arguments must be rejected: $(ConvertTo-Json $arguments -Compress); reply: $($invalid.content[0].text)"
     }
     Assert ((Invoke-Tool 'query_companion' @{ name = 'tool_help'; arguments = @() }).isError) 'Query arguments must be an object.'
     Assert ((Invoke-Tool 'query_companion' @{ name = 'tool_help'; arguments = @{ name = 'x' * 20000 } }).isError) 'Query bodies must be bounded.'
     Assert ((Invoke-Tool 'inspect_operation' @{ operation_id = 1 }).isError) 'Operation lookup must require a process identity.'
+    Assert ((Invoke-Tool 'inspect_operation' @{ operation_id = 1; instance_id = 'a' * 32; part = 'anything' }).isError) 'Unknown evidence parts must be rejected.'
+    Assert ((Invoke-Tool 'list_companion_tools' @{ schemas = 'true' }).isError) 'Schema selection must be a boolean.'
     Assert (!(Test-Path -LiteralPath $marker)) 'Inspection must not resolve DFHack or execute a command.'
     $listener.Stop()
     $http.Stop()
@@ -192,13 +210,17 @@ try {
     $result = Invoke-Tool 'analyze_telemetry_logs'
     Assert (!$result.isError) 'Incomplete captures should be analyzed, not rejected.'
     $report = $result.content[0].text | ConvertFrom-Json
-    Assert ($report.files.Count -eq 2 -and $report.groups.Count -eq 1 -and $report.groups[0].operations -eq 1) 'Rotated logs should correlate by default.'
-    Assert ($report.groups[0].usage.prompt_tokens.reported_sum -eq 20 -and $null -eq $report.groups[0].usage.cached_prompt_tokens.reported_sum) 'Reported usage and unknown cache counters must survive MCP serialization.'
-    Assert ($report.capture_incomplete -and $report.issues[0].category -eq 'malformed_json') 'Warnings must be returned inside valid MCP JSON, not written to stdout.'
+    Assert ($report.files.Count -eq 2 -and $report.items.Count -eq 1 -and $report.items[0].operations -eq 1) 'Rotated logs should correlate in compact overview pages by default.'
+    Assert ($report.items[0].usage.prompt_tokens.reported_sum -eq 20 -and $null -eq $report.items[0].usage.cached_prompt_tokens.reported_sum) 'Reported usage and unknown cache counters must survive MCP serialization.'
+    Assert ($report.capture_incomplete -and $report.issues_by_category[0].category -eq 'malformed_json') 'Warnings must be returned inside valid MCP JSON, not written to stdout.'
+    $issues = (Invoke-Tool 'analyze_telemetry_logs' @{ section = 'issues'; source = 'nonmatching' }).content[0].text | ConvertFrom-Json
+    Assert ($issues.items[0].category -eq 'malformed_json' -and $issues.scope.matching_operations -eq 0) 'Global capture issues must remain inspectable even with no matching operations.'
+    $operations = (Invoke-Tool 'analyze_telemetry_logs' @{ section = 'operations'; source = 'game_report'; suppressed = 'true'; min_latency_ms = 20 }).content[0].text | ConvertFrom-Json
+    Assert ($operations.items[0].operation_id -eq 1 -and $operations.items[0].requests -eq 1) 'Filtered operation projections must preserve IDs and request counts.'
     Assert ($result.content[0].text -notmatch 'private unrelated data') 'Unrelated files must not be read.'
     $selected = Invoke-Tool 'analyze_telemetry_logs' @{ files = @('companion-first [test].jsonl') }
     $report = $selected.content[0].text | ConvertFrom-Json
-    Assert (!$selected.isError -and $report.files.Count -eq 1 -and $report.groups[0].incomplete_requests -eq 1) 'Selected filenames must be treated literally and preserve missing boundaries.'
+    Assert (!$selected.isError -and $report.files.Count -eq 1 -and $report.items[0].incomplete_requests -eq 1) 'Selected filenames must be treated literally and preserve missing boundaries.'
 
     $writer = [IO.File]::Open($first, [IO.FileMode]::Append, [IO.FileAccess]::Write,
         ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
@@ -215,6 +237,28 @@ try {
     } finally {
         $writer.Dispose()
     }
+
+    $many = Join-Path $logs 'companion-many.jsonl'
+    @(
+        for ($id = 1; $id -le 40; $id++) {
+            foreach ($event in @('operation_started', 'operation_finished')) {
+                @{ schema_version = 1; run_id = 'many'; source_fingerprint = 'build'; operation_id = $id
+                    event = $event; outcome = 'completed'; latency_ms = $id
+                    settings = @{ kind = 'turn'; model = 'model' } } | ConvertTo-Json -Compress
+            }
+        }
+    ) | Set-Content -LiteralPath $many -Encoding UTF8
+    $after = 0
+    $ids = @()
+    do {
+        $page = Invoke-Tool 'analyze_telemetry_logs' @{ files = @('companion-many.jsonl'); section = 'operations'; limit = 100; offset = $after }
+        Assert (!$page.isError) "Paged analysis failed: $($page.content[0].text)"
+        $data = $page.content[0].text | ConvertFrom-Json
+        $ids += @($data.items | ForEach-Object operation_id)
+        $after = $data.page.next_offset
+    } while ($null -ne $after)
+    Assert ($ids.Count -eq 40 -and @($ids | Select-Object -Unique).Count -eq 40 -and $ids[0] -eq 40) 'Ranked telemetry pages must cover every operation exactly once under the serialized budget.'
+    [IO.File]::Delete($many)
 
     foreach ($arguments in @(
         @{ files = @('..\unrelated.jsonl') },

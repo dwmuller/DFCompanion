@@ -186,31 +186,72 @@ your client after updating. Existing client tool-approval controls still apply.
 - `dfhack_run` retains DFHack command execution and separate argument support.
   The executable is resolved from the CMake cache or `PATH` on each game call.
 - `list_telemetry_logs` returns filenames, byte sizes and UTC modification times,
-  newest first, from the application's local-data `telemetry` directory. A missing
+  newest first, in pages from the application's local-data `telemetry` directory. A missing
   directory is reported explicitly with an empty list.
 - `analyze_telemetry_logs` reuses the [local analyzer](./tools/analyze-telemetry.ps1).
   Omit arguments to analyze all retained logs together, or pass `files`, an array
   of filenames returned by the listing tool. It does not accept arbitrary paths.
   Active logs are read without blocking the writer. Incomplete captures remain
-  analyzable, with warnings represented in the report.
+  analyzable, with warnings represented in the report. The default `overview`
+  section is compact. Select `operations`, `tools`, `requests`, `compactions`
+  or `issues` for details. Exact `run_id`, `source`, `outcome`, `suppressed`
+  (`"true"`, `"false"` or `"unknown"`) and `min_latency_ms` filters apply before
+  aggregation; settings/run/build groups remain separate. `sort_by` ranks
+  operations descending by `latency_ms` (default), `requests`, `tools` or
+  `operation_id`. Capture gaps/losses cover all selected files even when filters
+  match nothing; use `issues` for their paged details. The standalone analyzer
+  still defaults to its full report; `-View` selects the same compact sections.
 
 - `get_recent_activity` reads the running Companion's recent conversation,
   warnings/reports, lifecycle, pending work and operation summaries. It defaults
-  to the latest 40 non-tracing notifications (maximum 100 and 512 KiB serialized
-  message data). Text excerpts have an 8 KiB UTF-8 byte limit. IDs, epoch,
-  skipped-message count, reset and process identity make missing context explicit.
-  Resume with `after_id`, `epoch` and `instance_id` from the prior response.
+  to the latest 10 **conversation-only** notifications (`user`/`companion`).
+  Use `view: "messages"` for all non-tracing kinds, or `kinds` as a comma-separated
+  filter. Filtering precedes paging. `view: "operations"` returns compact
+  operation summaries, optionally filtered by `source`, instead of messages.
+  Message text defaults to 512 Unicode characters (`text_chars`: 1..1024).
+  Resume forward with `next_after_id` as `after_id`, `notification_epoch` as
+  `epoch` and `instance_id`. Backfill with `next_before_id` as `before_id` and the
+  same identity/epoch; do not combine both cursors. Forward cursors never advance
+  past eligible messages omitted by the byte/row limit. To read more text, select
+  `message_id` with epoch/identity and use `text_offset`/`text_chars`; this reaches
+  all text still retained in notification history, not merely an 8 KiB excerpt.
 - `inspect_operation` accepts an operation ID and its process identity from
   activity. It returns request/tool metadata, input/output notification
-  correlation and optional captured tool evidence, including failed, cancelled
+  correlation in a compact `timeline` view, including failed, cancelled
   and suppressed attempts. Evicted operations or stale process identities fail
-  explicitly rather than returning an empty success.
-- `list_companion_tools` returns the running build's schemas and read-only
-  query allowlist. `query_companion` invokes those tools without a provider call
+  explicitly rather than returning an empty success. Filter timeline/events by
+  `request`, select `view: "events"` for metadata, or `view: "summary"` for full
+  settings and lifecycle disposition. For a captured payload, use `view: "evidence"`,
+  its timeline `evidence_event_index`, `part: "arguments"` or `"result"` (default),
+  and `text_offset`/`text_chars`. Event indexes distinguish repeated same-name calls.
+- `list_companion_tools` returns compact names/descriptions with per-tool
+  `query_allowed` flags. Select `name` and `schemas: true` for a full schema in
+  the native `schema` field. `query_companion` invokes those tools without a provider call
   or a chat message. Use `tool_help` for full tool semantics, game tools for
   current observations, `search_knowledge`/`read_knowledge` for effective articles
   (including live overrides), and `search_notes`/`read_note` for current notes.
   Notebook edits, unknown tools and game actions are rejected.
+  Oversized query results fail explicitly; use `text: true` and
+  `text_offset`/`text_chars` to page their JSON text. Each page re-runs the
+  read-only query: it is **not** a frozen historical snapshot. Text fragments
+  are not complete JSON objects.
+
+Collection pages use `page.next_offset` with `offset` and the same filters/view
+(`get_recent_activity` messages instead use their ID cursors). `limit` defaults
+to 10, maximum 100; the serialized byte budget may return fewer rows. HTTP
+inspection responses and MCP telemetry projections target **5 KiB**, including
+metadata; the final serialized MCP response is capped at **12 KiB**, after JSON
+string escaping and the protocol envelope. A single oversized row or response
+is an explicit error, not silent truncation or an empty success. These deterministic
+projections need no AI summarizer, arbitrary file access or terminal post-processing.
+Pages are live observations and can change between calls. Keep identities,
+observation times, reset reasons, capture gaps and continuation fields together.
+
+For example, start with `{}` activity/telemetry calls, then use
+`{"view":"operations","source":"game_report"}` on activity or
+`{"section":"operations","source":"game_report","min_latency_ms":30000}` on
+telemetry to find slow automatic turns. Inspect a selected operation's timeline,
+then request only its suspicious call's evidence text.
 
 Inspection endpoints are under `/api/inspect/` on the existing localhost
 listener. Exact Host validation still applies; requests with `Origin` or

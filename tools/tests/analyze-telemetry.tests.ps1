@@ -90,6 +90,18 @@ try {
     Assert ($compaction.applied -and $compaction.history_tokens_before -eq 100 -and $compaction.history_tokens_after -eq 40) 'Compaction measurements must distinguish results from application.'
     Assert ($compaction.usage.cache_creation_tokens.reported_sum -eq 1 -and $null -eq $compaction.usage.cached_prompt_tokens.reported_sum) 'Available compaction cache counters must not imply missing counters.'
 
+    $filtered = & $analyzer -Path @($first, $second) -View operations -RunId a -Source game_report -Suppressed true -MinLatencyMs 35 -WarningAction SilentlyContinue
+    Assert ($filtered.items.Count -eq 1 -and $filtered.items[0].operation_id -eq 2 -and $filtered.items[0].usage.prompt_tokens.reported_sum -eq 5) 'Filters must apply before operation projections and usage aggregation.'
+    Assert ($filtered.capture_incomplete -and $filtered.issue_count -eq 1 -and $filtered.lost_records -eq 2 -and $filtered.scope.all_operations -eq 6) 'Narrowing must not hide global capture gaps or record-loss evidence.'
+    $overview = & $analyzer -Path @($first, $second) -View overview -RunId a -Source game_report -WarningAction SilentlyContinue
+    Assert ($overview.items.Count -eq 1 -and $overview.items[0].usage.prompt_tokens.reported_sum -eq 5 -and $overview.items[0].settings_id -eq $filtered.items[0].settings_id) 'Overview aggregates must use selected operations and stable full-settings identities.'
+    $ranked = & $analyzer -Path @($first, $second) -View operations -WarningAction SilentlyContinue
+    Assert ($ranked.items[0].operation_id -eq 2 -and $null -eq $ranked.items[-1].latency_ms) 'Latency ranking must place observed slow operations first and unknown latency last.'
+    $tools = & $analyzer -Path @($first, $second) -View tools -RunId a -WarningAction SilentlyContinue
+    Assert ($tools.items.Count -eq 1 -and $tools.items[0].tool -eq 'list_workshops' -and $tools.items[0].errors -eq 1) 'Tool projections must preserve error counts without raw payloads.'
+    $issues = & $analyzer -Path @($first, $second) -View issues -Source absent -WarningAction SilentlyContinue
+    Assert ($issues.items.Count -eq 2 -and $issues.scope.matching_operations -eq 0) 'Issues projection must include global loss and malformed records even for an empty filter.'
+
     $json = & $analyzer -Path $first -AsJson | ConvertFrom-Json
     Assert ($json.capture_incomplete -and $json.groups[0].incomplete_requests -eq 1) 'Started but unfinished requests must not score as completed.'
 

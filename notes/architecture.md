@@ -215,8 +215,13 @@ tool names/payloads are not captured. Ordinary telemetry still excludes payloads
 The localhost `/api/inspect/` API provides activity, selected operation details,
 the running tool catalog and allowlisted read-only queries. Activity uses the
 existing bounded notification history, epoch and stale-cursor behavior, with
-process identity handling for restart. It returns the latest 40 non-tracing
-messages by default (maximum 100, 512 KiB serialized message budget). Notifications
+process identity handling for restart. It returns conversation-only pages by
+default (10 rows, 512 characters per message), with explicit kind filters,
+forward/backfill ID cursors and selected-message text pages. Forward pagination
+does not advance past undelivered eligible messages. Operation listing is an
+opt-in compact view; timelines omit payloads and repeated settings, while metadata,
+full settings and selected captured argument/result pages remain available.
+Stable retained-event indexes identify repeated same-name tool calls. Notifications
 have no original timestamps: observation time is not historical message time.
 Independent lifecycle, pending-work and notification snapshots are observations,
 not an atomic reconstruction of a previous fortress state.
@@ -227,6 +232,20 @@ edit notes or mutate the game. A single fail-fast semaphore bounds concurrent
 inspection work; an 8-second HTTP deadline does not release the slot while an
 underlying query is still running. Fortress lifecycle changes during the query
 invalidate its response.
+
+Rust inspection responses and MCP telemetry projections have a 5 KiB serialized
+budget including metadata. The transport checks the actual final MCP envelope
+against 12 KiB after nested JSON escaping. Oversized rows/results fail explicitly;
+query text pages re-run read-only tools and are not frozen snapshots. Capture-time
+8 KiB truncation remains irreversible and is distinct from response paging.
+The catalog returns summaries by default and selected native schemas on demand.
+Telemetry sections and validated filters/rankings are deterministic server-side
+projections, not AI summaries or arbitrary script/file access. Aggregates use
+selected operations, separated by run/build/full settings; stable settings hashes
+join detail rows to overview settings. Global capture issues/losses remain visible
+regardless of operation filters. Collection offsets and counts describe each live
+snapshot, not durable positions across changing logs/processes. The standalone
+analyzer's full-report default remains compatible with existing script consumers.
 
 Exact Host validation, browser Origin/fetch-metadata rejection, `no-store` and
 no CORS protect this CLI-only surface without shared credentials. This does not

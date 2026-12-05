@@ -10,6 +10,11 @@
   operation/notification correlation, slow and suppressed turns, rollback and
   fortress changes in live play. Use `--capture-tool-evidence` at launch when
   tool payload excerpts are wanted; earlier interactions cannot be recovered.
+  Validate compact conversation/operation/telemetry views and their continuations
+  after both reloads. Recent-chat analysis should stay inside MCP tool calls,
+  without temporary-file projections or ad hoc terminal summarization. Compare
+  final escaped response sizes, selected evidence pages and reset/eviction gaps
+  in live use; subprocess and synthetic runtime tests do not prove client reload.
 - Collect Companion telemetry in live play before tightening limits. Review
   per-request estimate error, long-latency tails, tool-result contributions,
   guard hits, first-attempt versus recovered success, and compaction size/cache
