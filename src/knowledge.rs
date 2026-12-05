@@ -67,6 +67,22 @@ const BUNDLED: &[(&str, &str)] = &[
         "skills-labors-and-job-eligibility.md",
         include_str!("../kb/articles/skills-labors-and-job-eligibility.md"),
     ),
+    (
+        "underground-grazing-and-pasture-safety.md",
+        include_str!("../kb/articles/underground-grazing-and-pasture-safety.md"),
+    ),
+    (
+        "armor-clothing-sizing-and-production.md",
+        include_str!("../kb/articles/armor-clothing-sizing-and-production.md"),
+    ),
+    (
+        "militia-squads-eligibility-and-scheduling.md",
+        include_str!("../kb/articles/militia-squads-eligibility-and-scheduling.md"),
+    ),
+    (
+        "immigration-and-missing-migrant-waves.md",
+        include_str!("../kb/articles/immigration-and-missing-migrant-waves.md"),
+    ),
 ];
 const MAX_ARTICLE_BYTES: usize = 16 * 1024;
 const MAX_TITLE_BYTES: usize = 128;

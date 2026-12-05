@@ -270,6 +270,38 @@ const RETRIEVAL_CASES: &[(&str, &str)] = &[
         "who is good at smithing but not essential for farming",
         "skills-labors-and-job-eligibility",
     ),
+    (
+        "cave moss underground grass growth after cavern breach grazing pasture",
+        "underground-grazing-and-pasture-safety",
+    ),
+    (
+        "does walling off a cavern prevent moss growing in a mined pasture",
+        "underground-grazing-and-pasture-safety",
+    ),
+    (
+        "armor size race of smith small medium large helms dwarves wear",
+        "armor-clothing-sizing-and-production",
+    ),
+    (
+        "can a human make dwarf sized clothing and armor",
+        "armor-clothing-sizing-and-production",
+    ),
+    (
+        "minimum number of dwarves to create a militia squad",
+        "militia-squads-eligibility-and-scheduling",
+    ),
+    (
+        "can resident mercenaries join a squad and still do civilian work",
+        "militia-squads-eligibility-and-scheduling",
+    ),
+    (
+        "three seasons without migrants despite nearby civilization sites",
+        "immigration-and-missing-migrant-waves",
+    ),
+    (
+        "does creating wealth after the caravan leaves attract migrants next season",
+        "immigration-and-missing-migrant-waves",
+    ),
 ];
 
 #[test]
