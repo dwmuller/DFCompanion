@@ -107,6 +107,12 @@ cargo test --test live_game_tests -- --ignored
 cargo test --test live_game_tests ai_tools_end_to_end -- --ignored --nocapture
 ```
 
+For the focused Lua work-order comparison tests, install the Lua modules,
+reload `dfcompanion.internal.items`, `dfcompanion.internal.work`, and
+`rpc.dfcompanion` in DFHack, then run `tests/work_order_conditions.lua` with
+`dofile` using its absolute path. These tests use synthetic counts and do not
+change the game.
+
 To check whether the game is running first: `Get-Process -Name "Dwarf Fortress"`.
 
 ## Web UI libraries

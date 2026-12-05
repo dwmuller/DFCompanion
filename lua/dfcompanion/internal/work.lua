@@ -1,5 +1,6 @@
 local common = require('dfcompanion.internal.common')
 local creatures = require('dfcompanion.internal.creatures')
+local items = require('dfcompanion.internal.items')
 local text = common.text
 local labor_name = common.labor_name
 local U = common.U
@@ -36,6 +37,130 @@ local WORK_ORDER_DEPENDENCIES = {
     [df.workquota_order_condition_type.Activated] = 'activated',
     [df.workquota_order_condition_type.Completed] = 'completed',
 }
+local COUNTABLE_ORDER_TYPES = {
+    [df.item_type.BAR] = true,
+    [df.item_type.BOULDER] = true,
+    [df.item_type.DRINK] = true,
+    [df.item_type.FOOD] = true,
+}
+
+local function add_stock_count(counts, item_type, material, quantity, rotten)
+    local by_material = counts[item_type]
+    if not by_material then
+        by_material = {}
+        counts[item_type] = by_material
+    end
+    for _, key in ipairs({'all', material}) do
+        local count = by_material[key]
+        if not count then
+            count = {all = 0, unrotten = 0}
+            by_material[key] = count
+        end
+        count.all = count.all + quantity
+        if not rotten then count.unrotten = count.unrotten + quantity end
+    end
+end
+
+local function work_order_stock_counts()
+    local counts = {}
+    for _, item in ipairs(df.global.world.items.other.IN_PLAY) do
+        local item_type = item:getType()
+        if COUNTABLE_ORDER_TYPES[item_type] and items.is_stock(item) then
+            local material = item:getMaterial() .. ':' .. item:getMaterialIndex()
+            add_stock_count(counts, item_type, material, item:getStackSize(), item.flags.rotten)
+        end
+    end
+    return counts
+end
+
+-- This compares observed stock, not the game's internal manager-order count.
+local function evaluate_item_condition(condition, counts)
+    local comparison = WORK_ORDER_COMPARISONS[condition.compare_type]
+    if not comparison or comparison == 'unknown' then
+        return {status = 'unevaluated', reason = 'Unsupported comparator.'}
+    end
+    if not COUNTABLE_ORDER_TYPES[condition.item_type] or condition.item_subtype ~= -1 then
+        return {status = 'unevaluated', reason = 'Unsupported item type or subtype.'}
+    end
+    if not ((condition.mat_type == -1 and condition.mat_index == -1)
+            or (condition.mat_type >= 0 and condition.mat_index >= 0)) then
+        return {status = 'unevaluated', reason = 'Unsupported material filter.'}
+    end
+    if condition.flags4 ~= 0 or condition.flags5 ~= 0 or condition.reaction_class ~= ''
+            or condition.has_material_reaction_product ~= '' or condition.metal_ore ~= -1
+            or condition.min_dimension ~= -1 or #condition.contains > 0
+            or condition.has_tool_use ~= df.tool_uses.NONE
+            or condition.dye_color ~= -1 then
+        return {status = 'unevaluated', reason = 'Unsupported item filter.'}
+    end
+    local unrotten = false
+    for _, flags in ipairs({condition.flags1, condition.flags2, condition.flags3}) do
+        for _, name in ipairs(set_flags(flags)) do
+            if name ~= 'unrotten' then
+                return {status = 'unevaluated', reason = 'Unsupported item flag: ' .. name}
+            end
+            unrotten = true
+        end
+    end
+    local key = condition.mat_type == -1 and 'all'
+        or condition.mat_type .. ':' .. condition.mat_index
+    local count = counts[condition.item_type] and counts[condition.item_type][key]
+    local current = count and count[unrotten and 'unrotten' or 'all'] or 0
+    local threshold = condition.compare_val
+    local satisfied = (comparison == 'at_least' and current >= threshold)
+        or (comparison == 'at_most' and current <= threshold)
+        or (comparison == 'greater_than' and current > threshold)
+        or (comparison == 'less_than' and current < threshold)
+        or (comparison == 'exactly' and current == threshold)
+        or (comparison == 'not_equal' and current ~= threshold)
+    return {
+        status = 'observed_stock',
+        current_value = current,
+        unit = 'items',
+        comparison_satisfied = satisfied,
+    }
+end
+
+local function condition_role(order, condition)
+    local output, input = false, false
+    if order.job_type == df.job_type.PrepareMeal and condition.item_type == df.item_type.FOOD
+            and condition.mat_type == -1 and condition.mat_index == -1 then
+        output = true
+    end
+    if order.reaction_name ~= '' then
+        for _, reaction in ipairs(df.global.world.raws.reactions.reactions) do
+            if reaction.code == order.reaction_name then
+                for _, product in ipairs(reaction.products) do
+                    if product:getType() == df.reaction_product_type.item
+                            and condition.item_type == product.item_type
+                            and condition.item_subtype == product.item_subtype
+                            and ((condition.mat_type == -1 and condition.mat_index == -1)
+                                or (condition.mat_type == product.mat_type
+                                    and condition.mat_index == product.mat_index)) then
+                        output = true
+                    end
+                end
+                break
+            end
+        end
+    end
+    if order.items and order.items.elements then
+        for _, requirement in ipairs(order.items.elements) do
+            if condition.item_type ~= df.item_type.NONE
+                    and condition.item_type == requirement.item_type
+                    and condition.item_subtype == requirement.item_subtype
+                    and condition.mat_type == requirement.mat_type
+                    and condition.mat_index == requirement.mat_index
+                    and condition.reaction_class == requirement.reaction_class
+                    and condition.has_material_reaction_product == requirement.has_material_reaction_product then
+                input = true
+            end
+        end
+    end
+    if output and not input then return 'output' end
+    if input and not output then return 'input' end
+    return 'unknown'
+end
 
 local function work_order_material(mat_type, mat_index)
     if mat_type == -1 and mat_index == -1 then
@@ -128,9 +253,11 @@ local function item_requirement_row(item, quantity, containing_reaction, reagent
     return row
 end
 
-local function item_order_condition(condition)
+local function item_order_condition(order, condition, counts)
     local row = item_requirement_row(condition, condition.compare_val)
     row.comparison = WORK_ORDER_COMPARISONS[condition.compare_type] or 'unknown'
+    row.role = condition_role(order, condition)
+    row.evaluation = evaluate_item_condition(condition, counts)
     return row
 end
 
@@ -342,7 +469,7 @@ local function list_reactions(code_filter, search_filter, available_only, offset
     }, 'reactions', reactions, offset, math.min(tonumber(limit) or 10, MAX_REACTION_PAGE_SIZE)))
 end
 
-local function manager_order_row(order)
+local function manager_order_row(order, counts)
     local row = {
         id = order.id,
         name = text(dfhack.job.getManagerOrderName(order)),
@@ -423,7 +550,7 @@ local function manager_order_row(order)
     for _, condition in ipairs(order.item_conditions) do
         condition_count = condition_count + 1
         if condition_count <= MAX_WORK_ORDER_CONDITIONS then
-            local condition_row = item_order_condition(condition)
+            local condition_row = item_order_condition(order, condition, counts)
             table.insert(row.item_conditions, condition_row)
             for _, key in ipairs({
                 'item_type', 'item_subtype', 'material', 'bearing',
@@ -634,9 +761,10 @@ local function list_work_orders(search_filter, offset, limit)
         return reply({error = 'Work orders are unavailable outside fortress mode.'})
     end
     search_filter = (search_filter or ''):lower()
+    local counts = work_order_stock_counts()
     local rows = {}
     for _, order in ipairs(orders) do
-        local row = manager_order_row(order)
+        local row = manager_order_row(order, counts)
         if search_filter == '' or row.search_text:find(search_filter, 1, true) then
             row.search_text = nil
             table.insert(rows, row)
@@ -646,7 +774,7 @@ local function list_work_orders(search_filter, offset, limit)
         return a.id < b.id
     end)
     return reply(paged({
-        notes = 'amount_left and amount_total are the stored DF fields. is_active and is_validated are raw manager-order flags, not inferred completed/waiting states. order-condition satisfied is the stored DF flag; item conditions are not evaluated and flags4/flags5 are not decoded. Condition arrays include at most ' ..
+        notes = 'amount_left and amount_total are stored DF fields. is_active and is_validated are raw flags, not inferred completed/waiting states. Order-condition satisfied is a stored DF flag. Item-condition observed_stock compares visible item stack sizes, including forbidden items, excluding directly unit-held items, trader-flagged items and hidden tiles. Contents of carried or trader containers may still be included. This is not the game manager count or a prediction of activation. Unsupported filters are unevaluated. Roles are inferred from matching reaction products or order requirements; unknown means unclassified. Condition arrays include at most ' ..
             MAX_WORK_ORDER_CONDITIONS .. ' entries each, and reagent lists at most ' ..
             MAX_WORK_ORDER_CONDITION_REAGENTS .. ' entries. Requirements are stored job-item ' ..
             'filters, capped at ' .. MAX_WORK_ORDER_REQUIREMENTS ..
@@ -659,6 +787,9 @@ M.list_work_details = list_work_details
 M.labor_coverage = labor_coverage
 M.list_work_orders = list_work_orders
 M.item_requirement_row = item_requirement_row
+M.evaluate_item_condition = evaluate_item_condition
+M.add_stock_count = add_stock_count
+M.condition_role = condition_role
 M.get_reaction = list_reactions
 M.reaction_summary = reaction_summary
 return M

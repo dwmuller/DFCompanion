@@ -24,6 +24,15 @@ workshop-specific orders run only at that workshop. (In v50+, setting a material
 restriction after manager validation may be ignored until the order is
 recreated.)
 
+For supported simple item conditions, `list_work_orders` compares a current
+visible-stock count with the specified threshold and identifies likely input
+or output matches where possible. This observation is not the game's own
+manager count, and an unevaluated condition has no inferred result. Counts may
+differ because of ownership, containers, reservations, or other game rules.
+The stored `is_active` flag and an observed comparison do not predict when an
+order will activate, especially while paused. For example, zero steel bars is
+less than 50; that output condition alone does not explain an idle order.
+
 Relevant DFHack tools (documented for 53.17-r1; version and enabled tools vary,
 check get_dfhack_automation for active helpers):
 - `orders sort` puts one-time orders before yearly, seasonal, monthly, and daily

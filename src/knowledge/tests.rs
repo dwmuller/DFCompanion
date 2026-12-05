@@ -247,6 +247,11 @@ const RETRIEVAL_CASES: &[(&str, &str)] = &[
     ("pond turtle shells", "fish-preparation-and-cooking"),
     ("do cooked fish meals rot", "fish-preparation-and-cooking"),
     (
+        "can wild honey bees be installed in hives",
+        "beekeeping-and-wild-colonies",
+    ),
+    ("empty hives bees colony", "beekeeping-and-wild-colonies"),
+    (
         "which stones are magma safe",
         "stone-categories-flux-fuel-iron-magma-safe",
     ),

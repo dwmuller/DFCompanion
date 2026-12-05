@@ -276,14 +276,13 @@ fortress-management questions.
   cause of animal-handling and hauling access failures that had looked like
   pathing problems; report assignments as evidence without claiming they prove
   reachability.
-- Evaluate supported numeric work-order conditions against current counts.
-  Return the comparator, threshold, current value and units, satisfaction, and
-  whether the condition gates inputs or output; mark unsupported conditions as
-  unevaluated rather than guessing. Distinguish evaluated conditions from the
-  stored `is_active` flag, especially while paused; do not infer that an order
-  will activate on unpause without evidence. This should clarify when a dormant
-  brew order is behaving as configured and prevent confusing output targets
-  with required input quantities.
+- Extend numeric work-order condition evaluation beyond simple visible-stock
+  comparisons. Verify the game's manager-count rules for ownership, item
+  availability, containers and stack sizes before treating observations as
+  authoritative; support additional filters only when their semantics are
+  known. Improve input/output classification without guessing about ambiguous
+  or overlapping matches. Keep unsupported conditions unevaluated and do not
+  infer activation from observed counts or the stored `is_active` flag.
 - Ensure tool results consistently pair machine-only IDs with player-visible
   names and locations, so the mandatory system guidance can present natural
   labels without losing useful cross-reference information.

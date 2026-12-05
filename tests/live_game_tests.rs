@@ -814,6 +814,20 @@ async fn ai_tools_end_to_end() {
             assert!(condition["comparison"].is_string(), "{condition}");
             assert!(condition["quantity"].is_i64(), "{condition}");
             assert!(condition["flags"].is_array(), "{condition}");
+            assert!(condition["role"].is_string(), "{condition}");
+            let evaluation = &condition["evaluation"];
+            match evaluation["status"].as_str() {
+                Some("observed_stock") => {
+                    assert!(evaluation["current_value"].is_u64(), "{condition}");
+                    assert_eq!(evaluation["unit"], "items", "{condition}");
+                    assert!(
+                        evaluation["comparison_satisfied"].is_boolean(),
+                        "{condition}"
+                    );
+                }
+                Some("unevaluated") => assert!(evaluation["reason"].is_string(), "{condition}"),
+                _ => panic!("missing condition evaluation: {condition}"),
+            }
             if let Some(contains) = condition.get("contains") {
                 assert!(contains.is_array(), "{condition}");
                 assert!(contains.as_array().unwrap().len() <= 10, "{condition}");

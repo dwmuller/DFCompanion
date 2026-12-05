@@ -52,6 +52,10 @@ const BUNDLED: &[(&str, &str)] = &[
         include_str!("../kb/articles/fish-preparation-and-cooking.md"),
     ),
     (
+        "beekeeping-and-wild-colonies.md",
+        include_str!("../kb/articles/beekeeping-and-wild-colonies.md"),
+    ),
+    (
         "production-flow-management.md",
         include_str!("../kb/articles/production-flow-management.md"),
     ),

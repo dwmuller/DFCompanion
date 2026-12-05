@@ -197,6 +197,7 @@ local function food_drink_summary()
 end
 
 local M = {}
+M.is_stock = is_stock
 M.search_items = search_items
 M.food_drink_summary = food_drink_summary
 return M
