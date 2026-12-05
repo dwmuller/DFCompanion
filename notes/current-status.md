@@ -2,10 +2,9 @@
 
 ## Current Focus
 
-- Implement the agreed [append-only notes design](./append-only-notes.md).
-  Reuse the notebook with serialized
-  lossless appends, prefix/suffix prompt excerpts, and larger append-only
-  limits; defer player creation/marking commands to a follow-up.
+- Finish fortress save/reload and game-rollback acceptance for
+  [append-only notes and fortress history](./append-only-notes.md).
+  Player creation/marking commands remain a follow-up.
 - Exercise the development MCP eavesdrop workflow after rebuilding/restarting
   Companion and reloading the project MCP server. Check recent activity,
   operation/notification correlation, slow and suppressed turns, rollback and

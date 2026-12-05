@@ -434,10 +434,11 @@ history-growing turns after compaction before applying the soft threshold again;
 hard exhaustion can override that cooldown. The summary is carried into
 subsequent requests and is treated as untrusted conversation data, not as
 instructions. Compaction also monitors the serialized snapshot size: the
-history budget is 768 KiB, below the 1 MiB raw snapshot limit, and overrides the
+history budget is 768 KiB, below the 1 MiB history hard limit, and overrides the
 cooldown. When this byte budget triggers, all messages are summarized so large
 recent messages cannot keep the snapshot oversized. If a successful turn would
-exceed the raw snapshot limit, its history is compacted before it is persisted.
+exceed the history hard limit, its history is compacted before it is persisted.
+The combined history/notebook snapshot has a separate 2 MiB limit.
 
 Within a turn, `AiRuntime` repeatedly sends the growing `ChatRequest` until the
 provider returns a final text response. Each tool-use round appends the
@@ -564,25 +565,46 @@ ignored on load and not written again; the site data slot itself already binds
 history to a fortress. The snapshot excludes AI configuration, credentials,
 pending/in-flight inputs, tool results, rollback checkpoints, and the visible
 status/usage/event log. Existing uncompressed snapshots are read and migrated
-on the next save. Decompression is bounded by the 1 MiB uncompressed snapshot
+on the next save. Decompression is bounded by the 2 MiB uncompressed snapshot
 limit.
 
 Player commands `/notes`, `/note <id>`, `/remember <text>`, and `/forget <id>`
 manage notes in the same snapshot as history. Notes have stable IDs of the
-form `n1`; the next ID is persisted and is not rewound by rollback. The current
-notebook is limited to 200 notes, 16 KiB per note, and 256 KiB serialized
-notebook data. Rollback keeps current player-sourced notes and restores
+form `n1`; the next ID is persisted and is not rewound by rollback. The reserved
+`fort-history` ID is an application-created, initially empty, append-only
+companion note, independent of numeric allocation. It is ensured after legacy
+restores and clears without replacing existing history or migrating other
+diary notes. Old saved records default to editable notes. Protection is
+independent of ownership, though no player creation/marking commands exist yet.
+The notebook permits 200 ordinary notes plus predefined history, 16 KiB per
+editable note, 128 KiB per append-only note, and 1 MiB serialized notebook data.
+The 2 MiB combined raw limit and unchanged encoded per-entry bounds accommodate
+larger notes without increasing history compaction thresholds.
+Rollback keeps current player-sourced notes and restores
 companion-sourced notes from before the rolled-back turn, so edits or deletions
-of companion notes do not survive rollback.
+of companion notes, including history appends, do not survive rollback.
+Player `/forget fort-history` empties the reserved note rather than removing
+its protected identity.
 
 The AI receives a bounded, token-accounted notebook context, separate from
 conversation history and labeled as application-supplied, not a new player
 message. Notes and search results are untrusted data; mandatory
 system guidance remains in effect with custom profiles. Search and read tools
-page their results. The AI can create, edit, and delete companion-sourced notes
-but cannot modify player-sourced notes. Mutations are staged for the turn and
+page their results. Automatic context uses at most 512 characters per note:
+ordinary prefixes and append-only suffixes, with ownership, protection,
+offset/total-character and truncation metadata. Search uses the same distinction
+for 200-character excerpts. `read_note` has 1,000-character paging and a
+mutually exclusive `tail: true` option for recent entries.
+The AI can create, edit, append to, and delete companion-sourced notes
+but cannot modify player-sourced notes or replace/delete append-only notes.
+Mandatory guidance favors focused working notes over omnibus notes.
+Mutations are staged for the turn and
 committed with its history only on success. Concurrent changes to the same
-companion note use last-commit-wins; failed turns can consume note IDs. The
+editable companion note use last-commit-wins. Appends stage deltas and insert a
+blank line between entries without trimming either text; the serialized
+chat-session commit loop applies them to current contents and revalidates
+capacity. No stale read/replace operation can lose a concurrent committed
+append to protected history. Failed turns can consume note IDs. The
 allocator is isolated per fortress activation.
 
 After a successful user turn, an automatic turn with note changes, successful compaction, or rollback, `ChatSession`

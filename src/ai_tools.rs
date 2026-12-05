@@ -517,18 +517,23 @@ fn registry() -> &'static [ToolSpec] {
                 "query": {"type": "string", "description": "Case-insensitive text to search; empty matches all notes."},
                 "offset": {"type": "integer", "minimum": 0, "description": "Match offset; defaults to zero."}
             }), &["query"]),
-            note_tool("read_note", "Read a note in chunks. Follow next_offset for remaining text.", json!({
+            note_tool("read_note", "Read a note in 1000-character chunks. Follow next_offset for remaining text, or use tail for its most recent text. Offset and total_chars describe coverage.", json!({
                 "id": {"type": "string", "description": "Note ID."},
-                "offset": {"type": "integer", "minimum": 0, "description": "Character offset; defaults to zero."}
+                "offset": {"type": "integer", "minimum": 0, "description": "Character offset; defaults to zero. Cannot be combined with tail: true."},
+                "tail": {"type": "boolean", "description": "Read the last 1000 characters instead; defaults to false."}
             }), &["id"]),
-            note_tool("create_note", "Create a companion note, distinguishing observations and player statements from uncertain inferences.", json!({
+            note_tool("create_note", "Create a focused, single-topic companion note, distinguishing observations and player statements from uncertain inferences. Use the predefined fort-history for a diary.", json!({
                 "text": {"type": "string", "description": "Note text; label uncertainties and unresolved questions rather than stating guesses as facts."}
             }), &["text"]),
-            note_tool("edit_note", "Update a companion note while preserving uncertainty; player notes cannot be changed.", json!({
+            note_tool("edit_note", "Replace the entire text of an editable companion note while preserving uncertainty. Read complete text first, not just an excerpt. Player and append-only notes cannot be changed with this tool.", json!({
                 "id": {"type": "string", "description": "Note ID."},
                 "text": {"type": "string", "description": "Replacement text; correct unsupported claims and distinguish observations, player statements, and inferences."}
             }), &["id", "text"]),
-            note_tool("delete_note", "Delete a companion-sourced note; player notes cannot be deleted.", json!({
+            note_tool("append_note", "Append an entry or correction to a companion note without replacing earlier text. A blank line separates entries. Works with editable and append-only notes; use fort-history for a diary. Changes are staged until the turn succeeds; player notes cannot be changed.", json!({
+                "id": {"type": "string", "description": "Existing companion note ID, including fort-history."},
+                "text": {"type": "string", "description": "Non-empty text to append; preserve uncertainty and date historical entries with the observed game date."}
+            }), &["id", "text"]),
+            note_tool("delete_note", "Delete an editable companion-sourced note; player and append-only notes cannot be deleted.", json!({
                 "id": {"type": "string", "description": "Note ID."}
             }), &["id"]),
             tool(
@@ -1216,7 +1221,7 @@ pub fn describe_tool(name: &str) -> Result<String, String> {
 pub fn is_note_tool(name: &str) -> bool {
     matches!(
         name,
-        "search_notes" | "read_note" | "create_note" | "edit_note" | "delete_note"
+        "search_notes" | "read_note" | "create_note" | "edit_note" | "append_note" | "delete_note"
     )
 }
 
@@ -1288,6 +1293,8 @@ pub(crate) fn execute_note_classified(
     struct Read {
         id: String,
         offset: Option<usize>,
+        #[serde(default)]
+        tail: bool,
     }
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -1308,21 +1315,42 @@ pub(crate) fn execute_note_classified(
                 .filter(|note| note.text().to_lowercase().contains(&query))
                 .skip(args.offset.unwrap_or(0))
                 .take(11)
-                .map(|note| json!({"id": note.id(), "source": note.source(), "excerpt": note.text().chars().take(200).collect::<String>()}))
+                .map(|note| {
+                    let excerpt = note.excerpt(200);
+                    json!({"id": note.id(), "source": note.source(), "append_only": note.append_only(),
+                        "excerpt": excerpt.text, "offset": excerpt.offset,
+                        "total_chars": excerpt.total_chars, "truncated": excerpt.truncated})
+                })
                 .collect();
             let next_offset =
                 (matches.len() > 10).then_some(args.offset.unwrap_or(0).saturating_add(10));
             Ok(json!({"notes": &matches[..matches.len().min(10)], "next_offset": next_offset}))
         }),
         "read_note" => with_args::<Read>(arguments, |args| {
-            workspace.notes().find(&args.id).map(|note| {
-                let offset = args.offset.unwrap_or(0);
-                let chunk: String = note.text().chars().skip(offset).take(1000).collect();
-                let next_offset = (note.text().chars().count() > offset.saturating_add(chunk.chars().count()))
-                    .then_some(offset.saturating_add(chunk.chars().count()));
-                json!({"id": note.id(), "source": note.source(), "text": chunk, "next_offset": next_offset})
-            })
-                .ok_or_else(|| format!("Note {} was not found.", args.id))
+            if args.tail && args.offset.is_some() {
+                return Err("Use either offset or tail: true, not both.".to_owned());
+            }
+            let note = workspace
+                .notes()
+                .find(&args.id)
+                .ok_or_else(|| format!("Note {} was not found.", args.id))?;
+            let total_chars = note.text().chars().count();
+            let offset = if args.tail {
+                total_chars.saturating_sub(1000)
+            } else {
+                args.offset.unwrap_or(0)
+            };
+            if offset > total_chars {
+                return Err(format!("Note offset exceeds its {total_chars} characters."));
+            }
+            let chunk: String = note.text().chars().skip(offset).take(1000).collect();
+            let next_offset = (total_chars > offset.saturating_add(chunk.chars().count()))
+                .then_some(offset.saturating_add(chunk.chars().count()));
+            Ok(
+                json!({"id": note.id(), "source": note.source(), "append_only": note.append_only(),
+                    "text": chunk, "offset": offset, "total_chars": total_chars,
+                    "truncated": offset > 0 || next_offset.is_some(), "next_offset": next_offset}),
+            )
         }),
         "create_note" => with_args::<Text>(arguments, |args| {
             workspace
@@ -1333,6 +1361,10 @@ pub(crate) fn execute_note_classified(
             workspace
                 .edit(&args.id, args.text)
                 .map(|note| json!({"id": note.id(), "source": note.source()}))
+        }),
+        "append_note" => with_args::<Edit>(arguments, |args| {
+            workspace.append(&args.id, args.text)
+                .map(|note| json!({"id": note.id(), "source": note.source(), "append_only": note.append_only()}))
         }),
         "delete_note" => with_args::<Id>(arguments, |args| {
             workspace

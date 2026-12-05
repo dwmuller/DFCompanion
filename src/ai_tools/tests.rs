@@ -156,6 +156,61 @@ fn should_reject_note_tool_changes_to_player_notes() {
     assert!(serde_json::from_str::<Value>(&result).unwrap()["error"].is_string());
 }
 
+#[test]
+fn should_append_and_return_bounded_unicode_tail_and_search_excerpts() {
+    use crate::notes::{Notes, FORT_HISTORY_ID};
+    let mut workspace = NoteWorkspace::new(
+        Notes::with_fort_history(),
+        std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1)),
+    );
+    let text = format!("{}end", "\u{e9}".repeat(1100));
+    let appended = execute_note(
+        &mut workspace,
+        "append_note",
+        json!({"id": FORT_HISTORY_ID, "text": text}),
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&appended).unwrap()["append_only"],
+        true
+    );
+    let tail: Value = serde_json::from_str(
+        &execute_note(
+            &mut workspace,
+            "read_note",
+            json!({"id": FORT_HISTORY_ID, "tail": true}),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(tail["text"].as_str().unwrap().chars().count(), 1000);
+    assert!(tail["text"].as_str().unwrap().ends_with("end"));
+    assert_eq!(tail["offset"], 103);
+    assert_eq!(tail["total_chars"], 1103);
+    assert_eq!(tail["truncated"], true);
+    assert!(tail["next_offset"].is_null());
+    let search: Value = serde_json::from_str(
+        &execute_note(&mut workspace, "search_notes", json!({"query": "end"})).unwrap(),
+    )
+    .unwrap();
+    assert!(search["notes"][0]["excerpt"]
+        .as_str()
+        .unwrap()
+        .ends_with("end"));
+    assert_eq!(search["notes"][0]["offset"], 903);
+    assert_eq!(search["notes"][0]["truncated"], true);
+    let invalid: Value = serde_json::from_str(
+        &execute_note(
+            &mut workspace,
+            "read_note",
+            json!({"id": FORT_HISTORY_ID, "tail": true, "offset": 0}),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    assert!(invalid["error"].is_string());
+}
+
 /// A `GameState` with the given loading state. The watch sender is dropped,
 /// but a receiver still reads back the last value it held.
 fn game_state_with(state: LifecycleState) -> GameState {

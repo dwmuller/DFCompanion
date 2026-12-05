@@ -78,12 +78,9 @@ Items that are primarily about the mechanics of AI interactions.
     significant for changes.
   - Run this once per game day.
 - Support for other media types in chat, both outgoing and incoming.
-- Implement [append-only notes and fortress history](./append-only-notes.md)
-  using the existing notebook, a predefined `fort-history` note, serialized
-  lossless appends, short prefix/suffix prompt excerpts, and larger bounds for
-  append-only notes.
-  - Later add player chat commands to create append-only notes or mark existing
-    notes append-only; initially only the predefined history uses this mode.
+- Add player chat commands to create append-only notes or mark existing notes
+  append-only; currently only the predefined `fort-history` is created in this
+  mode. See [the implemented notebook design](./append-only-notes.md).
 - Review note structure and maintenance to reduce stale or contradictory memory.
   Discourage omnibus notes in AI instructions; prefer focused topics so a
   correction can update the relevant note without rewriting unrelated facts.

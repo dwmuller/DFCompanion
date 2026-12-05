@@ -59,7 +59,7 @@ pub const HELP: &str = "\
 /notes - list notes
 /note <id> - show a note
 /remember <text> - add a note
-/forget <id> - delete a note
+/forget <id> - delete a note (fort-history is emptied)
 /clear-history - permanently clear chat history
 /clear-notes - permanently clear chat notes
 /clear-all - permanently clear all DFCompanion chat data";

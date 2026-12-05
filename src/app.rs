@@ -1173,24 +1173,25 @@ impl CompanionApp {
                         snapshot_bytes = saved.state.len(),
                         "Restored chat state"
                     );
-                    self.next_note_id
-                        .lock()
-                        .unwrap()
-                        .store(state.next_note_id, Ordering::Relaxed);
-                    self.session.lock().unwrap().restore_chat_state(
+                    let restored = self.session.lock().unwrap().restore_chat_state(
                         state.history,
                         state.notes,
                         saved_game_date.clone(),
                         saved.current_game_date.clone(),
                     );
-                    self.notifier.notify(DisplayMessage::new(
+                    restored.map(|()| {
+                        self.next_note_id
+                            .lock()
+                            .unwrap()
+                            .store(state.next_note_id, Ordering::Relaxed);
+                        self.notifier.notify(DisplayMessage::new(
                             DisplayMessageKind::Status,
                             format!(
                                 "Restored companion chat state saved at game date {saved_game_date}; current game date is {}.",
                                 saved.current_game_date
                             ),
                         ));
-                    Ok(())
+                    }).map_err(|error| format!("Saved companion chat state could not be restored: {error}"))
                 }
                 Err(error) => Err(format!(
                     "Saved companion chat state could not be restored: {error}"
@@ -1361,7 +1362,15 @@ async fn run_chat_command(
                         .map(|note| {
                             let preview = note.text().lines().next().unwrap_or_default();
                             let preview: String = preview.chars().take(120).collect();
-                            format!("{}: {preview}", note.id())
+                            format!(
+                                "{}{}: {preview}",
+                                note.id(),
+                                if note.append_only() {
+                                    " (append-only)"
+                                } else {
+                                    ""
+                                }
+                            )
                         })
                         .collect::<Vec<_>>()
                         .join("\n")

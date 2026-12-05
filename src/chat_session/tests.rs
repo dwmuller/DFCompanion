@@ -91,7 +91,13 @@ fn should_preserve_history_and_ignore_cancelled_turn_when_clearing_notes() {
     );
     session.handle(&ctx, finished(id, answer(&history, &prompt, "stale")));
     assert_eq!(session.history.summary(), "preserved");
-    assert!(session.notes.iter().next().is_none());
+    assert!(session
+        .notes
+        .find(crate::notes::FORT_HISTORY_ID)
+        .unwrap()
+        .text()
+        .is_empty());
+    assert!(session.notes.find("n1").is_none());
     assert_eq!(session.pending_user_message_count(), 1);
 }
 
@@ -872,6 +878,82 @@ fn should_discard_note_changes_when_a_cancelled_turn_returns_success() {
 }
 
 #[test]
+fn should_restore_history_without_migrating_diaries_and_persist_player_clearing() {
+    let now = Instant::now();
+    let mut session = ChatSession::new(now);
+    let legacy = Notes::from_records(vec![Note::new(
+        "n5".to_owned(),
+        "old diary".to_owned(),
+        NoteSource::Companion,
+    )
+    .unwrap()])
+    .unwrap();
+    session
+        .restore_chat_state(
+            History::default(),
+            legacy,
+            "250-01-01:0".to_owned(),
+            "250-01-02:0".to_owned(),
+        )
+        .unwrap();
+    assert_eq!(session.notes().find("n5").unwrap().text(), "old diary");
+    assert!(session
+        .notes()
+        .find(crate::notes::FORT_HISTORY_ID)
+        .unwrap()
+        .text()
+        .is_empty());
+    let mut workspace = crate::notes::NoteWorkspace::new(
+        session.notes().clone(),
+        std::sync::Arc::new(std::sync::atomic::AtomicU64::new(6)),
+    );
+    workspace
+        .append(crate::notes::FORT_HISTORY_ID, "new history".to_owned())
+        .unwrap();
+    session.notes = workspace.commit(session.notes()).unwrap();
+    let mut ctx = context(now);
+    ctx.next_note_id = 6;
+    let effects = session.handle(
+        &ctx,
+        ChatEvent::ForgetNote {
+            id: crate::notes::FORT_HISTORY_ID.to_owned(),
+        },
+    );
+    assert!(session
+        .notes()
+        .find(crate::notes::FORT_HISTORY_ID)
+        .unwrap()
+        .append_only());
+    assert!(effects.iter().any(|effect| matches!(effect, ChatEffect::PersistChatState(state) if state.notes.find(crate::notes::FORT_HISTORY_ID).unwrap().text().is_empty())));
+}
+
+#[test]
+fn should_persist_history_appends_and_remove_them_on_turn_rollback() {
+    let now = Instant::now();
+    let mut session = ChatSession::new(now);
+    let effects = session.handle(&context(now), user("hello", 1));
+    let (turn_id, prompt, history, _) = started_turn(&effects).unwrap();
+    let mut workspace = crate::notes::NoteWorkspace::new(
+        session.notes().clone(),
+        std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1)),
+    );
+    workspace
+        .append(crate::notes::FORT_HISTORY_ID, "entry".to_owned())
+        .unwrap();
+    let mut output = answer(&history, &prompt, "done").unwrap();
+    output.notes = Some(workspace);
+    let effects = session.handle(&context(now), finished(turn_id, Ok(output)));
+    assert!(effects.iter().any(|effect| matches!(effect, ChatEffect::PersistChatState(state) if state.notes.find(crate::notes::FORT_HISTORY_ID).unwrap().text() == "entry")));
+    session.handle(&context(now), rollback(1, ""));
+    assert!(session
+        .notes()
+        .find(crate::notes::FORT_HISTORY_ID)
+        .unwrap()
+        .text()
+        .is_empty());
+}
+
+#[test]
 fn should_preserve_pending_input_when_concurrent_notes_prevent_commit() {
     use std::sync::{atomic::AtomicU64, Arc};
     let now = Instant::now();
@@ -1211,12 +1293,14 @@ fn a_rollback_note_is_sent_once_on_the_next_turn() {
 fn a_restoration_note_is_sent_once_on_the_next_turn() {
     let now = Instant::now();
     let mut session = ChatSession::new(now);
-    session.restore_chat_state(
-        History::with_test_summary("Durable strategy.", &History::default()),
-        Notes::default(),
-        "250-01-01:0".to_owned(),
-        "250-02-03:400".to_owned(),
-    );
+    session
+        .restore_chat_state(
+            History::with_test_summary("Durable strategy.", &History::default()),
+            Notes::default(),
+            "250-01-01:0".to_owned(),
+            "250-02-03:400".to_owned(),
+        )
+        .unwrap();
 
     let effects = session.handle(&context(now), user("one", 1));
     let (turn_id, prompt, history, _) = started_turn(&effects).unwrap();
@@ -1402,12 +1486,14 @@ fn a_turn_compacts_when_its_snapshot_exceeds_the_byte_limit() {
     assert!(!history_exceeds_snapshot_budget(&history));
 
     let mut session = ChatSession::new(now);
-    session.restore_chat_state(
-        history,
-        Notes::default(),
-        "250-01-01:0".to_owned(),
-        "250-01-01:1".to_owned(),
-    );
+    session
+        .restore_chat_state(
+            history,
+            Notes::default(),
+            "250-01-01:0".to_owned(),
+            "250-01-01:1".to_owned(),
+        )
+        .unwrap();
     let effects = session.handle(&context, user(&large_text, 2));
     let (turn_id, prompt, history, _) = started_turn(&effects).unwrap();
     let effects = session.handle(
@@ -1418,6 +1504,10 @@ fn a_turn_compacts_when_its_snapshot_exceeds_the_byte_limit() {
     assert!(crate::ai::history_exceeds_snapshot_limit(session.history()));
     assert!(started_compaction(&effects).is_some());
     assert!(persisted(&effects).is_empty());
+    assert!(session
+        .persisted_state(context.next_note_id)
+        .to_snapshot_json("250-01-01:0")
+        .is_err());
 }
 
 #[test]
@@ -1515,15 +1605,17 @@ fn hard_limit_should_override_cooldown_even_without_older_messages() {
     configuration.context_window_tokens = 16_384;
     configuration.max_output_tokens = 8_192;
     context.configuration = Ok(Some(configuration));
-    session.restore_chat_state(
-        History::with_test_summary(
-            &(0..4_000).map(|i| format!("item{i} ")).collect::<String>(),
-            &History::default(),
-        ),
-        Notes::default(),
-        "250-01-01:0".to_owned(),
-        "250-01-02:0".to_owned(),
-    );
+    session
+        .restore_chat_state(
+            History::with_test_summary(
+                &(0..4_000).map(|i| format!("item{i} ")).collect::<String>(),
+                &History::default(),
+            ),
+            Notes::default(),
+            "250-01-01:0".to_owned(),
+            "250-01-02:0".to_owned(),
+        )
+        .unwrap();
 
     let effects = session.handle(&context, user("summarize again", 500));
 

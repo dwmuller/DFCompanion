@@ -23,6 +23,59 @@ fn should_restore_legacy_chat_state_without_compression() {
 }
 
 #[test]
+fn should_round_trip_large_append_only_history_through_snapshot_codec() {
+    use crate::notes::{NoteWorkspace, Notes, FORT_HISTORY_ID, MAX_APPEND_ONLY_NOTE_TEXT_BYTES};
+    use std::sync::{atomic::AtomicU64, Arc};
+    let initial = Notes::with_fort_history();
+    let mut workspace = NoteWorkspace::new(initial.clone(), Arc::new(AtomicU64::new(1)));
+    workspace
+        .append(
+            FORT_HISTORY_ID,
+            "\0".repeat(MAX_APPEND_ONLY_NOTE_TEXT_BYTES),
+        )
+        .unwrap();
+    for _ in 0..2 {
+        workspace.create("\0".repeat(15_000)).unwrap();
+    }
+    let state = crate::ai::PersistedChatState {
+        history: crate::ai::History::with_test_summary(
+            &"\0".repeat(30_000),
+            &crate::ai::History::default(),
+        ),
+        notes: workspace.commit(&initial).unwrap(),
+        next_note_id: 3,
+    };
+    let json = state.to_snapshot_json("250-01-01:0").unwrap();
+    assert!(json.len() > 1024 * 1024);
+    let encoded = encode_chat_state(&json).unwrap();
+    let decoded = decode_chat_state(&format!("zstd:{encoded}"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        crate::ai::PersistedChatState::from_snapshot_json(&decoded)
+            .unwrap()
+            .0,
+        state
+    );
+    let split = split_chat_state(&json).unwrap();
+    let reply = format!(
+        "split:{}",
+        serde_json::json!({
+            "game_date": split.game_date,
+            "chat_history": encode_chat_state(&split.history).unwrap(),
+            "chat_notes": encode_chat_state(&split.notes).unwrap()
+        })
+    );
+    let decoded = decode_chat_state(&reply).unwrap().unwrap();
+    assert_eq!(
+        crate::ai::PersistedChatState::from_snapshot_json(&decoded)
+            .unwrap()
+            .0,
+        state
+    );
+}
+
+#[test]
 fn should_round_trip_chat_state_when_split_into_history_and_notes() {
     let state = r#"{"version":2,"game_date":"255-02-12:610","summary":"s","messages":[],"notes":[],"next_note_id":3}"#;
     let split = split_chat_state(state).unwrap();

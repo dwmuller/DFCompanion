@@ -698,6 +698,48 @@ fn should_mark_restored_history_and_include_both_game_dates_in_prompt() {
 }
 
 #[test]
+fn should_include_bounded_prefixes_and_history_suffixes_with_coverage_metadata() {
+    use std::sync::{atomic::AtomicU64, Arc};
+    let mut notes = Notes::with_fort_history();
+    notes
+        .add(
+            Note::new(
+                "n1".to_owned(),
+                format!("ordinary opening {} ordinary ending", "x".repeat(2000)),
+                NoteSource::Player,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    let mut workspace = NoteWorkspace::new(notes, Arc::new(AtomicU64::new(2)));
+    workspace
+        .append(
+            crate::notes::FORT_HISTORY_ID,
+            format!("history opening {} history ending", "y".repeat(2000)),
+        )
+        .unwrap();
+    let block = notes_context(workspace.notes(), 1000);
+    assert!(block.contains("ordinary opening"));
+    assert!(!block.contains("ordinary ending"));
+    assert!(!block.contains("history opening"));
+    assert!(block.contains("history ending"));
+    let excerpts: serde_json::Value =
+        serde_json::from_str(block.split_once('\n').unwrap().1).unwrap();
+    for excerpt in excerpts.as_array().unwrap() {
+        assert_eq!(excerpt["text"].as_str().unwrap().chars().count(), 512);
+        assert_eq!(excerpt["truncated"], true);
+        if excerpt["append_only"] == true {
+            assert_eq!(
+                excerpt["offset"].as_u64().unwrap() + 512,
+                excerpt["total_chars"].as_u64().unwrap()
+            );
+        } else {
+            assert_eq!(excerpt["offset"], 0);
+        }
+    }
+}
+
+#[test]
 fn mandatory_system_text_is_included_and_counted_even_with_custom_instructions() {
     let mut configuration = prompt_configuration();
     configuration.persona_text = "Custom Persona instructions.".to_owned();

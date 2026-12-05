@@ -6,7 +6,9 @@ use std::sync::{
 
 pub const MAX_NOTES: usize = 200;
 pub const MAX_NOTE_TEXT_BYTES: usize = 16 * 1024;
-pub const MAX_NOTES_BYTES: usize = 256 * 1024;
+pub const MAX_APPEND_ONLY_NOTE_TEXT_BYTES: usize = 128 * 1024;
+pub const MAX_NOTES_BYTES: usize = 1024 * 1024;
+pub const FORT_HISTORY_ID: &str = "fort-history";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -21,13 +23,20 @@ pub struct Note {
     id: String,
     text: String,
     source: NoteSource,
+    #[serde(default)]
+    append_only: bool,
 }
 
 impl Note {
     pub fn new(id: String, text: String, source: NoteSource) -> Result<Self, String> {
-        validate_id(&id)?;
-        validate_text(&text)?;
-        Ok(Self { id, text, source })
+        let note = Self {
+            id,
+            text,
+            source,
+            append_only: false,
+        };
+        note.validate()?;
+        Ok(note)
     }
 
     pub fn id(&self) -> &str {
@@ -42,9 +51,81 @@ impl Note {
         self.source
     }
 
+    pub fn append_only(&self) -> bool {
+        self.append_only
+    }
+
+    fn fort_history() -> Self {
+        Self {
+            id: FORT_HISTORY_ID.to_owned(),
+            text: String::new(),
+            source: NoteSource::Companion,
+            append_only: true,
+        }
+    }
+
+    pub fn excerpt(&self, limit: usize) -> NoteExcerpt<'_> {
+        let total_chars = self.text.chars().count();
+        let offset = if self.append_only {
+            total_chars.saturating_sub(limit)
+        } else {
+            0
+        };
+        NoteExcerpt {
+            id: self.id(),
+            source: self.source,
+            append_only: self.append_only,
+            text: self.text.chars().skip(offset).take(limit).collect(),
+            offset,
+            total_chars,
+            truncated: total_chars > limit,
+        }
+    }
+
+    fn appended(&self, text: &str) -> Result<Self, String> {
+        if text.trim().is_empty() {
+            return Err("Appended note text cannot be empty.".to_owned());
+        }
+        let separator = if self.text.is_empty() { "" } else { "\n\n" };
+        let limit = self.text_limit();
+        if self
+            .text
+            .len()
+            .saturating_add(separator.len())
+            .saturating_add(text.len())
+            > limit
+        {
+            return Err(format!("Note text exceeds the {limit}-byte limit."));
+        }
+        let mut note = self.clone();
+        note.text.push_str(separator);
+        note.text.push_str(text);
+        note.validate()?;
+        Ok(note)
+    }
+
+    fn text_limit(&self) -> usize {
+        if self.append_only {
+            MAX_APPEND_ONLY_NOTE_TEXT_BYTES
+        } else {
+            MAX_NOTE_TEXT_BYTES
+        }
+    }
+
     fn numeric_id(&self) -> Option<u64> {
         parse_id(&self.id)
     }
+}
+
+#[derive(Serialize)]
+pub struct NoteExcerpt<'a> {
+    id: &'a str,
+    source: NoteSource,
+    append_only: bool,
+    pub text: String,
+    pub offset: usize,
+    pub total_chars: usize,
+    pub truncated: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,6 +133,18 @@ impl Note {
 pub struct Notes(Vec<Note>);
 
 impl Notes {
+    pub fn with_fort_history() -> Self {
+        Self(vec![Note::fort_history()])
+    }
+
+    /// Adds the reserved history without guessing which existing note is a diary.
+    pub fn ensure_fort_history(&mut self) -> Result<(), String> {
+        if self.find(FORT_HISTORY_ID).is_none() {
+            self.add(Note::fort_history())?;
+        }
+        Ok(())
+    }
+
     pub fn from_records(records: Vec<Note>) -> Result<Self, String> {
         let notes = Self(records);
         notes.validate()?;
@@ -72,6 +165,7 @@ pub struct NoteWorkspace {
 enum NoteChange {
     Put(Note),
     Delete(String),
+    Append { id: String, text: String },
 }
 
 impl NoteWorkspace {
@@ -88,7 +182,7 @@ impl NoteWorkspace {
     }
 
     pub fn create(&mut self, text: String) -> Result<Note, String> {
-        validate_text(&text)?;
+        validate_text(&text, MAX_NOTE_TEXT_BYTES, false)?;
         let id = self
             .next_id
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
@@ -107,6 +201,11 @@ impl NoteWorkspace {
         if original.source != NoteSource::Companion {
             return Err("The companion cannot edit player-sourced notes.".to_owned());
         }
+        if original.append_only {
+            return Err(
+                "Append-only notes cannot be replaced; use append_note for corrections.".to_owned(),
+            );
+        }
         let note = Note::new(id.to_owned(), text, NoteSource::Companion)?;
         let mut candidate = self.notes.clone();
         candidate.remove(id);
@@ -124,9 +223,28 @@ impl NoteWorkspace {
         if note.source != NoteSource::Companion {
             return Err("The companion cannot delete player-sourced notes.".to_owned());
         }
+        if note.append_only {
+            return Err("The companion cannot delete append-only notes.".to_owned());
+        }
         self.notes.remove(id);
         self.changes.push(NoteChange::Delete(id.to_owned()));
         Ok(())
+    }
+
+    pub fn append(&mut self, id: &str, text: String) -> Result<Note, String> {
+        let original = self
+            .notes
+            .find(id)
+            .ok_or_else(|| format!("Note {id} was not found."))?;
+        if original.source != NoteSource::Companion {
+            return Err("The companion cannot append to player-sourced notes.".to_owned());
+        }
+        let note = self.notes.append(id, &text)?;
+        self.changes.push(NoteChange::Append {
+            id: id.to_owned(),
+            text,
+        });
+        Ok(note)
     }
 
     pub fn has_changes(&self) -> bool {
@@ -134,13 +252,15 @@ impl NoteWorkspace {
     }
 
     /// Commits staged operations in order. A later commit wins if the player
-    /// changed the same companion note during the turn.
+    /// changed the same editable companion note during the turn. Appends use
+    /// current text; the chat-session event loop serializes these commits.
     pub fn commit(&self, current: &Notes) -> Result<Notes, String> {
         let mut result = current.clone();
         for change in &self.changes {
             let id = match change {
                 NoteChange::Put(note) => note.id(),
                 NoteChange::Delete(id) => id,
+                NoteChange::Append { id, .. } => id,
             };
             if result
                 .find(id)
@@ -148,9 +268,19 @@ impl NoteWorkspace {
             {
                 return Err(format!("Cannot overwrite player-sourced note {id}."));
             }
-            result.remove(id);
-            if let NoteChange::Put(note) = change {
-                result.add(note.clone())?;
+            match change {
+                NoteChange::Append { text, .. } => {
+                    result.append(id, text)?;
+                }
+                NoteChange::Put(_) | NoteChange::Delete(_) => {
+                    if result.find(id).is_some_and(|note| note.append_only) {
+                        return Err(format!("Cannot replace or delete append-only note {id}."));
+                    }
+                    result.remove(id);
+                    if let NoteChange::Put(note) = change {
+                        result.add(note.clone())?;
+                    }
+                }
             }
         }
         Ok(result)
@@ -171,8 +301,17 @@ impl Notes {
         if self.find(&note.id).is_some() {
             return Err(format!("Note {} already exists.", note.id));
         }
-        if self.0.len() >= MAX_NOTES {
-            return Err(format!("The notebook is full (maximum {MAX_NOTES} notes)."));
+        if note.id != FORT_HISTORY_ID
+            && self
+                .0
+                .iter()
+                .filter(|note| note.id != FORT_HISTORY_ID)
+                .count()
+                >= MAX_NOTES
+        {
+            return Err(format!(
+                "The notebook is full (maximum {MAX_NOTES} ordinary notes plus fortress history)."
+            ));
         }
 
         let mut candidate = self.0.clone();
@@ -187,10 +326,35 @@ impl Notes {
         Some(self.0.remove(index))
     }
 
+    /// Player removal empties the predefined history but keeps its protected identity.
+    pub fn forget(&mut self, id: &str) -> Option<Note> {
+        if id == FORT_HISTORY_ID {
+            let note = self.0.iter_mut().find(|note| note.id == id)?;
+            Some(std::mem::replace(note, Note::fort_history()))
+        } else {
+            self.remove(id)
+        }
+    }
+
+    fn append(&mut self, id: &str, text: &str) -> Result<Note, String> {
+        let index = self
+            .0
+            .iter()
+            .position(|note| note.id == id)
+            .ok_or_else(|| format!("Note {id} was not found."))?;
+        let note = self.0[index].appended(text)?;
+        let mut candidate = self.clone();
+        candidate.0[index] = note.clone();
+        candidate.validate()?;
+        *self = candidate;
+        Ok(note)
+    }
+
     pub fn next_id_floor(&self) -> Result<u64, String> {
         let highest = self
             .0
             .iter()
+            .filter(|note| note.id != FORT_HISTORY_ID)
             .map(|note| {
                 note.numeric_id()
                     .ok_or_else(|| format!("Invalid note ID {:?}.", note.id))
@@ -234,12 +398,21 @@ impl Notes {
 impl Note {
     fn validate(&self) -> Result<(), String> {
         validate_id(&self.id)?;
-        validate_text(&self.text)
+        if self.id == FORT_HISTORY_ID && (!self.append_only || self.source != NoteSource::Companion)
+        {
+            return Err("fort-history must be an append-only companion note.".to_owned());
+        }
+        validate_text(&self.text, self.text_limit(), self.append_only)
     }
 }
 
 fn validate_records(records: &[Note]) -> Result<(), String> {
-    if records.len() > MAX_NOTES {
+    if records
+        .iter()
+        .filter(|note| note.id != FORT_HISTORY_ID)
+        .count()
+        > MAX_NOTES
+    {
         return Err(format!(
             "Saved notebook has too many notes ({}; maximum {MAX_NOTES}).",
             records.len()
@@ -267,7 +440,7 @@ fn validate_records(records: &[Note]) -> Result<(), String> {
 }
 
 fn validate_id(id: &str) -> Result<(), String> {
-    if parse_id(id).is_none() {
+    if id != FORT_HISTORY_ID && parse_id(id).is_none() {
         return Err(format!(
             "Invalid note ID {id:?}; expected n followed by a positive integer."
         ));
@@ -284,123 +457,15 @@ fn parse_id(id: &str) -> Option<u64> {
     (value > 0).then_some(value)
 }
 
-fn validate_text(text: &str) -> Result<(), String> {
-    if text.trim().is_empty() {
+fn validate_text(text: &str, limit: usize, allow_empty: bool) -> Result<(), String> {
+    if !allow_empty && text.trim().is_empty() {
         return Err("Note text cannot be empty.".to_owned());
     }
-    if text.len() > MAX_NOTE_TEXT_BYTES {
-        return Err(format!(
-            "Note text exceeds the {MAX_NOTE_TEXT_BYTES}-byte limit."
-        ));
+    if text.len() > limit {
+        return Err(format!("Note text exceeds the {limit}-byte limit."));
     }
     Ok(())
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn note(id: &str, text: &str, source: NoteSource) -> Note {
-        Note::new(id.to_owned(), text.to_owned(), source).unwrap()
-    }
-
-    #[test]
-    fn should_reject_invalid_or_duplicate_note_ids() {
-        for id in ["", "n0", "n01", "note1", "n-1"] {
-            assert!(Note::new(id.to_owned(), "text".to_owned(), NoteSource::Player).is_err());
-        }
-
-        let mut notes = Notes::default();
-        notes.add(note("n1", "first", NoteSource::Player)).unwrap();
-        assert!(notes
-            .add(note("n1", "duplicate", NoteSource::Player))
-            .unwrap_err()
-            .contains("already exists"));
-    }
-
-    #[test]
-    fn should_reject_empty_and_oversized_note_text() {
-        assert!(Note::new("n1".to_owned(), " \n".to_owned(), NoteSource::Player).is_err());
-        assert!(Note::new(
-            "n1".to_owned(),
-            "x".repeat(MAX_NOTE_TEXT_BYTES + 1),
-            NoteSource::Player
-        )
-        .is_err());
-    }
-
-    #[test]
-    fn should_keep_player_notes_and_restore_companion_notes_during_rollback() {
-        let before = Notes::from_records(vec![
-            note("n1", "companion before", NoteSource::Companion),
-            note("n2", "player before", NoteSource::Player),
-        ])
-        .unwrap();
-        let current = Notes::from_records(vec![
-            note("n1", "companion edited by player", NoteSource::Companion),
-            note("n2", "player updated", NoteSource::Player),
-            note("n3", "new player note", NoteSource::Player),
-            note("n4", "new companion note", NoteSource::Companion),
-        ])
-        .unwrap();
-
-        let rolled_back = current.merged_for_rollback(&before);
-
-        assert_eq!(
-            rolled_back
-                .iter()
-                .map(|note| (note.id(), note.text()))
-                .collect::<Vec<_>>(),
-            vec![
-                ("n1", "companion before"),
-                ("n2", "player updated"),
-                ("n3", "new player note")
-            ]
-        );
-    }
-
-    #[test]
-    fn should_advance_the_next_id_after_the_highest_remaining_note() {
-        let notes = Notes::from_records(vec![note("n7", "text", NoteSource::Player)]).unwrap();
-        assert_eq!(notes.next_id_floor().unwrap(), 8);
-        assert_eq!(Notes::default().next_id_floor().unwrap(), 1);
-    }
-
-    #[test]
-    fn should_apply_the_last_committed_companion_note_edit_after_player_deletion() {
-        let current =
-            Notes::from_records(vec![note("n1", "before", NoteSource::Companion)]).unwrap();
-        let mut workspace = NoteWorkspace::new(current.clone(), Arc::new(AtomicU64::new(2)));
-        workspace.edit("n1", "after".to_owned()).unwrap();
-        let mut deleted = current;
-        deleted.remove("n1");
-
-        let committed = workspace.commit(&deleted).unwrap();
-
-        assert_eq!(committed.find("n1").unwrap().text(), "after");
-    }
-
-    #[test]
-    fn should_refuse_companion_edits_and_deletions_of_player_notes() {
-        let notes = Notes::from_records(vec![note("n1", "player", NoteSource::Player)]).unwrap();
-        let mut workspace = NoteWorkspace::new(notes, Arc::new(AtomicU64::new(2)));
-
-        assert!(workspace.edit("n1", "replacement".to_owned()).is_err());
-        assert!(workspace.delete("n1").is_err());
-        assert!(!workspace.has_changes());
-    }
-
-    #[test]
-    fn should_consume_ids_without_committing_failed_turn_notes() {
-        let allocator = Arc::new(AtomicU64::new(1));
-        let current = Notes::default();
-        let mut abandoned = NoteWorkspace::new(current.clone(), allocator.clone());
-        abandoned.create("discarded".to_owned()).unwrap();
-        let mut successful = NoteWorkspace::new(current.clone(), allocator);
-        let note = successful.create("retained".to_owned()).unwrap();
-
-        assert_eq!(note.id(), "n2");
-        assert!(current.find("n1").is_none());
-        assert!(successful.commit(&current).unwrap().find("n2").is_some());
-    }
-}
+mod tests;

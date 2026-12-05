@@ -310,7 +310,7 @@ impl ChatSession {
         Self {
             queue: VecDeque::new(),
             history: History::default(),
-            notes: Notes::default(),
+            notes: Notes::with_fort_history(),
             records: VecDeque::new(),
             in_flight: None,
             in_flight_compaction: None,
@@ -354,13 +354,15 @@ impl ChatSession {
     pub fn restore_chat_state(
         &mut self,
         history: History,
-        notes: Notes,
+        mut notes: Notes,
         saved_game_date: String,
         current_game_date: String,
-    ) {
+    ) -> Result<(), String> {
+        notes.ensure_fort_history()?;
         self.history = history;
         self.notes = notes;
         self.restoration_note_dates = Some((saved_game_date, current_game_date));
+        Ok(())
     }
 
     fn persisted_state(&self, next_note_id: u64) -> PersistedChatState {
@@ -605,7 +607,7 @@ impl ChatSession {
                         self.compaction_cooldown_turns = 0;
                     }
                     if matches!(target, ClearTarget::Notes | ClearTarget::All) {
-                        self.notes = Notes::default();
+                        self.notes = Notes::with_fort_history();
                     }
                     self.records.clear();
                     self.rolled_back_note_due = false;
@@ -668,7 +670,7 @@ impl ChatSession {
                 }
             }
             ChatEvent::ForgetNote { id } => {
-                if self.notes.remove(&id).is_some() {
+                if self.notes.forget(&id).is_some() {
                     tracing::debug!(
                         note_id = %id,
                         note_count = self.notes.iter().count(),
@@ -676,7 +678,11 @@ impl ChatSession {
                     );
                     effects.push(ChatEffect::Notify(DisplayMessage::new(
                         DisplayMessageKind::Status,
-                        format!("Forgot note {id}."),
+                        if id == crate::notes::FORT_HISTORY_ID {
+                            format!("Emptied note {id}.")
+                        } else {
+                            format!("Forgot note {id}.")
+                        },
                     )));
                     effects.push(ChatEffect::PersistChatState(
                         self.persisted_state(context.next_note_id),
