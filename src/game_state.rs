@@ -17,7 +17,7 @@ use dfhack_remote::{BlockRequest, Client, CoreRunLuaRequest};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     io::Read,
     sync::{Arc, Mutex},
 };
@@ -461,129 +461,39 @@ fn restore_stockpile_lists(value: &mut Value) {
     }
 }
 
-fn contains_text(value: &Value, search: &str) -> bool {
-    match value {
-        Value::String(text) => text.to_lowercase().contains(search),
-        Value::Array(values) => values.iter().any(|value| contains_text(value, search)),
-        Value::Object(values) => values.values().any(|value| contains_text(value, search)),
-        _ => false,
-    }
-}
-
-fn collect_production_reaction_codes(value: &Value, codes: &mut BTreeSet<String>) {
-    match value {
-        Value::Array(values) => {
-            for value in values {
-                collect_production_reaction_codes(value, codes);
-            }
-        }
-        Value::Object(values) => {
-            for (key, value) in values {
-                if key == "reaction" {
-                    if let Some(code) = value.as_str() {
-                        codes.insert(code.to_owned());
-                    }
-                } else {
-                    collect_production_reaction_codes(value, codes);
+fn restore_production_stock_lists(value: &mut Value) {
+    fn restore_requirements(value: &mut Value) {
+        if let Some(requirements) = value.as_array_mut() {
+            for requirement in requirements {
+                restore_empty_list(&mut requirement["flags"]);
+                if let Some(stockpiles) = requirement.pointer_mut("/stock/stockpiles") {
+                    restore_empty_list(stockpiles);
                 }
             }
         }
-        _ => {}
     }
-}
 
-fn filter_production_evidence(
-    workshops: &[Value],
-    work_orders: &[Value],
-    search: Option<&str>,
-    workshop_id: Option<i64>,
-    order_id: Option<i64>,
-) -> (Vec<Value>, Vec<Value>) {
-    let search = search
-        .map(str::trim)
-        .filter(|search| !search.is_empty())
-        .map(str::to_lowercase);
-    let mut matching_jobs = Vec::new();
-    for workshop in workshops {
-        if workshop_id.is_some_and(|id| workshop["id"].as_i64() != Some(id)) {
-            continue;
-        }
-        let workshop_matches = search.as_deref().is_some_and(|search| {
-            workshop["name"]
-                .as_str()
-                .is_some_and(|name| name.to_lowercase().contains(search))
-        });
-        if let Some(jobs) = workshop["jobs"].as_array() {
-            for job in jobs {
-                if order_id.is_some_and(|id| job["order_id"].as_i64() != Some(id))
-                    || search
-                        .as_deref()
-                        .is_some_and(|search| !workshop_matches && !contains_text(job, search))
-                {
-                    continue;
+    if let Some(workshops) = value["workshops"].as_array_mut() {
+        for workshop in workshops {
+            for key in ["input_stockpiles", "output_stockpiles"] {
+                if let Some(stockpiles) = workshop.get_mut(key) {
+                    restore_empty_list(stockpiles);
                 }
-                matching_jobs.push(job.clone());
+            }
+            if let Some(jobs) = workshop["jobs"].as_array_mut() {
+                for job in jobs {
+                    restore_requirements(&mut job["requirements"]);
+                }
             }
         }
     }
-    let linked_order_ids = matching_jobs
-        .iter()
-        .filter_map(|job| job["order_id"].as_i64())
-        .collect::<BTreeSet<_>>();
-
-    let selected_orders = work_orders
-        .iter()
-        .filter(|order| {
-            let id = order["id"].as_i64();
-            let linked_to_job = id.is_some_and(|id| linked_order_ids.contains(&id));
-            workshop_id.is_none_or(|workshop_id| {
-                order["workshop_id"].as_i64() == Some(workshop_id) || linked_to_job
-            }) && order_id.is_none_or(|order_id| id == Some(order_id))
-                && search
-                    .as_deref()
-                    .is_none_or(|search| contains_text(order, search) || linked_to_job)
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    let selected_order_ids = selected_orders
-        .iter()
-        .filter_map(|order| order["id"].as_i64())
-        .collect::<BTreeSet<_>>();
-
-    let mut selected_workshops = Vec::new();
-    for workshop in workshops {
-        if workshop_id.is_some_and(|id| workshop["id"].as_i64() != Some(id)) {
-            continue;
-        }
-        let workshop_matches = search.as_deref().is_some_and(|search| {
-            workshop["name"]
-                .as_str()
-                .is_some_and(|name| name.to_lowercase().contains(search))
-        });
-        let mut selected = workshop.clone();
-        if let Some(jobs) = selected["jobs"].as_array_mut() {
-            jobs.retain(|job| {
-                let id = job["order_id"].as_i64();
-                order_id.is_none_or(|order_id| id == Some(order_id))
-                    && (search.is_none()
-                        || workshop_matches
-                        || contains_text(job, search.as_deref().unwrap_or_default())
-                        || id.is_some_and(|id| selected_order_ids.contains(&id)))
-            });
-        }
-        let has_selected_jobs = selected["jobs"]
-            .as_array()
-            .is_some_and(|jobs| !jobs.is_empty());
-        if has_selected_jobs
-            || workshop_id.is_some()
-            || workshop_matches
-            || selected["jobs"].as_array().is_none()
-        {
-            selected_workshops.push(selected);
+    if let Some(orders) = value["work_orders"].as_array_mut() {
+        for order in orders {
+            if let Some(requirements) = order.get_mut("requirements") {
+                restore_requirements(requirements);
+            }
         }
     }
-
-    (selected_workshops, selected_orders)
 }
 
 fn production_block_signals(workshops: &[Value], work_orders: &[Value]) -> Vec<Value> {
@@ -1810,61 +1720,26 @@ impl GameState {
     ) -> Result<Value, String> {
         validate_production_selector(search, workshop_id, order_id)?;
 
-        let workshops = self.list_workshops(None, true, 0, 50)?;
-        let work_orders = self.list_work_orders(None, 0, 50)?;
-        let stockpiles = self.list_stockpiles(None, None, 0, 50)?;
-        let source_workshops = workshops["workshops"]
+        let mut result = self.call_lua_json(
+            "diagnose production",
+            "diagnose_production_block",
+            vec![
+                search.unwrap_or_default().to_owned(),
+                workshop_id.map(|id| id.to_string()).unwrap_or_default(),
+                order_id.map(|id| id.to_string()).unwrap_or_default(),
+            ],
+        )?;
+        restore_workshop_lists(&mut result);
+        restore_work_order_lists(&mut result);
+        restore_production_stock_lists(&mut result);
+        let workshops = result["workshops"]
             .as_array()
-            .cloned()
-            .unwrap_or_default();
-        let source_orders = work_orders["work_orders"]
+            .ok_or("Production diagnostic returned invalid workshops.")?;
+        let orders = result["work_orders"]
             .as_array()
-            .cloned()
-            .unwrap_or_default();
-        let (selected_workshops, selected_orders) = filter_production_evidence(
-            &source_workshops,
-            &source_orders,
-            search,
-            workshop_id,
-            order_id,
-        );
-        let mut reaction_codes = BTreeSet::new();
-        for row in selected_workshops.iter().chain(selected_orders.iter()) {
-            collect_production_reaction_codes(row, &mut reaction_codes);
-        }
-        let mut reaction_definitions = Vec::new();
-        for reaction in reaction_codes {
-            let mut detail = self.get_reaction(Some(&reaction), None, false, 0, 10)?;
-            restore_reaction_lists(&mut detail);
-            if let Some(rows) = detail["reactions"].as_array() {
-                reaction_definitions.extend(rows.iter().cloned());
-            }
-        }
-        let signals = production_block_signals(&selected_workshops, &selected_orders);
-        let stockpile_rows = stockpiles["stockpiles"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
-        let work_orders_total = work_orders["total_matching"].as_u64().unwrap_or(0) as usize;
-        let workshops_total = workshops["total_matching"].as_u64().unwrap_or(0) as usize;
-        let stockpiles_total = stockpiles["total_matching"].as_u64().unwrap_or(0) as usize;
-
-        Ok(json!({
-            "search": search,
-            "workshop_id": workshop_id,
-            "order_id": order_id,
-            "workshops": selected_workshops,
-            "work_orders": selected_orders,
-            "stockpiles": stockpile_rows,
-            "reaction_definitions": reaction_definitions,
-            "signals": signals,
-            "source_coverage": {
-                "workshops": {"total_matching": workshops_total, "included": source_workshops.len(), "truncated": workshops_total > source_workshops.len()},
-                "work_orders": {"total_matching": work_orders_total, "included": source_orders.len(), "truncated": work_orders_total > source_orders.len()},
-                "stockpiles": {"total_matching": stockpiles_total, "included": stockpile_rows.len(), "truncated": stockpiles_total > stockpile_rows.len()}
-            },
-            "notes": "signals restate factual DF flags and delivery progress; they are not proof of a complete root cause. Job requirements and reaction inputs are measured in material dimensions, not item counts. Stockpile filters and directional links are evidence, not an evaluation that a specific pile can satisfy a job. Source lists are capped at 50 rows, and each workshop reports when its queued jobs or requirements are truncated."
-        }))
+            .ok_or("Production diagnostic returned invalid work orders.")?;
+        result["signals"] = json!(production_block_signals(workshops, orders));
+        Ok(result)
     }
 
     /// Counts of the other building kinds.

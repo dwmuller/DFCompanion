@@ -590,6 +590,79 @@ fn should_bound_selected_stone_names_when_a_stockpile_accepts_many_materials() {
     assert_eq!(enabled + 1, stone["total"].as_u64().unwrap(), "{result}");
 }
 
+#[tokio::test]
+#[ignore = "requires a running game"]
+async fn should_diagnose_an_exact_order_through_the_tool_dispatcher() {
+    use dfcompanion::ai_tools::execute_named;
+    use dfcompanion::game_state::{GameState, LifecycleState, LifecycleStatus};
+
+    reload_lua_module();
+    let notifier = Notifier::new(NotificationHistory::new());
+    let session_id = GameState::new(
+        notifier.clone(),
+        tokio::sync::watch::channel(LifecycleStatus::default()).1,
+    )
+    .query_lifecycle()
+    .expect("Could not query the fortress")
+    .session_id
+    .expect("No fortress session is loaded");
+    let lifecycle = tokio::sync::watch::channel(LifecycleStatus {
+        state: LifecycleState::MapLoaded,
+        fortress_name: None,
+        session_id: Some(session_id),
+        fortress_persona_id: None,
+    })
+    .1;
+    let game = GameState::new(notifier, lifecycle);
+    let orders = game.list_work_orders(None, 0, 50).unwrap();
+    let orders = orders["work_orders"].as_array().unwrap();
+    let Some(order) = orders
+        .iter()
+        .find(|order| {
+            order["requirements"]
+                .as_array()
+                .is_some_and(|requirements| !requirements.is_empty())
+        })
+        .or_else(|| orders.first())
+    else {
+        println!("No manager orders in the loaded fortress");
+        return;
+    };
+    let order_id = order["id"].as_i64().unwrap();
+    let text = execute_named(
+        &game,
+        "diagnose_production_block",
+        serde_json::json!({"order_id": order_id}),
+    )
+    .await;
+    let result: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(result["work_orders"][0]["id"], order_id, "{result}");
+    assert_eq!(
+        result["source_coverage"]["work_orders"]["total_matching"], 1,
+        "{result}"
+    );
+    assert!(result["signals"].is_array(), "{result}");
+    if let Some(requirements) = result["work_orders"][0]["requirements"].as_array() {
+        for requirement in requirements {
+            assert!(requirement["stock"]["status"].is_string(), "{requirement}");
+            assert_eq!(
+                requirement["stock"]["eligibility"], "unknown",
+                "{requirement}"
+            );
+            assert_eq!(
+                requirement["stock"]["pathability"], "unknown",
+                "{requirement}"
+            );
+            if requirement["stock"]["status"] == "candidate_stock" {
+                assert!(
+                    requirement["stock"]["stockpiles"].is_array(),
+                    "{requirement}"
+                );
+            }
+        }
+    }
+}
+
 /// Every AI tool, through the same dispatcher the model uses.
 #[tokio::test]
 #[ignore = "requires a running game"]

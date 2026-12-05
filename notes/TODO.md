@@ -210,16 +210,6 @@ fortress-management questions.
   descriptions cannot rule out such identities; strange moods are unrelated.
   Verify visibility before exposing additional fields, and distinguish unknown
   or unavailable information from a confirmed absence.
-- Improve `diagnose_production_block` with a bounded per-requirement join
-  between job inputs, actual item stock (including items inside containers),
-  and directional workshop/stockpile links. Distinguish observed stock from
-  supply eligibility and pathability; never assert that a reagent is reachable
-  or a blockage is proven when filters, item restrictions, or paths are
-  unknown. Explain evidence and uncertainty.
-- Make production diagnostics filter orders and workshops before source
-  truncation, including exact IDs and material/production searches, and return
-  relevant stockpiles rather than an unfiltered dump. Preserve paging or
-  explicit coverage metadata so missing evidence is visible.
 - Add an item-instance query and optional fortress-wide inclusion of carried
   items. Results should identify holder/container, exact position, material,
   quality, wear, forbidden/reserved state and, where relevant, squad

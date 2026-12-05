@@ -112,6 +112,15 @@ explicit omitted-name count. Existing stockpile contents need not match current
 acceptance settings. These are observations of routing configuration, not a
 diagnosis of whether a specific job is currently satisfiable.
 
+Production diagnostics select orders and queued jobs before applying response
+limits and report coverage. Each supported input requirement includes visible
+candidate stock, including contained items, grouped by stockpile tile and
+annotated with direct workshop input links. Matching covers item type, subtype,
+material and reaction class, not all native restrictions. Candidate counts do
+not establish ownership, eligibility, pathability, or a production blockage;
+stockpile tile membership does not establish acceptance. Unknown filters and
+truncated requirements, jobs, orders and stockpile groups remain explicit.
+
 With `--trace-to-conversation`, a layer converts matching tracing events into
 Tracing `DisplayMessage` entries in notification history, prefixed with their log
 level. This layer and the optional `--trace-to-file` layer use `RUST_LOG`. Without

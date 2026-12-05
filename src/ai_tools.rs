@@ -933,7 +933,7 @@ fn registry() -> &'static [ToolSpec] {
             ),
             tool_with_validation(
                 "diagnose_production_block",
-                "Diagnose production blockers; IDs are internal, so identify workshops and stockpiles to players by name and location. Joins queued-job wait reasons and material delivery with matching manager orders, conditions, reaction inputs, and workshop/stockpile links and filters. Search matches workshop/job/order details. Supply search, workshop_id, or order_id. Signals are factual evidence, not a guaranteed complete cause.",
+                "Inspect production evidence; IDs are internal, so identify workshops and stockpiles to players by name and location. Searches all orders and workshop jobs before applying compact limits; check coverage and truncation. Per-requirement candidate stock includes container contents and direct input stockpile links, but unevaluated item restrictions, ownership and paths mean it is not proven usable or reachable. Quantities are item counts; job requirements use material dimensions. Signals and observed-stock condition comparisons are evidence, not proof of a blocker or order activation. Use get_reaction or list_stockpiles for additional detail. Supply search, workshop_id, or order_id.",
                 json!({
                     "search": {
                         "type": "string",

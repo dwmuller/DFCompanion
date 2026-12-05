@@ -1,5 +1,6 @@
 local common = require('dfcompanion.internal.common')
 local work = require('dfcompanion.internal.work')
+local items = require('dfcompanion.internal.items')
 local U = common.U
 local text = common.text
 local name_of = common.name_of
@@ -734,6 +735,326 @@ local function list_stockpiles(category, name, offset, limit)
     }, 'stockpiles', rows, offset, limit))
 end
 
+local MAX_DIAGNOSTIC_ORDERS = 3
+local MAX_DIAGNOSTIC_WORKSHOPS = 3
+local MAX_DIAGNOSTIC_JOBS = 2
+local MAX_DIAGNOSTIC_PILES = 3
+
+local function search_value(value, search)
+    if type(value) == 'string' then
+        return value:lower():find(search, 1, true) ~= nil
+    elseif type(value) == 'table' then
+        for _, child in pairs(value) do
+            if search_value(child, search) then return true end
+        end
+    end
+    return false
+end
+
+-- Select against complete source lists before applying any response limits.
+local function select_production_rows(workshops, orders, search, workshop_id, order_id)
+    local order_matches, job_order_matches = {}, {}
+    for _, order in ipairs(orders) do
+        if (not order_id or order.id == order_id)
+                and (search == '' or search_value(order, search)) then
+            order_matches[order.id] = true
+        end
+    end
+    local selected_workshops = {}
+    for _, workshop in ipairs(workshops) do
+        if not workshop_id or workshop.id == workshop_id then
+            local name_matches = search ~= '' and search_value(workshop.name, search)
+            local selected_jobs = {}
+            for _, job in ipairs(workshop.jobs) do
+                if (not order_id or job.order_id == order_id)
+                        and (search == '' or name_matches or search_value(job, search)
+                            or order_matches[job.order_id]) then
+                    table.insert(selected_jobs, job)
+                    if job.order_id then job_order_matches[job.order_id] = true end
+                end
+            end
+            local assigned_order = false
+            for _, order in ipairs(orders) do
+                if order.workshop_id == workshop.id
+                        and (not order_id or order.id == order_id)
+                        and (search == '' or name_matches or order_matches[order.id]) then
+                    assigned_order = true
+                    if name_matches then job_order_matches[order.id] = true end
+                end
+            end
+            if #selected_jobs > 0 or assigned_order
+                    or (not order_id and (workshop_id or name_matches)) then
+                workshop.jobs = selected_jobs
+                table.insert(selected_workshops, workshop)
+            end
+        end
+    end
+    local selected_orders = {}
+    for _, order in ipairs(orders) do
+        if (not order_id or order.id == order_id)
+                and (not workshop_id or order.workshop_id == workshop_id
+                    or job_order_matches[order.id])
+                and (search == '' or order_matches[order.id] or job_order_matches[order.id]) then
+            table.insert(selected_orders, order)
+        end
+    end
+    return selected_workshops, selected_orders
+end
+
+-- The supported predicates narrow candidates only; all other job filters
+-- remain unevaluated, and missing material metadata is not treated as a match.
+local function requirement_matches_item(requirement, item)
+    if requirement.item_type == df.item_type.NONE then
+        return nil
+    end
+    if item.item_type ~= requirement.item_type
+            or (requirement.item_subtype ~= -1 and item.subtype ~= requirement.item_subtype)
+            or (requirement.mat_type ~= -1 and item.mat_type ~= requirement.mat_type)
+            or (requirement.mat_index ~= -1 and item.mat_index ~= requirement.mat_index) then
+        return false
+    end
+    if requirement.reaction_class ~= '' then
+        if not item.reaction_classes then return nil end
+        return item.reaction_classes[requirement.reaction_class] == true
+    end
+    return true
+end
+
+local function diagnostic_stock(requirements)
+    local types, classes = {}, {}
+    for _, requirement in ipairs(requirements) do
+        if requirement.item_type ~= df.item_type.NONE then
+            types[requirement.item_type] = true
+            if requirement.reaction_class ~= '' then classes[requirement.item_type] = true end
+        end
+    end
+    local stock = {}
+    for _, item in ipairs(df.global.world.items.other.IN_PLAY) do
+        local item_type = item:getType()
+        if types[item_type] and items.is_stock(item) then
+            local x, y, z = dfhack.items.getPosition(item)
+            local row = {
+                item_type = item_type, subtype = item:getSubtype(),
+                mat_type = item:getMaterial(), mat_index = item:getMaterialIndex(),
+                quantity = item:getStackSize(), dimension = item:getTotalDimension(),
+                forbidden = item.flags.forbid, reserved = item.flags.in_job,
+                contained = dfhack.items.getContainer(item) ~= nil,
+                x = x, y = y, z = z,
+            }
+            if classes[item_type] then
+                local info = dfhack.matinfo.decode(item)
+                if info then
+                    row.reaction_classes = {}
+                    for _, class in ipairs(info.material.reaction_class) do
+                        row.reaction_classes[class.value] = true
+                    end
+                end
+            end
+            table.insert(stock, row)
+        end
+    end
+    return stock
+end
+
+local function diagnostic_pile_at(piles, cache, item)
+    local key = item.x .. ':' .. item.y .. ':' .. item.z
+    if cache[key] == nil then
+        local found = false
+        for _, pile in ipairs(piles) do
+            if zone_contains(pile, item.x, item.y, item.z) then
+                found = pile
+                break
+            end
+        end
+        cache[key] = found
+    end
+    return cache[key]
+end
+
+local function observe_requirement(requirement, stock, piles, pile_cache, input_links)
+    if requirement.item_type == df.item_type.NONE then
+        return {status = 'unsupported', reason = 'No concrete item type; native category filters are not evaluated.',
+            eligibility = 'unknown', pathability = 'unknown'}
+    end
+    if requirement.mat_type == -1 and requirement.mat_index ~= -1 then
+        return {status = 'unsupported', reason = 'Material index without a concrete material type.',
+            eligibility = 'unknown', pathability = 'unknown'}
+    end
+    local result = {
+        status = 'candidate_stock', quantity = 0, dimension = 0, stacks = 0,
+        eligibility = 'unknown', pathability = 'unknown',
+        forbidden_quantity = 0, reserved_quantity = 0, contained_quantity = 0,
+        unknown_material_stacks = 0, outside_stockpile_quantity = 0,
+        stockpiles = {},
+    }
+    local by_pile = {}
+    for _, item in ipairs(stock) do
+        local match = requirement_matches_item(requirement, item)
+        if match == nil then
+            result.unknown_material_stacks = result.unknown_material_stacks + 1
+        elseif match then
+            result.quantity = result.quantity + item.quantity
+            result.dimension = result.dimension + item.dimension
+            result.stacks = result.stacks + 1
+            if item.forbidden then result.forbidden_quantity = result.forbidden_quantity + item.quantity end
+            if item.reserved then result.reserved_quantity = result.reserved_quantity + item.quantity end
+            if item.contained then result.contained_quantity = result.contained_quantity + item.quantity end
+            local pile = diagnostic_pile_at(piles, pile_cache, item)
+            if pile then
+                local row = by_pile[pile.id]
+                if not row then
+                    row = {
+                        id = pile.id, name = text(dfhack.buildings.getName(pile)),
+                        position = {x = (pile.x1 + pile.x2) // 2, y = (pile.y1 + pile.y2) // 2, z = ui_z(pile.z)},
+                        quantity = 0, dimension = 0,
+                        input_link = input_links and input_links[pile.id] == true or nil,
+                    }
+                    if input_links and not input_links[pile.id] then row.input_link = false end
+                    by_pile[pile.id] = row
+                    table.insert(result.stockpiles, row)
+                end
+                row.quantity = row.quantity + item.quantity
+                row.dimension = row.dimension + item.dimension
+            else
+                result.outside_stockpile_quantity = result.outside_stockpile_quantity + item.quantity
+            end
+        end
+    end
+    table.sort(result.stockpiles, function(a, b)
+        if a.input_link ~= b.input_link then return a.input_link == true end
+        if a.quantity ~= b.quantity then return a.quantity > b.quantity end
+        return a.id < b.id
+    end)
+    result.stockpile_count = #result.stockpiles
+    while #result.stockpiles > MAX_DIAGNOSTIC_PILES do table.remove(result.stockpiles) end
+    result.stockpiles_truncated = result.stockpile_count > #result.stockpiles
+    return result
+end
+
+-- Returns a compact, explicitly incomplete join of selected production and
+-- visible candidate stock. The item scan includes container contents.
+local function diagnose_production_block(search, workshop_id, order_id)
+    search = (search or ''):lower():match('^%s*(.-)%s*$')
+    workshop_id = workshop_id ~= '' and tonumber(workshop_id) or nil
+    order_id = order_id ~= '' and tonumber(order_id) or nil
+    local counts = work.work_order_stock_counts()
+    local orders, native_orders, workshops, native_jobs = {}, {}, {}, {}
+    for _, order in ipairs(df.global.world.manager_orders.all) do
+        if not order_id or order.id == order_id then
+            local row = work.manager_order_row(order, counts)
+            native_orders[order.id] = order
+            table.insert(orders, row)
+        end
+    end
+    for _, building in ipairs(df.global.world.buildings.all) do
+        local kind = building:getType()
+        if (kind == df.building_type.Workshop or kind == df.building_type.Furnace)
+                and (not workshop_id or building.id == workshop_id) then
+            local row = {
+                id = building.id, name = text(dfhack.buildings.getName(building)),
+                position = {x = (building.x1 + building.x2) // 2,
+                    y = (building.y1 + building.y2) // 2, z = ui_z(building.z)},
+                finished = is_finished(building), job_count = #building.jobs, jobs = {},
+            }
+            for _, job in ipairs(building.jobs) do
+                if not order_id or job.order_id == order_id then
+                    local job_row = workshop_job_row(job)
+                    job_row.search_requirements = {}
+                    for _, requirement in ipairs(job.job_items.elements) do
+                        table.insert(job_row.search_requirements, work.item_requirement_row(
+                            requirement, nil, nil, requirement.reagent_index))
+                    end
+                    native_jobs[job.id] = job
+                    table.insert(row.jobs, job_row)
+                end
+            end
+            table.insert(workshops, row)
+        end
+    end
+    table.sort(orders, function(a, b) return a.id < b.id end)
+    table.sort(workshops, function(a, b) return a.id < b.id end)
+    workshops, orders = select_production_rows(workshops, orders, search, workshop_id, order_id)
+    local coverage = {
+        workshops = {total_matching = #workshops, included = math.min(#workshops, MAX_DIAGNOSTIC_WORKSHOPS)},
+        work_orders = {total_matching = #orders, included = math.min(#orders, MAX_DIAGNOSTIC_ORDERS)},
+    }
+    for _, value in pairs(coverage) do value.truncated = value.total_matching > value.included end
+    while #workshops > MAX_DIAGNOSTIC_WORKSHOPS do table.remove(workshops) end
+    while #orders > MAX_DIAGNOSTIC_ORDERS do table.remove(orders) end
+    local requirements = {}
+    for _, workshop in ipairs(workshops) do
+        workshop.matching_job_count = #workshop.jobs
+        workshop.jobs_truncated = #workshop.jobs > MAX_DIAGNOSTIC_JOBS
+        while #workshop.jobs > MAX_DIAGNOSTIC_JOBS do table.remove(workshop.jobs) end
+        for _, job in ipairs(workshop.jobs) do
+            job.search_requirements = nil
+            for _, requirement in ipairs(native_jobs[job.id].job_items.elements) do
+                table.insert(requirements, requirement)
+            end
+        end
+    end
+    for _, order in ipairs(orders) do
+        order.search_text = nil
+        local native = native_orders[order.id]
+        if native.items then
+            for _, requirement in ipairs(native.items.elements) do
+                table.insert(requirements, requirement)
+            end
+        end
+    end
+    local stock = diagnostic_stock(requirements)
+    local piles = df.global.world.buildings.other.STOCKPILE
+    local pile_cache = {}
+    local function links_for(id)
+        local building = id and df.building.find(id)
+        local links = building and building:getStockpileLinks()
+        if not links then return nil end
+        local ids = {}
+        for _, pile in ipairs(links.take_from_pile) do ids[pile.id] = true end
+        return ids, links
+    end
+    local function observe(rows, native, links)
+        for _, row in ipairs(rows or {}) do
+            row.stock = observe_requirement(native[row.index], stock, piles, pile_cache, links)
+        end
+    end
+    local function diagnostic_links(piles)
+        local rows = {}
+        for _, pile in ipairs(piles) do
+            local row = link_row(pile)
+            row.position = {x = (pile.x1 + pile.x2) // 2, y = (pile.y1 + pile.y2) // 2, z = ui_z(pile.z)}
+            table.insert(rows, row)
+        end
+        table.sort(rows, function(a, b) return a.id < b.id end)
+        local count = #rows
+        while #rows > MAX_DIAGNOSTIC_PILES do table.remove(rows) end
+        return rows, count, count > #rows
+    end
+    for _, workshop in ipairs(workshops) do
+        local links, native_links = links_for(workshop.id)
+        if native_links then
+            workshop.input_stockpiles, workshop.input_stockpile_count, workshop.input_stockpiles_truncated =
+                diagnostic_links(native_links.take_from_pile)
+            workshop.output_stockpiles, workshop.output_stockpile_count, workshop.output_stockpiles_truncated =
+                diagnostic_links(native_links.give_to_pile)
+        end
+        for _, job in ipairs(workshop.jobs) do
+            observe(job.requirements, native_jobs[job.id].job_items.elements, links)
+        end
+    end
+    for _, order in ipairs(orders) do
+        local native = native_orders[order.id]
+        if native.items then
+            observe(order.requirements, native.items.elements, links_for(order.workshop_id))
+        end
+    end
+    return reply({
+        search = search ~= '' and search or nil, workshop_id = workshop_id, order_id = order_id,
+        workshops = workshops, work_orders = orders, source_coverage = coverage,
+        notes = 'Selection scans all orders and workshop jobs before response limits. Requirement stock counts visible IN_PLAY items matching item type, subtype, material fields and reaction class, including container contents; other restrictions are not evaluated. Directly held, trader-flagged, removed and hidden items are excluded, but contents of carried or trader containers may remain. Stockpile location is based on resolved item position, not pile acceptance. input_link records only a direct take-from-pile link. Forbidden and reserved counts describe the item itself and can overlap. Ownership, container restrictions, supply eligibility and pathability are unknown; candidate stock is not proof of availability or a blockage. Quantities are item stack sizes; dimensions are separate and must not be compared as item counts.',
+    })
+end
+
 local M = {}
 M.housing = housing
 M.list_zones = list_zones
@@ -743,4 +1064,8 @@ M.building_counts = building_counts
 M.geometry_overview = geometry_overview
 M.geometry_places = geometry_places
 M.list_stockpiles = list_stockpiles
+M.diagnose_production_block = diagnose_production_block
+M.select_production_rows = select_production_rows
+M.requirement_matches_item = requirement_matches_item
+M.observe_requirement = observe_requirement
 return M

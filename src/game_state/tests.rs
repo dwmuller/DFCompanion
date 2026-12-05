@@ -423,7 +423,7 @@ fn should_preserve_nested_workshop_links_without_adding_top_level_fields() {
 }
 
 #[test]
-fn should_join_matching_job_requirements_to_their_manager_order() {
+fn should_report_job_wait_reasons_as_signals() {
     let workshops = vec![json!({
         "id": 10,
         "name": "Smelter",
@@ -443,46 +443,53 @@ fn should_join_matching_job_requirements_to_their_manager_order() {
         json!({"id": 8, "name": "Other order", "order_conditions": []}),
     ];
 
-    let (selected_workshops, selected_orders) =
-        filter_production_evidence(&workshops, &work_orders, Some("iron"), None, None);
-
-    assert_eq!(selected_workshops[0]["jobs"].as_array().unwrap().len(), 1);
-    assert_eq!(selected_workshops[0]["jobs"][0]["id"], 4);
-    assert_eq!(selected_orders.len(), 1);
-    assert_eq!(selected_orders[0]["id"], 7);
-    let signals = production_block_signals(&selected_workshops, &selected_orders);
+    let signals = production_block_signals(&workshops, &work_orders);
     assert_eq!(signals[0]["signal"], "wait_reason");
     assert_eq!(signals[0]["value"], "waiting_for_required_items");
 }
 
 #[test]
-fn should_scope_manager_orders_to_selected_workshop_and_surface_order_conditions() {
+fn should_surface_unsatisfied_manager_order_conditions_as_signals() {
     let workshops = vec![json!({
         "id": 10,
         "name": "Smelter",
         "jobs": [{"id": 4, "order_id": 7, "wait_reasons": [], "remaining_dimension": 0}]
     })];
-    let work_orders = vec![
-        json!({
-            "id": 7,
-            "workshop_id": 10,
-            "is_active": true,
-            "is_validated": true,
-            "order_conditions": [{"condition": "completed", "satisfied": false}]
-        }),
-        json!({"id": 8, "workshop_id": 11, "order_conditions": []}),
-    ];
+    let work_orders = vec![json!({
+        "id": 7,
+        "workshop_id": 10,
+        "is_active": true,
+        "is_validated": true,
+        "order_conditions": [{"condition": "completed", "satisfied": false}]
+    })];
 
-    let (selected_workshops, selected_orders) =
-        filter_production_evidence(&workshops, &work_orders, None, Some(10), None);
-
-    assert_eq!(selected_workshops.len(), 1);
-    assert_eq!(selected_orders.len(), 1);
-    assert_eq!(selected_orders[0]["id"], 7);
-    let signals = production_block_signals(&selected_workshops, &selected_orders);
+    let signals = production_block_signals(&workshops, &work_orders);
     assert_eq!(signals.len(), 1);
     assert_eq!(signals[0]["signal"], "unsatisfied_order_condition");
     assert_eq!(signals[0]["condition"], "completed");
+}
+
+#[test]
+fn should_restore_empty_candidate_stock_lists_in_diagnostics() {
+    let mut result = json!({
+        "workshops": [{"input_stockpiles": {}, "output_stockpiles": {}, "jobs": [
+            {"requirements": [{"flags": {}, "stock": {"stockpiles": {}}}]}
+        ]}],
+        "work_orders": [{"requirements": [{"flags": {}, "stock": {"stockpiles": {}}}]}]
+    });
+
+    restore_production_stock_lists(&mut result);
+
+    assert_eq!(result["workshops"][0]["input_stockpiles"], json!([]));
+    assert_eq!(result["workshops"][0]["output_stockpiles"], json!([]));
+    assert_eq!(
+        result["workshops"][0]["jobs"][0]["requirements"][0]["stock"]["stockpiles"],
+        json!([])
+    );
+    assert_eq!(
+        result["work_orders"][0]["requirements"][0]["stock"]["stockpiles"],
+        json!([])
+    );
 }
 
 #[test]

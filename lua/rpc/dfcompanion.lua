@@ -42,6 +42,7 @@ local exports = {
     list_zones = modules.places,
     list_locations = modules.places,
     list_workshops = modules.places,
+    diagnose_production_block = modules.places,
     building_counts = modules.places,
     geometry_overview = modules.places,
     geometry_places = modules.places,

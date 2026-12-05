@@ -532,7 +532,7 @@ local function manager_order_row(order, counts)
             table.insert(search_parts, category)
         end
     end
-    for _, requirement in ipairs(row.requirements or {}) do
+    local function add_requirement_search(requirement)
         for _, key in ipairs({
             'item_type', 'item_subtype', 'material', 'bearing',
             'reaction_class', 'reaction_product', 'tool', 'reagent',
@@ -545,28 +545,22 @@ local function manager_order_row(order, counts)
         for _, flag in ipairs(requirement.flags) do
             table.insert(search_parts, flag)
         end
+        for _, reagent in ipairs(requirement.contains or {}) do
+            table.insert(search_parts, reagent)
+        end
+    end
+    if order.items and order.items.elements then
+        for _, item in ipairs(order.items.elements) do
+            add_requirement_search(item_requirement_row(item, nil, nil, item.reagent_index))
+        end
     end
     local condition_count = 0
     for _, condition in ipairs(order.item_conditions) do
         condition_count = condition_count + 1
+        local condition_row = item_order_condition(order, condition, counts)
+        add_requirement_search(condition_row)
         if condition_count <= MAX_WORK_ORDER_CONDITIONS then
-            local condition_row = item_order_condition(order, condition, counts)
             table.insert(row.item_conditions, condition_row)
-            for _, key in ipairs({
-                'item_type', 'item_subtype', 'material', 'bearing',
-                'reaction_class', 'reaction_product', 'tool', 'reagent',
-                'reaction',
-            }) do
-                if condition_row[key] then
-                    table.insert(search_parts, condition_row[key])
-                end
-            end
-            for _, flag in ipairs(condition_row.flags) do
-                table.insert(search_parts, flag)
-            end
-            for _, reagent in ipairs(condition_row.contains or {}) do
-                table.insert(search_parts, reagent)
-            end
         end
     end
     condition_count = 0
@@ -792,4 +786,6 @@ M.add_stock_count = add_stock_count
 M.condition_role = condition_role
 M.get_reaction = list_reactions
 M.reaction_summary = reaction_summary
+M.manager_order_row = manager_order_row
+M.work_order_stock_counts = work_order_stock_counts
 return M
