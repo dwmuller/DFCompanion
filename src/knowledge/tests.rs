@@ -112,6 +112,49 @@ fn should_restore_bundled_article_when_disk_override_is_removed() {
 }
 
 #[test]
+fn should_report_effective_changes_when_articles_and_overrides_change() {
+    let root = directory();
+    let base = KnowledgeBase::load(Some(root.clone())).unwrap();
+    let before = base.articles().unwrap();
+    let added = article();
+    let mut override_article = base.bundled[0].clone();
+    override_article.text = "Updated reference".into();
+    write_article(&root, &added);
+    write_article(&root, &override_article);
+    base.refresh().unwrap();
+    let edited = base.articles().unwrap();
+    let changes = KnowledgeChanges::between(&before, &edited);
+    assert_eq!(changes.articles[&added.id].change, "added");
+    assert_eq!(changes.articles[&override_article.id].change, "updated");
+    assert!(KnowledgeChanges::between(&edited, &edited).is_empty());
+
+    fs::remove_file(root.join("articles").join(format!("{}.md", added.id))).unwrap();
+    fs::remove_file(
+        root.join("articles")
+            .join(format!("{}.md", override_article.id)),
+    )
+    .unwrap();
+    base.refresh().unwrap();
+    let changes = KnowledgeChanges::between(&edited, &base.articles().unwrap());
+    assert_eq!(changes.articles[&added.id].change, "removed");
+    assert_eq!(changes.articles[&override_article.id].change, "updated");
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn should_mark_overflow_when_too_many_articles_change() {
+    let after: Vec<_> = (0..MAX_REPORTED_CHANGES + 1)
+        .map(|index| Article {
+            id: format!("article-{index}"),
+            ..article()
+        })
+        .collect();
+    let changes = KnowledgeChanges::between(&[], &after);
+    assert_eq!(changes.articles.len(), MAX_REPORTED_CHANGES);
+    assert!(changes.additional_changes_omitted);
+}
+
+#[test]
 fn should_report_invalid_override_and_restore_bundled_article() {
     let root = directory();
     let base = KnowledgeBase::load(Some(root.clone())).unwrap();

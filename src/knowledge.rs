@@ -91,6 +91,7 @@ const BUNDLED: &[(&str, &str)] = &[
 const MAX_ARTICLE_BYTES: usize = 16 * 1024;
 const MAX_TITLE_BYTES: usize = 128;
 const MAX_ID_BYTES: usize = 80;
+const MAX_REPORTED_CHANGES: usize = 16;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -105,6 +106,66 @@ pub struct Article {
     #[serde(default)]
     pub keywords: Vec<String>,
     pub text: String,
+}
+
+#[derive(Clone, Debug, Serialize, PartialEq, Eq)]
+pub struct ArticleChange {
+    pub id: String,
+    pub title: String,
+    pub change: &'static str,
+}
+
+/// Coalesces changes while bounding the size of an automatic report.
+#[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
+pub struct KnowledgeChanges {
+    pub articles: BTreeMap<String, ArticleChange>,
+    pub additional_changes_omitted: bool,
+}
+
+impl KnowledgeChanges {
+    pub fn between(before: &[Article], after: &[Article]) -> Self {
+        let before: BTreeMap<_, _> = before
+            .iter()
+            .map(|article| (&article.id, article))
+            .collect();
+        let after: BTreeMap<_, _> = after.iter().map(|article| (&article.id, article)).collect();
+        let mut changes = Self::default();
+        for id in before.keys().chain(after.keys()).collect::<BTreeSet<_>>() {
+            let old = before.get(*id);
+            let new = after.get(*id);
+            let (article, change) = match (old, new) {
+                (None, Some(article)) => (*article, "added"),
+                (Some(article), None) => (*article, "removed"),
+                (Some(old), Some(new)) if old != new => (*new, "updated"),
+                _ => continue,
+            };
+            changes.insert(ArticleChange {
+                id: article.id.clone(),
+                title: article.title.clone(),
+                change,
+            });
+        }
+        changes
+    }
+
+    fn insert(&mut self, change: ArticleChange) {
+        if self.articles.contains_key(&change.id) || self.articles.len() < MAX_REPORTED_CHANGES {
+            self.articles.insert(change.id.clone(), change);
+        } else {
+            self.additional_changes_omitted = true;
+        }
+    }
+
+    pub fn merge(&mut self, other: Self) {
+        for change in other.articles.into_values() {
+            self.insert(change);
+        }
+        self.additional_changes_omitted |= other.additional_changes_omitted;
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.articles.is_empty() && !self.additional_changes_omitted
+    }
 }
 
 #[derive(Deserialize)]

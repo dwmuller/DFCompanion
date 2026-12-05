@@ -199,6 +199,12 @@ tools exposed to the in-game Companion.
 ### On-demand external inspection
 
 The workspace/development AI replaces the removed in-app Knowledge Researcher.
+With `--research`, effective article changes observed during the process are
+coalesced into bounded reports for the Companion. These reports follow the same
+automatic-turn controls as game reports, and wait for a loaded fortress and
+restored chat state. Pending knowledge reports survive fortress activation
+changes in memory, but do not survive a process restart or detect offline edits.
+Article content remains untrusted reference material.
 The development MCP server remains a small PowerShell transport; Rust owns
 runtime state and read-only tool execution. "Eavesdrop" is an on-demand review
 workflow documented in repository instructions, not a background agent or a

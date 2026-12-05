@@ -90,6 +90,11 @@ pub enum ChatEvent {
         event: GameEvent,
         id: Option<NotificationId>,
     },
+    /// An effective knowledge-library change, queued like a game report.
+    KnowledgeUpdate {
+        changes: crate::knowledge::KnowledgeChanges,
+        id: Option<NotificationId>,
+    },
     /// The time to flush game reports arrived. See [`Session::flush_deadline`].
     FlushDue,
     /// The time for a periodic check arrived. See [`Session::check_deadline`].
@@ -406,8 +411,32 @@ impl ChatSession {
     pub fn pending_report_count(&self) -> usize {
         self.queue
             .iter()
-            .filter(|i| matches!(i, AiInput::GameReport { .. }))
+            .filter(|i| {
+                matches!(
+                    i,
+                    AiInput::GameReport { .. } | AiInput::KnowledgeUpdate { .. }
+                )
+            })
             .count()
+    }
+
+    pub fn pending_knowledge_changes(&self) -> crate::knowledge::KnowledgeChanges {
+        let mut changes = crate::knowledge::KnowledgeChanges::default();
+        for input in &self.queue {
+            if let AiInput::KnowledgeUpdate {
+                changes: update, ..
+            } = input
+            {
+                changes.merge(update.clone());
+            }
+        }
+        changes
+    }
+
+    pub fn has_pending_knowledge_changes(&self) -> bool {
+        self.queue
+            .iter()
+            .any(|input| matches!(input, AiInput::KnowledgeUpdate { .. }))
     }
 
     pub fn pending_user_message_count(&self) -> usize {
@@ -472,6 +501,13 @@ impl ChatSession {
                     "Handling game report"
                 );
                 self.queue.push_back(AiInput::GameReport { event, id });
+                if !self.paused {
+                    self.flush_at.get_or_insert(context.now + EVENT_FLUSH_DELAY);
+                }
+            }
+            ChatEvent::KnowledgeUpdate { changes, id } => {
+                self.queue
+                    .push_back(AiInput::KnowledgeUpdate { changes, id });
                 if !self.paused {
                     self.flush_at.get_or_insert(context.now + EVENT_FLUSH_DELAY);
                 }
@@ -1201,11 +1237,12 @@ impl ChatSession {
         effects.push(ChatEffect::PersistChatState(
             self.persisted_state(context.next_note_id),
         ));
-        if !self
-            .queue
-            .iter()
-            .any(|input| matches!(input, AiInput::GameReport { .. }))
-        {
+        if !self.queue.iter().any(|input| {
+            matches!(
+                input,
+                AiInput::GameReport { .. } | AiInput::KnowledgeUpdate { .. }
+            )
+        }) {
             self.flush_at = None;
         }
         if !self.queue.is_empty() {

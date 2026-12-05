@@ -137,6 +137,20 @@ fn game_report(text: &str, id: u64) -> ChatEvent {
     }
 }
 
+fn knowledge_update(id: u64) -> ChatEvent {
+    let article = crate::knowledge::Article {
+        id: "new-reference".into(),
+        title: "New reference".into(),
+        sources: Vec::new(),
+        keywords: Vec::new(),
+        text: "Reference text".into(),
+    };
+    ChatEvent::KnowledgeUpdate {
+        changes: crate::knowledge::KnowledgeChanges::between(&[], &[article]),
+        id: Some(NotificationId(id)),
+    }
+}
+
 /// The turn an effect list starts, if it starts one.
 fn started_turn(effects: &[ChatEffect]) -> Option<(u64, Prompt, History, CancellationToken)> {
     effects.iter().find_map(|effect| match effect {
@@ -737,6 +751,33 @@ fn flushing_does_nothing_when_event_turns_are_off() {
     // The report stays queued for the next turn.
     assert_eq!(session.pending_report_count(), 1);
     assert_eq!(session.flush_deadline(), None);
+}
+
+#[test]
+fn should_queue_knowledge_update_like_a_report_when_event_turns_are_off() {
+    let now = Instant::now();
+    let mut session = ChatSession::new(now);
+    let mut off = context(now);
+    off.event_turns = false;
+    session.handle(&off, knowledge_update(1));
+    assert!(started_turn(&session.handle(&off, ChatEvent::FlushDue)).is_none());
+    assert_eq!(session.pending_report_count(), 1);
+    let (_, prompt, ..) = started_turn(&session.handle(&off, user("question", 2))).unwrap();
+    assert_eq!(prompt.kind, crate::ai::PromptKind::Automated);
+    assert_eq!(prompt.included_inputs, 1);
+    assert_eq!(prompt.through, Some(NotificationId(1)));
+}
+
+#[test]
+fn should_keep_pending_knowledge_changes_available_during_an_in_flight_turn() {
+    let now = Instant::now();
+    let mut session = ChatSession::new(now);
+    session.handle(&context(now), knowledge_update(1));
+    session.handle(&context(now), ChatEvent::FlushDue);
+    assert!(session
+        .pending_knowledge_changes()
+        .articles
+        .contains_key("new-reference"));
 }
 
 #[test]

@@ -5,16 +5,13 @@
 - Finish fortress save/reload and game-rollback acceptance for
   [append-only notes and fortress history](./append-only-notes.md).
   Player creation/marking commands remain a follow-up.
-- Exercise the development MCP eavesdrop workflow after rebuilding/restarting
-  Companion and reloading the project MCP server. Check recent activity,
-  operation/notification correlation, slow and suppressed turns, rollback and
-  fortress changes in live play. Use `--capture-tool-evidence` at launch when
-  tool payload excerpts are wanted; earlier interactions cannot be recovered.
-  Validate compact conversation/operation/telemetry views and their continuations
-  after both reloads. Recent-chat analysis should stay inside MCP tool calls,
-  without temporary-file projections or ad hoc terminal summarization. Compare
-  final escaped response sizes, selected evidence pages and reset/eviction gaps
-  in live use; subprocess and synthetic runtime tests do not prove client reload.
+- Exercise the remaining development MCP eavesdrop scenarios: live rollback,
+  switching fortress saves, actual retention eviction, and view continuations
+  after reloading the project MCP server. Compare final escaped response sizes
+  and selected evidence pages in live use. Use `--capture-tool-evidence` at
+  launch when tool payload excerpts are wanted; earlier interactions cannot be
+  recovered. Keep recent-chat analysis inside MCP tool calls, without
+  temporary-file projections or ad hoc terminal summarization.
 - Collect Companion telemetry in live play before tightening limits. Review
   per-request estimate error, long-latency tails, tool-result contributions,
   guard hits, first-attempt versus recovered success, and compaction size/cache
@@ -50,8 +47,8 @@
   in 81 game-report turns; a later live snapshot showed tool use and note edits
   during report turns, but still contained unsupported conclusions and repeated
   low-value commentary. Prompt changes are not proof of improvement.
-- Exercise knowledge search in live play. Verify external editing and reload,
-  including updates to bundled articles. Review and refine the sourced articles,
+- Exercise knowledge search in live play and check whether article updates
+  prompt appropriate note corrections. Review and refine the sourced articles,
   especially how recipe fuel appears in actual tool output and the causes of
   missing death announcements; check attribution and licensing before bundling
   additional material.

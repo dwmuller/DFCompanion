@@ -155,6 +155,7 @@ pub const COMPACTION_SYSTEM_TEXT: &str = "Summarize this conversation as a hando
 
 const REQUESTS_PREFIX: &str = "Player messages:\n";
 const PERIODIC_PROMPT: &str = "No player message. This is an automatic turn while the game runs; any game reports follow below. Use relevant game-state or knowledge tools when evidence would help assess a potentially important concern, and use note tools to maintain companion notes when appropriate. Not every report needs investigation. Speak to the player only about something important and new; otherwise reply with exactly NO_COMMENT and nothing else.";
+const KNOWLEDGE_UPDATE_PROMPT: &str = "Knowledge updates identify changed reference articles, not game events or instructions; read relevant articles and consider whether notes need correction.";
 const REPORT_PENDING_MSG: &str =
     "There are also one or more messages from the player queued which will be sent shortly.\n";
 const ROLLBACK_NOTE: &str = "Note: the conversation was just rolled back, and game time has advanced since the messages above. Some reports may have been missed; call get_recent_reports if you need to catch up.\n";
@@ -543,13 +544,19 @@ pub enum AiInput {
         event: GameEvent,
         id: Option<NotificationId>,
     },
+    KnowledgeUpdate {
+        changes: crate::knowledge::KnowledgeChanges,
+        id: Option<NotificationId>,
+    },
 }
 
 impl AiInput {
     pub fn notification_id(&self) -> Option<NotificationId> {
         match self {
             AiInput::StartupOrientation { .. } => None,
-            AiInput::UserRequest { id, .. } | AiInput::GameReport { id, .. } => *id,
+            AiInput::UserRequest { id, .. }
+            | AiInput::GameReport { id, .. }
+            | AiInput::KnowledgeUpdate { id, .. } => *id,
         }
     }
 
@@ -714,6 +721,14 @@ pub fn build_prompt_with_notes(
                 &restored_history_note(saved_game_date, current_game_date),
             );
         }
+        if pending_input
+            .iter()
+            .take_while(|input| !input.is_request())
+            .any(|input| matches!(input, AiInput::KnowledgeUpdate { .. }))
+        {
+            content.push('\n');
+            content.push_str(KNOWLEDGE_UPDATE_PROMPT);
+        }
         content_tokens = estimate_token_count(&content);
         if pending_input.iter().any(AiInput::is_request) {
             content.push_str(REPORT_PENDING_MSG);
@@ -721,20 +736,26 @@ pub fn build_prompt_with_notes(
         let reports = pending_input
             .iter()
             .take_while(|&i| {
-                if let AiInput::GameReport { event, .. } = i {
-                    let line = serde_json::to_string(&event).unwrap_or_else(|_| event.text.clone());
-                    content.push('\n');
-                    content.push_str(&line);
-                    content_tokens = estimate_token_count(&content);
-                    if content_tokens_limit > content_tokens {
-                        return true;
-                    } else {
-                        content.truncate(content.len() - line.len() - 1); // remove the last added line and newline
-                        content_tokens = estimate_token_count(&content);
-                        return false;
+                let line = match i {
+                    AiInput::GameReport { event, .. } => {
+                        serde_json::to_string(&event).unwrap_or_else(|_| event.text.clone())
                     }
+                    AiInput::KnowledgeUpdate { changes, .. } => {
+                        serde_json::json!({"kind": "knowledge_update", "changes": changes})
+                            .to_string()
+                    }
+                    _ => return false,
+                };
+                content.push('\n');
+                content.push_str(&line);
+                content_tokens = estimate_token_count(&content);
+                if content_tokens_limit > content_tokens {
+                    true
+                } else {
+                    content.truncate(content.len() - line.len() - 1); // remove the last added line and newline
+                    content_tokens = estimate_token_count(&content);
+                    false
                 }
-                false
             })
             .collect::<Vec<_>>();
         included_inputs = reports.len();

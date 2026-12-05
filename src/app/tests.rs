@@ -68,6 +68,187 @@ async fn should_reload_article_when_an_invalid_disk_file_is_corrected() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+#[tokio::test]
+async fn should_defer_live_knowledge_changes_until_a_fortress_is_loaded() {
+    let root = std::env::temp_dir().join(format!("dfcompanion-kb-watch-{}", rand::random::<u64>()));
+    let knowledge = crate::knowledge::KnowledgeBase::load(Some(root.clone())).unwrap();
+    let (mut app, queue_rx) = CompanionApp::new();
+    Arc::get_mut(&mut app).unwrap().ai.knowledge = Arc::new(knowledge);
+    let mut changed = app.knowledge_changed.subscribe();
+    let mut notifications = app.history.subscribe(None).1;
+    let watcher = tokio::spawn(app.clone().run_knowledge_watcher());
+    let worker = tokio::spawn(app.clone().run_companion_worker(queue_rx));
+    std::fs::write(
+        root.join("articles").join("new-reference.md"),
+        "+++\ntitle = \"New reference\"\n+++\n\nReference content.\n",
+    )
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(8), changed.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(app.pending_report_count(), 0);
+    assert!(app
+        .pending_knowledge
+        .lock()
+        .unwrap()
+        .articles
+        .contains_key("new-reference"));
+
+    app.queue_tx
+        .try_send_lifecycle(LifecycleEvent::Snapshot(LifecycleSnapshot {
+            world_loaded: true,
+            map_loaded: true,
+            fortress_name: "Test fortress".into(),
+            session_id: Some("a".into()),
+            fortress_persona_id: None,
+        }))
+        .unwrap();
+    app.queue_tx
+        .try_send_chat_state_loaded(1, "a".into(), Ok(None))
+        .unwrap();
+    let notice = tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let notice = recv_kind(&mut notifications, DisplayMessageKind::Status).await;
+            if notice.text.contains("Knowledge articles changed") {
+                break notice;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(notice.text.contains("new-reference (added)"));
+    assert_eq!(app.pending_report_count(), 1);
+    assert!(app.pending_knowledge.lock().unwrap().is_empty());
+    watcher.abort();
+    worker.abort();
+    let _ = watcher.await;
+    let _ = worker.await;
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[tokio::test]
+async fn should_requeue_pending_knowledge_after_fortress_changes() {
+    let (app, queue_rx) = CompanionApp::new();
+    app.update_lifecycle(true, true, Some("Old fortress".into()), Some("a".into()));
+    let article = crate::knowledge::Article {
+        id: "reference".into(),
+        title: "Reference".into(),
+        sources: Vec::new(),
+        keywords: Vec::new(),
+        text: "Reference text".into(),
+    };
+    app.pending_knowledge
+        .lock()
+        .unwrap()
+        .merge(crate::knowledge::KnowledgeChanges::between(&[], &[article]));
+    app.deliver_pending_knowledge();
+    assert_eq!(app.pending_report_count(), 1);
+    let mut notifications = app.history.subscribe(None).1;
+    app.queue_tx
+        .try_send_lifecycle(LifecycleEvent::Snapshot(LifecycleSnapshot {
+            world_loaded: true,
+            map_loaded: true,
+            fortress_name: "New fortress".into(),
+            session_id: Some("b".into()),
+            fortress_persona_id: None,
+        }))
+        .unwrap();
+    app.queue_tx
+        .try_send_chat_state_loaded(1, "b".into(), Ok(None))
+        .unwrap();
+    let worker = tokio::spawn(app.clone().run_companion_worker(queue_rx));
+    let notice = tokio::time::timeout(Duration::from_secs(8), async {
+        loop {
+            let notice = recv_kind(&mut notifications, DisplayMessageKind::Status).await;
+            if notice.text.contains("Knowledge articles changed") {
+                break notice;
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(notice.text.contains("reference (added)"));
+    assert_eq!(app.lifecycle().session_id.as_deref(), Some("b"));
+    assert_eq!(app.pending_report_count(), 1);
+    worker.abort();
+    let _ = worker.await;
+}
+
+#[test]
+fn should_split_knowledge_updates_into_small_report_inputs() {
+    let (app, _) = CompanionApp::new();
+    let articles: Vec<_> = (0..3)
+        .map(|index| crate::knowledge::Article {
+            id: format!("reference-{index}"),
+            title: "Reference".into(),
+            sources: Vec::new(),
+            keywords: Vec::new(),
+            text: "Reference text".into(),
+        })
+        .collect();
+    app.pending_knowledge
+        .lock()
+        .unwrap()
+        .merge(crate::knowledge::KnowledgeChanges::between(&[], &articles));
+    app.deliver_pending_knowledge();
+    assert_eq!(app.pending_report_count(), 2);
+    assert_eq!(
+        app.session
+            .lock()
+            .unwrap()
+            .pending_knowledge_changes()
+            .articles
+            .len(),
+        3
+    );
+}
+
+#[test]
+fn should_coalesce_new_knowledge_while_earlier_updates_are_pending() {
+    let (app, _) = CompanionApp::new();
+    let article = crate::knowledge::Article {
+        id: "reference".into(),
+        title: "Reference".into(),
+        sources: Vec::new(),
+        keywords: Vec::new(),
+        text: "Reference text".into(),
+    };
+    app.pending_knowledge
+        .lock()
+        .unwrap()
+        .merge(crate::knowledge::KnowledgeChanges::between(
+            &[],
+            std::slice::from_ref(&article),
+        ));
+    app.deliver_pending_knowledge();
+    let mut updated = article.clone();
+    updated.text = "Updated reference".into();
+    app.pending_knowledge
+        .lock()
+        .unwrap()
+        .merge(crate::knowledge::KnowledgeChanges::between(
+            &[article],
+            &[updated],
+        ));
+    app.deliver_pending_knowledge();
+    assert_eq!(app.pending_report_count(), 1);
+    assert_eq!(
+        app.pending_knowledge.lock().unwrap().articles["reference"].change,
+        "updated"
+    );
+    let mut changed = app.knowledge_changed.subscribe();
+    app.dispatch(chat_session::ChatEvent::Rollback {
+        target: app.pending_through().unwrap(),
+        editor_text: String::new(),
+    });
+    assert!(changed.has_changed().unwrap());
+    changed.borrow_and_update();
+    app.deliver_pending_knowledge();
+    assert_eq!(app.pending_report_count(), 1);
+    assert!(app.pending_knowledge.lock().unwrap().is_empty());
+}
+
 #[test]
 fn blocked_warning_does_not_claim_to_pause_an_already_paused_game() {
     let paused = blocked_warning_message("AI request failed.", Ok(true));

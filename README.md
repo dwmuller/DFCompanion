@@ -240,6 +240,13 @@ that directory if needed. Additions, edits, and deletions are picked up
 automatically. A valid disk article overrides its bundled counterpart with the
 same ID; deleting it or making it invalid falls back to the bundled version.
 Invalid files are reported. Without the flag, only bundled articles are loaded.
+While live loading is enabled, effective article additions, updates, and removals
+are reported to the AI like game reports. Changes observed without a loaded
+fortress wait for the next one; queued notices and changes during downtime are
+not retained across Companion restarts. Automatic turns follow the game-report
+setting, and a silent response does not itself preserve awareness in history.
+Coalesced batches identify up to 16 articles and explicitly flag additional
+changes if that limit is exceeded.
 Use normal development tools and Git to create and review articles; the
 Companion cannot create them.
 

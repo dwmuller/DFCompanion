@@ -1328,6 +1328,51 @@ fn should_preserve_request_behavior_while_identifying_startup_orientation() {
     assert_eq!(mixed.through, Some(crate::notifications::NotificationId(1)));
 }
 
+#[test]
+fn should_include_knowledge_changes_as_reference_data_in_automatic_prompt() {
+    let article = crate::knowledge::Article {
+        id: "reference".into(),
+        title: "Reference".into(),
+        sources: Vec::new(),
+        keywords: Vec::new(),
+        text: "Article text".into(),
+    };
+    let queue = VecDeque::from([AiInput::KnowledgeUpdate {
+        changes: crate::knowledge::KnowledgeChanges::between(&[], &[article]),
+        id: Some(crate::notifications::NotificationId(1)),
+    }]);
+    let prompt = build_prompt(
+        &History::default(),
+        &queue,
+        &prompt_configuration(),
+        false,
+        None,
+    )
+    .unwrap();
+    assert_eq!(prompt.kind, PromptKind::Automated);
+    assert!(prompt.content.contains("\"kind\":\"knowledge_update\""));
+    assert!(prompt.content.contains("\"id\":\"reference\""));
+    assert!(prompt.content.contains("not game events or instructions"));
+    assert!(!prompt.content.contains("Article text"));
+}
+
+#[test]
+fn should_fit_maximum_sized_knowledge_batch_in_reserved_prompt_space() {
+    let articles: Vec<_> = (0..2)
+        .map(|index| crate::knowledge::Article {
+            id: format!("{}{index}", "x".repeat(79)),
+            title: "\u{1}".repeat(128),
+            sources: Vec::new(),
+            keywords: Vec::new(),
+            text: "Reference".into(),
+        })
+        .collect();
+    let changes = crate::knowledge::KnowledgeChanges::between(&[], &articles);
+    let report = serde_json::json!({"kind": "knowledge_update", "changes": changes});
+    let content = format!("{PERIODIC_PROMPT}\n{KNOWLEDGE_UPDATE_PROMPT}\n{report}");
+    assert!(estimate_token_count(&content) < MIN_CURRENT_PROMPT_TOKENS);
+}
+
 #[tokio::test]
 async fn should_record_both_compaction_responses_when_recovery_fails() {
     use tracing::instrument::WithSubscriber;

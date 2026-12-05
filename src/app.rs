@@ -26,6 +26,7 @@ const EVENT_QUEUE_CAPACITY: usize = 50;
 /// arrives, so the state stays current even if the companion starts mid-game.
 const LIFECYCLE_POLL_INTERVAL: Duration = Duration::from_secs(20);
 const CHAT_RESTORE_RETRY_INTERVAL: Duration = Duration::from_secs(5);
+const KNOWLEDGE_REPORT_ARTICLES: usize = 2;
 
 const ORIENT_MESSAGE: &str = "[Automatic session start] You are now connected to the player's Dwarf Fortress game. Use the read-only game-state tools to get your bearings on the fortress, then give the player a brief greeting and summary of its situation.";
 
@@ -66,6 +67,8 @@ pub struct CompanionApp {
     game_state: GameState,
     chat_state: watch::Sender<ChatState>,
     rollback_floor: watch::Sender<Option<NotificationId>>,
+    pending_knowledge: Mutex<crate::knowledge::KnowledgeChanges>,
+    knowledge_changed: watch::Sender<()>,
     /// How far the game has loaded, kept current by the Lua push and the
     /// lifecycle poller. Read by tools to gate fort queries.
     lifecycle: watch::Sender<LifecycleStatus>,
@@ -140,6 +143,8 @@ impl CompanionApp {
                 game_state,
                 chat_state: watch::channel(ChatState::Idle).0,
                 rollback_floor: watch::channel(None).0,
+                pending_knowledge: Mutex::new(crate::knowledge::KnowledgeChanges::default()),
+                knowledge_changed: watch::channel(()).0,
                 lifecycle,
             }),
             EventReceiver {
@@ -157,12 +162,32 @@ impl CompanionApp {
         if !self.ai.knowledge.live_loading_enabled() {
             return;
         }
+        let mut articles = match self.ai.knowledge.articles() {
+            Ok(articles) => articles,
+            Err(error) => {
+                self.notifier
+                    .notify(DisplayMessage::new(DisplayMessageKind::Warning, error));
+                return;
+            }
+        };
         let mut previous = std::collections::BTreeSet::new();
         loop {
             let knowledge = self.ai.knowledge.clone();
-            let result = tokio::task::spawn_blocking(move || knowledge.refresh()).await;
+            let result = tokio::task::spawn_blocking(move || {
+                let errors = knowledge.refresh()?;
+                Ok::<_, String>((errors, knowledge.articles()?))
+            })
+            .await;
             let errors: std::collections::BTreeSet<String> = match result {
-                Ok(Ok(errors)) => errors.into_iter().collect(),
+                Ok(Ok((errors, current))) => {
+                    let changes = crate::knowledge::KnowledgeChanges::between(&articles, &current);
+                    articles = current;
+                    if !changes.is_empty() {
+                        self.pending_knowledge.lock().unwrap().merge(changes);
+                        self.knowledge_changed.send_modify(|_| {});
+                    }
+                    errors.into_iter().collect()
+                }
                 Ok(Err(error)) => [error].into_iter().collect(),
                 Err(error) => [format!("Could not refresh knowledge articles: {error}")]
                     .into_iter()
@@ -174,6 +199,47 @@ impl CompanionApp {
             }
             previous = errors;
             tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    }
+
+    fn deliver_pending_knowledge(self: &Arc<Self>) {
+        if self.session.lock().unwrap().has_pending_knowledge_changes() {
+            return;
+        }
+        let changes = std::mem::take(&mut *self.pending_knowledge.lock().unwrap());
+        if changes.is_empty() {
+            return;
+        }
+        let mut articles = changes.articles.into_iter().peekable();
+        loop {
+            let batch = crate::knowledge::KnowledgeChanges {
+                articles: articles.by_ref().take(KNOWLEDGE_REPORT_ARTICLES).collect(),
+                additional_changes_omitted: articles.peek().is_none()
+                    && changes.additional_changes_omitted,
+            };
+            let mut text = String::from("Knowledge articles changed: ");
+            text.push_str(
+                &batch
+                    .articles
+                    .values()
+                    .map(|change| format!("{} ({})", change.id, change.change))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            );
+            if batch.additional_changes_omitted {
+                text.push_str("; additional changes omitted");
+            }
+            let id = self.notifier.notify(
+                DisplayMessage::new(DisplayMessageKind::Status, text)
+                    .with_input_state(InputState::Pending),
+            );
+            self.dispatch(chat_session::ChatEvent::KnowledgeUpdate {
+                changes: batch,
+                id: Some(id),
+            });
+            if articles.peek().is_none() {
+                break;
+            }
         }
     }
 
@@ -466,6 +532,11 @@ impl CompanionApp {
         for effect in effects {
             self.perform(effect);
         }
+        if !session.has_pending_knowledge_changes()
+            && !self.pending_knowledge.lock().unwrap().is_empty()
+        {
+            self.knowledge_changed.send_modify(|_| {});
+        }
         inspected
     }
 
@@ -688,12 +759,19 @@ impl CompanionApp {
     /// message, so a broken configuration cannot flood the chat or burn
     /// requests.
     pub async fn run_companion_worker(self: Arc<CompanionApp>, mut queue_rx: EventReceiver) {
+        let mut knowledge_changed = self.knowledge_changed.subscribe();
         let mut restoring_chat: Option<PendingChatRestore> = None;
         let mut next_save_id = 0;
         let mut save_in_flight: Option<u64> = None;
         let mut pending_save: Option<ChatSaveRequest> = None;
         let mut clearing: Option<PendingChatClear> = None;
         loop {
+            if restoring_chat.is_none()
+                && clearing.is_none()
+                && self.lifecycle.borrow().state == LifecycleState::MapLoaded
+            {
+                self.deliver_pending_knowledge();
+            }
             let (flush_at, check_at) = {
                 let session = self.session.lock().unwrap();
                 (session.flush_deadline(), session.check_deadline())
@@ -911,6 +989,13 @@ impl CompanionApp {
                     Some(item) => self.handle_external_event(item).await,
                     None => break,
                 },
+                changed = knowledge_changed.changed(), if restoring_chat.is_none() && clearing.is_none()
+                    && self.lifecycle.borrow().state == LifecycleState::MapLoaded => {
+                    if changed.is_err() {
+                        tracing::error!("Knowledge update channel closed.");
+                        break;
+                    }
+                },
                 _ = sleep_until(flush_at.unwrap_or(check_at)), if restoring_chat.is_none() && clearing.is_none() && flush_at.is_some() => {
                     self.dispatch(chat_session::ChatEvent::FlushDue);
                 }
@@ -974,6 +1059,10 @@ impl CompanionApp {
                 if is_new_fortress {
                     {
                         let mut session = self.session.lock().unwrap();
+                        let mut changes = session.pending_knowledge_changes();
+                        let mut pending = self.pending_knowledge.lock().unwrap();
+                        changes.merge(std::mem::take(&mut *pending));
+                        *pending = changes;
                         session.reset_for_fortress(Instant::now());
                         self.chat_state.send_replace(session.chat_state());
                         *self.next_note_id.lock().unwrap() = Arc::new(AtomicU64::new(1));
