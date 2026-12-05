@@ -307,6 +307,16 @@ fortress-management questions.
   containers, rather than only container objects or top-level contents. Report
   coverage/truncation clearly; container contents obscured a discrepancy
   between work-order progress and item-search counts in live use.
+- Add hive inspection for player-visible settings and status: location,
+  colony presence, install/gather options, outdoor access, split readiness,
+  and honeycomb/royal jelly contents. Where DFHack exposes reliable data,
+  report when a colony was last installed or split and when products were
+  last harvested, or the relevant elapsed time. A live probe found hive flags
+  and fields named `age`, `split_timer`, `activity_timer`, `install_timer`,
+  and `gather_timer`; verify their semantics and whether they preserve event
+  dates before using them. Leave unavailable history unknown, and do not
+  infer a production problem from absent honey without timing evidence. See
+  [beekeeping guidance](../kb/articles/beekeeping-and-wild-colonies.md).
 - Add stockpile link filters to identify unlinked piles and inspect particular
   workshop/pile routing relationships. Treat give and take as distinct,
   intentional directions rather than labeling one-way links contradictory.

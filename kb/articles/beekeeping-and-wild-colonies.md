@@ -27,14 +27,28 @@ colony for splitting but will not produce hive products.
 
 ## Products and troubleshooting
 
+The wiki says an installed colony becomes ready to split after about three
+in-game months. With outdoor access, it produces a honeycomb and royal jelly
+after about six in-game months from installation. After a split, the source
+colony needs another three months before it can split again; splitting does not
+reset its product timer.
+
 Beekeepers collect honeycomb and royal jelly automatically when both are
 ready, product gathering is enabled, and an empty jug is available. Gathering
-destroys that hive's colony, so another must be installed. Keeping some
-populated hives set not to gather products can preserve colonies for splitting.
-Honeycomb can be processed into honey and wax; honey can be brewed into mead.
+destroys that hive's colony, so another must be installed and mature before
+it can produce again. Keeping some populated hives set not to gather products
+can preserve colonies for splitting. A screw press and another empty jug are
+needed to press honeycomb into honey and wax; honey can be brewed into mead.
+
+More than 40 colonized hives can slow production; at 60, products stop and
+ongoing production resets. After the number drops below 60, affected colonies
+must wait at least six months again. These limits do not slow colony splitting.
 
 If hives remain empty or unproductive, check the hive's actual contents and
 settings, an available beekeeper, accessible colonies, outdoor access, and
-empty jugs as applicable. Burrows, pathing, and timing can matter. Do not claim
-a particular blocker without evidence; current Companion tools may not expose
-all of these facts.
+empty jugs as applicable. A lack of honey soon after installation is expected:
+the colony must first mature and produce honeycomb, which must then be gathered
+and processed. If the installation date is unknown, the elapsed time is
+unknown too. Burrows and pathing can also matter. Do not claim a particular
+blocker without evidence; current Companion tools may not expose all of these
+facts.
