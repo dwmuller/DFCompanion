@@ -43,6 +43,41 @@ struct PendingChatClear {
     target: chat_commands::ClearTarget,
 }
 
+fn prepare_knowledge_baseline(
+    saved: Option<String>,
+    current_game_date: &str,
+    knowledge: &crate::knowledge::KnowledgeBase,
+) -> Result<(LoadedChatState, bool), String> {
+    let newly_initialized = saved.is_none();
+    let (mut state, saved_game_date, original) = match saved {
+        Some(json) => {
+            let (state, date) = ai::PersistedChatState::from_snapshot_json(&json)?;
+            (state, date, Some(json))
+        }
+        None => (
+            ai::PersistedChatState::default(),
+            current_game_date.to_owned(),
+            None,
+        ),
+    };
+    let needs_save = state.knowledge_versions.is_none();
+    let state = if needs_save {
+        state.knowledge_versions = Some(knowledge.versions()?);
+        state.notes.ensure_fort_history()?;
+        state.to_snapshot_json(&saved_game_date)?
+    } else {
+        original.expect("a new state has no knowledge baseline")
+    };
+    Ok((
+        LoadedChatState {
+            state,
+            current_game_date: current_game_date.to_owned(),
+            newly_initialized,
+        },
+        needs_save,
+    ))
+}
+
 /// Main companion application structure, managing the AI, game state, and event
 /// queue.
 pub struct CompanionApp {
@@ -67,7 +102,7 @@ pub struct CompanionApp {
     game_state: GameState,
     chat_state: watch::Sender<ChatState>,
     rollback_floor: watch::Sender<Option<NotificationId>>,
-    pending_knowledge: Mutex<crate::knowledge::KnowledgeChanges>,
+    knowledge_problem: Mutex<Option<String>>,
     knowledge_changed: watch::Sender<()>,
     /// How far the game has loaded, kept current by the Lua push and the
     /// lifecycle poller. Read by tools to gate fort queries.
@@ -143,7 +178,7 @@ impl CompanionApp {
                 game_state,
                 chat_state: watch::channel(ChatState::Idle).0,
                 rollback_floor: watch::channel(None).0,
-                pending_knowledge: Mutex::new(crate::knowledge::KnowledgeChanges::default()),
+                knowledge_problem: Mutex::new(None),
                 knowledge_changed: watch::channel(()).0,
                 lifecycle,
             }),
@@ -182,8 +217,7 @@ impl CompanionApp {
                 Ok(Ok((errors, current))) => {
                     let changes = crate::knowledge::KnowledgeChanges::between(&articles, &current);
                     articles = current;
-                    if !changes.is_empty() {
-                        self.pending_knowledge.lock().unwrap().merge(changes);
+                    if !changes.is_empty() || (errors.is_empty() && !previous.is_empty()) {
                         self.knowledge_changed.send_modify(|_| {});
                     }
                     errors.into_iter().collect()
@@ -203,20 +237,45 @@ impl CompanionApp {
     }
 
     fn deliver_pending_knowledge(self: &Arc<Self>) {
-        if self.session.lock().unwrap().has_pending_knowledge_changes() {
-            return;
-        }
-        let changes = std::mem::take(&mut *self.pending_knowledge.lock().unwrap());
-        if changes.is_empty() {
-            return;
-        }
-        let mut articles = changes.articles.into_iter().peekable();
-        loop {
-            let batch = crate::knowledge::KnowledgeChanges {
-                articles: articles.by_ref().take(KNOWLEDGE_REPORT_ARTICLES).collect(),
-                additional_changes_omitted: articles.peek().is_none()
-                    && changes.additional_changes_omitted,
+        let (current, articles) = match self.ai.knowledge.versioned_articles() {
+            Ok(current) => {
+                *self.knowledge_problem.lock().unwrap() = None;
+                current
+            }
+            Err(error) => {
+                let mut problem = self.knowledge_problem.lock().unwrap();
+                if problem.as_deref() != Some(&error) {
+                    tracing::warn!("{error}");
+                    self.notifier.notify(DisplayMessage::new(
+                        DisplayMessageKind::Warning,
+                        format!("Knowledge changes cannot be tracked: {error}"),
+                    ));
+                    *problem = Some(error);
+                }
+                return;
+            }
+        };
+        let mut baseline = {
+            let session = self.session.lock().unwrap();
+            if session.has_pending_knowledge_changes() {
+                return;
+            }
+            let Some(baseline) = session.shared_knowledge_versions() else {
+                return;
             };
+            baseline
+        };
+        loop {
+            let batch = crate::knowledge::KnowledgeChanges::from_versions(
+                &baseline,
+                &current,
+                &articles,
+                KNOWLEDGE_REPORT_ARTICLES,
+            );
+            if batch.is_empty() {
+                break;
+            }
+            batch.apply_to(Arc::make_mut(&mut baseline));
             let mut text = String::from("Knowledge articles changed: ");
             text.push_str(
                 &batch
@@ -226,9 +285,6 @@ impl CompanionApp {
                     .collect::<Vec<_>>()
                     .join(", "),
             );
-            if batch.additional_changes_omitted {
-                text.push_str("; additional changes omitted");
-            }
             let id = self.notifier.notify(
                 DisplayMessage::new(DisplayMessageKind::Status, text)
                     .with_input_state(InputState::Pending),
@@ -237,9 +293,6 @@ impl CompanionApp {
                 changes: batch,
                 id: Some(id),
             });
-            if articles.peek().is_none() {
-                break;
-            }
         }
     }
 
@@ -532,9 +585,7 @@ impl CompanionApp {
         for effect in effects {
             self.perform(effect);
         }
-        if !session.has_pending_knowledge_changes()
-            && !self.pending_knowledge.lock().unwrap().is_empty()
-        {
+        if !session.has_pending_knowledge_changes() {
             self.knowledge_changed.send_modify(|_| {});
         }
         inspected
@@ -1059,10 +1110,6 @@ impl CompanionApp {
                 if is_new_fortress {
                     {
                         let mut session = self.session.lock().unwrap();
-                        let mut changes = session.pending_knowledge_changes();
-                        let mut pending = self.pending_knowledge.lock().unwrap();
-                        changes.merge(std::mem::take(&mut *pending));
-                        *pending = changes;
                         session.reset_for_fortress(Instant::now());
                         self.chat_state.send_replace(session.chat_state());
                         *self.next_note_id.lock().unwrap() = Arc::new(AtomicU64::new(1));
@@ -1134,20 +1181,21 @@ impl CompanionApp {
 
     fn start_chat_restore(self: &Arc<Self>, generation: u64, session_id: String) {
         let this = self.clone();
+        let knowledge = self.ai.knowledge.clone();
         let query_session_id = session_id.clone();
         tokio::spawn(async move {
             let outcome = this
                 .game_state
                 .run(move |game| {
                     let result = (|| {
-                        let Some(state) = game.load_chat_state(&query_session_id)? else {
-                            return Ok(None);
-                        };
+                        let saved = game.load_chat_state(&query_session_id)?;
                         let current_game_date = game.game_date()?;
-                        Ok(Some(LoadedChatState {
-                            state,
-                            current_game_date,
-                        }))
+                        let (state, needs_save) =
+                            prepare_knowledge_baseline(saved, &current_game_date, &knowledge)?;
+                        if needs_save {
+                            game.save_chat_state(&query_session_id, &state.state)?;
+                        }
+                        Ok(Some(state))
                     })();
                     let lifecycle = result.is_err().then(|| game.query_lifecycle());
                     Ok((result, lifecycle))
@@ -1249,7 +1297,12 @@ impl CompanionApp {
                     DisplayMessageKind::Status,
                     "No saved companion chat state was found for this fortress.",
                 ));
-                Ok(())
+                self.ai.knowledge.versions().map(|versions| {
+                    self.session
+                        .lock()
+                        .unwrap()
+                        .set_knowledge_versions(versions);
+                })
             }
             Ok(Some(saved)) => match ai::PersistedChatState::from_snapshot_json(&saved.state) {
                 Ok((state, saved_game_date)) => {
@@ -1262,24 +1315,39 @@ impl CompanionApp {
                         snapshot_bytes = saved.state.len(),
                         "Restored chat state"
                     );
-                    let restored = self.session.lock().unwrap().restore_chat_state(
-                        state.history,
-                        state.notes,
-                        saved_game_date.clone(),
-                        saved.current_game_date.clone(),
-                    );
+                    let restored = {
+                        let mut session = self.session.lock().unwrap();
+                        let versions = state
+                            .knowledge_versions
+                            .map(Ok)
+                            .unwrap_or_else(|| self.ai.knowledge.versions());
+                        versions.and_then(|versions| {
+                            if !saved.newly_initialized {
+                                session.restore_chat_state(
+                                    state.history,
+                                    state.notes,
+                                    saved_game_date.clone(),
+                                    saved.current_game_date.clone(),
+                                )?;
+                            }
+                            session.set_knowledge_versions(versions);
+                            Ok(())
+                        })
+                    };
                     restored.map(|()| {
                         self.next_note_id
                             .lock()
                             .unwrap()
                             .store(state.next_note_id, Ordering::Relaxed);
-                        self.notifier.notify(DisplayMessage::new(
-                            DisplayMessageKind::Status,
+                        let message = if saved.newly_initialized {
+                            "No saved companion chat state was found for this fortress.".to_owned()
+                        } else {
                             format!(
                                 "Restored companion chat state saved at game date {saved_game_date}; current game date is {}.",
                                 saved.current_game_date
-                            ),
-                        ));
+                            )
+                        };
+                        self.notifier.notify(DisplayMessage::new(DisplayMessageKind::Status, message));
                     }).map_err(|error| format!("Saved companion chat state could not be restored: {error}"))
                 }
                 Err(error) => Err(format!(
@@ -1302,6 +1370,7 @@ impl CompanionApp {
             }
             return false;
         }
+        self.deliver_pending_knowledge();
         self.orient();
         true
     }

@@ -29,6 +29,82 @@ async fn recv_kind(
     }
 }
 
+#[test]
+fn should_initialize_a_legacy_knowledge_baseline_without_changing_saved_chat_date() {
+    let knowledge = crate::knowledge::KnowledgeBase::load(None).unwrap();
+    let original = ai::History::with_test_summary("Preserved", &ai::History::default())
+        .to_snapshot_json("250-01-01:0")
+        .unwrap();
+    let (prepared, needs_save) =
+        prepare_knowledge_baseline(Some(original), "250-02-01:0", &knowledge).unwrap();
+    let (state, saved_date) = ai::PersistedChatState::from_snapshot_json(&prepared.state).unwrap();
+    assert!(needs_save);
+    assert!(!prepared.newly_initialized);
+    assert_eq!(saved_date, "250-01-01:0");
+    assert_eq!(state.history.summary(), "Preserved");
+    assert_eq!(
+        state.knowledge_versions,
+        Some(knowledge.versions().unwrap())
+    );
+    assert!(
+        !prepare_knowledge_baseline(Some(prepared.state), "250-02-01:0", &knowledge)
+            .unwrap()
+            .1
+    );
+}
+
+#[test]
+fn should_initialize_a_new_fortress_with_the_current_knowledge_baseline() {
+    let knowledge = crate::knowledge::KnowledgeBase::load(None).unwrap();
+    let (prepared, needs_save) =
+        prepare_knowledge_baseline(None, "250-01-01:0", &knowledge).unwrap();
+    assert!(needs_save);
+    assert!(prepared.newly_initialized);
+    assert_eq!(
+        ai::PersistedChatState::from_snapshot_json(&prepared.state)
+            .unwrap()
+            .0
+            .knowledge_versions,
+        Some(knowledge.versions().unwrap())
+    );
+}
+
+#[test]
+fn should_detect_offline_changes_when_restoring_a_fortress_baseline() {
+    let root =
+        std::env::temp_dir().join(format!("dfcompanion-kb-restart-{}", rand::random::<u64>()));
+    let knowledge = crate::knowledge::KnowledgeBase::load(Some(root.clone())).unwrap();
+    let path = root.join("articles").join("reference.md");
+    let removed = root.join("articles").join("removed.md");
+    std::fs::write(&path, "+++\ntitle = \"Reference\"\n+++\n\nOld.\n").unwrap();
+    std::fs::write(&removed, "+++\ntitle = \"Removed\"\n+++\n\nOld.\n").unwrap();
+    knowledge.refresh().unwrap();
+    let (saved, _) = prepare_knowledge_baseline(None, "250-01-01:0", &knowledge).unwrap();
+    drop(knowledge);
+
+    std::fs::write(&path, "+++\ntitle = \"Reference\"\n+++\n\nNew.\n").unwrap();
+    std::fs::remove_file(removed).unwrap();
+    std::fs::write(
+        root.join("articles").join("added.md"),
+        "+++\ntitle = \"Added\"\n+++\n\nNew.\n",
+    )
+    .unwrap();
+    let restarted = crate::knowledge::KnowledgeBase::load(Some(root.clone())).unwrap();
+    let (restored, needs_save) =
+        prepare_knowledge_baseline(Some(saved.state), "250-02-01:0", &restarted).unwrap();
+    assert!(!needs_save);
+    let (mut app, _) = CompanionApp::new();
+    Arc::get_mut(&mut app).unwrap().ai.knowledge = Arc::new(restarted);
+    app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
+    app.lifecycle_generation.store(1, Ordering::Relaxed);
+    assert!(app.finish_chat_restore(1, "a", Ok(Some(restored)), true));
+    let changes = app.session.lock().unwrap().pending_knowledge_changes();
+    assert_eq!(changes.articles["added"].change, "added");
+    assert_eq!(changes.articles["reference"].change, "updated");
+    assert_eq!(changes.articles["removed"].change, "removed");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 #[tokio::test]
 async fn should_reload_article_when_an_invalid_disk_file_is_corrected() {
     let root = std::env::temp_dir().join(format!("dfcompanion-kb-watch-{}", rand::random::<u64>()));
@@ -72,6 +148,7 @@ async fn should_reload_article_when_an_invalid_disk_file_is_corrected() {
 async fn should_defer_live_knowledge_changes_until_a_fortress_is_loaded() {
     let root = std::env::temp_dir().join(format!("dfcompanion-kb-watch-{}", rand::random::<u64>()));
     let knowledge = crate::knowledge::KnowledgeBase::load(Some(root.clone())).unwrap();
+    let baseline = knowledge.versions().unwrap();
     let (mut app, queue_rx) = CompanionApp::new();
     Arc::get_mut(&mut app).unwrap().ai.knowledge = Arc::new(knowledge);
     let mut changed = app.knowledge_changed.subscribe();
@@ -88,12 +165,6 @@ async fn should_defer_live_knowledge_changes_until_a_fortress_is_loaded() {
         .unwrap()
         .unwrap();
     assert_eq!(app.pending_report_count(), 0);
-    assert!(app
-        .pending_knowledge
-        .lock()
-        .unwrap()
-        .articles
-        .contains_key("new-reference"));
 
     app.queue_tx
         .try_send_lifecycle(LifecycleEvent::Snapshot(LifecycleSnapshot {
@@ -104,8 +175,22 @@ async fn should_defer_live_knowledge_changes_until_a_fortress_is_loaded() {
             fortress_persona_id: None,
         }))
         .unwrap();
+    let state = ai::PersistedChatState {
+        knowledge_versions: Some(baseline),
+        ..Default::default()
+    }
+    .to_snapshot_json("250-01-01:0")
+    .unwrap();
     app.queue_tx
-        .try_send_chat_state_loaded(1, "a".into(), Ok(None))
+        .try_send_chat_state_loaded(
+            1,
+            "a".into(),
+            Ok(Some(LoadedChatState {
+                state,
+                current_game_date: "250-01-01:0".into(),
+                newly_initialized: false,
+            })),
+        )
         .unwrap();
     let notice = tokio::time::timeout(Duration::from_secs(8), async {
         loop {
@@ -119,7 +204,6 @@ async fn should_defer_live_knowledge_changes_until_a_fortress_is_loaded() {
     .unwrap();
     assert!(notice.text.contains("new-reference (added)"));
     assert_eq!(app.pending_report_count(), 1);
-    assert!(app.pending_knowledge.lock().unwrap().is_empty());
     watcher.abort();
     worker.abort();
     let _ = watcher.await;
@@ -129,19 +213,23 @@ async fn should_defer_live_knowledge_changes_until_a_fortress_is_loaded() {
 
 #[tokio::test]
 async fn should_requeue_pending_knowledge_after_fortress_changes() {
-    let (app, queue_rx) = CompanionApp::new();
+    let root =
+        std::env::temp_dir().join(format!("dfcompanion-kb-switch-{}", rand::random::<u64>()));
+    let knowledge = crate::knowledge::KnowledgeBase::load(Some(root.clone())).unwrap();
+    let baseline = knowledge.versions().unwrap();
+    std::fs::write(
+        root.join("articles").join("reference.md"),
+        "+++\ntitle = \"Reference\"\n+++\n\nReference text.\n",
+    )
+    .unwrap();
+    knowledge.refresh().unwrap();
+    let (mut app, queue_rx) = CompanionApp::new();
+    Arc::get_mut(&mut app).unwrap().ai.knowledge = Arc::new(knowledge);
     app.update_lifecycle(true, true, Some("Old fortress".into()), Some("a".into()));
-    let article = crate::knowledge::Article {
-        id: "reference".into(),
-        title: "Reference".into(),
-        sources: Vec::new(),
-        keywords: Vec::new(),
-        text: "Reference text".into(),
-    };
-    app.pending_knowledge
+    app.session
         .lock()
         .unwrap()
-        .merge(crate::knowledge::KnowledgeChanges::between(&[], &[article]));
+        .set_knowledge_versions(baseline.clone());
     app.deliver_pending_knowledge();
     assert_eq!(app.pending_report_count(), 1);
     let mut notifications = app.history.subscribe(None).1;
@@ -154,8 +242,22 @@ async fn should_requeue_pending_knowledge_after_fortress_changes() {
             fortress_persona_id: None,
         }))
         .unwrap();
+    let state = ai::PersistedChatState {
+        knowledge_versions: Some(baseline),
+        ..Default::default()
+    }
+    .to_snapshot_json("250-01-01:0")
+    .unwrap();
     app.queue_tx
-        .try_send_chat_state_loaded(1, "b".into(), Ok(None))
+        .try_send_chat_state_loaded(
+            1,
+            "b".into(),
+            Ok(Some(LoadedChatState {
+                state,
+                current_game_date: "250-01-01:0".into(),
+                newly_initialized: false,
+            })),
+        )
         .unwrap();
     let worker = tokio::spawn(app.clone().run_companion_worker(queue_rx));
     let notice = tokio::time::timeout(Duration::from_secs(8), async {
@@ -173,24 +275,25 @@ async fn should_requeue_pending_knowledge_after_fortress_changes() {
     assert_eq!(app.pending_report_count(), 1);
     worker.abort();
     let _ = worker.await;
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
 fn should_split_knowledge_updates_into_small_report_inputs() {
-    let (app, _) = CompanionApp::new();
-    let articles: Vec<_> = (0..3)
-        .map(|index| crate::knowledge::Article {
-            id: format!("reference-{index}"),
-            title: "Reference".into(),
-            sources: Vec::new(),
-            keywords: Vec::new(),
-            text: "Reference text".into(),
-        })
-        .collect();
-    app.pending_knowledge
-        .lock()
-        .unwrap()
-        .merge(crate::knowledge::KnowledgeChanges::between(&[], &articles));
+    let root = std::env::temp_dir().join(format!("dfcompanion-kb-batch-{}", rand::random::<u64>()));
+    let knowledge = crate::knowledge::KnowledgeBase::load(Some(root.clone())).unwrap();
+    let baseline = knowledge.versions().unwrap();
+    for index in 0..3 {
+        std::fs::write(
+            root.join("articles").join(format!("reference-{index}.md")),
+            "+++\ntitle = \"Reference\"\n+++\n\nReference text.\n",
+        )
+        .unwrap();
+    }
+    knowledge.refresh().unwrap();
+    let (mut app, _) = CompanionApp::new();
+    Arc::get_mut(&mut app).unwrap().ai.knowledge = Arc::new(knowledge);
+    app.session.lock().unwrap().set_knowledge_versions(baseline);
     app.deliver_pending_knowledge();
     assert_eq!(app.pending_report_count(), 2);
     assert_eq!(
@@ -202,41 +305,34 @@ fn should_split_knowledge_updates_into_small_report_inputs() {
             .len(),
         3
     );
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
 fn should_coalesce_new_knowledge_while_earlier_updates_are_pending() {
-    let (app, _) = CompanionApp::new();
-    let article = crate::knowledge::Article {
-        id: "reference".into(),
-        title: "Reference".into(),
-        sources: Vec::new(),
-        keywords: Vec::new(),
-        text: "Reference text".into(),
-    };
-    app.pending_knowledge
-        .lock()
-        .unwrap()
-        .merge(crate::knowledge::KnowledgeChanges::between(
-            &[],
-            std::slice::from_ref(&article),
-        ));
+    let root =
+        std::env::temp_dir().join(format!("dfcompanion-kb-coalesce-{}", rand::random::<u64>()));
+    let knowledge = crate::knowledge::KnowledgeBase::load(Some(root.clone())).unwrap();
+    let baseline = knowledge.versions().unwrap();
+    let path = root.join("articles").join("reference.md");
+    std::fs::write(
+        &path,
+        "+++\ntitle = \"Reference\"\n+++\n\nReference text.\n",
+    )
+    .unwrap();
+    knowledge.refresh().unwrap();
+    let (mut app, _) = CompanionApp::new();
+    Arc::get_mut(&mut app).unwrap().ai.knowledge = Arc::new(knowledge);
+    app.session.lock().unwrap().set_knowledge_versions(baseline);
     app.deliver_pending_knowledge();
-    let mut updated = article.clone();
-    updated.text = "Updated reference".into();
-    app.pending_knowledge
-        .lock()
-        .unwrap()
-        .merge(crate::knowledge::KnowledgeChanges::between(
-            &[article],
-            &[updated],
-        ));
+    std::fs::write(
+        &path,
+        "+++\ntitle = \"Reference\"\n+++\n\nUpdated reference.\n",
+    )
+    .unwrap();
+    app.ai.knowledge.refresh().unwrap();
     app.deliver_pending_knowledge();
     assert_eq!(app.pending_report_count(), 1);
-    assert_eq!(
-        app.pending_knowledge.lock().unwrap().articles["reference"].change,
-        "updated"
-    );
     let mut changed = app.knowledge_changed.subscribe();
     app.dispatch(chat_session::ChatEvent::Rollback {
         target: app.pending_through().unwrap(),
@@ -246,7 +342,12 @@ fn should_coalesce_new_knowledge_while_earlier_updates_are_pending() {
     changed.borrow_and_update();
     app.deliver_pending_knowledge();
     assert_eq!(app.pending_report_count(), 1);
-    assert!(app.pending_knowledge.lock().unwrap().is_empty());
+    let changes = app.session.lock().unwrap().pending_knowledge_changes();
+    assert_eq!(
+        changes.articles["reference"].version,
+        Some(app.ai.knowledge.versions().unwrap()["reference"].clone())
+    );
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -477,6 +578,7 @@ fn a_chat_restore_installs_valid_history_for_the_current_session() {
         Ok(Some(LoadedChatState {
             state: saved,
             current_game_date: "250-02-03:400".to_owned(),
+            newly_initialized: false,
         })),
         true,
     );
@@ -544,6 +646,7 @@ async fn should_send_restored_orientation_when_resuming_a_paused_companion() {
         Ok(Some(LoadedChatState {
             state,
             current_game_date: "250-02-03:400".into(),
+            newly_initialized: false,
         })),
         true
     ));
@@ -610,6 +713,7 @@ fn a_stale_chat_restore_cannot_replace_the_current_sessions_history() {
         Ok(Some(LoadedChatState {
             state: saved,
             current_game_date: "250-02-03:400".to_owned(),
+            newly_initialized: false,
         })),
         true,
     );
@@ -679,6 +783,7 @@ async fn should_keep_inputs_queued_when_chat_restore_fails_until_retry_succeeds(
             Ok(Some(LoadedChatState {
                 state: saved,
                 current_game_date: "250-02-03:400".to_owned(),
+                newly_initialized: false,
             })),
         )
         .unwrap();
@@ -839,6 +944,7 @@ fn should_reject_invalid_saved_history_without_starting_a_fresh_session() {
         Ok(Some(LoadedChatState {
             state: "invalid".to_owned(),
             current_game_date: "250-02-03:400".to_owned(),
+            newly_initialized: false,
         })),
         true,
     );

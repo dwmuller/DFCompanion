@@ -8,6 +8,7 @@ use std::{
 };
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use snowstem::{Algorithm, Stemmer};
 
 const BUNDLED: &[(&str, &str)] = &[
@@ -60,6 +61,18 @@ const BUNDLED: &[(&str, &str)] = &[
         include_str!("../kb/articles/production-flow-management.md"),
     ),
     (
+        "fortress-industries-overview.md",
+        include_str!("../kb/articles/fortress-industries-overview.md"),
+    ),
+    (
+        "metalworking-industry.md",
+        include_str!("../kb/articles/metalworking-industry.md"),
+    ),
+    (
+        "textile-industry.md",
+        include_str!("../kb/articles/textile-industry.md"),
+    ),
+    (
         "stone-categories-flux-fuel-iron-magma-safe.md",
         include_str!("../kb/articles/stone-categories-flux-fuel-iron-magma-safe.md"),
     ),
@@ -92,6 +105,7 @@ const MAX_ARTICLE_BYTES: usize = 16 * 1024;
 const MAX_TITLE_BYTES: usize = 128;
 const MAX_ID_BYTES: usize = 80;
 const MAX_REPORTED_CHANGES: usize = 16;
+const MAX_KNOWLEDGE_BASELINE_BYTES: usize = 256 * 1024;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -111,8 +125,47 @@ pub struct Article {
 #[derive(Clone, Debug, Serialize, PartialEq, Eq)]
 pub struct ArticleChange {
     pub id: String,
-    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
     pub change: &'static str,
+    #[serde(skip)]
+    pub version: Option<ArticleVersion>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ArticleVersion {
+    pub fingerprint: String,
+}
+
+pub type KnowledgeVersions = BTreeMap<String, ArticleVersion>;
+
+fn article_version(article: &Article) -> ArticleVersion {
+    let json = serde_json::to_vec(article).expect("article serialization cannot fail");
+    let digest = Sha256::digest(json);
+    ArticleVersion {
+        fingerprint: format!("sha256-v1:{digest:x}"),
+    }
+}
+
+pub fn versions(articles: &[Article]) -> KnowledgeVersions {
+    articles
+        .iter()
+        .map(|article| (article.id.clone(), article_version(article)))
+        .collect()
+}
+
+pub fn validate_versions(versions: &KnowledgeVersions) -> Result<(), String> {
+    for (id, version) in versions {
+        validate_id(id)?;
+        let Some(digest) = version.fingerprint.strip_prefix("sha256-v1:") else {
+            return Err(format!("Unsupported knowledge fingerprint for {id}."));
+        };
+        if digest.len() != 64 || !digest.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            return Err(format!("Invalid knowledge fingerprint for {id}."));
+        }
+    }
+    Ok(())
 }
 
 /// Coalesces changes while bounding the size of an automatic report.
@@ -141,8 +194,9 @@ impl KnowledgeChanges {
             };
             changes.insert(ArticleChange {
                 id: article.id.clone(),
-                title: article.title.clone(),
+                title: Some(article.title.clone()),
                 change,
+                version: new.map(|article| article_version(article)),
             });
         }
         changes
@@ -165,6 +219,49 @@ impl KnowledgeChanges {
 
     pub fn is_empty(&self) -> bool {
         self.articles.is_empty() && !self.additional_changes_omitted
+    }
+
+    /// Builds a bounded prefix so every change can be acknowledged separately.
+    pub fn from_versions(
+        before: &KnowledgeVersions,
+        after: &KnowledgeVersions,
+        articles: &[Article],
+        limit: usize,
+    ) -> Self {
+        let mut changes = Self::default();
+        for id in before.keys().chain(after.keys()).collect::<BTreeSet<_>>() {
+            let old = before.get(id);
+            let new = after.get(id);
+            let change = match (old, new) {
+                (None, Some(_)) => "added",
+                (Some(_), None) => "removed",
+                (Some(old), Some(new)) if old != new => "updated",
+                _ => continue,
+            };
+            if changes.articles.len() == limit {
+                break;
+            }
+            changes.insert(ArticleChange {
+                id: id.clone(),
+                title: articles
+                    .iter()
+                    .find(|article| article.id == *id)
+                    .map(|article| article.title.clone()),
+                change,
+                version: new.cloned(),
+            });
+        }
+        changes
+    }
+
+    pub fn apply_to(&self, versions: &mut KnowledgeVersions) {
+        for change in self.articles.values() {
+            if let Some(version) = &change.version {
+                versions.insert(change.id.clone(), version.clone());
+            } else {
+                versions.remove(&change.id);
+            }
+        }
     }
 }
 
@@ -207,8 +304,14 @@ impl Article {
 #[derive(Debug)]
 pub struct KnowledgeBase {
     bundled: Vec<Article>,
-    loaded: RwLock<BTreeMap<String, Article>>,
+    loaded: RwLock<LoadedArticles>,
     directory: Option<PathBuf>,
+}
+
+#[derive(Debug, Default)]
+struct LoadedArticles {
+    articles: BTreeMap<String, Article>,
+    incomplete: bool,
 }
 
 impl KnowledgeBase {
@@ -229,7 +332,7 @@ impl KnowledgeBase {
         }
         let base = Self {
             bundled,
-            loaded: RwLock::new(BTreeMap::new()),
+            loaded: RwLock::new(LoadedArticles::default()),
             directory,
         };
         for error in base.refresh()? {
@@ -249,15 +352,30 @@ impl KnowledgeBase {
         };
         let mut loaded = BTreeMap::new();
         let mut errors = Vec::new();
-        let entries = fs::read_dir(directory).map_err(|error| {
-            format!(
-                "Could not read knowledge directory {}: {error}",
-                directory.display()
-            )
-        })?;
+        let entries = match fs::read_dir(directory) {
+            Ok(entries) => entries,
+            Err(error) => {
+                self.loaded
+                    .write()
+                    .map_err(|_| "Knowledge articles are unavailable.".to_owned())?
+                    .incomplete = true;
+                return Err(format!(
+                    "Could not read knowledge directory {}: {error}",
+                    directory.display()
+                ));
+            }
+        };
         for entry in entries {
-            let entry = entry
-                .map_err(|error| format!("Could not read knowledge directory entry: {error}"))?;
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    self.loaded
+                        .write()
+                        .map_err(|_| "Knowledge articles are unavailable.".to_owned())?
+                        .incomplete = true;
+                    return Err(format!("Could not read knowledge directory entry: {error}"));
+                }
+            };
             let path = entry.path();
             if path.extension().and_then(|s| s.to_str()) != Some("md") {
                 continue;
@@ -286,7 +404,10 @@ impl KnowledgeBase {
             .loaded
             .write()
             .map_err(|_| "Knowledge articles are unavailable.".to_owned())?;
-        *current = loaded;
+        *current = LoadedArticles {
+            articles: loaded,
+            incomplete: !errors.is_empty(),
+        };
         Ok(errors)
     }
 
@@ -295,8 +416,39 @@ impl KnowledgeBase {
             .loaded
             .read()
             .map_err(|_| "Knowledge articles are unavailable.".to_owned())?;
-        Ok(self
-            .bundled
+        Ok(self.effective_articles(&loaded.articles))
+    }
+
+    /// Incomplete disk reads must not be interpreted as article removals.
+    pub fn versions(&self) -> Result<KnowledgeVersions, String> {
+        self.versioned_articles().map(|(versions, _)| versions)
+    }
+
+    /// Returns versions and titles from the same complete library snapshot.
+    pub fn versioned_articles(&self) -> Result<(KnowledgeVersions, Vec<Article>), String> {
+        let loaded = self
+            .loaded
+            .read()
+            .map_err(|_| "Knowledge articles are unavailable.".to_owned())?;
+        if loaded.incomplete {
+            return Err("Knowledge articles are incomplete; version tracking will retry after the reported errors are fixed.".to_owned());
+        }
+        let articles = self.effective_articles(&loaded.articles);
+        let versions = versions(&articles);
+        if serde_json::to_vec(&versions)
+            .expect("knowledge versions are serializable")
+            .len()
+            > MAX_KNOWLEDGE_BASELINE_BYTES
+        {
+            return Err(format!(
+                "Knowledge baseline exceeds the {MAX_KNOWLEDGE_BASELINE_BYTES}-byte limit."
+            ));
+        }
+        Ok((versions, articles))
+    }
+
+    fn effective_articles(&self, loaded: &BTreeMap<String, Article>) -> Vec<Article> {
+        self.bundled
             .iter()
             .map(|article| loaded.get(&article.id).unwrap_or(article))
             .chain(
@@ -305,7 +457,7 @@ impl KnowledgeBase {
                     .filter(|article| !self.bundled.iter().any(|a| a.id == article.id)),
             )
             .cloned()
-            .collect())
+            .collect()
     }
 
     pub fn read(&self, id: &str) -> Result<Article, String> {

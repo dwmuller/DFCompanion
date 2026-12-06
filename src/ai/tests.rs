@@ -843,6 +843,7 @@ fn should_round_trip_notes_and_the_next_note_id_in_snapshot_version_two() {
         .unwrap()])
         .unwrap(),
         next_note_id: 19,
+        knowledge_versions: None,
     };
 
     let json = state.to_snapshot_json("251-01-01:0").unwrap();
@@ -918,6 +919,7 @@ fn should_reject_a_snapshot_whose_next_note_id_would_reuse_an_existing_id() {
         .unwrap()])
         .unwrap(),
         next_note_id: 7,
+        knowledge_versions: None,
     };
 
     let error = state.to_snapshot_json("250-01-01:0").unwrap_err();

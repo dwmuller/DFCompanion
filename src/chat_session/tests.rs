@@ -151,6 +151,142 @@ fn knowledge_update(id: u64) -> ChatEvent {
     }
 }
 
+#[test]
+fn should_persist_acknowledged_knowledge_when_an_automatic_turn_is_suppressed() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new(now);
+    session.set_knowledge_versions(Default::default());
+    session.handle(&ctx, knowledge_update(1));
+    let (id, prompt, history, _) =
+        started_turn(&session.handle(&ctx, ChatEvent::FlushDue)).unwrap();
+    let effects = session.handle(&ctx, finished(id, answer(&history, &prompt, "NO_COMMENT")));
+    let saved = effects
+        .iter()
+        .find_map(|effect| match effect {
+            ChatEffect::PersistChatState(state) => state.knowledge_versions.as_ref(),
+            _ => None,
+        })
+        .unwrap();
+    assert!(saved.contains_key("new-reference"));
+    assert!(session
+        .knowledge_versions()
+        .unwrap()
+        .contains_key("new-reference"));
+}
+
+#[test]
+fn should_keep_knowledge_pending_when_a_turn_fails() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new(now);
+    session.set_knowledge_versions(Default::default());
+    session.handle(&ctx, knowledge_update(1));
+    let (id, _, _, _) = started_turn(&session.handle(&ctx, ChatEvent::FlushDue)).unwrap();
+    session.handle(
+        &ctx,
+        finished(id, Err(TurnError::Failed("test failure".into()))),
+    );
+    assert!(session.knowledge_versions().unwrap().is_empty());
+    assert!(session.has_pending_knowledge_changes());
+}
+
+#[test]
+fn should_acknowledge_only_versions_included_in_an_in_flight_turn() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new(now);
+    session.set_knowledge_versions(Default::default());
+    session.handle(&ctx, knowledge_update(1));
+    let (id, prompt, history, _) =
+        started_turn(&session.handle(&ctx, ChatEvent::FlushDue)).unwrap();
+    let mut updated = crate::knowledge::Article {
+        id: "new-reference".into(),
+        title: "New reference".into(),
+        sources: Vec::new(),
+        keywords: Vec::new(),
+        text: "Reference text".into(),
+    };
+    let first = crate::knowledge::versions(std::slice::from_ref(&updated));
+    updated.text = "Updated reference text".into();
+    let second = crate::knowledge::versions(std::slice::from_ref(&updated));
+    session.handle(
+        &ctx,
+        ChatEvent::KnowledgeUpdate {
+            changes: crate::knowledge::KnowledgeChanges::from_versions(
+                &first,
+                &second,
+                &[updated],
+                2,
+            ),
+            id: Some(NotificationId(2)),
+        },
+    );
+    let effects = session.handle(&ctx, finished(id, answer(&history, &prompt, "NO_COMMENT")));
+    assert_eq!(session.knowledge_versions(), Some(&first));
+    let (next_id, next_prompt, next_history, _) = started_turn(&effects).unwrap();
+    session.handle(
+        &ctx,
+        finished(next_id, answer(&next_history, &next_prompt, "NO_COMMENT")),
+    );
+    assert_eq!(session.knowledge_versions(), Some(&second));
+}
+
+#[test]
+fn should_share_the_knowledge_baseline_across_turns_without_updates() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new(now);
+    session.set_knowledge_versions(Default::default());
+    for id in 1..=2 {
+        let (turn_id, prompt, history, _) =
+            started_turn(&session.handle(&ctx, user("hello", id))).unwrap();
+        session.handle(&ctx, finished(turn_id, answer(&history, &prompt, "hello")));
+    }
+    let current = session.knowledge_versions.as_ref().unwrap();
+    assert!(session
+        .records
+        .iter()
+        .all(|record| Arc::ptr_eq(current, record.knowledge_before.as_ref().unwrap())));
+}
+
+#[test]
+fn should_keep_the_previous_knowledge_baseline_when_an_update_is_acknowledged() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new(now);
+    session.set_knowledge_versions(Default::default());
+    session.handle(&ctx, knowledge_update(1));
+    let (id, prompt, history, _) =
+        started_turn(&session.handle(&ctx, ChatEvent::FlushDue)).unwrap();
+    session.handle(&ctx, finished(id, answer(&history, &prompt, "NO_COMMENT")));
+    let previous = session.records[0].knowledge_before.as_ref().unwrap();
+    let current = session.knowledge_versions.as_ref().unwrap();
+    assert!(!Arc::ptr_eq(previous, current));
+    assert!(previous.is_empty());
+    assert!(current.contains_key("new-reference"));
+}
+
+#[test]
+fn should_restore_knowledge_baseline_when_a_delivering_turn_is_rolled_back() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new(now);
+    session.set_knowledge_versions(Default::default());
+    session.handle(&ctx, knowledge_update(1));
+    let (id, prompt, history, _) =
+        started_turn(&session.handle(&ctx, ChatEvent::FlushDue)).unwrap();
+    session.handle(&ctx, finished(id, answer(&history, &prompt, "noted")));
+    session.handle(
+        &ctx,
+        ChatEvent::Rollback {
+            target: NotificationId(1),
+            editor_text: String::new(),
+        },
+    );
+    assert!(session.knowledge_versions().unwrap().is_empty());
+}
+
 /// The turn an effect list starts, if it starts one.
 fn started_turn(effects: &[ChatEffect]) -> Option<(u64, Prompt, History, CancellationToken)> {
     effects.iter().find_map(|effect| match effect {

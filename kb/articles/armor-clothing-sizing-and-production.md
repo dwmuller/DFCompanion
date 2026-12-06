@@ -4,6 +4,11 @@ sources = ["Dwarf Fortress Wiki, Armor, https://dwarffortresswiki.org/index.php/
 keywords = ["helm", "oversized", "tailoring"]
 +++
 
+For the supply chains behind these items, see
+[metalworking](./metalworking-industry.md) and
+[textiles](./textile-industry.md). Fit and equipment availability must be
+checked separately from the industry's ability to produce a material.
+
 ## Size is separate from quality and permission
 
 Armor and clothing normally default to the maker's race's size, not the

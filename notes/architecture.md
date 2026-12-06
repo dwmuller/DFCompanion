@@ -199,12 +199,30 @@ tools exposed to the in-game Companion.
 ### On-demand external inspection
 
 The workspace/development AI replaces the removed in-app Knowledge Researcher.
-With `--research`, effective article changes observed during the process are
-coalesced into bounded reports for the Companion. These reports follow the same
-automatic-turn controls as game reports, and wait for a loaded fortress and
-restored chat state. Pending knowledge reports survive fortress activation
-changes in memory, but do not survive a process restart or detect offline edits.
-Article content remains untrusted reference material.
+Knowledge awareness also works without `--research`: every fortress snapshot
+stores a versioned SHA-256 fingerprint for each effective article.
+First use silently establishes the current baseline before AI work starts.
+On later activation, bundled and disk article additions, edits, removals and
+override fallbacks are compared with that fortress's baseline. Live disk changes
+are polled when `--research` is enabled. Incomplete library reads defer version
+tracking rather than treating unreadable files as removals.
+Reports include current titles for additions and updates; removals identify the
+article by its ID.
+
+Changed articles are queued in small report batches after chat restoration.
+Startup orientation triggers pending batches; otherwise they follow the same
+automatic-turn controls as game reports. Each batch advances its baseline only
+after a successful AI turn, and the baseline is saved with the chat and notes,
+including on suppressed automatic turns. Failure, cancellation, restart, and
+fortress or conversation rollback can cause a report to be retried; they do not
+silently acknowledge undelivered changes. Game saves retain the baseline with
+the fortress, so a game rollback restores its earlier awareness. The baseline
+is an uncompressed entry in the site-data table, separate from the compressed
+history and notes; clearing either or both preserves it, while clearing all
+chat data removes it. Older split snapshots remain readable and migrate on save.
+Existing chat snapshots without a baseline establish one on first use.
+Fingerprints identify effective content, not edit times or proof that the AI
+updated a stale note. Article content remains untrusted reference material.
 The development MCP server remains a small PowerShell transport; Rust owns
 runtime state and read-only tool execution. "Eavesdrop" is an on-demand review
 workflow documented in repository instructions, not a background agent or a
@@ -572,16 +590,18 @@ when a different fortress activation begins.
 
 Durable companion chat state is stored in DFHack persistent site data, so it
 travels with the Dwarf Fortress save for that fortress. A versioned Lua table
-(version 3) holds the game date of the last save plus two separately
-compressed entries, `chat_history` and `chat_notes`, each a Zstandard-compressed
-base64 string of JSON for the string-only RPC. Rust splits the snapshot
-(history: version, game date, summary, messages; notes: the notebook and its
-next note ID) on save and merges the parts on load, so either can be deleted
+(version 4) holds the game date of the last save, two separately compressed
+entries, `chat_history` and `chat_notes`, and an uncompressed JSON string,
+`knowledge_versions`. The compressed entries use Zstandard and base64 for the
+string-only RPC. Rust splits the snapshot (history: version, game date, summary,
+messages; notes: the notebook and its next note ID; knowledge: article
+fingerprints) on save and merges the parts on load, so history and notes can be deleted
 independently: the plugin's `clear-history`, `clear-notes` and `clear-all`
 commands are recovery paths for data that cannot be restored, and `status`
 reports each entry's stored size. Version 2 stored the whole snapshot in one
 `chat_history` entry (and version 1 as uncompressed JSON); those are still read
-and are rewritten as version 3 on the next save. A legacy combined entry cannot
+and are rewritten as version 4 on the next save. Version 3 stored history and
+notes separately without a knowledge baseline. A legacy combined entry cannot
 be split by Lua, so both selective clear commands are refused; `clear-all`
 remains available. Clear commands require confirmation and cannot be undone.
 The chat commands `/clear-history`, `/clear-notes`, and `/clear-all` also

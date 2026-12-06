@@ -32,3 +32,8 @@ brewing, milling, and farmer's workshop processing recover seeds up to the
 default cap (200 per species, 3,000 total). Crop eligibility depends on biome
 and whether tiles are Subterranean or Above Ground (permanent light history, not
 Inside/Outside); plots mixing both will not plant fully.
+
+Farm output can feed several industries at once. In particular, fiber crops
+support the [textile chain](./textile-industry.md), while plants may also be
+wanted for food, drink, or dye. Balance crop selection and processing against
+those competing uses instead of treating all harvests as food.

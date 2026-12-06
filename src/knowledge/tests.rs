@@ -155,6 +155,94 @@ fn should_mark_overflow_when_too_many_articles_change() {
 }
 
 #[test]
+fn should_reconcile_every_changed_article_in_bounded_batches() {
+    let before = versions(&[article()]);
+    let articles: Vec<_> = (0..35)
+        .map(|index| Article {
+            id: format!("article-{index}"),
+            ..article()
+        })
+        .collect();
+    let after = versions(&articles);
+    let mut acknowledged = before.clone();
+    let mut removed = false;
+    let mut delivered = 0;
+    loop {
+        let changes = KnowledgeChanges::from_versions(&acknowledged, &after, &articles, 2);
+        if changes.is_empty() {
+            break;
+        }
+        assert!(changes.articles.len() <= 2);
+        removed |= changes.articles.contains_key("test-draft");
+        delivered += changes.articles.len();
+        changes.apply_to(&mut acknowledged);
+    }
+    assert!(removed);
+    assert_eq!(delivered, 36);
+    assert_eq!(acknowledged, after);
+}
+
+#[test]
+fn should_include_current_titles_only_when_articles_still_exist() {
+    let removed = article();
+    let mut updated = Article {
+        id: "updated".into(),
+        ..article()
+    };
+    let before = versions(&[removed, updated.clone()]);
+    updated.title = "Updated title".into();
+    let added = Article {
+        id: "added".into(),
+        title: "Added title".into(),
+        ..article()
+    };
+    let current = vec![added, updated];
+    let changes = KnowledgeChanges::from_versions(&before, &versions(&current), &current, 3);
+    assert_eq!(
+        changes.articles["added"].title.as_deref(),
+        Some("Added title")
+    );
+    assert_eq!(
+        changes.articles["updated"].title.as_deref(),
+        Some("Updated title")
+    );
+    assert_eq!(changes.articles["test-draft"].title, None);
+    assert!(
+        !serde_json::to_value(&changes).unwrap()["articles"]["test-draft"]
+            .as_object()
+            .unwrap()
+            .contains_key("title")
+    );
+}
+
+#[test]
+fn should_defer_version_tracking_when_a_disk_article_is_invalid() {
+    let root = directory();
+    let base = KnowledgeBase::load(Some(root.clone())).unwrap();
+    let value = article();
+    write_article(&root, &value);
+    base.refresh().unwrap();
+    fs::write(root.join("articles").join("test-draft.md"), "invalid").unwrap();
+    base.refresh().unwrap();
+    assert!(base.versions().is_err());
+    write_article(&root, &value);
+    base.refresh().unwrap();
+    assert!(base.versions().unwrap().contains_key("test-draft"));
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn should_restore_the_same_fingerprint_when_an_article_is_reverted() {
+    let original = article();
+    let baseline = versions(std::slice::from_ref(&original));
+    let mut changed = original.clone();
+    changed.text = "Changed".into();
+    assert_ne!(baseline, versions(std::slice::from_ref(&changed)));
+    changed.text = original.text;
+    assert_eq!(baseline, versions(&[changed]));
+}
+
+#[test]
 fn should_report_invalid_override_and_restore_bundled_article() {
     let root = directory();
     let base = KnowledgeBase::load(Some(root.clone())).unwrap();
@@ -279,6 +367,15 @@ const RETRIEVAL_CASES: &[(&str, &str)] = &[
     ("fuel", "fuel-and-magma-workshops"),
     ("magma workshop", "fuel-and-magma-workshops"),
     ("recipes requiring fuel", "fuel-and-magma-workshops"),
+    (
+        "what are fortress industries",
+        "fortress-industries-overview",
+    ),
+    ("metalworking ore smelting forging", "metalworking-industry"),
+    (
+        "textile industry wool thread cloth clothing",
+        "textile-industry",
+    ),
     ("death", "death-announcements"),
     ("deaths", "death-announcements"),
     ("died", "death-announcements"),

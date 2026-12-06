@@ -10,6 +10,11 @@ mechanics. For validation, order scheduling, and workshop routing, read
 actual orders, workshops, inputs, and restrictions rather than assuming a
 particular failure from a symptom alone.
 
+For an overview of related production chains and their shared resources, see
+[fortress industries](./fortress-industries-overview.md), with focused guides
+to [metalworking](./metalworking-industry.md) and
+[textiles](./textile-industry.md).
+
 ## Plan batches around demand
 
 Choose a desired reserve and a batch size for each product based on population,

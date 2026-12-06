@@ -55,16 +55,15 @@ fn encode_chat_state(state: &str) -> Result<String, String> {
     Ok(encoded)
 }
 
-/// The parts of a chat snapshot that are compressed and stored separately so
-/// that either can be discarded without the other.
+/// The separately stored parts of a chat snapshot.
 struct SplitChatState {
     game_date: String,
     history: String,
     notes: String,
+    knowledge_versions: Option<String>,
 }
 
-/// Splits a snapshot's JSON into its history and its notebook (notes and the
-/// next note ID). Each part is a JSON object.
+/// Splits a snapshot into history, notebook, and knowledge versions.
 fn split_chat_state(state: &str) -> Result<SplitChatState, String> {
     let mut history: serde_json::Map<String, serde_json::Value> = serde_json::from_str(state)
         .map_err(|error| format!("Chat history snapshot is not a JSON object: {error}"))?;
@@ -79,10 +78,12 @@ fn split_chat_state(state: &str) -> Result<SplitChatState, String> {
             notes.insert(key.to_owned(), value);
         }
     }
+    let knowledge_versions = history.remove("knowledge_versions").map(|v| v.to_string());
     Ok(SplitChatState {
         game_date,
         history: serde_json::Value::Object(history).to_string(),
         notes: serde_json::Value::Object(notes).to_string(),
+        knowledge_versions,
     })
 }
 
@@ -92,6 +93,7 @@ fn merge_chat_state(
     game_date: &str,
     history: Option<&str>,
     notes: Option<&str>,
+    knowledge_versions: Option<&str>,
 ) -> Result<String, String> {
     let parse =
         |json: &str, what: &str| -> Result<serde_json::Map<String, serde_json::Value>, String> {
@@ -111,6 +113,9 @@ fn merge_chat_state(
             "history",
         )?,
     };
+    if merged.contains_key("knowledge_versions") {
+        return Err("Saved chat history contains a misplaced knowledge baseline.".to_owned());
+    }
     if let Some(notes) = notes {
         for (key, value) in parse(notes, "notes")? {
             if key != "notes" && key != "next_note_id" {
@@ -119,12 +124,23 @@ fn merge_chat_state(
             merged.insert(key, value);
         }
     }
+    if let Some(versions) = knowledge_versions {
+        if versions.len() > crate::ai::MAX_SNAPSHOT_BYTES {
+            return Err("Saved knowledge baseline exceeds the supported size limit.".to_owned());
+        }
+        let value: serde_json::Value = serde_json::from_str(versions)
+            .map_err(|error| format!("Saved knowledge baseline is malformed: {error}"))?;
+        if !value.is_object() {
+            return Err("Saved knowledge baseline is not a JSON object.".to_owned());
+        }
+        merged.insert("knowledge_versions".to_owned(), value);
+    }
     Ok(serde_json::Value::Object(merged).to_string())
 }
 
 /// Decodes the reply of the Lua `load_chat_state`: empty (nothing saved),
 /// `json:`/`zstd:` (a whole legacy snapshot), or `split:` followed by a JSON
-/// object with `game_date` and optional `chat_history` and `chat_notes`.
+/// object with `game_date` and optional history, notebook and knowledge versions.
 fn decode_chat_state(reply: &str) -> Result<Option<String>, String> {
     if reply.is_empty() {
         return Ok(None);
@@ -136,6 +152,7 @@ fn decode_chat_state(reply: &str) -> Result<Option<String>, String> {
             game_date: String,
             chat_history: Option<String>,
             chat_notes: Option<String>,
+            knowledge_versions: Option<String>,
         }
         let parts: Parts = serde_json::from_str(split)
             .map_err(|error| format!("Saved chat state is malformed: {error}"))?;
@@ -146,10 +163,16 @@ fn decode_chat_state(reply: &str) -> Result<Option<String>, String> {
         };
         let history = decode(parts.chat_history)?;
         let notes = decode(parts.chat_notes)?;
-        if history.is_none() && notes.is_none() {
+        if history.is_none() && notes.is_none() && parts.knowledge_versions.is_none() {
             return Ok(None);
         }
-        return merge_chat_state(&parts.game_date, history.as_deref(), notes.as_deref()).map(Some);
+        return merge_chat_state(
+            &parts.game_date,
+            history.as_deref(),
+            notes.as_deref(),
+            parts.knowledge_versions.as_deref(),
+        )
+        .map(Some);
     }
     if let Some(json) = reply.strip_prefix("json:") {
         if json.len() > crate::ai::MAX_SNAPSHOT_BYTES {
@@ -800,6 +823,7 @@ impl GameState {
                         split.game_date.clone(),
                         history.clone(),
                         notes.clone(),
+                        split.knowledge_versions.clone().unwrap_or_default(),
                     ],
                 })
             })?

@@ -77,7 +77,7 @@ local ok = pcall(function()
 end)
 assert(not ok and writes == persona_writes and persona_raw == saved_persona)
 
-for _, version in ipairs{1, 2, 4} do
+for _, version in ipairs{1, 2, 5} do
     for _, what in ipairs{'history', 'notes'} do
         raw = json.encode({version = version, chat_history = 'combined'})
         local before, count = raw, writes
@@ -86,6 +86,30 @@ for _, version in ipairs{1, 2, 4} do
         assert(raw == before and writes == count)
     end
 end
+
+local current_session = lifecycle.current_session()
+local knowledge = '{"reference":{"fingerprint":"sha256-v1:test"}}'
+raw = json.encode({version = 3, enabled = false, game_date = '250-01-01:0',
+    chat_history = 'old-history', chat_notes = 'old-notes'})
+assert(lifecycle.save_chat_state(current_session, '250-01-02:0', 'history', 'notes', knowledge) == 'true')
+local saved = json.decode(raw)
+assert(saved.version == 4 and saved.enabled == false)
+assert(saved.knowledge_versions == knowledge)
+local loaded = json.decode(lifecycle.load_chat_state(current_session):sub(7))
+assert(loaded.knowledge_versions == knowledge and loaded.chat_history == 'history')
+for _, what in ipairs{'history', 'notes'} do
+    lifecycle.clear_chat_data(what)
+    saved = json.decode(raw)
+    assert(saved.knowledge_versions == knowledge and saved.game_date == '250-01-02:0')
+end
+loaded = json.decode(lifecycle.load_chat_state(current_session):sub(7))
+assert(loaded.knowledge_versions == knowledge)
+assert(loaded.chat_history == nil and loaded.chat_notes == nil)
+
+local before_invalid = raw
+assert(not pcall(lifecycle.save_chat_state, current_session, '250-01-02:0', 'history', 'notes'))
+assert(not pcall(lifecycle.save_chat_state, current_session, '250-01-02:0', nil, 'notes', knowledge))
+assert(raw == before_invalid)
 
 for _, what in ipairs{'history', 'notes'} do
     raw = json.encode({version = 3, enabled = false, game_date = '250-01-01:0',

@@ -48,6 +48,12 @@
   especially how recipe fuel appears in actual tool output and the causes of
   missing death announcements; check attribution and licensing before bundling
   additional material.
+- During ongoing playtesting, verify per-fortress knowledge-update awareness
+  across fortress switches, game rollback, and failed or cancelled update turns.
+  For persistence testing, save & unload, then reload the intended world,
+  timeline, and fortress.
+  Before testing Lua persistence changes, restart DF/DFHack to load the updated
+  modules and verify the baseline in the intended save before editing articles.
 - `get_fortress_overview` no longer reports `save_name`: it caused the AI to
   misread an unrelated-to-gameplay change (for example a new timeline or
   autosave rotation) as significant, and it offered no value a Companion AI

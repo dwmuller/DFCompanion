@@ -11,5 +11,8 @@ does not replace an ingredient merely because it replaces heating fuel. Check
 the actual recipe and workshop before diagnosing a shortage, and distinguish a
 recipe reagent from fuel needed to power a workshop.
 
+For fuel's place in the wider chain, including competing uses of wood, see
+[metalworking](./metalworking-industry.md).
+
 Check against the game version and actual tool output; this article is a
 starting point for review.

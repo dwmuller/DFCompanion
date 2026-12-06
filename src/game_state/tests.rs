@@ -44,6 +44,7 @@ fn should_round_trip_large_append_only_history_through_snapshot_codec() {
         ),
         notes: workspace.commit(&initial).unwrap(),
         next_note_id: 3,
+        knowledge_versions: None,
     };
     let json = state.to_snapshot_json("250-01-01:0").unwrap();
     assert!(json.len() > 1024 * 1024);
@@ -63,7 +64,8 @@ fn should_round_trip_large_append_only_history_through_snapshot_codec() {
         serde_json::json!({
             "game_date": split.game_date,
             "chat_history": encode_chat_state(&split.history).unwrap(),
-            "chat_notes": encode_chat_state(&split.notes).unwrap()
+            "chat_notes": encode_chat_state(&split.notes).unwrap(),
+            "knowledge_versions": split.knowledge_versions
         })
     );
     let decoded = decode_chat_state(&reply).unwrap().unwrap();
@@ -81,8 +83,13 @@ fn should_round_trip_chat_state_when_split_into_history_and_notes() {
     let split = split_chat_state(state).unwrap();
     assert!(!split.history.contains("notes"));
     assert!(split.notes.contains("next_note_id"));
-    let merged =
-        merge_chat_state(&split.game_date, Some(&split.history), Some(&split.notes)).unwrap();
+    let merged = merge_chat_state(
+        &split.game_date,
+        Some(&split.history),
+        Some(&split.notes),
+        None,
+    )
+    .unwrap();
     let expected: serde_json::Value = serde_json::from_str(state).unwrap();
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&merged).unwrap(),
@@ -91,10 +98,112 @@ fn should_round_trip_chat_state_when_split_into_history_and_notes() {
 }
 
 #[test]
+fn should_preserve_knowledge_baseline_when_one_chat_part_is_cleared() {
+    let versions = crate::knowledge::versions(&[crate::knowledge::Article {
+        id: "reference".into(),
+        title: "Reference".into(),
+        sources: vec![],
+        keywords: vec![],
+        text: "Content".into(),
+    }]);
+    let state = crate::ai::PersistedChatState {
+        knowledge_versions: Some(versions.clone()),
+        ..Default::default()
+    }
+    .to_snapshot_json("250-01-01:0")
+    .unwrap();
+    let split = split_chat_state(&state).unwrap();
+    assert!(!split.history.contains("knowledge_versions"));
+    assert!(!split.notes.contains("knowledge_versions"));
+    for (history, notes) in [
+        (Some(split.history.as_str()), None),
+        (None, Some(split.notes.as_str())),
+        (None, None),
+    ] {
+        let merged = merge_chat_state(
+            &split.game_date,
+            history,
+            notes,
+            split.knowledge_versions.as_deref(),
+        )
+        .unwrap();
+        assert_eq!(
+            crate::ai::PersistedChatState::from_snapshot_json(&merged)
+                .unwrap()
+                .0
+                .knowledge_versions,
+            Some(versions.clone())
+        );
+    }
+}
+
+#[test]
+fn should_reject_a_knowledge_baseline_in_the_saved_history_part() {
+    let history = r#"{"version":2,"game_date":"250-01-01:0","summary":"","messages":[],"knowledge_versions":{}}"#;
+    assert_eq!(
+        merge_chat_state(
+            "250-01-01:0",
+            Some(history),
+            None,
+            Some(r#"{"reference":{"fingerprint":"different"}}"#)
+        )
+        .unwrap_err(),
+        "Saved chat history contains a misplaced knowledge baseline."
+    );
+}
+
+#[test]
+fn should_restore_knowledge_only_when_both_chat_parts_are_cleared() {
+    let reply = r#"split:{"game_date":"250-01-01:0","knowledge_versions":"{}"}"#;
+    let state = decode_chat_state(reply).unwrap().unwrap();
+    let (state, _) = crate::ai::PersistedChatState::from_snapshot_json(&state).unwrap();
+    assert_eq!(state.knowledge_versions, Some(Default::default()));
+}
+
+#[test]
+fn should_round_trip_a_separate_knowledge_baseline_through_the_split_reply() {
+    let versions = crate::knowledge::versions(&[crate::knowledge::Article {
+        id: "reference".into(),
+        title: "Reference".into(),
+        sources: vec![],
+        keywords: vec![],
+        text: "Content".into(),
+    }]);
+    let state = crate::ai::PersistedChatState {
+        knowledge_versions: Some(versions),
+        ..Default::default()
+    };
+    let split = split_chat_state(&state.to_snapshot_json("250-01-01:0").unwrap()).unwrap();
+    let reply = format!(
+        "split:{}",
+        serde_json::json!({
+            "game_date": split.game_date,
+            "chat_history": encode_chat_state(&split.history).unwrap(),
+            "chat_notes": encode_chat_state(&split.notes).unwrap(),
+            "knowledge_versions": split.knowledge_versions,
+        })
+    );
+    let restored = decode_chat_state(&reply).unwrap().unwrap();
+    assert_eq!(
+        crate::ai::PersistedChatState::from_snapshot_json(&restored)
+            .unwrap()
+            .0,
+        state
+    );
+}
+
+#[test]
+fn should_reject_a_malformed_separate_knowledge_baseline() {
+    for versions in ["[1]", "{"] {
+        assert!(merge_chat_state("250-01-01:0", None, None, Some(versions)).is_err());
+    }
+}
+
+#[test]
 fn should_restore_empty_history_when_only_notes_are_saved() {
     let notes = r#"{"notes":[],"next_note_id":4}"#;
     let merged: serde_json::Value =
-        serde_json::from_str(&merge_chat_state("255-02-12:610", None, Some(notes)).unwrap())
+        serde_json::from_str(&merge_chat_state("255-02-12:610", None, Some(notes), None).unwrap())
             .unwrap();
     assert_eq!(merged["messages"], serde_json::json!([]));
     assert_eq!(merged["game_date"], "255-02-12:610");

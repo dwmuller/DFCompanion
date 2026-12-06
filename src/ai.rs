@@ -207,6 +207,8 @@ pub struct ChatHistorySnapshot {
     /// never reused within a fortress's saved conversation.
     #[serde(default = "first_note_id")]
     pub next_note_id: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub knowledge_versions: Option<crate::knowledge::KnowledgeVersions>,
 }
 
 /// One recent conversation message in a persisted chat snapshot.
@@ -227,6 +229,7 @@ pub struct PersistedChatState {
     pub history: History,
     pub notes: Notes,
     pub next_note_id: u64,
+    pub knowledge_versions: Option<crate::knowledge::KnowledgeVersions>,
 }
 
 impl Default for PersistedChatState {
@@ -235,6 +238,7 @@ impl Default for PersistedChatState {
             history: History::default(),
             notes: Notes::default(),
             next_note_id: first_note_id(),
+            knowledge_versions: None,
         }
     }
 }
@@ -248,9 +252,12 @@ impl PersistedChatState {
                 "Chat history snapshot exceeds the {HISTORY_SNAPSHOT_HARD_LIMIT}-byte history limit."
             ));
         }
-        let snapshot = self
+        let mut snapshot = self
             .history
             .snapshot(game_date, self.notes.clone(), self.next_note_id);
+        snapshot
+            .knowledge_versions
+            .clone_from(&self.knowledge_versions);
         validate_snapshot(&snapshot)?;
         let json = serde_json::to_string(&snapshot)
             .map_err(|error| format!("Could not serialize chat history: {error}"))?;
@@ -285,6 +292,7 @@ impl PersistedChatState {
                 history: History::from_summary_and_recent(snapshot.summary, messages),
                 notes: snapshot.notes,
                 next_note_id: snapshot.next_note_id,
+                knowledge_versions: snapshot.knowledge_versions,
             },
             saved_game_date,
         ))
@@ -294,11 +302,14 @@ impl PersistedChatState {
         if self.history.snapshot_size_bytes() > HISTORY_SNAPSHOT_HARD_LIMIT {
             return true;
         }
-        let snapshot = self.history.snapshot(
+        let mut snapshot = self.history.snapshot(
             MAX_GAME_DATE_FOR_SIZE_ESTIMATE,
             self.notes.clone(),
             self.next_note_id,
         );
+        snapshot
+            .knowledge_versions
+            .clone_from(&self.knowledge_versions);
         serde_json::to_vec(&snapshot)
             .expect("chat history snapshot is serializable")
             .len()
@@ -361,6 +372,7 @@ impl History {
                 .collect(),
             notes,
             next_note_id,
+            knowledge_versions: None,
         }
     }
 
@@ -380,6 +392,7 @@ impl History {
             history: self.clone(),
             notes: Notes::default(),
             next_note_id: first_note_id(),
+            knowledge_versions: None,
         }
         .to_snapshot_json(game_date)
     }
@@ -444,6 +457,10 @@ fn validate_snapshot(snapshot: &ChatHistorySnapshot) -> Result<(), String> {
         && (snapshot.notes.iter().next().is_some() || snapshot.next_note_id != first_note_id())
     {
         return Err("Version-1 chat history cannot contain notes or a note ID.".to_owned());
+    }
+    if let Some(versions) = &snapshot.knowledge_versions {
+        crate::knowledge::validate_versions(versions)
+            .map_err(|error| format!("Invalid saved knowledge baseline: {error}"))?;
     }
     snapshot
         .notes

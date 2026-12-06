@@ -4,6 +4,10 @@ sources = ["Player-supplied Google search AI summary, reviewed against the follo
 keywords = ["seafood"]
 +++
 
+Fishing and fish processing form part of a fortress's food industry. Consider
+the whole path from catch to edible food and useful by-products; see the
+[industry overview](./fortress-industries-overview.md).
+
 ## Cleaning is not cooking
 
 Unprepared ("raw") fish cannot be eaten directly, but **can be cooked directly

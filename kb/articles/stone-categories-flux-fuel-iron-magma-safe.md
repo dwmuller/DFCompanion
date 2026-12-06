@@ -9,6 +9,10 @@ cannot be inferred from item names alone. The lists below describe unmodified
 vanilla Dwarf Fortress; material properties and recipes may differ by game
 version or in modded worlds.
 
+These materials feed different stages of the
+[metalworking industry](./metalworking-industry.md); a category match alone
+does not establish that a specific job can access the material.
+
 **Flux stones** — required to smelt pig iron and steel — are strictly **calcite,
 chalk, dolomite, limestone, and marble** (borax is not a flux). Only loose flux
 stones/boulders work in smelting; stone **blocks** made from flux cannot produce

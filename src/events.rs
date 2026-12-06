@@ -99,6 +99,7 @@ pub enum LifecycleEvent {
 pub struct LoadedChatState {
     pub state: String,
     pub current_game_date: String,
+    pub newly_initialized: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]

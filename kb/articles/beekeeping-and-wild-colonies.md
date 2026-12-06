@@ -4,6 +4,11 @@ sources = ["Dwarf Fortress Wiki, Beekeeping industry, https://dwarffortresswiki.
 keywords = ["bee", "bees", "beekeeping", "hive", "wild colony", "honey", "wax", "royal jelly", "mead"]
 +++
 
+Beekeeping is a specialized production chain within the wider
+[fortress industries](./fortress-industries-overview.md): hives produce
+intermediates that need further equipment and containers to become honey,
+wax, or mead.
+
 ## Starting an apiary
 
 Wild honey-bee colonies can be installed in empty built hives. Bees do not

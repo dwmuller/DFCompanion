@@ -9,7 +9,7 @@
 //! player input, game events, timers and turn results testable without tasks,
 //! timers or a provider.
 
-use std::{collections::VecDeque, time::Duration};
+use std::{collections::VecDeque, sync::Arc, time::Duration};
 
 use name_variant::NamedVariant;
 use tokio::time::Instant;
@@ -249,6 +249,7 @@ struct TurnRecord {
     inputs: Vec<AiInput>,
     history_before: History,
     notes_before: Notes,
+    knowledge_before: Option<Arc<crate::knowledge::KnowledgeVersions>>,
 }
 
 impl TurnRecord {
@@ -275,6 +276,7 @@ pub struct ChatSession {
     queue: VecDeque<AiInput>,
     history: History,
     notes: Notes,
+    knowledge_versions: Option<Arc<crate::knowledge::KnowledgeVersions>>,
     /// Completed turns, oldest first, for rollback. At most
     /// [`MAX_TURN_RECORDS`].
     records: VecDeque<TurnRecord>,
@@ -316,6 +318,7 @@ impl ChatSession {
             queue: VecDeque::new(),
             history: History::default(),
             notes: Notes::with_fort_history(),
+            knowledge_versions: None,
             records: VecDeque::new(),
             in_flight: None,
             in_flight_compaction: None,
@@ -354,6 +357,20 @@ impl ChatSession {
         &self.notes
     }
 
+    pub fn set_knowledge_versions(&mut self, versions: crate::knowledge::KnowledgeVersions) {
+        self.knowledge_versions = Some(Arc::new(versions));
+    }
+
+    pub fn knowledge_versions(&self) -> Option<&crate::knowledge::KnowledgeVersions> {
+        self.knowledge_versions.as_deref()
+    }
+
+    pub(crate) fn shared_knowledge_versions(
+        &self,
+    ) -> Option<Arc<crate::knowledge::KnowledgeVersions>> {
+        self.knowledge_versions.clone()
+    }
+
     /// Installs validated chat state for the current site and makes the next
     /// prompt explain the possible gap between the saved and live game dates.
     pub fn restore_chat_state(
@@ -375,6 +392,7 @@ impl ChatSession {
             history: self.history.clone(),
             notes: self.notes.clone(),
             next_note_id,
+            knowledge_versions: self.knowledge_versions.as_deref().cloned(),
         }
     }
 
@@ -922,6 +940,18 @@ impl ChatSession {
                 notes,
             }) => {
                 let notes_changed = notes.as_ref().is_some_and(|notes| notes.has_changes());
+                let knowledge_before = self.knowledge_versions.clone();
+                let mut knowledge_versions = knowledge_before.clone();
+                let mut knowledge_changed = false;
+                for input in self.queue.iter().take(prompt.included_inputs) {
+                    if let (AiInput::KnowledgeUpdate { changes, .. }, Some(versions)) =
+                        (input, &mut knowledge_versions)
+                    {
+                        changes.apply_to(Arc::make_mut(versions));
+                        knowledge_changed = true;
+                    }
+                }
+                let mut committed_notes = self.notes.clone();
                 if let Some(workspace) = notes.filter(|notes| notes.has_changes()) {
                     let merged = match workspace.commit(&self.notes) {
                         Ok(merged) => merged,
@@ -938,10 +968,14 @@ impl ChatSession {
                             return;
                         }
                     };
+                    committed_notes = merged;
+                }
+                if notes_changed || knowledge_changed {
                     let candidate = PersistedChatState {
                         history: history.clone(),
-                        notes: merged.clone(),
+                        notes: committed_notes.clone(),
                         next_note_id: context.next_note_id,
+                        knowledge_versions: knowledge_versions.as_deref().cloned(),
                     };
                     if candidate.exceeds_snapshot_limit() {
                         crate::telemetry::emit(
@@ -952,8 +986,9 @@ impl ChatSession {
                         self.block("The turn could not be committed because the combined snapshot exceeds its size limit.".to_owned(), effects);
                         return;
                     }
-                    self.notes = merged;
                 }
+                self.notes = committed_notes;
+                self.knowledge_versions = knowledge_versions;
                 let is_user_interaction = prompt.kind.is_user_interaction();
                 let inputs = self.queue.drain(..prompt.included_inputs).collect();
                 let history_changed = history != self.history;
@@ -965,6 +1000,7 @@ impl ChatSession {
                     inputs,
                     history_before,
                     notes_before,
+                    knowledge_before,
                 });
                 while self.records.len() > MAX_TURN_RECORDS {
                     self.records.pop_front();
@@ -1008,7 +1044,9 @@ impl ChatSession {
                 );
                 effects.extend(finish_inputs(InputState::Done));
                 let state = self.persisted_state(context.next_note_id);
-                if (is_user_interaction || notes_changed) && !state.exceeds_snapshot_limit() {
+                if (is_user_interaction || notes_changed || knowledge_changed)
+                    && !state.exceeds_snapshot_limit()
+                {
                     effects.push(ChatEffect::PersistChatState(state));
                 } else if is_user_interaction {
                     effects.push(ChatEffect::Notify(DisplayMessage::new(
@@ -1170,6 +1208,7 @@ impl ChatSession {
             }
             let dropped_records = self.records.split_off(index);
             self.history = dropped_records[0].history_before.clone();
+            self.knowledge_versions = dropped_records[0].knowledge_before.clone();
             self.notes = self
                 .notes
                 .merged_for_rollback(&dropped_records[0].notes_before);
