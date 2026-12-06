@@ -171,10 +171,12 @@ Items that are primarily about the mechanics of AI interactions.
     - Evaluate direct-topic relevance and explicit no-answer signals. Cavern
       grazing and armor-sizing searches returned farming/justice and other
       broadly matching articles, prompting repeated searches without reading
-      an article. Consider matched-term evidence or concise snippets and a
-      tested relevance threshold; distinguish a title-list hit from verified
-      article guidance. The new mechanics retrieval cases cover these topics,
-      but top-five inclusion alone does not measure irrelevant-result noise.
+      an article. Include queries such as "how do minecart rollers work",
+      where generic terms surface unrelated articles. Consider matched-term
+      evidence or concise snippets and a tested relevance threshold;
+      distinguish a title-list hit from verified article guidance. The new
+      mechanics retrieval cases cover these topics, but top-five inclusion
+      alone does not measure irrelevant-result noise.
   - Put critical tool-output caveats close to the relevant tool, so they do not
     depend on the model realizing it should search for them. For example, death
     announcements may be absent because deaths were not witnessed or because

@@ -2,16 +2,12 @@
 
 ## Current Focus
 
-- Finish fortress save/reload and game-rollback acceptance for
-  [append-only notes and fortress history](./append-only-notes.md).
-  Player creation/marking commands remain a follow-up.
-- Exercise the remaining development MCP eavesdrop scenarios: live rollback,
-  switching fortress saves, actual retention eviction, and view continuations
-  after reloading the project MCP server. Compare final escaped response sizes
-  and selected evidence pages in live use. Use `--capture-tool-evidence` at
-  launch when tool payload excerpts are wanted; earlier interactions cannot be
-  recovered. Keep recent-chat analysis inside MCP tool calls, without
-  temporary-file projections or ad hoc terminal summarization.
+- Exercise notification retention eviction in the development MCP eavesdrop
+  tools. Compare final escaped response sizes and selected evidence pages in
+  live use. Use `--capture-tool-evidence` at launch when tool payload excerpts
+  are wanted; earlier interactions cannot be recovered. Keep recent-chat
+  analysis inside MCP tool calls, without temporary-file projections or ad hoc
+  terminal summarization.
 - Collect Companion telemetry in live play before tightening limits. Review
   per-request estimate error, long-latency tails, tool-result contributions,
   guard hits, first-attempt versus recovered success, and compaction size/cache
@@ -47,8 +43,8 @@
   in 81 game-report turns; a later live snapshot showed tool use and note edits
   during report turns, but still contained unsupported conclusions and repeated
   low-value commentary. Prompt changes are not proof of improvement.
-- Exercise knowledge search in live play and check whether article updates
-  prompt appropriate note corrections. Review and refine the sourced articles,
+- Check whether knowledge article updates prompt appropriate note corrections.
+  Review and refine the sourced articles,
   especially how recipe fuel appears in actual tool output and the causes of
   missing death announcements; check attribution and licensing before bundling
   additional material.
@@ -67,23 +63,11 @@
   and all game query and action RPCs. Revisit lifecycle polling next. A future
   foreign MCP client bypasses `rpc.dfcompanion` and will need its own session
   check.
-- Player notes are persisted with chat history in version-2 Zstandard-
-  compressed, base64-encoded JSON snapshots in DFHack site data. Version-1
-  snapshots migrate with an empty notebook. Live testing confirmed AI note
-  context, creation, reading, and editing. Verify save/restore and rollback
-  with notes in a live fortress; further rollback testing is deferred. Reading
-  a live legacy snapshot and migration with a mocked store are verified.
-- Complete live DFHack acceptance testing for chat persistence: finish a user
-  turn, save and reload, verify restored context and dates, repeat after a
-  rollback, and switch between fortress saves. Review trace output for save
-  overhead. Verify automatic retry after an initial restore failure during a
-  fortress transition, including an unload while a restore is in flight. Verify
-  fortress readiness reporting during save and return to the main menu. Two
-  fortress-loaded notices were observed on one load; their cause remains
-  unverified.
-- Verify normal plugin event delivery after the Windows socket-timeout
-  correction. The already-accepted test event was cleared from the pending
-  retry slot with the player's approval.
+- Review trace output for save overhead. Verify automatic retry after an initial
+  restore failure during
+  a fortress transition, including an unload while a restore is in flight.
+  Verify fortress readiness reporting during save. Investigate duplicate
+  fortress-loaded notices if they recur.
 - Exercise geometry questions with one or more AI providers. Refine the compact
   representation only if live responses show ambiguity in directions, levels,
   or place relationships.
