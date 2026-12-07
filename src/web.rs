@@ -1581,14 +1581,7 @@ async fn set_automatic_turns(
     if let Err(status) = validate_local_origin(&headers) {
         return (status, "Request origin not allowed.").into_response();
     }
-    app.event_turns.store(
-        form.event_turns.is_some(),
-        std::sync::atomic::Ordering::Relaxed,
-    );
-    app.periodic_turns.store(
-        form.periodic_turns.is_some(),
-        std::sync::atomic::Ordering::Relaxed,
-    );
+    app.set_automatic_turns(form.event_turns.is_some(), form.periodic_turns.is_some());
     StatusCode::NO_CONTENT.into_response()
 }
 

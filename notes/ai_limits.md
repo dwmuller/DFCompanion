@@ -152,7 +152,7 @@ Sources: `tool schemas and defaults`, `notebook/knowledge tools`, `Lua query imp
 |---|---|---|
 | **Concurrent chat operations** | **One turn or compaction at a time** | Avoids competing history/notebook commits and duplicate consumption of pending inputs. |
 | **Report batching delay** | **Five seconds** | Collects nearby reports instead of immediately starting a request for each. Not a guaranteed processing deadline when busy or blocked. |
-| **Optional periodic check** | Currently **30 wall-clock seconds** | Intended to provide periodic opportunities; currently it does not generate a useful independent prompt without queued input. The proposed game-day replacement is **not implemented yet**. |
+| **Optional periodic check** | **One observed game day** | An independent check-in includes the current game time, coalesces missed days, and does not run merely because wall-clock time passes while paused. |
 | **Normal application event channel** | **50 events** | Applies explicit backpressure instead of blocking gameplay indefinitely. This does **not** cap the separate pending AI-input queue. |
 | **Player message / unsolicited event text** | **8,000 bytes each** | Bounds incoming text before prompt construction. |
 | **Event category/type** | **128 bytes each** | Bounds sender-controlled metadata. |

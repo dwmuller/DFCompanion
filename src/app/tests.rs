@@ -1591,6 +1591,21 @@ async fn periodic_checks_stay_silent_without_an_ai_configuration() {
     worker.abort();
 }
 
+#[test]
+fn should_reject_stale_clock_observations_after_settings_or_session_changes() {
+    let (app, _) = CompanionApp::new();
+    app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
+    app.lifecycle_generation.store(1, Ordering::Relaxed);
+    app.set_automatic_turns(false, true);
+    let generation = *app.periodic_settings_generation.borrow();
+    assert!(app.game_clock_observation_is_current(1, "a", generation));
+    assert!(!app.game_clock_observation_is_current(2, "a", generation));
+    assert!(!app.game_clock_observation_is_current(1, "b", generation));
+    app.set_automatic_turns(false, false);
+    app.set_automatic_turns(false, true);
+    assert!(!app.game_clock_observation_is_current(1, "a", generation));
+}
+
 async fn post_plugin_event(app: Arc<CompanionApp>, body: &'static str) -> axum::response::Response {
     crate::web::router(app)
         .oneshot(

@@ -28,6 +28,14 @@ fn context(now: Instant) -> Context {
     }
 }
 
+fn clock(day: u32, paused: bool) -> ChatEvent {
+    ChatEvent::GameClockObserved(GameClock {
+        date: format!("250-01-{day:02}:100"),
+        day: (250, 1, day),
+        paused,
+    })
+}
+
 #[test]
 fn should_preserve_pending_inputs_and_other_data_when_clearing_history() {
     let now = Instant::now();
@@ -372,11 +380,8 @@ fn should_cancel_and_retry_pending_inputs_when_paused_and_resumed() {
     session.handle(&ctx, game_report("report", 2));
     assert!(session.flush_deadline().is_none());
     assert!(started_turn(&session.handle(&ctx, ChatEvent::FlushDue)).is_none());
-    assert!(!session
-        .handle(&ctx, ChatEvent::CheckDue)
-        .iter()
-        .any(|effect| matches!(effect, ChatEffect::QueryGameRunning)));
-    assert!(started_turn(&session.handle(&ctx, ChatEvent::GameRunning(Some(true)))).is_none());
+    session.handle(&ctx, clock(1, false));
+    assert!(started_turn(&session.handle(&ctx, clock(2, false))).is_none());
     session.handle(&ctx, finished(id, answer(&history, &prompt, "stale")));
     assert!(session.history().is_empty());
 
@@ -1035,45 +1040,143 @@ fn a_user_request_cancels_the_pending_flush() {
 }
 
 #[test]
-fn a_periodic_check_asks_whether_the_game_runs_before_starting_a_turn() {
+fn should_start_daily_check_in_without_reports_when_game_day_advances() {
     let now = Instant::now();
     let mut session = ChatSession::new(now);
-    session.handle(&context(now), game_report("one", 1));
-    let due = now + PERIODIC_CHECK_INTERVAL;
-
-    let effects = session.handle(&context(due), ChatEvent::CheckDue);
-    assert!(effects
-        .iter()
-        .any(|e| matches!(e, ChatEffect::QueryGameRunning)));
-    assert!(started_turn(&effects).is_none());
-    assert_eq!(session.check_deadline(), due + PERIODIC_CHECK_INTERVAL);
-
-    let effects = session.handle(&context(due), ChatEvent::GameRunning(Some(false)));
-    assert!(started_turn(&effects).is_none());
-    let effects = session.handle(&context(due), ChatEvent::GameRunning(None));
-    assert!(started_turn(&effects).is_none());
-
-    let effects = session.handle(&context(due), ChatEvent::GameRunning(Some(true)));
+    let ctx = context(now);
+    assert!(started_turn(&session.handle(&ctx, clock(1, false))).is_none());
+    assert!(started_turn(&session.handle(&ctx, clock(1, false))).is_none());
+    let effects = session.handle(&ctx, clock(2, false));
     let (_, prompt, ..) = started_turn(&effects).expect("a running game gets a check");
     assert_eq!(prompt.kind.telemetry_source(), "periodic_check");
     assert!(!prompt.kind.is_user_interaction());
     assert_eq!(prompt.included_inputs, 1);
-    assert_eq!(session.flush_deadline(), None);
 }
 
 #[test]
-fn periodic_checks_are_silent_when_off_or_without_a_configuration() {
+fn should_not_check_in_when_disabled_or_game_is_paused() {
     let now = Instant::now();
     let mut session = ChatSession::new(now);
-    let due = now + PERIODIC_CHECK_INTERVAL;
-
-    let mut off = context(due);
+    let mut off = context(now);
     off.periodic_turns = false;
-    assert!(session.handle(&off, ChatEvent::CheckDue).is_empty());
+    assert!(started_turn(&session.handle(&off, clock(1, false))).is_none());
+    assert!(started_turn(&session.handle(&off, clock(2, false))).is_none());
+    let ctx = context(now);
+    assert!(started_turn(&session.handle(&ctx, clock(2, true))).is_none());
+    assert!(started_turn(&session.handle(&ctx, clock(3, true))).is_none());
+    assert!(started_turn(&session.handle(&ctx, clock(3, false))).is_some());
+}
 
-    let mut none = context(due);
-    none.configuration = Ok(None);
-    assert!(session.handle(&none, ChatEvent::CheckDue).is_empty());
+#[test]
+fn should_coalesce_missed_days_while_another_turn_is_in_flight() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new(now);
+    session.handle(&ctx, clock(1, false));
+    let (id, prompt, history, _) =
+        started_turn(&session.handle(&ctx, user("question", 1))).unwrap();
+    session.handle(&ctx, clock(2, false));
+    session.handle(&ctx, clock(3, false));
+    assert!(
+        matches!(session.queue.back(), Some(AiInput::PeriodicCheck { game_date }) if game_date == "250-01-03:100")
+    );
+    let effects = session.handle(&ctx, finished(id, answer(&history, &prompt, "done")));
+    let (_, prompt, _, _) = started_turn(&effects).unwrap();
+    assert_eq!(prompt.kind, crate::ai::PromptKind::PeriodicCheck);
+    assert_eq!(prompt.included_inputs, 1);
+}
+
+#[test]
+fn should_establish_a_fresh_baseline_when_check_ins_are_reenabled() {
+    let now = Instant::now();
+    let mut ctx = context(now);
+    let mut session = ChatSession::new(now);
+    session.handle(&ctx, ChatEvent::AutomaticTurnsChanged);
+    session.handle(&ctx, clock(1, false));
+    session.handle(&ctx, ChatEvent::SetPaused(true));
+    session.handle(&ctx, clock(2, false));
+    ctx.periodic_turns = false;
+    session.handle(&ctx, ChatEvent::AutomaticTurnsChanged);
+    assert!(session.queue.is_empty());
+    ctx.periodic_turns = true;
+    session.handle(&ctx, ChatEvent::AutomaticTurnsChanged);
+    session.handle(&ctx, ChatEvent::SetPaused(false));
+    assert!(started_turn(&session.handle(&ctx, clock(4, false))).is_none());
+    assert!(started_turn(&session.handle(&ctx, clock(5, false))).is_some());
+}
+
+#[test]
+fn should_reset_the_baseline_when_game_time_moves_backwards() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new(now);
+    session.handle(&ctx, clock(5, false));
+    assert!(started_turn(&session.handle(&ctx, clock(3, false))).is_none());
+    assert!(started_turn(&session.handle(&ctx, clock(4, false))).is_some());
+}
+
+#[test]
+fn should_establish_a_fresh_baseline_after_a_fortress_change() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new(now);
+    session.handle(&ctx, clock(1, false));
+    session.reset_for_fortress(now);
+    assert!(started_turn(&session.handle(&ctx, clock(5, false))).is_none());
+    assert!(started_turn(&session.handle(&ctx, clock(6, false))).is_some());
+}
+
+#[test]
+fn should_suppress_no_comment_from_a_daily_check_in() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new(now);
+    session.handle(&ctx, clock(1, false));
+    let (id, prompt, history, _) = started_turn(&session.handle(&ctx, clock(2, false))).unwrap();
+    let effects = session.handle(&ctx, finished(id, answer(&history, &prompt, "NO_COMMENT")));
+    assert!(notified(&effects, DisplayMessageKind::Companion).is_empty());
+    assert!(session.history().is_empty());
+}
+
+#[test]
+fn should_coalesce_a_failed_in_flight_check_in_with_a_newer_pending_one() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new(now);
+    session.handle(&ctx, clock(1, false));
+    let (id, _, _, _) = started_turn(&session.handle(&ctx, clock(2, false))).unwrap();
+    session.handle(&ctx, clock(3, false));
+    session.handle(&ctx, finished(id, Err(TurnError::Failed("test".into()))));
+    assert_eq!(session.queue.len(), 1);
+    assert!(
+        matches!(session.queue.front(), Some(AiInput::PeriodicCheck { game_date }) if game_date == "250-01-03:100")
+    );
+}
+
+#[test]
+fn should_discard_disabled_in_flight_check_in_if_it_fails_after_reenabling() {
+    let now = Instant::now();
+    let mut ctx = context(now);
+    let mut session = ChatSession::new(now);
+    session.handle(&ctx, ChatEvent::AutomaticTurnsChanged);
+    session.handle(&ctx, clock(1, false));
+    let (id, _, _, _) = started_turn(&session.handle(&ctx, clock(2, false))).unwrap();
+    ctx.periodic_turns = false;
+    session.handle(&ctx, ChatEvent::AutomaticTurnsChanged);
+    ctx.periodic_turns = true;
+    session.handle(&ctx, ChatEvent::AutomaticTurnsChanged);
+    session.handle(&ctx, finished(id, Err(TurnError::Failed("test".into()))));
+    assert!(session.queue.is_empty());
+}
+
+#[test]
+fn should_not_start_a_check_in_without_a_configuration() {
+    let now = Instant::now();
+    let mut ctx = context(now);
+    ctx.configuration = Ok(None);
+    let mut session = ChatSession::new(now);
+    session.handle(&ctx, clock(1, false));
+    assert!(started_turn(&session.handle(&ctx, clock(2, false))).is_none());
     assert_eq!(session.chat_state(), ChatState::Idle);
 }
 
@@ -1082,7 +1185,7 @@ fn a_no_comment_answer_to_an_automatic_turn_is_neither_shown_nor_remembered() {
     let now = Instant::now();
     let mut session = ChatSession::new(now);
     session.handle(&context(now), game_report("one", 1));
-    let effects = session.handle(&context(now), ChatEvent::GameRunning(Some(true)));
+    let effects = session.handle(&context(now), ChatEvent::FlushDue);
     let (turn_id, prompt, history, _) = started_turn(&effects).unwrap();
 
     let effects = session.handle(
@@ -1104,7 +1207,7 @@ fn should_persist_note_changes_when_an_automatic_turn_returns_no_comment() {
     let now = Instant::now();
     let mut session = ChatSession::new(now);
     session.handle(&context(now), game_report("one", 1));
-    let effects = session.handle(&context(now), ChatEvent::GameRunning(Some(true)));
+    let effects = session.handle(&context(now), ChatEvent::FlushDue);
     let (turn_id, prompt, history, _) = started_turn(&effects).unwrap();
     let mut workspace =
         crate::notes::NoteWorkspace::new(Notes::default(), Arc::new(AtomicU64::new(1)));
@@ -1278,7 +1381,7 @@ fn an_automatic_answer_is_shown_with_a_beep_and_remembered() {
     let now = Instant::now();
     let mut session = ChatSession::new(now);
     session.handle(&context(now), game_report("one", 1));
-    let effects = session.handle(&context(now), ChatEvent::GameRunning(Some(true)));
+    let effects = session.handle(&context(now), ChatEvent::FlushDue);
     let (turn_id, prompt, history, _) = started_turn(&effects).unwrap();
 
     let effects = session.handle(
@@ -1660,8 +1763,8 @@ fn should_preserve_periodic_source_when_compaction_gates_report_processing() {
     let mut session = ChatSession::new(now);
     drive_past_compaction_threshold(&mut session, now);
     session.handle(&ctx, game_report("pending", 901));
-    let (id, _, _) =
-        started_compaction(&session.handle(&ctx, ChatEvent::GameRunning(Some(true)))).unwrap();
+    session.handle(&ctx, clock(1, false));
+    let (id, _, _) = started_compaction(&session.handle(&ctx, clock(2, false))).unwrap();
     let effects = session.handle(
         &ctx,
         compaction_finished(id, compacted("summary", &History::default())),
@@ -1669,7 +1772,26 @@ fn should_preserve_periodic_source_when_compaction_gates_report_processing() {
     let (_, prompt, ..) = started_turn(&effects).unwrap();
     assert_eq!(prompt.kind.telemetry_source(), "periodic_check");
     assert!(!prompt.kind.is_user_interaction());
-    assert_eq!(prompt.included_inputs, 1);
+    assert_eq!(prompt.included_inputs, 2);
+}
+
+#[test]
+fn should_not_start_a_check_in_after_it_is_disabled_during_compaction() {
+    let now = Instant::now();
+    let mut ctx = context(now);
+    let mut session = ChatSession::new(now);
+    session.handle(&ctx, ChatEvent::AutomaticTurnsChanged);
+    drive_past_compaction_threshold(&mut session, now);
+    session.handle(&ctx, clock(1, false));
+    let (id, _, _) = started_compaction(&session.handle(&ctx, clock(2, false))).unwrap();
+    ctx.periodic_turns = false;
+    session.handle(&ctx, ChatEvent::AutomaticTurnsChanged);
+    let effects = session.handle(
+        &ctx,
+        compaction_finished(id, compacted("summary", &History::default())),
+    );
+    assert!(started_turn(&effects).is_none());
+    assert!(session.queue.is_empty());
 }
 
 /// Completes whatever work the effects start — a turn or a compaction — until

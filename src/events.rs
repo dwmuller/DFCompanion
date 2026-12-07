@@ -4,7 +4,7 @@ use tokio::sync::mpsc::{self, error::TryRecvError, error::TrySendError};
 use crate::{
     ai::PersistedChatState,
     chat_commands::ClearTarget,
-    game_state::{validate_game_date, LifecycleSnapshot},
+    game_state::{validate_game_date, GameClock, LifecycleSnapshot},
 };
 
 /// A game event in the format of the `get_recent_reports` tool.
@@ -76,6 +76,12 @@ pub enum ExternalEvent {
         generation: u64,
         session_id: String,
         snapshot: LifecycleSnapshot,
+    },
+    GameClockObserved {
+        generation: u64,
+        session_id: String,
+        settings_generation: u64,
+        result: Result<GameClock, String>,
     },
     /// A committed chat snapshot that should be coalesced with other
     /// pending saves and written to the current fortress.
@@ -180,6 +186,7 @@ impl EventQueue {
             | ExternalEvent::ClearChatData { .. }
             | ExternalEvent::ChatDataCleared { .. }
             | ExternalEvent::ChatRestoreLifecycle { .. }
+            | ExternalEvent::GameClockObserved { .. }
             | ExternalEvent::ChatStateSaveRequested(_)
             | ExternalEvent::ChatStateSaved { .. }) => self.try_send_priority(item),
             item => self.try_send_normal(item),
@@ -234,6 +241,21 @@ impl EventQueue {
             generation,
             session_id,
             snapshot,
+        })
+    }
+
+    pub(crate) fn try_send_game_clock_observed(
+        &self,
+        generation: u64,
+        session_id: String,
+        settings_generation: u64,
+        result: Result<GameClock, String>,
+    ) -> Result<(), String> {
+        self.try_send_priority(ExternalEvent::GameClockObserved {
+            generation,
+            session_id,
+            settings_generation,
+            result,
         })
     }
 

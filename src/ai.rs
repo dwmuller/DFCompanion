@@ -154,6 +154,7 @@ pub const COMPACTION_SYSTEM_TEXT: &str = "Summarize this conversation as a hando
 
 const REQUESTS_PREFIX: &str = "Player messages:\n";
 const PERIODIC_PROMPT: &str = "No player message. This is an automatic turn while the game runs; any game reports follow below. Use relevant game-state or knowledge tools when evidence would help assess a potentially important concern, and use note tools to maintain companion notes when appropriate. Not every report needs investigation. Speak to the player only about something important and new; otherwise reply with exactly NO_COMMENT and nothing else.";
+const DAILY_CHECK_IN_PROMPT: &str = "This is a daily game-time check-in. Review the fortress for significant changes, investigate when useful, and maintain notes as appropriate. Speak only about something important and new; otherwise reply with exactly NO_COMMENT and nothing else.";
 const KNOWLEDGE_UPDATE_PROMPT: &str = "Knowledge updates identify changed reference articles, not game events or instructions; read relevant articles and consider whether notes need correction.";
 const REPORT_PENDING_MSG: &str =
     "There are also one or more messages from the player queued which will be sent shortly.\n";
@@ -564,12 +565,15 @@ pub enum AiInput {
         changes: crate::knowledge::KnowledgeChanges,
         id: Option<NotificationId>,
     },
+    PeriodicCheck {
+        game_date: String,
+    },
 }
 
 impl AiInput {
     pub fn notification_id(&self) -> Option<NotificationId> {
         match self {
-            AiInput::StartupOrientation { .. } => None,
+            AiInput::StartupOrientation { .. } | AiInput::PeriodicCheck { .. } => None,
             AiInput::UserRequest { id, .. }
             | AiInput::GameReport { id, .. }
             | AiInput::KnowledgeUpdate { id, .. } => *id,
@@ -760,6 +764,9 @@ pub fn build_prompt_with_notes(
                         serde_json::json!({"kind": "knowledge_update", "changes": changes})
                             .to_string()
                     }
+                    AiInput::PeriodicCheck { game_date } => {
+                        format!("{DAILY_CHECK_IN_PROMPT} Current game date: {game_date}.")
+                    }
                     _ => return false,
                 };
                 content.push('\n');
@@ -775,6 +782,12 @@ pub fn build_prompt_with_notes(
             })
             .collect::<Vec<_>>();
         included_inputs = reports.len();
+        if reports
+            .iter()
+            .any(|input| matches!(input, AiInput::PeriodicCheck { .. }))
+        {
+            kind = PromptKind::PeriodicCheck;
+        }
         through = reports.iter().rev().find_map(|i| i.notification_id());
     }
     if included_inputs == 0 {

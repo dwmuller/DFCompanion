@@ -26,12 +26,13 @@ use crate::{
     ai_config::AiConfiguration,
     chat_commands::ClearTarget,
     events::GameEvent,
+    game_state::GameClock,
     notes::{Note, NoteSource, Notes},
     notifications::{DisplayMessage, DisplayMessageKind, InputState, NotificationId},
     telemetry::CancellationCause,
 };
 
-/// How often the AI gets a turn on its own while the game is running.
+/// How often to report pending-input diagnostics.
 pub const PERIODIC_CHECK_INTERVAL: Duration = Duration::from_secs(30);
 /// How long a game event may wait before the AI gets a turn that includes it.
 pub const EVENT_FLUSH_DELAY: Duration = Duration::from_secs(5);
@@ -99,9 +100,10 @@ pub enum ChatEvent {
     FlushDue,
     /// The time for a periodic check arrived. See [`Session::check_deadline`].
     CheckDue,
-    /// The answer to [`ChatEffect::QueryGameRunning`]; `None` if the game could not
-    /// be reached.
-    GameRunning(Option<bool>),
+    /// A session-validated observation of the game clock.
+    GameClockObserved(GameClock),
+    /// The browser changed automatic-turn settings.
+    AutomaticTurnsChanged,
     /// A turn started by [`ChatEffect::StartTurn`] ended.
     TurnFinished {
         turn_id: u64,
@@ -181,9 +183,6 @@ pub enum ChatEffect {
     },
     /// Persist the committed history and notebook as one fortress snapshot.
     PersistChatState(PersistedChatState),
-    /// Find out whether the game is running and report it with
-    /// [`Event::GameRunning`].
-    QueryGameRunning,
     /// AI processing just became blocked: warn the player, and pause the game.
     Block {
         reason: String,
@@ -207,6 +206,7 @@ struct InFlight {
     prompt: Prompt,
     cancel: CancellationToken,
     discard_on_cancel: bool,
+    discard_check_in_on_failure: bool,
     notes_before: Notes,
 }
 
@@ -216,7 +216,6 @@ struct InFlight {
 struct InFlightCompaction {
     compaction_id: u64,
     cancel: CancellationToken,
-    periodic_check: bool,
 }
 
 impl InFlight {
@@ -299,6 +298,8 @@ pub struct ChatSession {
     next_compaction_id: u64,
     flush_at: Option<Instant>,
     next_check: Instant,
+    periodic_enabled: bool,
+    last_game_day: Option<(u32, u32, u32)>,
     /// The last chat state sent out in an [`ChatEffect::PublishChatState`].
     published: ChatState,
     /// The last rollback floor sent out in an
@@ -332,6 +333,8 @@ impl ChatSession {
             next_compaction_id: 0,
             flush_at: None,
             next_check: now + PERIODIC_CHECK_INTERVAL,
+            periodic_enabled: false,
+            last_game_day: None,
             published: ChatState::Idle,
             published_floor: None,
         }
@@ -408,10 +411,12 @@ impl ChatSession {
             compaction.request_cancel(CancellationCause::FortressChanged);
         }
         let paused = self.paused;
+        let periodic_enabled = self.periodic_enabled;
         let next_turn_id = self.next_turn_id;
         let next_compaction_id = self.next_compaction_id;
         *self = Self::new(now);
         self.paused = paused;
+        self.periodic_enabled = periodic_enabled;
         self.published = self.chat_state();
         self.next_turn_id = next_turn_id;
         self.next_compaction_id = next_compaction_id;
@@ -513,6 +518,98 @@ impl ChatSession {
         );
     }
 
+    fn remove_queued_check_in(&mut self) {
+        let in_flight = self
+            .in_flight
+            .as_ref()
+            .map_or(0, |flight| flight.prompt.included_inputs);
+        let mut index = 0;
+        self.queue.retain(|input| {
+            let keep = index < in_flight || !matches!(input, AiInput::PeriodicCheck { .. });
+            index += 1;
+            keep
+        });
+    }
+
+    fn remove_check_in_prefix(&mut self, length: usize) {
+        let mut index = 0;
+        self.queue.retain(|input| {
+            let keep = index >= length || !matches!(input, AiInput::PeriodicCheck { .. });
+            index += 1;
+            keep
+        });
+    }
+
+    fn coalesce_check_ins(&mut self) {
+        let latest = self.queue.iter().rev().find_map(|input| match input {
+            AiInput::PeriodicCheck { game_date } => Some(game_date.clone()),
+            _ => None,
+        });
+        if let Some(latest) = latest {
+            let mut found = false;
+            self.queue.retain_mut(|input| match input {
+                AiInput::PeriodicCheck { game_date } if !found => {
+                    *game_date = latest.clone();
+                    found = true;
+                    true
+                }
+                AiInput::PeriodicCheck { .. } => false,
+                _ => true,
+            });
+        }
+    }
+
+    fn observe_game_clock(
+        &mut self,
+        context: &Context,
+        clock: GameClock,
+        effects: &mut Vec<ChatEffect>,
+    ) {
+        if !context.periodic_turns {
+            return;
+        }
+        let Some(last_day) = self.last_game_day else {
+            self.last_game_day = Some(clock.day);
+            return;
+        };
+        if clock.day < last_day {
+            self.remove_queued_check_in();
+            if let Some(flight) = &mut self.in_flight {
+                flight.discard_check_in_on_failure = true;
+            }
+            self.last_game_day = Some(clock.day);
+            return;
+        }
+        if clock.paused {
+            return;
+        }
+        let in_flight = self
+            .in_flight
+            .as_ref()
+            .map_or(0, |flight| flight.prompt.included_inputs);
+        let pending = self
+            .queue
+            .iter_mut()
+            .skip(in_flight)
+            .find_map(|input| match input {
+                AiInput::PeriodicCheck { game_date } => Some(game_date),
+                _ => None,
+            });
+        let already_pending = pending.is_some();
+        if let Some(game_date) = pending {
+            *game_date = clock.date.clone();
+        }
+        if clock.day > last_day && context.has_configuration() {
+            self.last_game_day = Some(clock.day);
+            if !already_pending {
+                self.queue.push_back(AiInput::PeriodicCheck {
+                    game_date: clock.date,
+                });
+            }
+            self.try_start_turn(context, effects);
+        }
+    }
+
     /// The id of the newest queued input that has a notification. Everything
     /// queued with a notification is at or before it.
     pub fn pending_through(&self) -> Option<NotificationId> {
@@ -563,7 +660,7 @@ impl ChatSession {
                 self.queue.push_back(input);
                 self.clear_flush("user_request");
                 self.next_check = context.now + PERIODIC_CHECK_INTERVAL;
-                self.try_start_turn(context, effects, false);
+                self.try_start_turn(context, effects);
             }
             ChatEvent::Report { event, id } => {
                 tracing::trace!(
@@ -587,30 +684,26 @@ impl ChatSession {
                     && context.has_configuration()
                 {
                     self.next_check = context.now + PERIODIC_CHECK_INTERVAL;
-                    self.try_start_turn(context, effects, false);
+                    self.try_start_turn(context, effects);
                 }
             }
             ChatEvent::CheckDue => {
                 self.trace_pending_reports(context);
                 self.next_check = context.now + PERIODIC_CHECK_INTERVAL;
-                if context.periodic_turns
-                    && !self.paused
-                    && !self.blocked
-                    && context.has_configuration()
-                {
-                    effects.push(ChatEffect::QueryGameRunning);
-                }
             }
-            ChatEvent::GameRunning(running) => {
-                tracing::trace!(?running, "Handling game running event");
-                if running == Some(true)
-                    && context.periodic_turns
-                    && !self.paused
-                    && !self.blocked
-                    && context.has_configuration()
-                {
-                    self.clear_flush("periodic_check");
-                    self.try_start_turn(context, effects, true);
+            ChatEvent::GameClockObserved(clock) => {
+                self.observe_game_clock(context, clock, effects);
+            }
+            ChatEvent::AutomaticTurnsChanged => {
+                if self.periodic_enabled != context.periodic_turns {
+                    self.periodic_enabled = context.periodic_turns;
+                    self.last_game_day = None;
+                    if !self.periodic_enabled {
+                        self.remove_queued_check_in();
+                        if let Some(flight) = &mut self.in_flight {
+                            flight.discard_check_in_on_failure = true;
+                        }
+                    }
                 }
             }
             ChatEvent::TurnFinished { turn_id, result } => {
@@ -641,7 +734,8 @@ impl ChatSession {
                 let mut index = 0;
                 self.queue.retain(|input| {
                     let keep = index < in_flight_inputs
-                        || !(input.is_request() && input.notification_id().is_none());
+                        || !(matches!(input, AiInput::PeriodicCheck { .. })
+                            || input.is_request() && input.notification_id().is_none());
                     index += 1;
                     keep
                 });
@@ -673,12 +767,16 @@ impl ChatSession {
                                 to: InputState::Pending,
                             });
                         }
+                        if in_flight.discard_check_in_on_failure {
+                            self.remove_check_in_prefix(in_flight.prompt.included_inputs);
+                        }
+                        self.coalesce_check_ins();
                     }
                     if let Some(compaction) = self.in_flight_compaction.take() {
                         compaction.request_cancel(CancellationCause::Paused);
                     }
                 } else if !self.queue.is_empty() && !matches!(context.configuration, Ok(None)) {
-                    self.try_start_turn(context, effects, false);
+                    self.try_start_turn(context, effects);
                 }
             }
             ChatEvent::Resume => {
@@ -688,6 +786,7 @@ impl ChatSession {
             }
             ChatEvent::BeginClear => {
                 self.clearing = true;
+                self.last_game_day = None;
                 if let Some(in_flight) = self.in_flight.take() {
                     in_flight.request_cancel(CancellationCause::Clear);
                     if let Some(through) = in_flight.prompt.through {
@@ -698,6 +797,7 @@ impl ChatSession {
                         });
                     }
                 }
+                self.remove_queued_check_in();
                 if let Some(compaction) = self.in_flight_compaction.take() {
                     compaction.request_cancel(CancellationCause::Clear);
                 }
@@ -722,7 +822,7 @@ impl ChatSession {
             }
             ChatEvent::RestartPending => {
                 if self.pending_user_message_count() > 0 {
-                    self.try_start_turn(context, effects, false);
+                    self.try_start_turn(context, effects);
                 }
             }
             ChatEvent::RememberNote { id, text } => {
@@ -827,12 +927,7 @@ impl ChatSession {
 
     /// Starts a turn if nothing prevents it: processing is not blocked, no turn
     /// is in flight, and there is something to send.
-    fn try_start_turn(
-        &mut self,
-        context: &Context,
-        effects: &mut Vec<ChatEffect>,
-        periodic_check: bool,
-    ) {
+    fn try_start_turn(&mut self, context: &Context, effects: &mut Vec<ChatEffect>) {
         if self.clearing
             || self.paused
             || self.blocked
@@ -889,10 +984,10 @@ impl ChatSession {
                 self.compaction_cooldown_turns,
                 self.queue.len(),
             );
-            self.start_compaction(configuration, effects, periodic_check);
+            self.start_compaction(configuration, effects);
             return;
         }
-        let Some(mut prompt) = build_prompt_with_notes(
+        let Some(prompt) = build_prompt_with_notes(
             &self.history,
             &self.queue,
             &configuration,
@@ -904,9 +999,6 @@ impl ChatSession {
         ) else {
             return;
         };
-        if periodic_check && prompt.kind == crate::ai::PromptKind::Automated {
-            prompt.kind = crate::ai::PromptKind::PeriodicCheck;
-        }
         let turn_id = self.next_turn_id;
         self.next_turn_id += 1;
         if let Some(through) = prompt.through {
@@ -922,6 +1014,7 @@ impl ChatSession {
             prompt: prompt.clone(),
             cancel: cancel.clone(),
             discard_on_cancel: false,
+            discard_check_in_on_failure: false,
             notes_before: self.notes.clone(),
         });
         effects.push(ChatEffect::StartTurn {
@@ -936,19 +1029,13 @@ impl ChatSession {
 
     /// Starts a compaction job that reports back with
     /// [`Event::CompactionFinished`].
-    fn start_compaction(
-        &mut self,
-        configuration: AiConfiguration,
-        effects: &mut Vec<ChatEffect>,
-        periodic_check: bool,
-    ) {
+    fn start_compaction(&mut self, configuration: AiConfiguration, effects: &mut Vec<ChatEffect>) {
         let compaction_id = self.next_compaction_id;
         self.next_compaction_id += 1;
         let cancel = CancellationToken::new();
         self.in_flight_compaction = Some(InFlightCompaction {
             compaction_id,
             cancel: cancel.clone(),
-            periodic_check,
         });
         tracing::debug!(compaction_id, "Dispatching history compaction");
         effects.push(ChatEffect::StartCompaction {
@@ -970,6 +1057,7 @@ impl ChatSession {
         let Some(InFlight {
             prompt,
             discard_on_cancel,
+            discard_check_in_on_failure,
             notes_before,
             cancel,
             ..
@@ -1022,6 +1110,10 @@ impl ChatSession {
                                 serde_json::json!({"reason": "note_commit"}),
                             );
                             effects.extend(finish_inputs(InputState::Pending));
+                            if discard_check_in_on_failure {
+                                self.remove_check_in_prefix(prompt.included_inputs);
+                            }
+                            self.coalesce_check_ins();
                             self.block(
                                 failure_message(&format!("Note commit failed: {error}")),
                                 effects,
@@ -1044,6 +1136,10 @@ impl ChatSession {
                             serde_json::json!({"reason": "snapshot_limit"}),
                         );
                         effects.extend(finish_inputs(InputState::Pending));
+                        if discard_check_in_on_failure {
+                            self.remove_check_in_prefix(prompt.included_inputs);
+                        }
+                        self.coalesce_check_ins();
                         self.block("The turn could not be committed because the combined snapshot exceeds its size limit.".to_owned(), effects);
                         return;
                     }
@@ -1121,7 +1217,7 @@ impl ChatSession {
                         .persisted_state(context.next_note_id)
                         .exceeds_snapshot_limit()
                 {
-                    self.try_start_turn(context, effects, false);
+                    self.try_start_turn(context, effects);
                 }
             }
             Err(TurnError::Failed(error)) => {
@@ -1131,6 +1227,10 @@ impl ChatSession {
                 );
                 tracing::error!(turn_id, error = %error, "AI turn failed");
                 effects.extend(finish_inputs(InputState::Pending));
+                if discard_check_in_on_failure {
+                    self.remove_check_in_prefix(prompt.included_inputs);
+                }
+                self.coalesce_check_ins();
                 self.block(failure_message(&error), effects);
             }
             Err(TurnError::Cancelled) => {
@@ -1142,6 +1242,10 @@ impl ChatSession {
                     self.queue.drain(..prompt.included_inputs);
                 } else {
                     effects.extend(finish_inputs(InputState::Pending));
+                    if discard_check_in_on_failure {
+                        self.remove_check_in_prefix(prompt.included_inputs);
+                    }
+                    self.coalesce_check_ins();
                 }
             }
         }
@@ -1156,7 +1260,7 @@ impl ChatSession {
         result: Result<CompactionOutput, TurnError>,
         effects: &mut Vec<ChatEffect>,
     ) {
-        let Some(InFlightCompaction { periodic_check, .. }) = self
+        let Some(InFlightCompaction { .. }) = self
             .in_flight_compaction
             .take_if(|c| c.compaction_id == compaction_id)
         else {
@@ -1220,7 +1324,9 @@ impl ChatSession {
                     serde_json::json!({"compaction_id": compaction_id}),
                 );
                 effects.push(ChatEffect::PersistChatState(state));
-                self.try_start_turn(context, effects, periodic_check);
+                if !self.queue.is_empty() {
+                    self.try_start_turn(context, effects);
+                }
             }
             Err(TurnError::Failed(error)) => {
                 crate::telemetry::emit(
@@ -1346,7 +1452,7 @@ impl ChatSession {
             self.clear_flush("rollback");
         }
         if !self.queue.is_empty() {
-            self.try_start_turn(context, effects, false);
+            self.try_start_turn(context, effects);
         }
     }
 }

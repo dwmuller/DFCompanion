@@ -26,6 +26,7 @@ const EVENT_QUEUE_CAPACITY: usize = 50;
 /// arrives, so the state stays current even if the companion starts mid-game.
 const LIFECYCLE_POLL_INTERVAL: Duration = Duration::from_secs(20);
 const CHAT_RESTORE_RETRY_INTERVAL: Duration = Duration::from_secs(5);
+const GAME_CLOCK_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const KNOWLEDGE_REPORT_ARTICLES: usize = 2;
 
 const ORIENT_MESSAGE: &str = "[Automatic session start] You are now connected to the player's Dwarf Fortress game. Use the read-only game-state tools to get your bearings on the fortress, then give the player a brief greeting and summary of its situation.";
@@ -96,9 +97,9 @@ pub struct CompanionApp {
     /// Whether the AI gets a turn shortly after game events arrive. Off by
     /// default because automatic turns spend tokens without the player asking.
     pub event_turns: std::sync::atomic::AtomicBool,
-    /// Whether the AI gets a turn every `PERIODIC_CHECK_INTERVAL` while the
-    /// game runs. Off by default, for the same reason.
+    /// Whether the AI gets a daily game-time check-in. Off by default.
     pub periodic_turns: std::sync::atomic::AtomicBool,
+    periodic_settings_generation: watch::Sender<u64>,
     game_state: GameState,
     chat_state: watch::Sender<ChatState>,
     rollback_floor: watch::Sender<Option<NotificationId>>,
@@ -175,6 +176,7 @@ impl CompanionApp {
                 lifecycle_resync_in_flight: AtomicBool::new(false),
                 event_turns: Default::default(),
                 periodic_turns: Default::default(),
+                periodic_settings_generation: watch::channel(0).0,
                 game_state,
                 chat_state: watch::channel(ChatState::Idle).0,
                 rollback_floor: watch::channel(None).0,
@@ -744,13 +746,6 @@ impl CompanionApp {
                         .await;
                 });
             }
-            ChatEffect::QueryGameRunning => {
-                let this = self.clone();
-                tokio::spawn(async move {
-                    let running = this.game_is_running().await;
-                    this.dispatch(chat_session::ChatEvent::GameRunning(running));
-                });
-            }
             ChatEffect::Block { reason } => {
                 tracing::warn!(%reason, "AI processing blocked; pausing fortress");
                 let this = self.clone();
@@ -783,15 +778,6 @@ impl CompanionApp {
     fn has_active_configuration(&self) -> bool {
         matches!(self.ai.configurations.active(), Ok(Some(_)))
     }
-    /// Whether the game is running; `None` when it cannot be reached.
-    async fn game_is_running(&self) -> Option<bool> {
-        self.game_state
-            .run(|game| game.is_paused())
-            .await
-            .ok()
-            .map(|paused| !paused)
-    }
-
     pub fn event_turns_enabled(&self) -> bool {
         self.event_turns.load(std::sync::atomic::Ordering::Relaxed)
     }
@@ -801,16 +787,37 @@ impl CompanionApp {
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// Updates automatic-turn settings and invalidates outstanding clock reads.
+    pub fn set_automatic_turns(self: &Arc<Self>, event_turns: bool, periodic_turns: bool) {
+        let mut session = self.session.lock().unwrap();
+        self.event_turns.store(event_turns, Ordering::Relaxed);
+        if self.periodic_turns.swap(periodic_turns, Ordering::Relaxed) != periodic_turns {
+            self.periodic_settings_generation
+                .send_modify(|generation| *generation += 1);
+            let effects = session.handle(
+                &self.session_context(),
+                chat_session::ChatEvent::AutomaticTurnsChanged,
+            );
+            for effect in effects {
+                self.perform(effect);
+            }
+        }
+    }
+
     /// Processes the queue by turning its items into session events and firing
     /// the session's timers. The session decides when the AI gets a turn: right
     /// away for player input, at most `EVENT_FLUSH_DELAY` after a game event
-    /// arrives (if event turns are on), and every `PERIODIC_CHECK_INTERVAL`
-    /// while the game is running (if periodic turns are on). After an AI
+    /// arrives (if event turns are on), and daily in game time while the game
+    /// is running (if periodic turns are on). After an AI
     /// failure, automatic turns stop until the player resumes and sends a
     /// message, so a broken configuration cannot flood the chat or burn
     /// requests.
     pub async fn run_companion_worker(self: Arc<CompanionApp>, mut queue_rx: EventReceiver) {
         let mut knowledge_changed = self.knowledge_changed.subscribe();
+        let mut periodic_settings = self.periodic_settings_generation.subscribe();
+        let mut clock_poll_in_flight = false;
+        let mut clock_poll_at = Instant::now();
+        let mut clock_poll_warned = false;
         let mut restoring_chat: Option<PendingChatRestore> = None;
         let mut next_save_id = 0;
         let mut save_in_flight: Option<u64> = None;
@@ -1031,6 +1038,30 @@ impl CompanionApp {
                                     self.start_chat_save(save_id, request);
                                 }
                             }
+                            ExternalEvent::GameClockObserved { generation, session_id, settings_generation, result } => {
+                                clock_poll_in_flight = false;
+                                clock_poll_at = Instant::now() + GAME_CLOCK_POLL_INTERVAL;
+                                let mut session = self.session.lock().unwrap();
+                                let current = restoring_chat.is_none()
+                                    && clearing.is_none()
+                                    && self.game_clock_observation_is_current(generation, &session_id, settings_generation);
+                                if current {
+                                    match result {
+                                        Ok(clock) => {
+                                            clock_poll_warned = false;
+                                            for effect in session.handle(&self.session_context(), chat_session::ChatEvent::GameClockObserved(clock)) {
+                                                self.perform(effect);
+                                            }
+                                        }
+                                        Err(error) => {
+                                            if !clock_poll_warned {
+                                                tracing::warn!(%error, "Could not observe game clock for daily check-ins");
+                                                clock_poll_warned = true;
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                             item => self.handle_external_event(item).await,
                         }
                     },
@@ -1046,6 +1077,37 @@ impl CompanionApp {
                         tracing::error!("Knowledge update channel closed.");
                         break;
                     }
+                },
+                changed = periodic_settings.changed() => {
+                    if changed.is_err() {
+                        tracing::error!("Periodic settings channel closed.");
+                        break;
+                    }
+                    clock_poll_at = Instant::now();
+                    clock_poll_warned = false;
+                },
+                _ = sleep_until(clock_poll_at), if !clock_poll_in_flight
+                    && restoring_chat.is_none() && clearing.is_none()
+                    && self.periodic_turns_enabled()
+                    && self.lifecycle.borrow().state == LifecycleState::MapLoaded => {
+                    let Some(session_id) = self.lifecycle.borrow().session_id.clone() else {
+                        tracing::warn!("Cannot observe the game clock without a fortress session ID");
+                        clock_poll_at = Instant::now() + GAME_CLOCK_POLL_INTERVAL;
+                        continue;
+                    };
+                    let generation = self.lifecycle_generation.load(Ordering::Relaxed);
+                    let settings_generation = *self.periodic_settings_generation.borrow();
+                    clock_poll_in_flight = true;
+                    let this = self.clone();
+                    tokio::spawn(async move {
+                        let expected_session = session_id.clone();
+                        let result = this.game_state.run(move |game| game.game_clock(&expected_session)).await;
+                        if let Err(error) = this.queue_tx.try_send_game_clock_observed(
+                            generation, session_id, settings_generation, result,
+                        ) {
+                            tracing::error!(%error, "Could not report game clock observation");
+                        }
+                    });
                 },
                 _ = sleep_until(flush_at.unwrap_or(check_at)), if restoring_chat.is_none() && clearing.is_none() && flush_at.is_some() => {
                     self.dispatch(chat_session::ChatEvent::FlushDue);
@@ -1092,6 +1154,20 @@ impl CompanionApp {
         self.lifecycle_generation.load(Ordering::Relaxed) == request.generation
             && self.lifecycle.borrow().state == LifecycleState::MapLoaded
             && self.lifecycle.borrow().session_id.as_deref() == Some(&request.session_id)
+    }
+
+    fn game_clock_observation_is_current(
+        &self,
+        generation: u64,
+        session_id: &str,
+        settings_generation: u64,
+    ) -> bool {
+        let lifecycle = self.lifecycle.borrow();
+        self.lifecycle_generation.load(Ordering::Relaxed) == generation
+            && lifecycle.state == LifecycleState::MapLoaded
+            && lifecycle.session_id.as_deref() == Some(session_id)
+            && self.periodic_turns_enabled()
+            && *self.periodic_settings_generation.borrow() == settings_generation
     }
 
     async fn handle_external_event(self: &Arc<Self>, item: ExternalEvent) {
@@ -1159,7 +1235,8 @@ impl CompanionApp {
             ExternalEvent::ChatStateSaveRequested(_)
             | ExternalEvent::ChatStateSaved { .. }
             | ExternalEvent::ClearChatData { .. }
-            | ExternalEvent::ChatDataCleared { .. } => {
+            | ExternalEvent::ChatDataCleared { .. }
+            | ExternalEvent::GameClockObserved { .. } => {
                 unreachable!("chat save events are coordinated by the worker loop")
             }
         }

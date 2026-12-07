@@ -650,6 +650,25 @@ fn prompt_configuration() -> AiConfiguration {
 }
 
 #[test]
+fn should_include_game_time_and_check_in_instructions_without_reports() {
+    let inputs = VecDeque::from([AiInput::PeriodicCheck {
+        game_date: "250-01-02:100".to_owned(),
+    }]);
+    let prompt = build_prompt(
+        &History::default(),
+        &inputs,
+        &prompt_configuration(),
+        false,
+        None,
+    )
+    .unwrap();
+    assert_eq!(prompt.kind, PromptKind::PeriodicCheck);
+    assert!(prompt.content.contains("250-01-02:100"));
+    assert!(prompt.content.contains(DAILY_CHECK_IN_PROMPT));
+    assert_eq!(prompt.through, None);
+}
+
+#[test]
 fn should_include_and_account_for_player_notes_in_the_prompt() {
     let notes = Notes::from_records(vec![Note::new(
         "n1".to_owned(),

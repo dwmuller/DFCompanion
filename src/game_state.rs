@@ -742,6 +742,13 @@ pub struct GameState {
     lifecycle: watch::Receiver<LifecycleStatus>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct GameClock {
+    pub date: String,
+    pub day: (u32, u32, u32),
+    pub paused: bool,
+}
+
 impl GameState {
     pub fn new(notifier: Notifier, lifecycle: watch::Receiver<LifecycleStatus>) -> Self {
         Self {
@@ -1007,6 +1014,21 @@ impl GameState {
             .reply
             .value;
         Ok(reply.concat())
+    }
+
+    pub(crate) fn game_clock(&self, expected_session: &str) -> Result<GameClock, String> {
+        let paused = self.is_paused()?;
+        let date = self.game_date()?;
+        let day = parse_game_day(&date)?;
+        if !date.contains(':') {
+            return Err("The game clock did not include the time of day.".to_owned());
+        }
+        let paused = paused || self.is_paused()?;
+        let lifecycle = self.query_lifecycle()?;
+        if !lifecycle.map_loaded || lifecycle.session_id.as_deref() != Some(expected_session) {
+            return Err("The fortress changed while reading the game clock.".to_owned());
+        }
+        Ok(GameClock { date, day, paused })
     }
 
     fn z_offset(&self) -> Result<i64, String> {
@@ -2034,6 +2056,10 @@ fn version_mismatch_warning(
 
 /// Checks a "YYYY-MM-DD" or "YYYY-MM-DD:T" game date.
 pub(crate) fn validate_game_date(value: &str) -> Result<(), String> {
+    parse_game_day(value).map(|_| ())
+}
+
+pub(crate) fn parse_game_day(value: &str) -> Result<(u32, u32, u32), String> {
     let error = || {
         format!("\"{value}\" is not a game date; expected YYYY-MM-DD or YYYY-MM-DD:T (month 1-12, day 1-28).")
     };
@@ -2050,7 +2076,7 @@ pub(crate) fn validate_game_date(value: &str) -> Result<(), String> {
         })
         .collect::<Option<Vec<_>>>()
         .ok_or_else(error)?;
-    let [_, month, day] = parts[..] else {
+    let [year, month, day] = parts[..] else {
         return Err(error());
     };
     if !(1..=12).contains(&month) || !(1..=28).contains(&day) {
@@ -2063,7 +2089,7 @@ pub(crate) fn validate_game_date(value: &str) -> Result<(), String> {
             return Err(error());
         }
     }
-    Ok(())
+    Ok((year, month, day))
 }
 
 #[cfg(test)]

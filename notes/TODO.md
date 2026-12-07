@@ -62,7 +62,7 @@ Items that are primarily about the mechanics of AI interactions.
   compare response quality and latency before choosing a change.
   - Consider being much more selective about which game reports are sent
     unsolicited to the AI, preserving important alerts and useful notebook
-    updates. Coordinate this with the game-time-based check-in below so routine
+    updates. Coordinate this with the game-time-based check-in so routine
     activity can be reviewed periodically rather than report by report.
   - In the 2026-12-06 DeepSeek capture, 12 report turns produced `NO_COMMENT`;
     only one changed notes. The other eleven changed neither notes nor history.
@@ -91,15 +91,6 @@ Items that are primarily about the mechanics of AI interactions.
   The provider reported 14,377 reasoning tokens across that turn. Investigate
   whether more targeted or grouped queries can reduce round trips without
   sacrificing answer quality; call counts alone do not prove redundancy.
-- The optional periodic check-in with the AI is currently probably not effective.
-  It seems to only check for already-enqueued activity without generating a
-  prompt to the AI.
-  - Make it generate an AI prompt even without queued reports, based on elapsed
-    *game time* rather than wall-clock time. Send the current game time and
-    instruct the AI to check for significant changes and maintain notes when
-    useful, speaking only when there is something important and new.
-  - Keep it optional; run once per game day, with no check-ins caused solely by
-    wall-clock time passing while the game is paused.
 - Support for other media types in chat, both outgoing and incoming.
 - Add player chat commands to create append-only notes or mark existing notes
   append-only; currently only the predefined `fort-history` is created in this

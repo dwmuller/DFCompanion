@@ -267,6 +267,13 @@ fn game_dates_are_validated() {
 }
 
 #[test]
+fn should_extract_calendar_day_from_a_game_timestamp() {
+    assert_eq!(parse_game_day("254-12-28:1199").unwrap(), (254, 12, 28));
+    assert_eq!(parse_game_day("255-01-01:0").unwrap(), (255, 1, 1));
+    assert!(parse_game_day("255-01-01:1200").is_err());
+}
+
+#[test]
 fn should_parse_lifecycle_snapshot_when_fortress_site_is_loaded() {
     let snapshot: LifecycleSnapshot = serde_json::from_value(json!({
         "world_loaded": true,

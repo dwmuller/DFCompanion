@@ -493,8 +493,11 @@ not permit the project's intended use.
 
 Currently, player messages trigger one sequential AI turn and reports accumulate
 as context; optionally, the AI also gets an automatic turn within 5 seconds of a
-game event and every 30 seconds while the game runs, and may abstain by replying
-`NO_COMMENT`. Automatic event turns and periodic turns are independently
+game event or check in daily in game time while the game runs, and may abstain
+by replying `NO_COMMENT`. A check-in includes the observed game date and can run
+without reports. A first observation after startup, fortress activation, or
+re-enabling establishes a baseline; later observed day changes coalesce into
+one pending check-in. Automatic event turns and periodic turns are independently
 enabled and are off by default.
 
 Each model profile configures its total context window and reserved output
