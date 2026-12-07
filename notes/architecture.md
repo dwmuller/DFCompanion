@@ -352,6 +352,9 @@ Console tracing on stdout is restricted to WARN and ERROR. To capture more
 diagnostics, set `RUST_LOG=dfcompanion=debug` and enable a tracing destination.
 Compaction traces report trigger thresholds, queue and history sizes, provider
 token usage, and summary limits without recording chat or note text.
+Report-dispatch debug traces record flush scheduling and clearing, dispatch
+gates, and periodic pending-report snapshots without report or configuration
+contents. These snapshots run only while reports are pending.
 Save traces distinguish in-memory note changes from save requests, coalescing,
 and completion.
 

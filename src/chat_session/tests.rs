@@ -873,6 +873,92 @@ fn reports_wait_for_the_flush_timer_and_are_sent_together() {
     assert_eq!(session.check_deadline(), due + PERIODIC_CHECK_INTERVAL);
 }
 
+fn capture_dispatch_trace(run: impl FnOnce()) -> String {
+    use std::io::Write;
+    use std::sync::Mutex;
+
+    struct Writer(Arc<Mutex<Vec<u8>>>);
+    impl Write for Writer {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().write(data)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let output = Arc::new(Mutex::new(Vec::new()));
+    let writer_output = output.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_max_level(tracing::Level::DEBUG)
+        .with_writer(move || Writer(writer_output.clone()))
+        .finish();
+    tracing::subscriber::with_default(subscriber, run);
+    let bytes = output.lock().unwrap().clone();
+    String::from_utf8(bytes).unwrap()
+}
+
+#[test]
+fn should_trace_flush_gates_without_report_or_configuration_contents() {
+    let trace = capture_dispatch_trace(|| {
+        let now = Instant::now();
+        let mut session = ChatSession::new(now);
+        let mut ctx = context(now);
+        ctx.event_turns = false;
+        ctx.configuration
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .persona_text = "private configuration".to_owned();
+        session.handle(&ctx, game_report("private report", 1));
+        ctx.now += EVENT_FLUSH_DELAY;
+        session.handle(&ctx, ChatEvent::FlushDue);
+        session.handle(&ctx, ChatEvent::CheckDue);
+    });
+
+    assert!(trace.contains("Scheduled report flush"));
+    assert!(trace.contains("Cleared report flush"));
+    assert!(trace.contains("reason=\"flush_due\""));
+    assert!(trace.contains("flush_deadline=\"due\""));
+    assert!(trace.contains("flush_deadline=\"absent\""));
+    assert!(trace.contains("event_turns=false"));
+    assert!(trace.contains("pending_reports=1"));
+    assert!(!trace.contains("private report"));
+    assert!(!trace.contains("private configuration"));
+}
+
+#[test]
+fn should_trace_future_deadlines_only_when_reports_are_pending() {
+    let trace = capture_dispatch_trace(|| {
+        let now = Instant::now();
+        let mut session = ChatSession::new(now);
+        session.handle(&context(now), ChatEvent::CheckDue);
+        session.handle(&context(now), game_report("report", 1));
+        session.handle(&context(now + Duration::from_secs(1)), ChatEvent::CheckDue);
+    });
+
+    assert_eq!(trace.matches("Pending report dispatch state").count(), 1);
+    assert!(trace.contains("flush_deadline=\"future\""));
+}
+
+#[test]
+fn should_trace_when_an_in_flight_turn_prevents_report_dispatch() {
+    let trace = capture_dispatch_trace(|| {
+        let now = Instant::now();
+        let mut session = ChatSession::new(now);
+        session.handle(&context(now), user("question", 1));
+        session.handle(&context(now), game_report("report", 2));
+        session.handle(&context(now + EVENT_FLUSH_DELAY), ChatEvent::FlushDue);
+    });
+
+    assert!(trace.contains("Report turn could not start"));
+    assert!(trace.contains("turn_in_flight=true"));
+}
+
 #[test]
 fn flushing_does_nothing_when_event_turns_are_off() {
     let now = Instant::now();

@@ -400,6 +400,7 @@ impl ChatSession {
     /// remain monotonic so a late result from cancelled work cannot be
     /// mistaken for work in the new session.
     pub fn reset_for_fortress(&mut self, now: Instant) {
+        self.clear_flush("fortress_reset");
         if let Some(in_flight) = &self.in_flight {
             in_flight.request_cancel(CancellationCause::FortressChanged);
         }
@@ -461,6 +462,57 @@ impl ChatSession {
         self.queue.iter().filter(|i| i.is_request()).count()
     }
 
+    fn schedule_flush(&mut self, context: &Context, source: &'static str) {
+        if !self.paused && self.flush_at.is_none() {
+            self.flush_at = Some(context.now + EVENT_FLUSH_DELAY);
+            tracing::debug!(
+                source,
+                pending_reports = self.pending_report_count(),
+                event_turns = context.event_turns,
+                "Scheduled report flush"
+            );
+        }
+    }
+
+    fn clear_flush(&mut self, reason: &'static str) {
+        if self.flush_at.take().is_some() {
+            tracing::debug!(
+                reason,
+                pending_reports = self.pending_report_count(),
+                "Cleared report flush"
+            );
+        }
+    }
+
+    fn trace_pending_reports(&self, context: &Context) {
+        if !tracing::enabled!(tracing::Level::DEBUG) {
+            return;
+        }
+        let pending_reports = self.pending_report_count();
+        if pending_reports == 0 {
+            return;
+        }
+        let flush_deadline = match self.flush_at {
+            None => "absent",
+            Some(deadline) if deadline <= context.now => "due",
+            Some(_) => "future",
+        };
+        tracing::debug!(
+            pending_reports,
+            flush_deadline,
+            event_turns = context.event_turns,
+            periodic_turns = context.periodic_turns,
+            configuration_available = context.has_configuration(),
+            configuration_error = context.configuration.is_err(),
+            paused = self.paused,
+            blocked = self.blocked,
+            clearing = self.clearing,
+            turn_in_flight = self.in_flight.is_some(),
+            compaction_in_flight = self.in_flight_compaction.is_some(),
+            "Pending report dispatch state"
+        );
+    }
+
     /// The id of the newest queued input that has a notification. Everything
     /// queued with a notification is at or before it.
     pub fn pending_through(&self) -> Option<NotificationId> {
@@ -509,7 +561,7 @@ impl ChatSession {
                     "Handling user request"
                 );
                 self.queue.push_back(input);
-                self.flush_at = None;
+                self.clear_flush("user_request");
                 self.next_check = context.now + PERIODIC_CHECK_INTERVAL;
                 self.try_start_turn(context, effects, false);
             }
@@ -519,19 +571,16 @@ impl ChatSession {
                     "Handling game report"
                 );
                 self.queue.push_back(AiInput::GameReport { event, id });
-                if !self.paused {
-                    self.flush_at.get_or_insert(context.now + EVENT_FLUSH_DELAY);
-                }
+                self.schedule_flush(context, "game_report");
             }
             ChatEvent::KnowledgeUpdate { changes, id } => {
                 self.queue
                     .push_back(AiInput::KnowledgeUpdate { changes, id });
-                if !self.paused {
-                    self.flush_at.get_or_insert(context.now + EVENT_FLUSH_DELAY);
-                }
+                self.schedule_flush(context, "knowledge_update");
             }
             ChatEvent::FlushDue => {
-                self.flush_at = None;
+                self.trace_pending_reports(context);
+                self.clear_flush("flush_due");
                 if context.event_turns
                     && !self.paused
                     && !self.blocked
@@ -542,6 +591,7 @@ impl ChatSession {
                 }
             }
             ChatEvent::CheckDue => {
+                self.trace_pending_reports(context);
                 self.next_check = context.now + PERIODIC_CHECK_INTERVAL;
                 if context.periodic_turns
                     && !self.paused
@@ -559,7 +609,7 @@ impl ChatSession {
                     && !self.blocked
                     && context.has_configuration()
                 {
-                    self.flush_at = None;
+                    self.clear_flush("periodic_check");
                     self.try_start_turn(context, effects, true);
                 }
             }
@@ -613,7 +663,7 @@ impl ChatSession {
                 }
                 self.paused = paused;
                 if paused {
-                    self.flush_at = None;
+                    self.clear_flush("paused");
                     if let Some(in_flight) = self.in_flight.take() {
                         in_flight.request_cancel(CancellationCause::Paused);
                         if let Some(through) = in_flight.prompt.through {
@@ -789,6 +839,17 @@ impl ChatSession {
             || self.in_flight.is_some()
             || self.in_flight_compaction.is_some()
         {
+            if tracing::enabled!(tracing::Level::DEBUG) && self.pending_report_count() > 0 {
+                tracing::debug!(
+                    pending_reports = self.pending_report_count(),
+                    paused = self.paused,
+                    blocked = self.blocked,
+                    clearing = self.clearing,
+                    turn_in_flight = self.in_flight.is_some(),
+                    compaction_in_flight = self.in_flight_compaction.is_some(),
+                    "Report turn could not start"
+                );
+            }
             return;
         }
         let configuration = match &context.configuration {
@@ -1282,7 +1343,7 @@ impl ChatSession {
                 AiInput::GameReport { .. } | AiInput::KnowledgeUpdate { .. }
             )
         }) {
-            self.flush_at = None;
+            self.clear_flush("rollback");
         }
         if !self.queue.is_empty() {
             self.try_start_turn(context, effects, false);
