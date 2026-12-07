@@ -44,7 +44,6 @@ pub const COMPACTION_SUMMARY_TOKEN_TARGET: usize = 1_536;
 /// A summarization result larger than this is rejected as a failure, leaving
 /// the previous history unchanged.
 pub const COMPACTION_SUMMARY_TOKEN_HARD_LIMIT: usize = 5_120;
-const COMPACTION_MAX_OUTPUT_TOKENS: u32 = 2_560;
 const MIN_CURRENT_PROMPT_TOKENS: usize = 1_024;
 const COMPACTION_HISTORY_FRACTION_NUMERATOR: usize = if cfg!(debug_assertions) { 4 } else { 2 };
 const COMPACTION_HISTORY_FRACTION_DENOMINATOR: usize = if cfg!(debug_assertions) { 5 } else { 3 };
@@ -1540,35 +1539,21 @@ impl AiRuntime {
     ) -> Result<CompactionOutput, TurnError> {
         let mut provider = requests::Requests::new(service_target(configuration, key), cancel)?;
         let request_text = compaction_request_text(summary, older);
-        let estimated_input_tokens =
+        let mut estimated_input_tokens =
             estimate_token_count(COMPACTION_SYSTEM_TEXT) + estimate_token_count(&request_text);
-        let request = ChatRequest::new(vec![GenaiMessage::user(request_text)])
+        let mut request = ChatRequest::new(vec![GenaiMessage::user(request_text.clone())])
             .with_system(COMPACTION_SYSTEM_TEXT.to_owned())
             .with_store(false);
         tracing::debug!(
             estimated_input_tokens,
             input_token_budget = configuration.input_token_budget(),
-            initial_output_limit =
-                COMPACTION_MAX_OUTPUT_TOKENS.min(configuration.max_output_tokens),
+            initial_output_limit = configuration.max_output_tokens,
             recovery_output_limit = configuration.max_output_tokens,
             "Prepared compaction provider request"
         );
-        if estimated_input_tokens > configuration.input_token_budget() {
-            emit(
-                "guard",
-                serde_json::json!({
-                    "reason": "compaction_input_limit", "estimated_input": estimated_input_tokens,
-                    "input_budget": configuration.input_token_budget(),
-                }),
-            );
-            return Err(TurnError::Failed(format!(
-                "Compaction input would exceed the configured input budget (estimated {estimated_input_tokens} of {} tokens).",
-                configuration.input_token_budget()
-            )));
-        }
         let mut options = ChatOptions::default()
             .with_reasoning_effort(configuration.reasoning_mode.compaction_effort())
-            .with_max_tokens(COMPACTION_MAX_OUTPUT_TOKENS.min(configuration.max_output_tokens));
+            .with_max_tokens(configuration.max_output_tokens);
         let mut recovery_attempted = false;
         emit(
             "compaction_context",
@@ -1583,6 +1568,25 @@ impl AiRuntime {
         loop {
             if cancel.is_cancelled() {
                 return Err(TurnError::Cancelled);
+            }
+            if estimated_input_tokens > configuration.input_token_budget() {
+                emit(
+                    "guard",
+                    serde_json::json!({
+                        "reason": "compaction_input_limit", "estimated_input": estimated_input_tokens,
+                        "input_budget": configuration.input_token_budget(),
+                        "recovery_attempted": recovery_attempted,
+                    }),
+                );
+                let attempt = if recovery_attempted {
+                    "Compaction recovery"
+                } else {
+                    "Compaction"
+                };
+                return Err(TurnError::Failed(format!(
+                    "{attempt} input would exceed the configured input budget (estimated {estimated_input_tokens} of {} tokens).",
+                    configuration.input_token_budget()
+                )));
             }
             let response = provider
                 .exec(
@@ -1618,7 +1622,7 @@ impl AiRuntime {
                 summary_token_limit = COMPACTION_SUMMARY_TOKEN_HARD_LIMIT,
                 "Received compaction provider response"
             );
-            if matches!(
+            let failure = if matches!(
                 response.stop_reason,
                 Some(genai::chat::StopReason::MaxTokens(_))
             ) {
@@ -1626,32 +1630,18 @@ impl AiRuntime {
                     "guard",
                     serde_json::json!({"reason": "compaction_output_limit"}),
                 );
-                if !recovery_attempted {
-                    recovery_attempted = true;
-                    emit(
-                        "recovery",
-                        serde_json::json!({"reason": "compaction_output_limit"}),
-                    );
-                    tracing::debug!(
-                        recovery_output_limit = configuration.max_output_tokens,
-                        "Compaction hit output limit; retrying with reasoning disabled"
-                    );
-                    options = options
-                        .with_reasoning_effort(ReasoningEffort::Zero)
-                        .with_max_tokens(configuration.max_output_tokens);
-                    continue;
-                }
                 let completion_tokens = response
                     .usage
                     .completion_tokens
                     .map_or_else(|| "unknown".to_owned(), |tokens| tokens.to_string());
-                return Err(TurnError::Failed(format!(
-                    "Compaction failed: the summary exceeded the output token limit, including on the recovery attempt (limit: {}; reported output tokens: {completion_tokens}; estimated visible summary tokens: {}).",
-                    configuration.max_output_tokens,
-                    estimate_token_count(&new_summary)
-                )));
-            }
-            if new_summary.trim().is_empty() {
+                Some((
+                    "compaction_output_limit",
+                    format!(
+                        "Compaction failed: the summary exceeded the output token limit (limit: {}; reported output tokens: {completion_tokens}; estimated visible summary tokens: {summary_tokens}).",
+                        configuration.max_output_tokens,
+                    ),
+                ))
+            } else if new_summary.trim().is_empty() {
                 let stop_reason = response
                     .stop_reason
                     .as_ref()
@@ -1659,27 +1649,59 @@ impl AiRuntime {
                 return Err(TurnError::Failed(format!(
                     "Compaction failed: provider returned no summary text (stop reason: {stop_reason})."
                 )));
-            }
-            if summary_tokens > COMPACTION_SUMMARY_TOKEN_HARD_LIMIT {
+            } else if summary_tokens > COMPACTION_SUMMARY_TOKEN_HARD_LIMIT {
                 emit(
                     "guard",
                     serde_json::json!({"reason": "summary_token_limit",
                     "summary_tokens": summary_tokens, "limit": COMPACTION_SUMMARY_TOKEN_HARD_LIMIT}),
                 );
-                return Err(TurnError::Failed(format!(
-                    "Compaction failed: summary exceeded the size limit (estimated {summary_tokens} tokens; limit {COMPACTION_SUMMARY_TOKEN_HARD_LIMIT}; provider-reported output tokens: {}).",
-                    response.usage.completion_tokens.map_or_else(|| "unknown".to_owned(), |tokens| tokens.to_string())
-                )));
-            }
-            if new_summary.len() > MAX_SNAPSHOT_SUMMARY_BYTES {
+                Some((
+                    "summary_token_limit",
+                    format!(
+                        "Compaction failed: summary exceeded the size limit (estimated {summary_tokens} tokens; limit {COMPACTION_SUMMARY_TOKEN_HARD_LIMIT}; provider-reported output tokens: {}).",
+                        response.usage.completion_tokens.map_or_else(|| "unknown".to_owned(), |tokens| tokens.to_string())
+                    ),
+                ))
+            } else if new_summary.len() > MAX_SNAPSHOT_SUMMARY_BYTES {
                 emit(
                     "guard",
                     serde_json::json!({"reason": "summary_byte_limit",
                     "bytes": new_summary.len(), "limit": MAX_SNAPSHOT_SUMMARY_BYTES}),
                 );
-                return Err(TurnError::Failed(format!(
-                    "Compaction failed: summary exceeds the {MAX_SNAPSHOT_SUMMARY_BYTES}-byte snapshot limit."
-                )));
+                Some((
+                    "summary_byte_limit",
+                    format!(
+                        "Compaction failed: summary exceeds the {MAX_SNAPSHOT_SUMMARY_BYTES}-byte snapshot limit."
+                    ),
+                ))
+            } else {
+                None
+            };
+            if let Some((reason, message)) = failure {
+                if recovery_attempted {
+                    return Err(TurnError::Failed(message));
+                }
+                recovery_attempted = true;
+                let system_text = format!(
+                    "{COMPACTION_SYSTEM_TEXT}\n\nThe previous compaction attempt failed: {message}\n\
+                    Produce a substantially shorter summary from the original conversation. \
+                    Aim for {COMPACTION_SUMMARY_TOKEN_TARGET} tokens; do not exceed \
+                    {COMPACTION_SUMMARY_TOKEN_HARD_LIMIT} estimated tokens or \
+                    {MAX_SNAPSHOT_SUMMARY_BYTES} UTF-8 bytes. Merge related points and omit \
+                    transient facts that can be retrieved again; preserve player corrections \
+                    and uncertainty."
+                );
+                estimated_input_tokens =
+                    estimate_token_count(&system_text) + estimate_token_count(&request_text);
+                request = request.with_system(system_text);
+                options = options.with_reasoning_effort(ReasoningEffort::Zero);
+                emit("recovery", serde_json::json!({"reason": reason}));
+                tracing::debug!(
+                    reason,
+                    recovery_output_limit = configuration.max_output_tokens,
+                    "Retrying compaction with compression guidance and reasoning disabled"
+                );
+                continue;
             }
             let history = History::from_summary_and_recent(new_summary, recent.to_vec());
             if history.snapshot_size_bytes() > HISTORY_SNAPSHOT_HARD_LIMIT {
@@ -1695,7 +1717,7 @@ impl AiRuntime {
             if recovery_attempted {
                 tracing::warn!(
                     model_id = configuration.model_id,
-                    "History compaction recovered after an output-limit retry"
+                    "History compaction recovered after a bounded retry"
                 );
             }
             emit(

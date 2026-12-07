@@ -15,23 +15,21 @@ prepare underlying infrastructure.
   Keep API keys in the operating system credential vault, not DFHack data.
 - Continue investigating "AI history compaction failed" events. One oversized
   context left chat unusable for the fortress until its history was deleted;
-  the failure has not recently been reproducible. Use Companion telemetry's
-  size, budget and recovery records without logging conversation content.
-  When reproducible, investigate whether size limits need to be relaxed
-  generally or situationally, and provide recovery that preserves history and
-  pending user context where possible.
-- Investigate increasing the initial compaction output allowance while respecting
-  the configured profile limit and preserving bounded recovery. In the
-  2026-12-03 Haiku/OpenAI Responses capture, both compactions hit the initial
-  2,560-token limit and succeeded on retry at 2,885 and 2,834 reported output
-  tokens. Compare summary quality and other models before choosing a general
-  default; this is evidence for a candidate, not an empirically established cap.
-  - A 2026-12-04/05 low-reasoning DeepSeek capture adds a reasoning-specific
-    case: compaction operation 41 consumed all 2,560 initially allowed output
-    tokens as reported reasoning, hit the limit, then recovered with an
-    8,192-token allowance; total latency was 41.2 seconds. Evaluate reasoning
-    headroom and a separate fast/non-reasoning compaction profile where
-    supported, rather than treating a larger visible summary as the only need.
+  a 2026-12-06 DeepSeek capture reproduced a different output-side failure:
+  the initial 2,560-token allowance was consumed by reasoning, then recovery
+  completed with a 6,076-estimated-token summary above the 5,120-token ceiling.
+  Evaluate the revised full-allowance compaction and bounded size recovery in
+  live play using telemetry's size, budget and recovery records without
+  logging conversation content. Compare summary coherence, compression,
+  latency and failure rates across models before changing acceptance limits.
+  - Evaluate whether the retained no-reasoning second attempt is useful once
+    the first attempt has the full allowance. Earlier Haiku retries succeeded
+    with reasoning already off; a DeepSeek retry succeeded after both changing
+    reasoning and raising the allowance, so reduced reasoning's benefit has
+    not been isolated. Consider a separate compaction profile if supported by
+    comparative evidence.
+  - Improve recovery UX for failures that remain after the bounded retry,
+    preserving history and pending user context without requiring deletion.
 - Revisit the game time representation. Consider a machine-readable form of year
   plus ticks since the start of that year, and/or a fixed-width, zero-padded
   string format (for example `YYYYY-MM-DD:TTTT`) so that dates sort correctly as
@@ -62,6 +60,14 @@ Items that are primarily about the mechanics of AI interactions.
   67 of 72 report turns, with about 1.30 million and 1.38 million reported prompt
   tokens respectively on those turns. Cache usage and monetary cost are unknown;
   compare response quality and latency before choosing a change.
+  - Consider being much more selective about which game reports are sent
+    unsolicited to the AI, preserving important alerts and useful notebook
+    updates. Coordinate this with the game-time-based check-in below so routine
+    activity can be reviewed periodically rather than report by report.
+  - In the 2026-12-06 DeepSeek capture, 12 report turns produced `NO_COMMENT`;
+    only one changed notes. The other eleven changed neither notes nor history.
+    This is processing overhead, separate from the compaction failure: those
+    silent turns did not increase the history message count or token size.
   - In the 2026-12-04/05 low-reasoning DeepSeek run, 28 of 41 report turns
     were suppressed, with 734,924 reported prompt tokens across their requests.
     Most report turns were quick (1.9-second median), but operation 48 spent
@@ -88,10 +94,12 @@ Items that are primarily about the mechanics of AI interactions.
 - The optional periodic check-in with the AI is currently probably not effective.
   It seems to only check for already-enqueued activity without generating a
   prompt to the AI.
-  - Replace it with a check-in based on elapsed *game time*, which sends the
-    current time to the AI and instruct it to take the opportunity to check for
-    significant for changes.
-  - Run this once per game day.
+  - Make it generate an AI prompt even without queued reports, based on elapsed
+    *game time* rather than wall-clock time. Send the current game time and
+    instruct the AI to check for significant changes and maintain notes when
+    useful, speaking only when there is something important and new.
+  - Keep it optional; run once per game day, with no check-ins caused solely by
+    wall-clock time passing while the game is paused.
 - Support for other media types in chat, both outgoing and incoming.
 - Add player chat commands to create append-only notes or mark existing notes
   append-only; currently only the predefined `fort-history` is created in this

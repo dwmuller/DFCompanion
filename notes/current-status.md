@@ -2,6 +2,13 @@
 
 ## Current Focus
 
+- Playtest full-output-allowance compaction and its single shared recovery for
+  output exhaustion or oversized summaries. Compare first-attempt versus
+  recovered success, summary coherence/compression and latency across models;
+  the usefulness of requesting no reasoning on recovery remains unproven.
+  Verify that terminal failures preserve history and pending reports/player
+  messages. Rebuild/restart to activate these changes; do not reset history
+  merely to resume evaluation.
 - Playtest compact-first work-order, stockpile and zone retrieval. Check that
   summaries suffice for ordinary questions and that the Companion requests
   full detail before explaining conditions, acceptance filters or routing

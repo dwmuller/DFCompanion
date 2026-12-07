@@ -2115,7 +2115,7 @@ async fn compaction_summarizes_older_messages_and_keeps_recent_ones() {
     assert!(!body.contains("Custom Persona instructions."));
     assert!(body.contains("Player turn:"));
     assert_eq!(request_body["reasoning_effort"], "low");
-    assert!(request_body["max_tokens"].as_u64().unwrap() <= COMPACTION_MAX_OUTPUT_TOKENS as u64);
+    assert_eq!(request_body["max_tokens"], configuration.max_output_tokens);
 }
 
 #[tokio::test]
@@ -2130,7 +2130,8 @@ async fn should_retry_compaction_without_reasoning_when_output_limit_produces_no
             "model": "test-model",
             "output": [],
             "incomplete_details": {"reason": "max_output_tokens"},
-            "usage": {"input_tokens": 10, "output_tokens": 2560, "total_tokens": 2570}
+            "usage": {"input_tokens": 10, "output_tokens": 8192,
+                "output_tokens_details": {"reasoning_tokens": 8192}, "total_tokens": 8202}
         }),
         json!({
             "id": "resp-recovered",
@@ -2171,11 +2172,27 @@ async fn should_retry_compaction_without_reasoning_when_output_limit_produces_no
 
     assert_eq!(result.history.summary(), "Recovered summary.");
     assert_eq!(result.history.messages(), recent);
-    assert_eq!(initial_request["input"], recovery_request["input"]);
+    let user_inputs = |request: &Value| {
+        request["input"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|message| message["role"] == "user")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        user_inputs(&initial_request),
+        user_inputs(&recovery_request)
+    );
+    assert_eq!(initial_request["reasoning"]["effort"], "low");
     assert_eq!(recovery_request["reasoning"]["effort"], "none");
+    assert!(recovery_request
+        .to_string()
+        .contains("substantially shorter"));
     assert_eq!(
         initial_request["max_output_tokens"],
-        COMPACTION_MAX_OUTPUT_TOKENS
+        configuration.max_output_tokens
     );
     assert_eq!(
         recovery_request["max_output_tokens"],
@@ -2363,10 +2380,15 @@ async fn should_accept_a_summary_between_the_old_and_new_token_limits() {
 }
 
 #[tokio::test]
-async fn an_oversized_summary_is_rejected() {
+async fn should_reject_an_oversized_summary_when_compaction_retry_is_also_oversized() {
     let runtime = make_test_runtime();
     let huge = "word ".repeat(COMPACTION_SUMMARY_TOKEN_HARD_LIMIT * 4);
-    let (url, _requests, server) = start_mock_provider(vec![summary_response(&huge)]).await;
+    let (url, mut requests, server) = start_mock_provider(vec![
+        summary_response(&huge),
+        summary_response(&huge),
+        summary_response("Unexpected third attempt."),
+    ])
+    .await;
     let configuration = compaction_configuration(url);
     let history = long_history();
     let (older, recent) = split_for_compaction(&history).unwrap();
@@ -2383,6 +2405,9 @@ async fn an_oversized_summary_is_rejected() {
         .await;
     server.abort();
 
+    assert!(requests.try_recv().is_ok());
+    assert!(requests.try_recv().is_ok());
+    assert!(requests.try_recv().is_err());
     let Err(TurnError::Failed(message)) = result else {
         panic!("oversized summary should fail");
     };
@@ -2390,6 +2415,130 @@ async fn an_oversized_summary_is_rejected() {
         "estimated {} tokens; limit {COMPACTION_SUMMARY_TOKEN_HARD_LIMIT}; provider-reported output tokens: 5",
         estimate_token_count(&huge)
     )));
+}
+
+#[tokio::test]
+async fn should_recover_compaction_with_stricter_guidance_when_summary_is_oversized() {
+    use tracing::instrument::WithSubscriber;
+    use tracing_subscriber::prelude::*;
+
+    let capture = TelemetryCapture::default();
+    let subscriber = tracing_subscriber::registry().with(capture.clone());
+    let oversized = "word ".repeat(COMPACTION_SUMMARY_TOKEN_HARD_LIMIT + 1);
+    assert!(estimate_token_count(&oversized) > COMPACTION_SUMMARY_TOKEN_HARD_LIMIT);
+    let (url, mut requests, server) = start_mock_provider(vec![
+        summary_response(&oversized),
+        summary_response("Compact summary preserving player corrections."),
+    ])
+    .await;
+    let configuration = compaction_configuration(url);
+    let history = long_history();
+    let (older, recent) = split_for_compaction(&history).unwrap();
+    let result = make_test_runtime()
+        .compact_history_with_key(
+            &configuration,
+            "test-secret",
+            history.summary(),
+            older,
+            recent,
+            &CancellationToken::new(),
+        )
+        .with_subscriber(subscriber)
+        .await
+        .unwrap();
+    let (_, _, _, initial) = requests.recv().await.unwrap();
+    let (_, _, _, recovery) = requests.recv().await.unwrap();
+    server.abort();
+
+    assert_eq!(
+        result.history.summary(),
+        "Compact summary preserving player corrections."
+    );
+    assert_eq!(result.history.messages(), recent);
+    assert_eq!(initial["messages"][1], recovery["messages"][1]);
+    let recovery_system = recovery["messages"][0]["content"].as_str().unwrap();
+    assert!(recovery_system.contains("substantially shorter"));
+    assert!(recovery_system.contains(&COMPACTION_SUMMARY_TOKEN_TARGET.to_string()));
+    assert!(recovery_system.contains(&COMPACTION_SUMMARY_TOKEN_HARD_LIMIT.to_string()));
+    assert!(!recovery.to_string().contains(&oversized));
+    assert_eq!(recovery["reasoning_effort"], "none");
+    assert_eq!(recovery["max_tokens"], configuration.max_output_tokens);
+    assert_eq!(
+        capture.records("recovery")[0]["reason"],
+        "summary_token_limit"
+    );
+    let starts = capture.records("request_started");
+    assert_eq!(
+        starts[1]["estimated_input"],
+        estimate_token_count(recovery_system)
+            + estimate_token_count(initial["messages"][1]["content"].as_str().unwrap())
+    );
+}
+
+#[tokio::test]
+async fn should_share_one_compaction_retry_when_the_failure_mode_changes() {
+    let oversized = summary_response(&"word ".repeat(COMPACTION_SUMMARY_TOKEN_HARD_LIMIT + 1));
+    let mut truncated = summary_response("Incomplete summary");
+    truncated["choices"][0]["finish_reason"] = json!("length");
+    for responses in [
+        vec![truncated.clone(), oversized.clone()],
+        vec![oversized.clone(), truncated],
+    ] {
+        let (url, mut requests, server) = start_mock_provider(responses).await;
+        let configuration = compaction_configuration(url);
+        let history = long_history();
+        let (older, recent) = split_for_compaction(&history).unwrap();
+        let result = make_test_runtime()
+            .compact_history_with_key(
+                &configuration,
+                "test-secret",
+                history.summary(),
+                older,
+                recent,
+                &CancellationToken::new(),
+            )
+            .await;
+        server.abort();
+
+        assert!(matches!(result, Err(TurnError::Failed(_))));
+        assert!(requests.try_recv().is_ok());
+        assert!(requests.try_recv().is_ok());
+        assert!(requests.try_recv().is_err());
+    }
+}
+
+#[tokio::test]
+async fn should_reject_compaction_recovery_before_sending_when_guidance_exceeds_input_budget() {
+    let mut truncated = summary_response("Incomplete summary");
+    truncated["choices"][0]["finish_reason"] = json!("length");
+    let (url, mut requests, server) =
+        start_mock_provider(vec![truncated, summary_response("Must not be requested.")]).await;
+    let mut configuration = compaction_configuration(url);
+    let history =
+        History::from_summary_and_recent("word ".repeat(4_096), long_history().messages().to_vec());
+    let (older, recent) = split_for_compaction(&history).unwrap();
+    let input_tokens = estimate_token_count(COMPACTION_SYSTEM_TEXT)
+        + estimate_token_count(&compaction_request_text(history.summary(), older));
+    configuration.context_window_tokens =
+        configuration.max_output_tokens + u32::try_from(input_tokens).unwrap();
+    let result = make_test_runtime()
+        .compact_history_with_key(
+            &configuration,
+            "test-secret",
+            history.summary(),
+            older,
+            recent,
+            &CancellationToken::new(),
+        )
+        .await;
+    server.abort();
+
+    assert!(matches!(
+        result,
+        Err(TurnError::Failed(message)) if message.contains("Compaction recovery input would exceed")
+    ));
+    assert!(requests.try_recv().is_ok());
+    assert!(requests.try_recv().is_err());
 }
 
 #[tokio::test]

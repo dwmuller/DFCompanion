@@ -507,9 +507,12 @@ Profiles also configure provider reasoning effort (`default`, `off`, `low`,
 when the profile selects the provider default.
 Large completed histories are compacted before another turn by replacing older
 messages with an AI-written rolling summary while retaining four recent
-messages verbatim. Compaction uses a smaller output cap and permits two
-history-growing turns after compaction before applying the soft threshold again;
-hard exhaustion can override that cooldown. The summary is carried into
+messages verbatim. Compaction uses the profile's full configured output
+allowance from its first attempt, independently of the 1,536-token summary
+target and 5,120-estimated-token acceptance ceiling. Reasoning may consume
+generation tokens even when the desired visible summary is short.
+It permits two history-growing turns after compaction before applying the soft
+threshold again; hard exhaustion can override that cooldown. The summary is carried into
 subsequent requests and is treated as untrusted conversation data, not as
 instructions. Compaction also monitors the serialized snapshot size: the
 history budget is 768 KiB, below the 1 MiB history hard limit, and overrides the
@@ -575,11 +578,17 @@ place to add player phrasing discovered in play.
 
 If a response exhausts the output budget without producing text, the runtime
 retries once with tools disabled and reasoning explicitly turned off, asking for
-a concise answer from the evidence already gathered. A compaction response
-that exhausts its output budget is also retried once with reasoning off and
-the profile's full configured output budget. Its summary size limit remains
-unchanged, and a truncated summary is never committed, even if it contains
-partial text.
+a concise answer from the evidence already gathered. Compaction shares one
+recovery attempt across output exhaustion and completed summaries exceeding
+the token or byte limit. Both attempts use the profile's full output allowance;
+the retry requests reasoning off and adds explicit compression guidance to the
+compaction system text. It reuses the original conversation rather than
+feeding back rejected summary text, and rechecks the input budget with the
+added guidance before sending. A second output/summary-size failure is terminal.
+Summary acceptance and snapshot limits remain unchanged; no truncated or
+oversized summary is committed, and failure preserves the original history
+and pending inputs. Whether disabling reasoning improves recovery remains a
+live-evaluation question.
 
 Turns run sequentially. A failed turn or compaction blocks further AI
 processing, pauses the game when possible, and retains pending inputs plus the
