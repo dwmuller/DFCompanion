@@ -71,6 +71,34 @@ fn should_classify_visible_liquids_before_tile_shape() {
 }
 
 #[test]
+fn should_include_occupancy_guidance_when_returning_a_floor_plan() {
+    let value = floor_plan(
+        &BlockList {
+            map_blocks: vec![block()],
+            ..Default::default()
+        },
+        &[Tiletype {
+            id: 0,
+            shape: Some(TiletypeShape::Floor as i32),
+            ..Default::default()
+        }],
+        Bounds {
+            x1: 0,
+            y1: 0,
+            x2: 0,
+            y2: 0,
+        },
+        10,
+    )
+    .unwrap();
+
+    let notes = value["notes"].as_str().unwrap();
+    assert!(notes.contains("terrain only"));
+    assert!(notes.contains("separately in places"));
+    assert!(notes.contains("floor, not vacant space"));
+}
+
+#[test]
 fn should_preserve_requested_shape_when_clamped_at_map_edge() {
     let bounds = Bounds::from_center(1000, 1, 10, 4).clamp(192, 192);
 

@@ -1462,14 +1462,13 @@ impl AiRuntime {
                             serde_json::json!({"reason": "tool_result_omitted", "attempted_tokens": result_tokens, "remaining_tokens": remaining}),
                         );
                         workspace = before;
-                        serde_json::json!({
-                            "error": "Tool result omitted because this round would exceed the configured input token budget.",
-                            "tool": call.fn_name,
-                            "result_tokens": result_tokens,
-                            "remaining_tokens": remaining,
-                            "input_budget": configuration.input_token_budget()
-                        })
-                        .to_string()
+                        tool_result_omission(
+                            &call.fn_name,
+                            &result,
+                            result_tokens,
+                            remaining,
+                            configuration.input_token_budget(),
+                        )
                     }
                 };
                 let returned_tokens = estimate_token_count(&result);
@@ -1710,6 +1709,79 @@ impl AiRuntime {
             return Ok(CompactionOutput { history });
         }
     }
+}
+
+// Only bounded, factual metadata may survive an omitted list result. Extra
+// metadata uses unreserved space, not the finalization reserve.
+fn tool_result_omission(
+    tool: &str,
+    result: &str,
+    result_tokens: usize,
+    remaining_tokens: usize,
+    input_budget: usize,
+) -> String {
+    let mut error = serde_json::json!({
+        "error": "Tool result omitted because this round would exceed the configured input token budget.",
+        "tool": tool,
+        "result_tokens": result_tokens,
+        "remaining_tokens": remaining_tokens,
+        "input_budget": input_budget
+    });
+    let (list_key, filters) = match tool {
+        "list_work_orders" => ("work_orders", &["id", "search"][..]),
+        "list_stockpiles" => ("stockpiles", &["id", "category", "name"][..]),
+        "list_zones" => ("zones", &["id", "type", "z"][..]),
+        _ => return error.to_string(),
+    };
+    let value: serde_json::Value = match serde_json::from_str(result) {
+        Ok(value) => value,
+        Err(parse_error) => {
+            tracing::warn!(tool, %parse_error, "Could not inspect omitted list metadata");
+            return error.to_string();
+        }
+    };
+    if value.get("error").is_some() {
+        return error.to_string();
+    }
+    let Some(rows) = value.get(list_key).and_then(serde_json::Value::as_array) else {
+        return error.to_string();
+    };
+    let token_limit =
+        256.min(estimate_token_count(&error.to_string()).saturating_add(remaining_tokens));
+    let mut metadata = vec![
+        ("result_bytes", serde_json::json!(result.len())),
+        ("result_rows", serde_json::json!(rows.len())),
+    ];
+    for key in ["total_matching", "offset", "next_offset"] {
+        if let Some(number) = value.get(key).and_then(serde_json::Value::as_u64) {
+            metadata.push((key, serde_json::json!(number)));
+        }
+    }
+    if let Some(detail @ ("index" | "summary" | "full")) =
+        value.get("detail").and_then(serde_json::Value::as_str)
+    {
+        metadata.push(("detail", serde_json::json!(detail)));
+        let coarser = match detail {
+            "full" => "summary",
+            _ => "index",
+        };
+        if detail != coarser || rows.len() > 1 {
+            metadata.push((
+                "suggested_arguments",
+                serde_json::json!({"detail": coarser, "limit": (rows.len() / 2).max(1)}),
+            ));
+        }
+    }
+    metadata.push(("filter_arguments", serde_json::json!(filters)));
+    for (key, value) in metadata {
+        let mut candidate = error.clone();
+        candidate[key] = value;
+        let text = candidate.to_string();
+        if text.len() <= 1024 && estimate_token_count(&text) <= token_limit {
+            error = candidate;
+        }
+    }
+    error.to_string()
 }
 
 /// Telemetry-only estimate: JSON escaping is not model-visible token overhead.

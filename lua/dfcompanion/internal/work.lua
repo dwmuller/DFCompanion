@@ -469,7 +469,7 @@ local function list_reactions(code_filter, search_filter, available_only, offset
     }, 'reactions', reactions, offset, math.min(tonumber(limit) or 10, MAX_REACTION_PAGE_SIZE)))
 end
 
-local function manager_order_row(order, counts)
+local function manager_order_summary(order)
     local row = {
         id = order.id,
         name = text(dfhack.job.getManagerOrderName(order)),
@@ -480,16 +480,10 @@ local function manager_order_row(order, counts)
         frequency = WORK_ORDER_FREQUENCIES[order.frequency] or 'unknown',
         item_condition_count = #order.item_conditions,
         order_condition_count = #order.order_conditions,
-        item_conditions = {},
-        order_conditions = {},
-        item_conditions_truncated = #order.item_conditions > MAX_WORK_ORDER_CONDITIONS,
-        order_conditions_truncated = #order.order_conditions > MAX_WORK_ORDER_CONDITIONS,
     }
     local requirement_count = order.items and #order.items.elements or 0
     if requirement_count > 0 then
-        row.requirements = work_order_requirements(order)
         row.requirement_count = requirement_count
-        row.requirements_truncated = requirement_count > MAX_WORK_ORDER_REQUIREMENTS
     end
     if order.item_type ~= df.item_type.NONE then
         row.item_type = df.item_type[order.item_type]
@@ -521,6 +515,12 @@ local function manager_order_row(order, counts)
     if order.max_workshops ~= 0 then
         row.max_workshops = order.max_workshops
     end
+    return row
+end
+
+-- Search inspects all stored constraints without evaluating stock or applying
+-- response caps, so compact output cannot hide an otherwise matching order.
+local function manager_order_search(order, row)
     local search_parts = {row.name}
     for _, key in ipairs({'item_type', 'item_subtype', 'material', 'reaction', 'workshop_name'}) do
         if row[key] then
@@ -554,16 +554,27 @@ local function manager_order_row(order, counts)
             add_requirement_search(item_requirement_row(item, nil, nil, item.reagent_index))
         end
     end
-    local condition_count = 0
     for _, condition in ipairs(order.item_conditions) do
-        condition_count = condition_count + 1
-        local condition_row = item_order_condition(order, condition, counts)
-        add_requirement_search(condition_row)
-        if condition_count <= MAX_WORK_ORDER_CONDITIONS then
-            table.insert(row.item_conditions, condition_row)
-        end
+        add_requirement_search(item_requirement_row(condition, condition.compare_val))
     end
-    condition_count = 0
+    return table.concat(search_parts, ' '):lower()
+end
+
+local function manager_order_row(order, counts)
+    local row = manager_order_summary(order)
+    row.item_conditions = {}
+    row.order_conditions = {}
+    row.item_conditions_truncated = #order.item_conditions > MAX_WORK_ORDER_CONDITIONS
+    row.order_conditions_truncated = #order.order_conditions > MAX_WORK_ORDER_CONDITIONS
+    if row.requirement_count then
+        row.requirements = work_order_requirements(order)
+        row.requirements_truncated = row.requirement_count > MAX_WORK_ORDER_REQUIREMENTS
+    end
+    for _, condition in ipairs(order.item_conditions) do
+        if #row.item_conditions >= MAX_WORK_ORDER_CONDITIONS then break end
+        table.insert(row.item_conditions, item_order_condition(order, condition, counts))
+    end
+    local condition_count = 0
     for _, condition in ipairs(order.order_conditions) do
         condition_count = condition_count + 1
         if condition_count <= MAX_WORK_ORDER_CONDITIONS then
@@ -574,7 +585,7 @@ local function manager_order_row(order, counts)
             })
         end
     end
-    row.search_text = table.concat(search_parts, ' '):lower()
+    row.search_text = manager_order_search(order, row)
     return row
 end
 
@@ -745,7 +756,7 @@ local function labor_coverage(labor_filter, idle_only, offset, limit)
 end
 
 -- Manager orders are distinct from workshop job queues and labor assignments.
-local function list_work_orders(search_filter, offset, limit)
+local function list_work_orders(search_filter, offset, limit, detail, id)
     if not dfhack.isMapLoaded() or not dfhack.world.isFortressMode() then
         return reply({error = 'Work orders are unavailable outside fortress mode.'})
     end
@@ -755,25 +766,58 @@ local function list_work_orders(search_filter, offset, limit)
         return reply({error = 'Work orders are unavailable outside fortress mode.'})
     end
     search_filter = (search_filter or ''):lower()
-    local counts = work_order_stock_counts()
+    detail = common.list_detail(detail)
+    id = common.optional_integer(id, 'id', 0, 2147483647)
     local rows = {}
     for _, order in ipairs(orders) do
-        local row = manager_order_row(order, counts)
-        if search_filter == '' or row.search_text:find(search_filter, 1, true) then
-            row.search_text = nil
-            table.insert(rows, row)
+        if not id or order.id == id then
+            local row = manager_order_summary(order)
+            if search_filter == '' or manager_order_search(order, row):find(search_filter, 1, true) then
+                table.insert(rows, {id = order.id, order = order, summary = row})
+            end
         end
     end
     table.sort(rows, function(a, b)
         return a.id < b.id
     end)
-    return reply(paged({
+    local omitted = {}
+    if detail ~= 'full' then
+        omitted = {'item_conditions', 'order_conditions', 'requirements',
+            'item_conditions_truncated', 'order_conditions_truncated', 'requirements_truncated'}
+        if detail == 'index' then
+            for _, key in ipairs({'amount_left', 'amount_total', 'is_active', 'is_validated',
+                'frequency', 'item_condition_count', 'order_condition_count', 'requirement_count',
+                'item_type', 'item_subtype', 'material', 'meal_ingredients', 'reaction',
+                'item_categories', 'material_categories', 'max_workshops'}) do
+                table.insert(omitted, key)
+            end
+        end
+    end
+    local notes = 'Omitted fields were not requested. Raw activity flags do not prove activation or completion; amounts are stored DF fields. Inspect detail full with an exact id before explaining requirements or conditions.'
+    if detail == 'full' then
         notes = 'amount_left and amount_total are stored DF fields. is_active and is_validated are raw flags, not inferred completed/waiting states. Order-condition satisfied is a stored DF flag. Item-condition observed_stock compares visible item stack sizes, including forbidden items, excluding directly unit-held items, trader-flagged items and hidden tiles. Contents of carried or trader containers may still be included. This is not the game manager count or a prediction of activation. Unsupported filters are unevaluated. Roles are inferred from matching reaction products or order requirements; unknown means unclassified. Condition arrays include at most ' ..
             MAX_WORK_ORDER_CONDITIONS .. ' entries each, and reagent lists at most ' ..
             MAX_WORK_ORDER_CONDITION_REAGENTS .. ' entries. Requirements are stored job-item ' ..
             'filters, capped at ' .. MAX_WORK_ORDER_REQUIREMENTS ..
-            ' entries; truncation is reported. Native flags and reaction reagent flags are factual restrictions, not evaluated availability.',
-    }, 'work_orders', rows, offset, limit))
+            ' entries; truncation is reported. Native flags and reaction reagent flags are factual restrictions, not evaluated availability.'
+    end
+    local result = paged({detail = detail, omitted_fields = omitted, notes = notes},
+        'work_orders', rows, offset, limit or 10)
+    local counts = detail == 'full' and #result.work_orders > 0 and work_order_stock_counts()
+    for index, selected in ipairs(result.work_orders) do
+        local row = selected.summary
+        if detail == 'full' then
+            row = manager_order_row(selected.order, counts)
+            row.search_text = nil
+        elseif detail == 'index' then
+            row = {id = row.id, name = row.name,
+                workshop_id = row.workshop_id, workshop_name = row.workshop_name}
+        else
+            row.requirement_count = row.requirement_count or 0
+        end
+        result.work_orders[index] = row
+    end
+    return reply(result)
 end
 
 local M = {}

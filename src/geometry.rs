@@ -121,6 +121,7 @@ pub fn floor_plan(
             "y2": bounds.y2
         },
         "coordinate_order": "Rows run from y1 to y2; characters within each row run from x1 to x2.",
+        "notes": "ASCII rows show terrain only, not workshops, zones or stockpiles. Those are listed separately in places. A '.' means floor, not vacant space. Check the listed footprints before recommending a building site.",
         "rows": rows,
         "legend": {
             "?": "hidden or unavailable",

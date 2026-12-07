@@ -2,6 +2,11 @@
 
 ## Current Focus
 
+- Playtest compact-first work-order, stockpile and zone retrieval. Check that
+  summaries suffice for ordinary questions and that the Companion requests
+  full detail before explaining conditions, acceptance filters or routing
+  targets. Compare provider rounds, tool-result tokens, omissions and response
+  time; enrich summaries if unnecessary drill-down offsets the payload savings.
 - Exercise notification retention eviction in the development MCP eavesdrop
   tools. Compare final escaped response sizes and selected evidence pages in
   live use. Use `--capture-tool-evidence` at launch when tool payload excerpts

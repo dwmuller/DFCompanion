@@ -115,6 +115,22 @@ change the game. For production diagnostics, also reload
 `dfcompanion.internal.places` and run `tests/production_diagnostics.lua`; it
 requires a loaded fortress with a stockpile and does not change the game.
 
+The compact-list fixture uses mocked game objects and loads source and installed
+Lua modules in isolated environments, without replacing cached live modules.
+After installing, run it with DFHack available:
+
+```powershell
+cargo test --lib should_reduce_tool_visible_payloads_when_lua_list_details_are_compact -- --ignored --nocapture
+```
+
+It checks detail/filter/search/paging behavior and compares complete tool-visible
+JSON using the application's token estimator: detail-rich summaries must be at
+least 50% smaller and indexes 75% smaller than full pages with the same ten rows.
+It also reports the former full/25 default size. For normal live queries after
+these modules change, reload `dfcompanion.internal.common`,
+`dfcompanion.internal.work`, `dfcompanion.internal.places`, and the dependent
+`rpc.dfcompanion` facade with Companion paused or stopped.
+
 To check whether the game is running first: `Get-Process -Name "Dwarf Fortress"`.
 
 ## Web UI libraries

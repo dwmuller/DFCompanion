@@ -462,6 +462,117 @@ fn empty_work_order_lists_are_restored() {
 }
 
 #[test]
+fn should_preserve_omitted_conditions_when_restoring_compact_work_orders() {
+    let mut result = json!({
+        "detail": "summary", "omitted_fields": ["item_conditions", "order_conditions"],
+        "work_orders": [{"id": 1, "item_condition_count": 2, "order_condition_count": 0}]
+    });
+    let original = result.clone();
+    restore_work_order_lists(&mut result);
+    assert_eq!(result, original);
+}
+
+#[test]
+fn should_preserve_omitted_links_when_restoring_compact_stockpiles() {
+    let mut result = json!({
+        "detail": "summary", "omitted_fields": ["stockpile_links", "subfilters"],
+        "stockpiles": [{"id": 1, "link_counts": {"give_to_workshops": 0}}]
+    });
+    let original = result.clone();
+    restore_stockpile_lists(&mut result);
+    assert_eq!(result, original);
+}
+
+#[test]
+fn should_restore_empty_coverage_when_full_detail_has_no_mode_omissions() {
+    let mut result = json!({"work_orders": {}, "detail": "full", "omitted_fields": {}});
+    restore_work_order_lists(&mut result);
+    assert_eq!(
+        result,
+        json!({"work_orders": [], "detail": "full", "omitted_fields": []})
+    );
+}
+
+#[test]
+#[ignore = "requires DFHack to execute isolated Lua fixtures"]
+fn should_reduce_tool_visible_payloads_when_lua_list_details_are_compact() {
+    let root = serde_json::to_string(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let script = format!(
+        r#"
+        local root = {root}
+        local fixture = assert(loadfile(root .. '\\tests\\list_tool_responses.lua'))
+        local installed_root = assert(dfhack.getHackPath():match('^(.*)[\\/]hack$'))
+        print(require('json').encode({{
+            source = fixture(root),
+            installed = fixture(root, installed_root),
+        }}))
+    "#
+    );
+    let response = dfhack_remote::connect()
+        .expect("DFHack must be running for isolated Lua fixtures")
+        .core()
+        .run_command(dfhack_remote::CoreRunCommandRequest {
+            command: "lua".to_owned(),
+            arguments: vec![script],
+        })
+        .expect("Could not execute isolated Lua list fixtures");
+    let output: String = response
+        .fragments
+        .iter()
+        .map(|part| part.text.as_str())
+        .collect();
+    let fixtures: Value = serde_json::from_str(output.trim()).expect("Invalid Lua fixture output");
+    for tool in ["work_orders", "stockpiles"] {
+        let mut responses = BTreeMap::new();
+        for mode in ["index", "summary", "full", "full_25"] {
+            let normalize = |text: &str| {
+                let mut result: Value = serde_json::from_str(text).unwrap();
+                if tool == "work_orders" {
+                    restore_work_order_lists(&mut result);
+                } else {
+                    restore_stockpile_lists(&mut result);
+                }
+                result
+            };
+            let source = normalize(fixtures["source"][tool][mode].as_str().unwrap());
+            let installed = normalize(fixtures["installed"][tool][mode].as_str().unwrap());
+            assert_eq!(
+                source, installed,
+                "source/installed mismatch: {tool}/{mode}"
+            );
+            responses.insert(mode, installed.to_string());
+        }
+        let full = &responses["full"];
+        let full_tokens = tokenx_rs::estimate_token_count(full);
+        for (mode, maximum_percent) in [("summary", 50), ("index", 25)] {
+            let compact = &responses[mode];
+            let compact_tokens = tokenx_rs::estimate_token_count(compact);
+            assert!(
+                compact.len() * 100 <= full.len() * maximum_percent,
+                "{tool}/{mode}: {} bytes versus {} full bytes",
+                compact.len(),
+                full.len()
+            );
+            assert!(
+                compact_tokens * 100 <= full_tokens * maximum_percent,
+                "{tool}/{mode}: {compact_tokens} tokens versus {full_tokens} full tokens"
+            );
+        }
+        println!(
+            "{tool}: bytes index/summary/full/full25 = {}/{}/{}/{}; tokens = {}/{}/{}/{}",
+            responses["index"].len(),
+            responses["summary"].len(),
+            full.len(),
+            responses["full_25"].len(),
+            tokenx_rs::estimate_token_count(&responses["index"]),
+            tokenx_rs::estimate_token_count(&responses["summary"]),
+            full_tokens,
+            tokenx_rs::estimate_token_count(&responses["full_25"]),
+        );
+    }
+}
+
+#[test]
 fn empty_workshop_job_wait_reasons_are_restored() {
     let mut result = json!({
         "workshops": [

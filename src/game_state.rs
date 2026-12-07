@@ -42,6 +42,25 @@ const MAX_WORK_ORDER_OFFSET: usize = 5_000;
 const MAX_ENCODED_CHAT_BYTES: usize = 2 * 1024 * 1024;
 const MAX_GEOMETRY_REPLY_BYTES: usize = 24 * 1024;
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ListDetail {
+    Index,
+    #[default]
+    Summary,
+    Full,
+}
+
+impl ListDetail {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Index => "index",
+            Self::Summary => "summary",
+            Self::Full => "full",
+        }
+    }
+}
+
 fn encode_chat_state(state: &str) -> Result<String, String> {
     if state.len() > crate::ai::MAX_SNAPSHOT_BYTES {
         return Err("Chat history snapshot exceeds the supported size limit.".to_owned());
@@ -401,12 +420,19 @@ fn restore_work_detail_lists(value: &mut Value) {
 }
 
 fn restore_work_order_lists(value: &mut Value) {
+    restore_list_metadata(value);
     restore_empty_list(&mut value["work_orders"]);
     if let Some(work_orders) = value["work_orders"].as_array_mut() {
         for order in work_orders {
-            restore_empty_list(&mut order["item_conditions"]);
-            restore_empty_list(&mut order["order_conditions"]);
-            if let Some(conditions) = order["item_conditions"].as_array_mut() {
+            for key in ["item_conditions", "order_conditions"] {
+                if let Some(list) = order.get_mut(key) {
+                    restore_empty_list(list);
+                }
+            }
+            if let Some(conditions) = order
+                .get_mut("item_conditions")
+                .and_then(Value::as_array_mut)
+            {
                 for condition in conditions {
                     if condition.get("contains").is_some() {
                         restore_empty_list(&mut condition["contains"]);
@@ -476,11 +502,18 @@ fn restore_stockpile_links(row: &mut Value) {
 }
 
 fn restore_stockpile_lists(value: &mut Value) {
+    restore_list_metadata(value);
     restore_empty_list(&mut value["stockpiles"]);
     if let Some(stockpiles) = value["stockpiles"].as_array_mut() {
         for stockpile in stockpiles {
             restore_stockpile_links(stockpile);
         }
+    }
+}
+
+fn restore_list_metadata(value: &mut Value) {
+    if let Some(fields) = value.get_mut("omitted_fields") {
+        restore_empty_list(fields);
     }
 }
 
@@ -1534,17 +1567,27 @@ impl GameState {
         zone_type: Option<&str>,
         offset: usize,
         limit: usize,
+        detail: ListDetail,
+        id: Option<i32>,
+        z: Option<i64>,
     ) -> Result<Value, String> {
         check_page(limit)?;
-        self.call_lua_json(
+        check_list_id(id)?;
+        let mut result = self.call_lua_json(
             "list zones",
             "list_zones",
             vec![
                 zone_type.unwrap_or_default().to_owned(),
                 offset.to_string(),
                 limit.to_string(),
+                detail.as_str().to_owned(),
+                id.map(|id| id.to_string()).unwrap_or_default(),
+                z.map(|z| z.to_string()).unwrap_or_default(),
             ],
-        )
+        )?;
+        restore_empty_list(&mut result["zones"]);
+        restore_list_metadata(&mut result);
+        Ok(result)
     }
 
     /// Squads with members, defined uniforms and what each member carries.
@@ -1573,8 +1616,11 @@ impl GameState {
         name: Option<&str>,
         offset: usize,
         limit: usize,
+        detail: ListDetail,
+        id: Option<i32>,
     ) -> Result<Value, String> {
         check_page(limit)?;
+        check_list_id(id)?;
         let mut result = self.call_lua_json(
             "list stockpiles",
             "list_stockpiles",
@@ -1583,6 +1629,8 @@ impl GameState {
                 name.unwrap_or_default().to_owned(),
                 offset.to_string(),
                 limit.to_string(),
+                detail.as_str().to_owned(),
+                id.map(|id| id.to_string()).unwrap_or_default(),
             ],
         )?;
         restore_stockpile_lists(&mut result);
@@ -1665,8 +1713,11 @@ impl GameState {
         search: Option<&str>,
         offset: usize,
         limit: usize,
+        detail: ListDetail,
+        id: Option<i32>,
     ) -> Result<Value, String> {
         check_page(limit)?;
+        check_list_id(id)?;
         if offset > MAX_WORK_ORDER_OFFSET {
             return Err("offset exceeds the maximum supported list index.".to_owned());
         }
@@ -1677,6 +1728,8 @@ impl GameState {
                 search.unwrap_or_default().to_owned(),
                 offset.to_string(),
                 limit.to_string(),
+                detail.as_str().to_owned(),
+                id.map(|id| id.to_string()).unwrap_or_default(),
             ],
         )?;
         restore_work_order_lists(&mut result);
@@ -1851,8 +1904,13 @@ impl GameState {
     }
 }
 
-/// Builds one page of `rows`, dropping trailing rows until the reply fits the
-/// size limit.
+fn check_list_id(id: Option<i32>) -> Result<(), String> {
+    if id.is_some_and(|id| id < 0) {
+        return Err("id must be non-negative.".to_owned());
+    }
+    Ok(())
+}
+
 fn check_page(limit: usize) -> Result<(), String> {
     if (1..=MAX_ITEM_PAGE_SIZE).contains(&limit) {
         Ok(())
@@ -1863,6 +1921,8 @@ fn check_page(limit: usize) -> Result<(), String> {
     }
 }
 
+/// Builds one page of `rows`, dropping trailing rows until the reply fits the
+/// size limit.
 fn page_result(
     group: CreatureGroup,
     rows: &[Value],

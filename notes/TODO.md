@@ -122,20 +122,6 @@ Items that are primarily about the mechanics of AI interactions.
 - ? Support for intermediate "reasoning" output.
 - Investigate the use of foreign Dwarf Fortress MCP services.
   - See `notes/foreign_mcp_planning.md`
-- Add compact response modes for detail-heavy list tools:
-  - `list_work_orders`, `list_stockpiles`, and `list_zones` should offer
-    `index`, `summary`, and `full` detail levels, with compact output as the
-    default.
-  - Stockpile index/summary output should separate identity, contents, and link
-    summaries from the full `subfilters` payload.
-  - Work-order index/summary output should separate basic identity/state from
-    full condition and reagent arrays.
-  - Zone output should support z filtering and compact identity/location
-    summaries before returning full zone detail.
-  - Lower default page sizes for these tools while retaining explicit paging.
-  - When a result is omitted for the configured token budget, preserve
-    structured metadata such as row count, result size, remaining budget, and
-    suggested filters instead of returning only a generic truncation error.
 - Measure the hybrid `tool_help` design in play. Short descriptions and full
   schemas are sent in every request; detailed semantics remain available
   on demand. Compare tool-call retries, help invocations, provider rounds, and

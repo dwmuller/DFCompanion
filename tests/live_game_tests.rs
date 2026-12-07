@@ -304,7 +304,7 @@ fn material_and_item_lists() {
     assert!(ok, "a list call failed");
 }
 
-/// Drop any cached copy of the Lua module from an earlier version.
+/// Refresh query modules without invalidating the plugin's fortress session.
 fn reload_lua_module() {
     let mut client = connect();
     client
@@ -312,7 +312,7 @@ fn reload_lua_module() {
         .run_command(dfhack_remote::CoreRunCommandRequest {
             command: "lua".to_owned(),
             arguments: vec![
-                "for name in pairs(package.loaded) do if name == 'rpc.dfcompanion' or name:match('^dfcompanion%.internal%.') then package.loaded[name] = nil end end"
+                "for name in pairs(package.loaded) do if name == 'rpc.dfcompanion' or (name:match('^dfcompanion%.internal%.') and name ~= 'dfcompanion.internal.lifecycle') then package.loaded[name] = nil end end"
                     .to_owned(),
             ],
         })
@@ -490,7 +490,7 @@ fn stockpile_filter_fixture(setup: &str) -> serde_json::Value {
             }}, {{__index = _ENV}})
             local path = dfhack.getHackPath() .. '/lua/dfcompanion/internal/places.lua'
             local places = assert(loadfile(path, 't', environment))()
-            local page = require('json').decode(places.list_stockpiles('', '', 0, 1))
+            local page = require('json').decode(places.list_stockpiles('', '', 0, 1, 'full'))
             return {{pile = page.stockpiles[1], raw_material_count = raw_material_count}}
         end, debug.traceback)
         if settings and settings.delete then settings:delete() end
@@ -614,7 +614,9 @@ async fn should_diagnose_an_exact_order_through_the_tool_dispatcher() {
     })
     .1;
     let game = GameState::new(notifier, lifecycle);
-    let orders = game.list_work_orders(None, 0, 50).unwrap();
+    let orders = game
+        .list_work_orders(None, 0, 50, dfcompanion::game_state::ListDetail::Full, None)
+        .unwrap();
     let orders = orders["work_orders"].as_array().unwrap();
     let Some(order) = orders
         .iter()
@@ -748,7 +750,21 @@ async fn ai_tools_end_to_end() {
         value => panic!("Invalid hidden tile position: {value}"),
     }
     let pile_page = call("list_stockpiles", serde_json::json!({"limit": 1})).await;
+    assert_eq!(pile_page["detail"], "summary", "{pile_page}");
     let pile = &pile_page["stockpiles"][0];
+    assert!(pile.get("subfilters").is_none(), "{pile}");
+    assert!(pile.get("stockpile_links").is_none(), "{pile}");
+    let selected_pile = call(
+        "list_stockpiles",
+        serde_json::json!({"id": pile["id"], "detail": "full"}),
+    )
+    .await;
+    assert_eq!(selected_pile["total_matching"], 1, "{selected_pile}");
+    assert_eq!(selected_pile["stockpiles"][0]["id"], pile["id"]);
+    assert!(
+        selected_pile["stockpiles"][0]["subfilters"].is_object(),
+        "{selected_pile}"
+    );
     let z = pile["z"]
         .as_i64()
         .expect("stockpile should report its UI z");
@@ -850,7 +866,11 @@ async fn ai_tools_end_to_end() {
             .contains("Unknown labor"),
         "{bad_labor}"
     );
-    let work_orders = call("list_work_orders", serde_json::json!({"limit": 50})).await;
+    let work_orders = call(
+        "list_work_orders",
+        serde_json::json!({"limit": 50, "detail": "full"}),
+    )
+    .await;
     assert!(work_orders.get("error").is_none(), "{work_orders}");
     assert!(work_orders["work_orders"].is_array(), "{work_orders}");
     for order in work_orders["work_orders"].as_array().unwrap() {
@@ -913,6 +933,26 @@ async fn ai_tools_end_to_end() {
         }
     }
     let first_work_order_page = call("list_work_orders", serde_json::json!({"limit": 1})).await;
+    assert_eq!(first_work_order_page["detail"], "summary");
+    if let Some(order) = first_work_order_page["work_orders"]
+        .as_array()
+        .unwrap()
+        .first()
+    {
+        assert!(order.get("item_conditions").is_none(), "{order}");
+        assert!(order.get("requirements").is_none(), "{order}");
+        let selected = call(
+            "list_work_orders",
+            serde_json::json!({"id": order["id"], "detail": "full"}),
+        )
+        .await;
+        assert_eq!(selected["total_matching"], 1, "{selected}");
+        assert_eq!(selected["work_orders"][0]["id"], order["id"]);
+        assert!(
+            selected["work_orders"][0]["item_conditions"].is_array(),
+            "{selected}"
+        );
+    }
     assert!(
         first_work_order_page["work_orders"]
             .as_array()
@@ -956,7 +996,7 @@ async fn ai_tools_end_to_end() {
     {
         let matches = call(
             "list_work_orders",
-            serde_json::json!({"search": item_type, "limit": 50}),
+            serde_json::json!({"search": item_type, "limit": 50, "detail": "full"}),
         )
         .await;
         assert!(matches.get("error").is_none(), "{matches}");
@@ -1333,6 +1373,8 @@ async fn ai_tools_end_to_end() {
     let bad_list = call("get_housing", serde_json::json!({"list": "nope"})).await;
     assert!(bad_list.get("error").is_some(), "{bad_list}");
     let zones = call("list_zones", serde_json::json!({"limit": 3})).await;
+    assert_eq!(zones["detail"], "summary");
+    assert_eq!(zones["zone_types_scope"], "fortress");
     assert!(
         zones["zone_types"].is_array() && zones["zones"].is_array(),
         "{zones}"
@@ -1345,6 +1387,25 @@ async fn ai_tools_end_to_end() {
             .all(|z| z["type"] != "bedroom"),
         "{zones}"
     );
+    if let Some(zone) = zones["zones"].as_array().unwrap().first() {
+        let z = zone["position"]["z"].as_i64().unwrap();
+        let selected = call(
+            "list_zones",
+            serde_json::json!({"id": zone["id"], "z": z, "detail": "index"}),
+        )
+        .await;
+        assert_eq!(selected["total_matching"], 1, "{selected}");
+        assert_eq!(selected["zones"][0]["id"], zone["id"]);
+        assert!(selected["zones"][0].get("area").is_none(), "{selected}");
+        assert_eq!(selected["zone_types"], zones["zone_types"]);
+        let excluded = call(
+            "list_zones",
+            serde_json::json!({"id": zone["id"], "z": z + 1}),
+        )
+        .await;
+        assert_eq!(excluded["total_matching"], 0, "{excluded}");
+        assert_eq!(excluded["zones"], serde_json::json!([]));
+    }
     let locations = call("list_locations", serde_json::json!({})).await;
     assert!(locations["locations"].is_array(), "{locations}");
     assert!(
@@ -1531,7 +1592,11 @@ async fn ai_tools_end_to_end() {
     let moods = call("get_strange_moods", serde_json::json!({})).await;
     let squads = call("list_squads", serde_json::json!({"limit": 2})).await;
     assert!(squads["squads"].is_array(), "{squads}");
-    let piles = call("list_stockpiles", serde_json::json!({"limit": 5})).await;
+    let piles = call(
+        "list_stockpiles",
+        serde_json::json!({"limit": 5, "detail": "full"}),
+    )
+    .await;
     assert!(piles["stockpiles"].is_array(), "{piles}");
     assert!(
         piles["stockpiles"]
@@ -1545,7 +1610,7 @@ async fn ai_tools_end_to_end() {
     );
     let coke = call(
         "list_stockpiles",
-        serde_json::json!({"name": "Coke bars", "limit": 5}),
+        serde_json::json!({"name": "Coke bars", "limit": 5, "detail": "full"}),
     )
     .await;
     let coke_piles = coke["stockpiles"].as_array().unwrap();

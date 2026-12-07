@@ -21,7 +21,7 @@ use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
 
 use crate::game_state::{
-    CandidateQuery, CreatureGroup, GameState, MAX_CREATURE_PAGE_SIZE, MAX_DETAIL_UNITS,
+    CandidateQuery, CreatureGroup, GameState, ListDetail, MAX_CREATURE_PAGE_SIZE, MAX_DETAIL_UNITS,
     MAX_ITEM_PAGE_SIZE, MAX_REPORTS,
 };
 use crate::geometry::{DEFAULT_PLAN_HEIGHT, DEFAULT_PLAN_WIDTH, MAX_PLAN_HEIGHT, MAX_PLAN_WIDTH};
@@ -42,6 +42,7 @@ const MAX_REACTION_OFFSET: usize = 5_000;
 const DEFAULT_CREATURE_LIMIT: usize = 25;
 const DEFAULT_REPORT_LIMIT: usize = 10;
 const DEFAULT_REACTION_LIMIT: usize = 10;
+const DEFAULT_COMPACT_LIST_LIMIT: usize = 10;
 
 /// Hard limit on a tool's short description, the only form sent with every
 /// request (full descriptions are reachable through `tool_help`). Authors
@@ -347,14 +348,18 @@ struct HousingArgs {
     limit: usize,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct ListZonesArgs {
     #[serde(rename = "type")]
     zone_type: Option<String>,
+    id: Option<i32>,
+    z: Option<i64>,
+    #[serde(default)]
+    detail: ListDetail,
     #[serde(default)]
     offset: usize,
-    #[serde(default = "default_creature_limit")]
+    #[serde(default = "default_compact_list_limit")]
     limit: usize,
 }
 
@@ -372,14 +377,17 @@ fn default_squad_limit() -> usize {
     5
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 struct ListStockpilesArgs {
     category: Option<String>,
     name: Option<String>,
+    id: Option<i32>,
+    #[serde(default)]
+    detail: ListDetail,
     #[serde(default)]
     offset: usize,
-    #[serde(default = "default_creature_limit")]
+    #[serde(default = "default_compact_list_limit")]
     limit: usize,
 }
 
@@ -423,9 +431,12 @@ struct LaborCoverageArgs {
 #[serde(deny_unknown_fields)]
 struct ListWorkOrdersArgs {
     search: Option<String>,
+    id: Option<i32>,
+    #[serde(default)]
+    detail: ListDetail,
     #[serde(default)]
     offset: usize,
-    #[serde(default = "default_creature_limit")]
+    #[serde(default = "default_compact_list_limit")]
     limit: usize,
 }
 
@@ -471,6 +482,29 @@ fn with_paging(mut properties: Value) -> Value {
         "minimum": 1,
         "maximum": MAX_ITEM_PAGE_SIZE,
         "description": "Maximum number of rows to return. Defaults to 25."
+    });
+    properties
+}
+
+fn default_compact_list_limit() -> usize {
+    DEFAULT_COMPACT_LIST_LIMIT
+}
+
+fn with_compact_paging(properties: Value) -> Value {
+    let mut properties = with_paging(properties);
+    properties["limit"]["default"] = json!(DEFAULT_COMPACT_LIST_LIMIT);
+    properties["limit"]["description"] = json!("Maximum number of rows to return. Defaults to 10.");
+    properties["detail"] = json!({
+        "type": "string",
+        "enum": ["index", "summary", "full"],
+        "default": "summary",
+        "description": "Summary is the default overview; index is identity only. Request full with an exact id before explaining detailed conditions, filters or routing."
+    });
+    properties["id"] = json!({
+        "type": "integer",
+        "minimum": 0,
+        "maximum": i32::MAX,
+        "description": "Exact internal ID for drill-down. Combined with the other filters."
     });
     properties
 }
@@ -550,7 +584,7 @@ fn registry() -> &'static [ToolSpec] {
             ),
             tool(
                 "get_floor_plan",
-                "Get a bounded, player-visible ASCII plan of one fortress z level. Rows use local x/y coordinates, z matches the game's UI, hidden and unavailable tiles are '?', and the result includes a symbol legend. It also lists visible building and zone footprints intersecting the area. Omit x/y to center on the middle of the current viewport. Keep regions as small as needed: output is limited to 96 by 64 tiles. This is read-only.",
+                "Get a bounded, player-visible terrain-only ASCII plan of one UI z level; check separate places for workshops, zones and stockpiles. Rows use local x/y coordinates, z matches the game's UI, hidden and unavailable tiles are '?', and the result includes a symbol legend. A '.' means floor, not vacant space. The places list contains intersecting building and zone footprints; check them before recommending a building site. Omit x/y to center on the middle of the current viewport. Keep regions as small as needed: output is limited to 96 by 64 tiles. This is read-only.",
                 json!({
                     "z": {
                         "type": "integer",
@@ -767,7 +801,7 @@ fn registry() -> &'static [ToolSpec] {
                 },
             ),
             {
-                let mut properties = with_paging(json!({
+                let mut properties = with_compact_paging(json!({
                     "search": {
                         "type": "string",
                         "description": "Only include orders whose description, requirements, conditions, or item/material constraints contain this text (case-insensitive)."
@@ -776,13 +810,15 @@ fn registry() -> &'static [ToolSpec] {
                 properties["offset"]["maximum"] = json!(MAX_WORK_ORDER_OFFSET);
                 tool(
                     "list_work_orders",
-                    "List manager orders and their requirements and conditions; IDs are internal, so identify orders to players by description. Results include quantities, stored activity flags, recurrence, and workshop restrictions. Requirements report quantity, item type/subtype, material, reaction/reagent identity, reaction class/product, tool use, and native restrictions, with truncation metadata. Some item conditions compare observed visible stock against their thresholds; unsupported filters remain unevaluated. Observed-stock comparisons are not the game's manager counts or predictions of activation. Condition roles are inferred where possible. Prefer this to determine whether production has already been ordered. This is distinct from workshop job queues (list_workshops), a resident's current job/status, and labor/work-detail assignments. This is read-only.",
+                    "List manager-order summaries; use detail full with id for conditions; IDs are internal, so use descriptions for players. Defaults to summary and 10 rows; index returns identity only. Summary includes quantities, raw activity flags, recurrence, output/workshop restrictions and condition/requirement counts. Omitted fields are not empty or absent restrictions. Before explaining conditions or requirements, inspect the selected order with {id: ID, detail: full}. Full requirements include quantity, item/material constraints, reaction/reagent identity and native restrictions, with truncation metadata. Observed-stock comparisons are not game manager counts or predictions of activation; unsupported filters remain unevaluated. Search covers all requirements and item conditions regardless of detail or display caps. Raw flags do not prove completion or activation. Prefer this to determine whether production has already been ordered. This is distinct from workshop job queues (list_workshops), a resident's current job/status, and labor/work-detail assignments. Request next_offset for another page. This is read-only.",
                     properties,
                     |game, args: ListWorkOrdersArgs| {
                         game.list_work_orders(
                             args.search.as_deref(),
                             args.offset,
                             args.limit,
+                            args.detail,
+                            args.id,
                         )
                     },
                 )
@@ -871,14 +907,18 @@ fn registry() -> &'static [ToolSpec] {
             ),
             tool(
                 "list_zones",
-                "List the fortress's zones other than bedrooms (those are in get_housing): dining halls, dormitories, meeting halls, barracks, offices, pens, tombs, dumps and so on. Each has id, name, the location it belongs to, area in tiles, centre position (z matches the game's UI) and the assigned owner or animal count. Also returns zone_types with the count and total area for every zone type including bedrooms. Use `type` to look at one kind. Request another page with the returned next_offset when needed. This is read-only.",
-                with_paging(json!({
+                "List non-bedroom zone summaries, filtered by type or UI z; use an exact id for drill-down. Defaults to summary and 10 rows. Index includes identity/location; summary and full include area and assignment facts. Bedroom rows are in get_housing. zone_types counts all fortress zones including bedrooms, regardless of filters; zone_types_scope is fortress. total_matching counts only the filtered non-bedroom rows. Omitted fields mean not requested, not empty. Combine id, type and z filters; request next_offset for another page. This is read-only.",
+                with_compact_paging(json!({
                     "type": {
                         "type": "string",
                         "description": "Only include zones whose type contains this text, e.g. \"meeting\", \"dormitory\", \"tomb\"."
+                    },
+                    "z": {
+                        "type": "integer",
+                        "description": "Only include zones on this level, using the game's UI z coordinate."
                     }
                 })),
-                |game, args: ListZonesArgs| game.list_zones(args.zone_type.as_deref(), args.offset, args.limit),
+                |game, args: ListZonesArgs| game.list_zones(args.zone_type.as_deref(), args.offset, args.limit, args.detail, args.id, args.z),
             ),
             tool(
                 "list_squads",
@@ -893,8 +933,8 @@ fn registry() -> &'static [ToolSpec] {
             ),
             tool(
                 "list_stockpiles",
-                "List stockpiles and their directional links; IDs are internal, so identify stockpiles and workshops to players by name and location. Each pile has position and contents, accepted categories, compact enabled/total sub-filter counts for those accepted categories, links-only mode, and directional links to stockpiles/workshops. Inorganic and wood material counts exclude category-inapplicable slots (ignored_entries); restricted stone filters include up to 10 selected_materials and a more_selected_materials count. Existing contents do not prove current acceptance settings. Link names and IDs let you determine which workshops take from or give to a pile. Use it to diagnose reagent and haul routing problems. Use `category` to see only piles that accept one category and `name` to match a pile's name. Request another page with the returned next_offset when needed. This is read-only.",
-                with_paging(json!({
+                "List stockpile summaries; use detail full with id for filters and link targets; IDs are internal, so use names and locations for players. Defaults to summary and 10 rows. Index includes ID/name/bounds; summary adds accepted categories, fullness, bounded largest contents, links-only mode and four directional link_counts. Full includes stockpile_links target arrays and enabled/total subfilters. Omitted fields mean not requested, not empty restrictions or missing links. Before explaining material acceptance or routing targets, inspect {id: ID, detail: full}. Existing contents need not match current acceptance settings. Inorganic and wood counts exclude inapplicable slots (ignored_entries); restricted stone filters list up to 10 selected_materials and more_selected_materials. empty_in_selection counts all filtered piles, not just the page. Combine id, category and name filters; request next_offset for another page. This is read-only.",
+                with_compact_paging(json!({
                     "category": {
                         "type": "string",
                         "description": "Only include stockpiles accepting this category, e.g. \"food\", \"wood\", \"bars_blocks\", \"furniture\", \"weapons\"."
@@ -905,7 +945,7 @@ fn registry() -> &'static [ToolSpec] {
                     }
                 })),
                 |game, args: ListStockpilesArgs| {
-                    game.list_stockpiles(args.category.as_deref(), args.name.as_deref(), args.offset, args.limit)
+                    game.list_stockpiles(args.category.as_deref(), args.name.as_deref(), args.offset, args.limit, args.detail, args.id)
                 },
             ),
             tool(

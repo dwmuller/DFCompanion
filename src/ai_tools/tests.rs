@@ -436,6 +436,12 @@ async fn bad_arguments_are_rejected_before_touching_the_game() {
         ("list_work_orders", json!({"limit": 0})),
         ("list_work_orders", json!({"search": 1})),
         ("list_work_orders", json!({"unrecognized": true})),
+        ("list_work_orders", json!({"detail": "brief"})),
+        ("list_work_orders", json!({"id": -1})),
+        ("list_stockpiles", json!({"detail": 1})),
+        ("list_stockpiles", json!({"id": i64::MAX})),
+        ("list_zones", json!({"id": -1})),
+        ("list_zones", json!({"z": 1.5})),
         ("get_reaction", json!({})),
         (
             "get_reaction",
@@ -569,10 +575,30 @@ fn tool_descriptions_list_arguments() {
     let text = describe_tool("get_floor_plan").unwrap();
     assert!(text.contains("z (integer, required)"));
     assert!(text.contains("hidden and unavailable tiles are '?'"));
+    assert!(text.contains("floor, not vacant space"));
     let text = describe_tool("inspect_tile").unwrap();
     assert!(text.contains("x (integer, required)"));
     assert!(text.contains("Hidden tiles return only a redaction note"));
     assert!(describe_tool("nope").is_err());
+}
+
+#[test]
+fn should_preserve_occupancy_guidance_when_floor_plan_descriptions_are_shortened() {
+    let spec = registry()
+        .iter()
+        .find(|spec| spec.name == "get_floor_plan")
+        .unwrap();
+    let short = spec.short_description();
+
+    for guidance in [
+        "terrain-only",
+        "separate places",
+        "workshops",
+        "zones",
+        "stockpiles",
+    ] {
+        assert!(short.contains(guidance), "{short}");
+    }
 }
 
 #[test]
@@ -663,8 +689,57 @@ fn list_work_orders_schema_is_strict_and_has_expected_arguments() {
         args,
         ListWorkOrdersArgs {
             search: None,
+            id: None,
+            detail: ListDetail::Summary,
             offset: 0,
-            limit: DEFAULT_CREATURE_LIMIT,
+            limit: DEFAULT_COMPACT_LIST_LIMIT,
+        }
+    );
+}
+
+#[test]
+fn should_default_to_summary_pages_when_stockpile_and_zone_arguments_are_empty() {
+    let stockpiles: ListStockpilesArgs = parse_args(json!({})).unwrap();
+    let zones: ListZonesArgs = parse_args(json!({})).unwrap();
+    assert_eq!(
+        stockpiles,
+        ListStockpilesArgs {
+            category: None,
+            name: None,
+            id: None,
+            detail: ListDetail::Summary,
+            offset: 0,
+            limit: 10,
+        }
+    );
+    assert_eq!(
+        zones,
+        ListZonesArgs {
+            zone_type: None,
+            id: None,
+            z: None,
+            detail: ListDetail::Summary,
+            offset: 0,
+            limit: 10,
+        }
+    );
+}
+
+#[test]
+fn should_parse_targeted_full_detail_when_combined_with_existing_zone_filters() {
+    let args: ListZonesArgs = parse_args(json!({
+        "type": "meeting", "id": 123, "z": -5, "detail": "full", "limit": 50,
+    }))
+    .unwrap();
+    assert_eq!(
+        args,
+        ListZonesArgs {
+            zone_type: Some("meeting".to_owned()),
+            id: Some(123),
+            z: Some(-5),
+            detail: ListDetail::Full,
+            offset: 0,
+            limit: 50,
         }
     );
 }

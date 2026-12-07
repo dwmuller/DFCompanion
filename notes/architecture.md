@@ -101,7 +101,7 @@ exact normalized labor filter, and `get_labor_coverage` provides a bounded
 resident roster for one labor with status and applicable detail summaries.
 
 Stockpile routing is read from the game's bidirectional link structures.
-Workshop tools expose give/take stockpile targets; stockpile tools expose
+Workshop tools expose give/take stockpile targets; full-detail stockpile rows expose
 give/take links to both stockpiles and workshops, links-only mode, and compact
 enabled/total sub-filter counts for accepted categories. Numeric selector zero
 means disabled, not Lua truthiness. Inorganic and wood material summaries apply
@@ -111,6 +111,29 @@ Restricted stone filters include up to ten selected material names with an
 explicit omitted-name count. Existing stockpile contents need not match current
 acceptance settings. These are observations of routing configuration, not a
 diagnosis of whether a specific job is currently satisfiable.
+
+`list_work_orders`, `list_stockpiles`, and `list_zones` default to `detail:
+summary` with ten rows, retaining explicit pages of up to fifty. `index` returns
+identity/location only; `full` retains the detailed facts and existing truncation
+rules. Optional exact `id` selectors combine with existing filters. Zones also
+accept game-UI `z`; they list non-bedroom rows, while `zone_types_scope:
+fortress` explicitly identifies the unchanged global counts, including bedrooms.
+Stockpile `empty_in_selection` likewise describes all filtered piles, not a page.
+
+Summary orders retain stored amounts, raw flags, recurrence, output/workshop
+constraints and condition/requirement counts, without the detailed arrays.
+Summary stockpiles retain fullness, categories, bounded contents, links-only
+mode and four directional `link_counts`, without target arrays or `subfilters`.
+Zone summary/full rows share the existing concise area/assignment facts.
+Top-level `detail` and `omitted_fields` distinguish unrequested facts from empty
+data; Rust array restoration does not manufacture missing detail fields.
+The normal retrieval pattern is a default overview followed by `id` plus
+`detail: full` before explaining conditions, subfilters or routing targets.
+Compact responses do not justify activation, eligibility or pathability claims.
+
+Detailed work-order stock comparisons and stockpile subfilters are expanded
+only for full-detail page members. Comprehensive order search remains independent
+of detail and display caps; production diagnostics retain their full row builder.
 
 Production diagnostics select orders and queued jobs before applying response
 limits and report coverage. Each supported input requirement includes visible
@@ -337,10 +360,13 @@ dumps. A geometry overview summarizes the existing player-visible place
 inventory by UI z level. Floor plans request a limited rectangle from DFHack's
 RemoteFortressReader, replace hidden tiles before classification, render a
 compact ASCII plan, and attach intersecting place footprints from
-`rpc.dfcompanion`. DFHack's block cache is explicitly bypassed for each plan so
-unchanged blocks return complete tile and designation arrays. Map sizes, plan
-dimensions, place counts, and reply bytes are capped before results reach an AI
-provider.
+`rpc.dfcompanion`. The tool guidance and returned notes explicitly distinguish
+terrain from occupancy: `.` means floor, not vacant space. Workshops, zones and
+stockpiles are listed separately in `places`; their footprints must be checked
+before recommending a building site. DFHack's block cache is explicitly
+bypassed for each plan so unchanged blocks return complete tile and designation
+arrays. Map sizes, plan dimensions, place counts, and reply bytes are capped
+before results reach an AI provider.
 
 Item inventory tools apply the same revealed-tile boundary as single-tile
 inspection and floor plans. The shared Lua item predicate excludes stock whose
@@ -505,6 +531,12 @@ that do not fit are omitted explicitly and the model receives a structured error
 for that tool, so it can answer from the remaining evidence without blocking the
 conversation. Tool calls are also bounded in number; tools should still return
 compact data to preserve useful evidence within the available budget.
+For these three list tools, omission errors can also retain discarded-result
+byte/row counts, matching/paging metadata, detail and bounded narrowing hints.
+No discarded row text is returned. These errors are capped at 1 KiB and 256
+estimated tokens; optional fields use only unreserved headroom, prioritizing
+the existing error/budget facts. Hints describe a narrower subsequent request,
+not permission to retry executed tools or bypass tools-disabled finalization.
 Tool definitions include concise descriptions and argument schemas in each
 request. The dispatcher checks argument types, advertised bounds and enums,
 and applicable cross-field constraints before the fortress/session guard;

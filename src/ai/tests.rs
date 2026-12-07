@@ -18,6 +18,91 @@ use tokio::net::TcpListener;
 #[derive(Clone, Default)]
 struct TelemetryCapture(Arc<std::sync::Mutex<Vec<Value>>>);
 
+#[test]
+fn should_report_discarded_list_coverage_without_exposing_rows() {
+    let result = json!({
+        "detail": "full", "work_orders": [{"id": 99, "name": "private discarded evidence"}],
+        "total_matching": 88, "offset": 5, "next_offset": 6,
+    })
+    .to_string();
+    let text = tool_result_omission("list_work_orders", &result, 1000, 500, 8000);
+    let error: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(error["result_bytes"], result.len());
+    assert_eq!(error["result_rows"], 1);
+    assert_eq!(error["total_matching"], 88);
+    assert_eq!(error["offset"], 5);
+    assert_eq!(error["next_offset"], 6);
+    assert_eq!(error["detail"], "full");
+    assert_eq!(
+        error["suggested_arguments"],
+        json!({"detail": "summary", "limit": 1})
+    );
+    assert_eq!(error["filter_arguments"], json!(["id", "search"]));
+    assert!(!text.contains("private discarded evidence"));
+    assert!(error.get("work_orders").is_none());
+}
+
+#[test]
+fn should_keep_only_the_budget_error_when_metadata_has_no_headroom() {
+    let result =
+        json!({"detail": "summary", "stockpiles": [{"id": 1}], "total_matching": 1}).to_string();
+    let error: Value = serde_json::from_str(&tool_result_omission(
+        "list_stockpiles",
+        &result,
+        100,
+        0,
+        8000,
+    ))
+    .unwrap();
+    assert_eq!(error["remaining_tokens"], 0);
+    assert_eq!(error["result_tokens"], 100);
+    assert!(error["error"].is_string());
+    assert!(error.get("result_bytes").is_none());
+    assert!(error.get("suggested_arguments").is_none());
+}
+
+#[test]
+fn should_not_suggest_an_identical_query_when_index_already_has_one_row() {
+    let result = json!({"detail": "index", "zones": [{"id": 1}], "total_matching": 1}).to_string();
+    let error: Value =
+        serde_json::from_str(&tool_result_omission("list_zones", &result, 100, 100, 8000)).unwrap();
+    assert_eq!(error["detail"], "index");
+    assert!(error.get("suggested_arguments").is_none());
+    assert_eq!(error["filter_arguments"], json!(["id", "type", "z"]));
+}
+
+#[test]
+fn should_bound_omission_metadata_when_counts_and_budgets_are_large() {
+    let result = json!({
+        "detail": "full", "zones": [{"id": 1}, {"id": 2}],
+        "total_matching": u64::MAX, "offset": u64::MAX, "next_offset": u64::MAX,
+    })
+    .to_string();
+    let text = tool_result_omission("list_zones", &result, usize::MAX, usize::MAX, usize::MAX);
+    assert!(text.len() <= 1024);
+    assert!(estimate_token_count(&text) <= 256);
+    let error: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(error["result_rows"], 2);
+    assert_eq!(error["total_matching"], u64::MAX);
+}
+
+#[test]
+fn should_preserve_unreserved_headroom_when_multiple_list_results_are_omitted() {
+    let result = json!({"detail": "full", "zones": [{"id": 1}], "total_matching": 1}).to_string();
+    let mut headroom = 20;
+    for _ in 0..4 {
+        let base = tool_result_omission("list_zones", &result, 1000, 0, 8000);
+        let enriched = tool_result_omission("list_zones", &result, 1000, headroom, 8000);
+        // Budget digits also affect the mandatory error's token estimate.
+        let mut base: Value = serde_json::from_str(&base).unwrap();
+        base["remaining_tokens"] = json!(headroom);
+        let extra =
+            estimate_token_count(&enriched).saturating_sub(estimate_token_count(&base.to_string()));
+        assert!(extra <= headroom);
+        headroom -= extra;
+    }
+}
+
 impl TelemetryCapture {
     fn records(&self, event: &str) -> Vec<Value> {
         self.0

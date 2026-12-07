@@ -66,6 +66,17 @@ local function stockpile_links(building)
     }
 end
 
+local function stockpile_link_counts(building)
+    local links = building:getStockpileLinks()
+    if not links then return nil end
+    return {
+        give_to_stockpiles = #links.give_to_pile,
+        take_from_stockpiles = #links.take_from_pile,
+        give_to_workshops = #links.give_to_workshop,
+        take_from_workshops = #links.take_from_workshop,
+    }
+end
+
 local MATERIAL_FILTER_RULES = {
     ammo = {mats = 'metal'},
     armor = {mats = 'metal'},
@@ -136,7 +147,8 @@ local function subfilter_summary(settings, accepts)
                             if selector_enabled(selected) then
                                 enabled = enabled + 1
                                 if names and #names < MAX_SELECTED_STONE_MATERIALS then
-                                    table.insert(names, text(material:toString()))
+                                    local stone_material = assert(material, 'Missing stockpile stone material')
+                                    table.insert(names, text(stone_material:toString()))
                                 end
                             end
                         end
@@ -503,21 +515,36 @@ local function housing(list, z, offset, limit)
 end
 
 -- Non-bedroom zones, optionally only those whose type contains `type_filter`.
-local function list_zones(type_filter, offset, limit)
+local function list_zones(type_filter, offset, limit, detail, id, z)
+    detail = common.list_detail(detail)
+    id = common.optional_integer(id, 'id', 0, 2147483647)
+    z = common.optional_integer(z, 'z')
     local data = collect_places()
-    type_filter = type_filter:lower()
+    type_filter = (type_filter or ''):lower()
     local rows = {}
     for _, zone in ipairs(data.zones) do
-        if type_filter == '' or zone.type:find(type_filter, 1, true) then
+        if (not id or zone.id == id) and (not z or zone.position.z == z)
+            and (type_filter == '' or zone.type:find(type_filter, 1, true)) then
             table.insert(rows, zone)
         end
     end
     local result = {
         zone_types = data.zone_types,
+        zone_types_scope = 'fortress',
+        detail = detail,
+        omitted_fields = detail == 'index'
+            and {'area', 'assigned_unit', 'assigned_creature_count'} or {},
         notes = 'zone_types counts every zone including bedrooms; bedroom zones are not listed here (see ' ..
             'get_housing). Area is in tiles; position is the centre with the game UI z level.',
     }
-    return reply(paged(result, 'zones', rows, offset, limit))
+    result = paged(result, 'zones', rows, offset, limit or 10)
+    if detail == 'index' then
+        for index, zone in ipairs(result.zones) do
+            result.zones[index] = {id = zone.id, type = zone.type, name = zone.name,
+                location = zone.location, position = zone.position}
+        end
+    end
+    return reply(result)
 end
 
 -- Named locations (temples, hospitals, guildhalls...) with zone counts and area.
@@ -661,9 +688,11 @@ local MAX_STOCKPILE_CONTENT_GROUPS = 5
 -- Stockpiles: where they are, what they accept, and how full they are, with
 -- the largest groups of items they hold. `category` keeps only stockpiles that
 -- accept that category (e.g. food, wood, bars_blocks); `name` matches the name.
-local function list_stockpiles(category, name, offset, limit)
-    category = category ~= '' and category:lower() or nil
-    name = name ~= '' and name:lower() or nil
+local function list_stockpiles(category, name, offset, limit, detail, id)
+    detail = common.list_detail(detail)
+    id = common.optional_integer(id, 'id', 0, 2147483647)
+    category = category and category ~= '' and category:lower() or nil
+    name = name and name ~= '' and name:lower() or nil
     local rows = {}
     local empty_count = 0
     for _, pile in ipairs(df.global.world.buildings.other.STOCKPILE) do
@@ -675,21 +704,38 @@ local function list_stockpiles(category, name, offset, limit)
         end
         table.sort(accepts)
         local pile_name = dfhack.buildings.getName(pile)
-        local accepted_categories = {}
-        for _, key in ipairs(accepts) do
-            accepted_categories[key] = true
-        end
         local accepted = not category
         for _, key in ipairs(accepts) do
             if key == category then
                 accepted = true
             end
         end
-        if accepted and (not name or pile_name:lower():find(name, 1, true)) then
+        if (not id or pile.id == id) and accepted
+            and (not name or pile_name:lower():find(name, 1, true)) then
+            local contents = dfhack.buildings.getStockpileContents(pile)
+            if #contents == 0 then empty_count = empty_count + 1 end
+            table.insert(rows, {pile = pile, name = pile_name, accepts = accepts, contents = contents})
+        end
+    end
+    local omitted = detail == 'summary' and {'stockpile_links', 'subfilters'}
+        or detail == 'index' and {'stockpile_links', 'subfilters', 'link_counts', 'tiles',
+            'tiles_in_use', 'percent_tiles_in_use', 'stacks', 'total_quantity',
+            'accepts', 'links_only', 'largest_contents', 'more_item_kinds'} or {}
+    local notes = 'Omitted fields were not requested. Existing contents need not match current acceptance settings. Fullness counts occupied tiles, not container capacity. link_counts reports configuration, not availability or pathability; inspect detail full with an exact id for subfilters or routing targets.'
+    if detail == 'full' then
+        notes = 'tiles_in_use counts tiles holding at least one item; bins, barrels and other containers hold more than one item per tile, so a pile can be full at less than 100%. accepts lists the categories enabled (not every sub-filter). Inorganic and wood material counts exclude category-inapplicable entries, reported as ignored_entries. Restricted stone filters list up to 10 selected_materials, with more_selected_materials reporting omitted names. Existing contents need not match current acceptance settings.'
+    end
+    local result = paged({detail = detail, omitted_fields = omitted,
+        empty_in_selection = empty_count, notes = notes}, 'stockpiles', rows, offset, limit or 10)
+    for index, selected in ipairs(result.stockpiles) do
+        local pile = selected.pile
+        local row = {id = pile.id, name = selected.name,
+            x1 = pile.x1, y1 = pile.y1, x2 = pile.x2, y2 = pile.y2, z = ui_z(pile.z)}
+        if detail ~= 'index' then
             local tiles = zone_area(pile)
             local occupied, quantity, stacks = {}, 0, 0
             local groups, order = {}, {}
-            for _, item in ipairs(dfhack.buildings.getStockpileContents(pile)) do
+            for _, item in ipairs(selected.contents) do
                 stacks = stacks + 1
                 local count = item:getStackSize()
                 quantity = quantity + count
@@ -708,31 +754,27 @@ local function list_stockpiles(category, name, offset, limit)
             end
             local used = 0
             for _ in pairs(occupied) do used = used + 1 end
-            if stacks == 0 then
-                empty_count = empty_count + 1
+            row.tiles = tiles
+            row.tiles_in_use = used
+            row.percent_tiles_in_use = tiles > 0 and math.floor(100 * used / tiles) or 0
+            row.stacks = stacks
+            row.total_quantity = quantity
+            row.accepts = selected.accepts
+            row.links_only = pile.stockpile_flag.use_links_only == true
+            row.largest_contents = contents
+            row.more_item_kinds = math.max(0, #order - MAX_STOCKPILE_CONTENT_GROUPS)
+            if detail == 'full' then
+                local accepted_categories = {}
+                for _, key in ipairs(selected.accepts) do accepted_categories[key] = true end
+                row.stockpile_links = stockpile_links(pile)
+                row.subfilters = subfilter_summary(pile.settings, accepted_categories)
+            else
+                row.link_counts = stockpile_link_counts(pile)
             end
-            table.insert(rows, {
-                id = pile.id,
-                name = pile_name,
-                x1 = pile.x1, y1 = pile.y1, x2 = pile.x2, y2 = pile.y2, z = ui_z(pile.z),
-                tiles = tiles,
-                tiles_in_use = used,
-                percent_tiles_in_use = tiles > 0 and math.floor(100 * used / tiles) or 0,
-                stacks = stacks,
-                total_quantity = quantity,
-                accepts = accepts,
-                links_only = pile.stockpile_flag.use_links_only == true,
-                stockpile_links = stockpile_links(pile),
-                subfilters = subfilter_summary(pile.settings, accepted_categories),
-                largest_contents = contents,
-                more_item_kinds = math.max(0, #order - MAX_STOCKPILE_CONTENT_GROUPS),
-            })
         end
+        result.stockpiles[index] = row
     end
-    return reply(paged({
-        empty_in_selection = empty_count,
-        notes = 'tiles_in_use counts tiles holding at least one item; bins, barrels and other containers hold more than one item per tile, so a pile can be full at less than 100%. accepts lists the categories enabled (not every sub-filter). Inorganic and wood material counts exclude category-inapplicable entries, reported as ignored_entries. Restricted stone filters list up to 10 selected_materials, with more_selected_materials reporting omitted names. Existing contents need not match current acceptance settings.',
-    }, 'stockpiles', rows, offset, limit))
+    return reply(result)
 end
 
 local MAX_DIAGNOSTIC_ORDERS = 3

@@ -124,6 +124,24 @@ end
 
 local MAX_PLACES_PAGE_SIZE = 50
 
+local function list_detail(detail)
+    detail = detail or 'summary'
+    if detail ~= 'index' and detail ~= 'summary' and detail ~= 'full' then
+        error('detail must be index, summary or full.')
+    end
+    return detail
+end
+
+local function optional_integer(value, name, minimum, maximum)
+    if value == nil or value == '' then return nil end
+    local number = tonumber(value)
+    if not number or number % 1 ~= 0
+        or (minimum and number < minimum) or (maximum and number > maximum) then
+        error('Invalid ' .. name .. ' integer.')
+    end
+    return number
+end
+
 local function paged(result, key, list, offset, limit)
     offset = tonumber(offset) or 0
     limit = math.min(tonumber(limit) or 25, MAX_PLACES_PAGE_SIZE)
@@ -168,5 +186,7 @@ return {
     inventory_item_type = inventory_item_type,
     inventory_item_wear = inventory_item_wear,
     paged = paged,
+    list_detail = list_detail,
+    optional_integer = optional_integer,
     reply = reply,
 }
