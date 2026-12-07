@@ -82,24 +82,24 @@ Source: `compaction execution and validation`.
 
 | Limit | Value | Justification |
 |---|---|---|
-| **Compaction input** | Must fit the profile’s ordinary input budget | Summarization still has to fit the provider context. Unlike the regular-loop telemetry guard, this check rejects an oversized request before sending it. |
+| **Compaction input** | Each attempt must fit the profile’s ordinary input budget | Summarization still has to fit the provider context. Unlike the regular-loop telemetry guard, this check rejects an oversized request before sending it, including after recovery guidance is added. |
 | **Requested summary target** | **1,536 estimated tokens** | Encourages a small, durable handoff rather than a detailed transcript. **Guidance only**, not enforced truncation. |
-| **Ccompaction output allowance** | Full profile output allowance | Honors user configuration without imposing additional restrictions. |
-| **Output-limit recovery** | **One**, using the full profile output allowance, requesting zero reasoning, and with a prompt emphasizing need for a smaller summary. | Allows recovery when initial reasoning/generation consumes the smaller allowance. |
+| **Compaction output allowance** | Full profile output allowance on both attempts | Honors the configured generation budget, including any reasoning tokens. |
+| **Compaction recovery** | **One shared retry** for output exhaustion or an oversized completed summary; requests zero reasoning and adds compression guidance | Offers one bounded chance to produce a usable summary from the original conversation. The provider may not honor the reasoning preference; its effectiveness remains unproven. |
 | **Accepted visible-summary size** | Maximum **5,120 estimated tokens** | Prevents rolling summaries becoming an ever-growing substitute transcript. |
 | **Accepted summary byte size** | Maximum **64 KiB** | Independent storage/memory protection; token estimates alone do not bound bytes. |
 | **Resulting history snapshot** | Maximum **1 MiB** | Ensures the replacement history remains persistable. |
 
-**This is the crucial mismatch in the recent failure:**
+**In the recent failure, before this recovery policy changed:**
 
 - **1,536** was the requested target.
 - **2,560** was the initial generation allowance, exhausted by reasoning.
 - **8,192** was the recovery generation allowance.
 - **5,120** was the independent acceptance ceiling for visible summary text.
 
-Giving the provider 8,192 output tokens **does not authorize an 8,192-token summary**. Currently, a completed oversized summary fails immediately—there is no additional size-reduction recovery.
+Giving the provider 8,192 output tokens **does not authorize an 8,192-token summary**. Now the first attempt also receives the full configured allowance. A completed summary exceeding either the token or byte limit, or an output-limited response, triggers the same single retry; it is not an additional retry for each failure type. A second such failure stops compaction and retains the previous history. An empty or filtered response, an oversized retry input, or an oversized resulting history snapshot also fails without that size-reduction retry.
 
-The separation is defensible; the initial allowance and recovery behavior need better calibration.
+The output allowance and accepted-summary limits remain separate. Whether requesting zero reasoning on retry helps is not yet established.
 
 ## 5. Durable history and notebook storage
 
@@ -179,4 +179,4 @@ Sources: `configuration validation`, `knowledge limits`, `notifications`, `inspe
 
 ---
 
-**My assessment:** the layers mostly have distinct, legitimate purposes. The weak point is not simply “too many limits”; it is that **some policy values and recovery paths are insufficiently calibrated**, particularly reasoning headroom and completed-but-oversized compaction recovery. Byte/storage safeguards should be considered separately from those model-behavior policies.
+**My assessment:** the layers mostly have distinct, legitimate purposes. The weak point is not simply “too many limits”; it is that **some policy values and recovery paths are insufficiently calibrated**, including whether the compaction retry's zero-reasoning preference helps produce an acceptable summary. Byte/storage safeguards should be considered separately from those model-behavior policies.
