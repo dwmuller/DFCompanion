@@ -1,8 +1,66 @@
 use super::*;
 use crate::chat_session::{EVENT_FLUSH_DELAY, PERIODIC_CHECK_INTERVAL};
-use crate::events::{ExternalEvent, GameEvent};
+use crate::events::GameEvent;
 use crate::notifications::{HistoryEvent, NotificationId};
 use tokio::sync::broadcast;
+
+pub(crate) fn new_for_test() -> Arc<CompanionApp> {
+    let history = NotificationHistory::new();
+    let configurations = ai_config::ConfigurationRepository::in_memory();
+    let knowledge =
+        Arc::new(crate::knowledge::KnowledgeBase::load(None).expect("Invalid bundled knowledge"));
+    CompanionApp::with_config_channels_and_knowledge(configurations, history, knowledge)
+}
+
+async fn test_recv_event(app: &CompanionApp) -> Option<ExternalEvent> {
+    let mut normal = app.normal_event_receiver.lock().unwrap().take()?;
+    let mut lifecycle = app.lifecycle_event_receiver.lock().unwrap().take()?;
+    let lifecycle_open = !lifecycle.is_closed();
+    let event = tokio::select! {
+        biased;
+        item = lifecycle.recv(), if lifecycle_open => {
+            if let Some(item) = item {
+                Some(item)
+            } else {
+                normal.recv().await
+            }
+        },
+        item = normal.recv() => item,
+    };
+    *app.normal_event_receiver.lock().unwrap() = Some(normal);
+    *app.lifecycle_event_receiver.lock().unwrap() = Some(lifecycle);
+    event
+}
+
+fn test_try_recv_event(app: &CompanionApp) -> Result<ExternalEvent, mpsc::error::TryRecvError> {
+    let mut normal = app
+        .normal_event_receiver
+        .lock()
+        .unwrap()
+        .take()
+        .ok_or(mpsc::error::TryRecvError::Empty)?;
+    let mut lifecycle = app
+        .lifecycle_event_receiver
+        .lock()
+        .unwrap()
+        .take()
+        .ok_or(mpsc::error::TryRecvError::Empty)?;
+    let event = match lifecycle.try_recv() {
+        Ok(event) => Ok(event),
+        Err(mpsc::error::TryRecvError::Empty) => normal.try_recv(),
+        Err(error) => Err(error),
+    };
+    *app.normal_event_receiver.lock().unwrap() = Some(normal);
+    *app.lifecycle_event_receiver.lock().unwrap() = Some(lifecycle);
+    event
+}
+
+pub(crate) fn test_pending_event_count(app: &CompanionApp) -> usize {
+    let normal = app.normal_event_receiver.lock().unwrap();
+    let lifecycle = app.lifecycle_event_receiver.lock().unwrap();
+    normal.as_ref().map_or(0, mpsc::Receiver::len)
+        + lifecycle.as_ref().map_or(0, mpsc::UnboundedReceiver::len)
+}
 
 /// Waits for the next new message (skipping state-change and reset events)
 /// and returns its id and contents.
@@ -93,7 +151,7 @@ fn should_detect_offline_changes_when_restoring_a_fortress_baseline() {
     let (restored, needs_save) =
         prepare_knowledge_baseline(Some(saved.state), "250-02-01:0", &restarted).unwrap();
     assert!(!needs_save);
-    let (mut app, _) = CompanionApp::new();
+    let mut app = new_for_test();
     Arc::get_mut(&mut app).unwrap().ai.knowledge = Arc::new(restarted);
     app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
     app.lifecycle_generation.store(1, Ordering::Relaxed);
@@ -111,7 +169,7 @@ async fn should_reload_article_when_an_invalid_disk_file_is_corrected() {
     let knowledge = crate::knowledge::KnowledgeBase::load(Some(root.clone())).unwrap();
     let path = root.join("articles").join("external-reference.md");
     std::fs::write(&path, "invalid").unwrap();
-    let (mut app, _) = CompanionApp::new();
+    let mut app = crate::app::tests::new_for_test();
     Arc::get_mut(&mut app).unwrap().ai.knowledge = Arc::new(knowledge);
     let mut notifications = app.history.subscribe(None).1;
     let watcher = tokio::spawn(app.clone().run_knowledge_watcher());
@@ -149,12 +207,12 @@ async fn should_defer_live_knowledge_changes_until_a_fortress_is_loaded() {
     let root = std::env::temp_dir().join(format!("dfcompanion-kb-watch-{}", rand::random::<u64>()));
     let knowledge = crate::knowledge::KnowledgeBase::load(Some(root.clone())).unwrap();
     let baseline = knowledge.versions().unwrap();
-    let (mut app, queue_rx) = CompanionApp::new();
+    let mut app = crate::app::tests::new_for_test();
     Arc::get_mut(&mut app).unwrap().ai.knowledge = Arc::new(knowledge);
     let mut changed = app.knowledge_changed.subscribe();
     let mut notifications = app.history.subscribe(None).1;
     let watcher = tokio::spawn(app.clone().run_knowledge_watcher());
-    let worker = tokio::spawn(app.clone().run_companion_worker(queue_rx));
+    let worker = tokio::spawn(app.clone().run_companion_worker());
     std::fs::write(
         root.join("articles").join("new-reference.md"),
         "+++\ntitle = \"New reference\"\n+++\n\nReference content.\n",
@@ -223,7 +281,7 @@ async fn should_requeue_pending_knowledge_after_fortress_changes() {
     )
     .unwrap();
     knowledge.refresh().unwrap();
-    let (mut app, queue_rx) = CompanionApp::new();
+    let mut app = crate::app::tests::new_for_test();
     Arc::get_mut(&mut app).unwrap().ai.knowledge = Arc::new(knowledge);
     app.update_lifecycle(true, true, Some("Old fortress".into()), Some("a".into()));
     app.session
@@ -259,7 +317,7 @@ async fn should_requeue_pending_knowledge_after_fortress_changes() {
             })),
         )
         .unwrap();
-    let worker = tokio::spawn(app.clone().run_companion_worker(queue_rx));
+    let worker = tokio::spawn(app.clone().run_companion_worker());
     let notice = tokio::time::timeout(Duration::from_secs(8), async {
         loop {
             let notice = recv_kind(&mut notifications, DisplayMessageKind::Status).await;
@@ -291,7 +349,7 @@ fn should_split_knowledge_updates_into_small_report_inputs() {
         .unwrap();
     }
     knowledge.refresh().unwrap();
-    let (mut app, _) = CompanionApp::new();
+    let mut app = crate::app::tests::new_for_test();
     Arc::get_mut(&mut app).unwrap().ai.knowledge = Arc::new(knowledge);
     app.session.lock().unwrap().set_knowledge_versions(baseline);
     app.deliver_pending_knowledge();
@@ -321,7 +379,7 @@ fn should_coalesce_new_knowledge_while_earlier_updates_are_pending() {
     )
     .unwrap();
     knowledge.refresh().unwrap();
-    let (mut app, _) = CompanionApp::new();
+    let mut app = crate::app::tests::new_for_test();
     Arc::get_mut(&mut app).unwrap().ai.knowledge = Arc::new(knowledge);
     app.session.lock().unwrap().set_knowledge_versions(baseline);
     app.deliver_pending_knowledge();
@@ -335,7 +393,7 @@ fn should_coalesce_new_knowledge_while_earlier_updates_are_pending() {
     assert_eq!(app.pending_report_count(), 1);
     let mut changed = app.knowledge_changed.subscribe();
     app.dispatch(chat_session::ChatEvent::Rollback {
-        target: app.pending_through().unwrap(),
+        target: app.rollback_floor().unwrap(),
         editor_text: String::new(),
     });
     assert!(changed.has_changed().unwrap());
@@ -365,7 +423,7 @@ fn blocked_warning_does_not_claim_to_pause_an_already_paused_game() {
 
 #[tokio::test]
 async fn lifecycle_transitions_map_to_states_and_keep_the_fortress_name() {
-    let (app, _queue_rx) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     assert_eq!(app.lifecycle().state, LifecycleState::Unreachable);
 
     app.update_lifecycle(false, false, Some(String::new()), None);
@@ -407,7 +465,7 @@ async fn lifecycle_transitions_map_to_states_and_keep_the_fortress_name() {
 
 #[test]
 fn should_detect_a_new_session_when_the_same_site_is_reloaded() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     app.update_lifecycle(true, true, None, Some("a".to_owned()));
     let mut snapshot = LifecycleSnapshot {
         world_loaded: true,
@@ -423,7 +481,7 @@ fn should_detect_a_new_session_when_the_same_site_is_reloaded() {
 
 #[test]
 fn should_block_ai_processing_when_the_fortress_persona_was_deleted() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     app.ai
         .configurations
         .create(
@@ -459,7 +517,7 @@ fn should_block_ai_processing_when_the_fortress_persona_was_deleted() {
 
 #[tokio::test]
 async fn should_discard_a_queued_report_when_its_session_is_obsolete() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     app.update_lifecycle(true, true, None, Some("b".to_owned()));
     let event = GameEvent {
         id: None,
@@ -478,11 +536,9 @@ async fn should_discard_a_queued_report_when_its_session_is_obsolete() {
 
 #[tokio::test]
 async fn a_new_fortress_event_preempts_and_clears_the_full_normal_queue() {
-    let (app, queue_rx) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     for i in 0..EVENT_QUEUE_CAPACITY {
-        app.queue_tx
-            .try_send(ExternalEvent::UserInput(format!("stale {i}")))
-            .unwrap();
+        app.submit_user_input(format!("stale {i}")).unwrap();
     }
     app.queue_tx
         .try_send_lifecycle(LifecycleEvent::Snapshot(LifecycleSnapshot {
@@ -493,7 +549,7 @@ async fn a_new_fortress_event_preempts_and_clears_the_full_normal_queue() {
             fortress_persona_id: None,
         }))
         .unwrap();
-    let worker = tokio::spawn(app.clone().run_companion_worker(queue_rx));
+    let worker = tokio::spawn(app.clone().run_companion_worker());
 
     for _ in 0..100 {
         if app.lifecycle().state == LifecycleState::MapLoaded {
@@ -560,7 +616,7 @@ async fn a_new_fortress_event_preempts_and_clears_the_full_normal_queue() {
 
 #[test]
 fn a_chat_restore_installs_valid_history_for_the_current_session() {
-    let (app, _queue_rx) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     app.update_lifecycle(
         true,
         true,
@@ -617,7 +673,7 @@ async fn should_send_restored_orientation_when_resuming_a_paused_companion() {
             .unwrap();
     });
 
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let profile = app
         .ai
         .configurations
@@ -672,7 +728,7 @@ async fn should_send_restored_orientation_when_resuming_a_paused_companion() {
 
 #[test]
 fn should_start_fresh_without_warning_when_fortress_has_no_saved_chat() {
-    let (app, _queue_rx) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     app.update_lifecycle(
         true,
         true,
@@ -695,7 +751,7 @@ fn should_start_fresh_without_warning_when_fortress_has_no_saved_chat() {
 
 #[test]
 fn a_stale_chat_restore_cannot_replace_the_current_sessions_history() {
-    let (app, _queue_rx) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     app.update_lifecycle(
         true,
         true,
@@ -723,7 +779,7 @@ fn a_stale_chat_restore_cannot_replace_the_current_sessions_history() {
 
 #[test]
 fn an_unloaded_site_restore_does_not_start_an_orientation_turn() {
-    let (app, _queue_rx) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let configuration = app
         .ai
         .configurations
@@ -750,7 +806,7 @@ fn an_unloaded_site_restore_does_not_start_an_orientation_turn() {
 
 #[tokio::test]
 async fn should_keep_inputs_queued_when_chat_restore_fails_until_retry_succeeds() {
-    let (app, queue_rx) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let mut notifications = app.history.subscribe(None).1;
     app.queue_tx
         .try_send_lifecycle(LifecycleEvent::Snapshot(LifecycleSnapshot {
@@ -764,7 +820,7 @@ async fn should_keep_inputs_queued_when_chat_restore_fails_until_retry_succeeds(
     app.queue_tx
         .try_send_chat_state_loaded(1, "a".to_owned(), Err("RPC error: Failure".to_owned()))
         .unwrap();
-    let worker = tokio::spawn(app.clone().run_companion_worker(queue_rx));
+    let worker = tokio::spawn(app.clone().run_companion_worker());
     let warning = recv_kind(&mut notifications, DisplayMessageKind::Warning).await;
     assert!(warning.text.contains("retry automatically"));
     app.queue_tx
@@ -798,7 +854,7 @@ async fn should_keep_inputs_queued_when_chat_restore_fails_until_retry_succeeds(
 
 #[tokio::test]
 async fn should_preserve_queued_inputs_when_same_fortress_reloads_during_restore() {
-    let (app, queue_rx) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let mut notifications = app.history.subscribe(None).1;
     let loaded = LifecycleSnapshot {
         world_loaded: true,
@@ -813,7 +869,7 @@ async fn should_preserve_queued_inputs_when_same_fortress_reloads_during_restore
     app.queue_tx
         .try_send_chat_state_loaded(1, "a".to_owned(), Err("RPC error: Failure".to_owned()))
         .unwrap();
-    let worker = tokio::spawn(app.clone().run_companion_worker(queue_rx));
+    let worker = tokio::spawn(app.clone().run_companion_worker());
     let _ = recv_kind(&mut notifications, DisplayMessageKind::Warning).await;
     app.queue_tx
         .try_send(ExternalEvent::UserInput("Keep this message".to_owned()))
@@ -841,7 +897,7 @@ async fn should_preserve_queued_inputs_when_same_fortress_reloads_during_restore
 
 #[tokio::test]
 async fn should_not_warn_about_restore_failure_when_lifecycle_recheck_finds_unload() {
-    let (app, queue_rx) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let mut notifications = app.history.subscribe(None).1;
     app.queue_tx
         .try_send_lifecycle(LifecycleEvent::Snapshot(LifecycleSnapshot {
@@ -868,7 +924,7 @@ async fn should_not_warn_about_restore_failure_when_lifecycle_recheck_finds_unlo
     app.queue_tx
         .try_send_chat_state_loaded(1, "a".to_owned(), Err("RPC error: Failure".to_owned()))
         .unwrap();
-    let worker = tokio::spawn(app.clone().run_companion_worker(queue_rx));
+    let worker = tokio::spawn(app.clone().run_companion_worker());
     let _ = recv_kind(&mut notifications, DisplayMessageKind::Status).await;
     let status = recv_kind(&mut notifications, DisplayMessageKind::Status).await;
     assert_eq!(status.text, "No world is loaded.");
@@ -885,7 +941,7 @@ async fn should_not_warn_about_restore_failure_when_lifecycle_recheck_finds_unlo
 
 #[tokio::test]
 async fn should_ignore_lifecycle_recheck_from_an_older_fortress_restore() {
-    let (app, queue_rx) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let mut notifications = app.history.subscribe(None).1;
     for (name, session_id) in [("First", "a"), ("Second", "b")] {
         app.queue_tx
@@ -914,7 +970,7 @@ async fn should_ignore_lifecycle_recheck_from_an_older_fortress_restore() {
     app.queue_tx
         .try_send_chat_state_loaded(2, "b".to_owned(), Ok(None))
         .unwrap();
-    let worker = tokio::spawn(app.clone().run_companion_worker(queue_rx));
+    let worker = tokio::spawn(app.clone().run_companion_worker());
     loop {
         let status = recv_kind(&mut notifications, DisplayMessageKind::Status).await;
         if status.text == "No saved companion chat state was found for this fortress." {
@@ -929,7 +985,7 @@ async fn should_ignore_lifecycle_recheck_from_an_older_fortress_restore() {
 
 #[test]
 fn should_reject_invalid_saved_history_without_starting_a_fresh_session() {
-    let (app, _queue_rx) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     app.update_lifecycle(
         true,
         true,
@@ -955,7 +1011,7 @@ fn should_reject_invalid_saved_history_without_starting_a_fresh_session() {
 
 #[tokio::test]
 async fn notification_history_replays_then_streams_live() {
-    let (app, _queue_rx) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let notifier = app.notifier();
     notifier.notify(DisplayMessage::new(DisplayMessageKind::Status, "first"));
     notifier.notify(DisplayMessage::new(DisplayMessageKind::User, "hello"));
@@ -999,8 +1055,8 @@ use tower::ServiceExt;
 
 #[tokio::test]
 async fn web_chat_input_is_enqueued_as_user_input() {
-    let (app, mut queue_rx) = CompanionApp::new();
-    let response = crate::web::router(app)
+    let app = crate::app::tests::new_for_test();
+    let response = crate::web::router(app.clone())
         .oneshot(
             HttpRequest::builder()
                 .method("POST")
@@ -1020,17 +1076,17 @@ async fn web_chat_input_is_enqueued_as_user_input() {
         .unwrap();
     assert!(String::from_utf8_lossy(&body).contains("hx-swap-oob"));
     assert_eq!(
-        queue_rx.recv().await.unwrap(),
+        test_recv_event(&app).await.unwrap(),
         ExternalEvent::UserInput("hello Companion".to_owned())
     );
 }
 
 #[tokio::test]
 async fn worker_runs_chat_commands_without_involving_the_ai() {
-    let (app, queue_rx) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let mut notifier = app.history.subscribe(None).1;
     let queue_tx = app.queue_tx.clone();
-    let worker = tokio::spawn(app.clone().run_companion_worker(queue_rx));
+    let worker = tokio::spawn(app.clone().run_companion_worker());
     for text in ["/call no_such_tool a=1", "/bogus"] {
         queue_tx
             .try_send(ExternalEvent::UserInput(text.to_owned()))
@@ -1061,7 +1117,7 @@ async fn worker_runs_chat_commands_without_involving_the_ai() {
 
 #[tokio::test]
 async fn player_note_commands_enqueue_the_combined_state_without_reusing_deleted_ids() {
-    let (app, mut queue_rx) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     app.update_lifecycle(
         true,
         true,
@@ -1073,7 +1129,8 @@ async fn player_note_commands_enqueue_the_combined_state_without_reusing_deleted
         "/remember Finish the west wall.".to_owned(),
     ))
     .await;
-    let ExternalEvent::ChatStateSaveRequested(first_save) = queue_rx.try_recv().unwrap() else {
+    let ExternalEvent::ChatStateSaveRequested(first_save) = test_try_recv_event(&app).unwrap()
+    else {
         panic!("remember should request a save");
     };
     assert_eq!(first_save.state.next_note_id, 2);
@@ -1084,7 +1141,8 @@ async fn player_note_commands_enqueue_the_combined_state_without_reusing_deleted
 
     app.handle_external_event(ExternalEvent::UserInput("/forget n1".to_owned()))
         .await;
-    let ExternalEvent::ChatStateSaveRequested(second_save) = queue_rx.try_recv().unwrap() else {
+    let ExternalEvent::ChatStateSaveRequested(second_save) = test_try_recv_event(&app).unwrap()
+    else {
         panic!("forget should request a save");
     };
     assert_eq!(second_save.state.next_note_id, 2);
@@ -1093,7 +1151,7 @@ async fn player_note_commands_enqueue_the_combined_state_without_reusing_deleted
 
 #[tokio::test]
 async fn should_isolate_note_ids_when_a_stale_turn_outlives_a_fortress() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     app.update_lifecycle(true, true, None, Some("a".to_owned()));
     let old_allocator = app.next_note_id.lock().unwrap().clone();
     let mut old_workspace =
@@ -1116,18 +1174,22 @@ async fn should_isolate_note_ids_when_a_stale_turn_outlives_a_fortress() {
 
 #[tokio::test]
 async fn pending_ai_inputs_carry_the_ids_of_their_notifications() {
-    let (app, queue_rx) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
+    app.update_lifecycle(true, true, None, Some("a".to_owned()));
     let mut notifications = app.history.subscribe(None).1;
     let queue_tx = app.queue_tx.clone();
-    let worker = tokio::spawn(app.clone().run_companion_worker(queue_rx));
+    let worker = tokio::spawn(app.clone().run_companion_worker());
     queue_tx
-        .try_send(ExternalEvent::GameEvent(GameEvent {
-            id: None,
-            date: "250-01-01:0".to_owned(),
-            report_type: None,
-            category: "test".to_owned(),
-            text: "A dwarf arrived.".to_owned(),
-        }))
+        .try_send(ExternalEvent::PluginGameEvent {
+            session_id: "a".to_owned(),
+            event: GameEvent {
+                id: None,
+                date: "250-01-01:0".to_owned(),
+                report_type: None,
+                category: "test".to_owned(),
+                text: "A dwarf arrived.".to_owned(),
+            },
+        })
         .unwrap();
     let (event_id, event) = recv_added(&mut notifications).await;
     assert_eq!(event.kind, DisplayMessageKind::GameEvent);
@@ -1136,19 +1198,14 @@ async fn pending_ai_inputs_carry_the_ids_of_their_notifications() {
         .unwrap();
     let (user_id, user) = recv_added(&mut notifications).await;
     assert_eq!(user.kind, DisplayMessageKind::User);
-
-    // With no AI configuration the inputs stay pending, so they can be
-    // matched to the notifications that display them. The newest one is the
-    // watermark for everything pending.
-    let mut through = None;
-    for _ in 0..100 {
-        through = app.pending_through();
-        if through == Some(NotificationId(user_id)) {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-    assert_eq!(through, Some(NotificationId(user_id)));
+    let states = input_states(&app);
+    assert_eq!(
+        states,
+        vec![
+            (event_id, InputState::Pending),
+            (user_id, InputState::Pending),
+        ]
+    );
     assert!(event_id < user_id);
     worker.abort();
 }
@@ -1165,10 +1222,10 @@ fn input_states(app: &CompanionApp) -> Vec<(u64, InputState)> {
 
 #[tokio::test]
 async fn inputs_are_pending_until_an_ai_turn_takes_them() {
-    let (app, queue_rx) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let mut notifications = app.history.subscribe(None).1;
     let queue_tx = app.queue_tx.clone();
-    let worker = tokio::spawn(app.clone().run_companion_worker(queue_rx));
+    let worker = tokio::spawn(app.clone().run_companion_worker());
     queue_tx
         .try_send(ExternalEvent::UserInput("hello".to_owned()))
         .unwrap();
@@ -1188,7 +1245,7 @@ async fn inputs_are_pending_until_an_ai_turn_takes_them() {
 async fn a_failed_turn_returns_its_inputs_to_pending() {
     use genai::adapter::AdapterKind;
 
-    let (app, queue_rx) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     // No API key is saved for this configuration, so the turn starts and
     // then fails without any network traffic.
     let configuration = app
@@ -1207,7 +1264,7 @@ async fn a_failed_turn_returns_its_inputs_to_pending() {
         .set_active(Some(&configuration.id))
         .unwrap();
     let queue_tx = app.queue_tx.clone();
-    let worker = tokio::spawn(app.clone().run_companion_worker(queue_rx));
+    let worker = tokio::spawn(app.clone().run_companion_worker());
     let mut chat_state = app.subscribe_chat_state();
     queue_tx
         .try_send(ExternalEvent::UserInput("hello".to_owned()))
@@ -1221,14 +1278,14 @@ async fn a_failed_turn_returns_its_inputs_to_pending() {
     let states = input_states(&app);
     assert_eq!(states.len(), 1);
     assert_eq!(states[0].1, InputState::Pending);
-    assert_eq!(app.pending_through(), Some(NotificationId(states[0].0)));
+    assert_eq!(app.rollback_floor(), Some(NotificationId(states[0].0)));
     worker.abort();
 }
 
 #[tokio::test]
 async fn web_chat_rejects_cross_origin_request() {
-    let (app, mut queue_rx) = CompanionApp::new();
-    let response = crate::web::router(app)
+    let app = crate::app::tests::new_for_test();
+    let response = crate::web::router(app.clone())
         .oneshot(
             HttpRequest::builder()
                 .method("POST")
@@ -1243,13 +1300,13 @@ async fn web_chat_rejects_cross_origin_request() {
         .unwrap();
 
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
-    assert!(queue_rx.try_recv().is_err());
+    assert!(test_try_recv_event(&app).is_err());
 }
 
 #[tokio::test]
 async fn configuration_routes_reject_cross_origin_requests() {
-    let (app, mut queue_rx) = CompanionApp::new();
-    let router = crate::web::router(app);
+    let app = crate::app::tests::new_for_test();
+    let router = crate::web::router(app.clone());
     let settings_response = router
         .oneshot(
             HttpRequest::builder()
@@ -1267,13 +1324,13 @@ async fn configuration_routes_reject_cross_origin_requests() {
         .unwrap();
 
     assert_eq!(settings_response.status(), StatusCode::FORBIDDEN);
-    assert!(queue_rx.try_recv().is_err());
+    assert!(test_try_recv_event(&app).is_err());
 }
 
 #[tokio::test]
 async fn rollback_route_rejects_cross_origin_requests() {
-    let (app, _queue_rx) = CompanionApp::new();
-    let router = crate::web::router(app);
+    let app = crate::app::tests::new_for_test();
+    let router = crate::web::router(app.clone());
     let response = router
         .oneshot(
             HttpRequest::builder()
@@ -1292,11 +1349,11 @@ async fn rollback_route_rejects_cross_origin_requests() {
 
 #[tokio::test]
 async fn rollback_recovers_a_queued_request_then_rejects_the_same_target() {
-    let (app, queue_rx) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     // No active configuration, so the request stays queued instead of the AI
     // being asked anything.
     let mut notifications = app.history.subscribe(None).1;
-    let worker = tokio::spawn(app.clone().run_companion_worker(queue_rx));
+    let worker = tokio::spawn(app.clone().run_companion_worker());
     app.queue_tx
         .try_send(ExternalEvent::UserInput("hello".to_owned()))
         .unwrap();
@@ -1316,7 +1373,7 @@ async fn rollback_recovers_a_queued_request_then_rejects_the_same_target() {
 
 #[tokio::test]
 async fn configuration_api_supports_rename_and_delete() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let router = crate::web::router(app.clone());
     let configurations = &app.ai.configurations;
     let create_body = |name: &str| {
@@ -1373,8 +1430,8 @@ async fn configuration_api_supports_rename_and_delete() {
 
 #[tokio::test]
 async fn configuration_management_page_is_served_separately() {
-    let (app, _) = CompanionApp::new();
-    let response = crate::web::router(app)
+    let app = crate::app::tests::new_for_test();
+    let response = crate::web::router(app.clone())
         .oneshot(
             HttpRequest::builder()
                 .uri("/ai-configurations")
@@ -1394,8 +1451,8 @@ async fn configuration_management_page_is_served_separately() {
 
 #[tokio::test]
 async fn provider_catalog_route_returns_setup_presets_without_configuration_ids() {
-    let (app, _) = CompanionApp::new();
-    let response = crate::web::router(app)
+    let app = crate::app::tests::new_for_test();
+    let response = crate::web::router(app.clone())
         .oneshot(
             HttpRequest::builder()
                 .uri("/api/ai-providers")
@@ -1442,14 +1499,14 @@ async fn model_discovery_should_merge_live_models_into_form_suggestions() {
             .await
             .unwrap();
     });
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let account_id = app
         .ai
         .configurations
         .create_account("Local", genai::adapter::AdapterKind::OpenAI, &url)
         .unwrap();
 
-    let response = crate::web::router(app)
+    let response = crate::web::router(app.clone())
         .oneshot(
             HttpRequest::builder()
                 .method("POST")
@@ -1472,7 +1529,7 @@ async fn model_discovery_should_merge_live_models_into_form_suggestions() {
 
 #[tokio::test]
 async fn chat_without_api_key_retains_pending_context_after_failure() {
-    let (app, queue_rx) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let config = app
         .ai
         .configurations
@@ -1485,20 +1542,24 @@ async fn chat_without_api_key_retains_pending_context_after_failure() {
         )
         .unwrap();
     app.ai.configurations.set_active(Some(&config.id)).unwrap();
+    app.update_lifecycle(true, true, None, Some("a".to_owned()));
     let (_, mut notifications_rx) = app.history.subscribe(None);
     app.queue_tx
-        .try_send(ExternalEvent::GameEvent(GameEvent {
-            id: None,
-            date: "254-07-05:1061".to_owned(),
-            report_type: None,
-            category: "arrivals".to_owned(),
-            text: "A caravan arrived.".to_owned(),
-        }))
+        .try_send(ExternalEvent::PluginGameEvent {
+            session_id: "a".to_owned(),
+            event: GameEvent {
+                id: None,
+                date: "254-07-05:1061".to_owned(),
+                report_type: None,
+                category: "arrivals".to_owned(),
+                text: "A caravan arrived.".to_owned(),
+            },
+        })
         .unwrap();
     app.queue_tx
         .try_send(ExternalEvent::UserInput("What happened?".to_owned()))
         .unwrap();
-    let worker = tokio::spawn(app.clone().run_companion_worker(queue_rx));
+    let worker = tokio::spawn(app.clone().run_companion_worker());
 
     assert!(recv_added(&mut notifications_rx).await.1.kind == DisplayMessageKind::GameEvent);
     let failure = recv_kind(&mut notifications_rx, DisplayMessageKind::Warning).await;
@@ -1516,18 +1577,22 @@ async fn chat_without_api_key_retains_pending_context_after_failure() {
 const EVENT_BODY: &str = r#"{"id":42,"date":"254-07-05:1061","type":"CANCEL_JOB","category":"jobs","text":"Make ash cancelled."}"#;
 
 fn sample_event() -> ExternalEvent {
-    ExternalEvent::GameEvent(GameEvent {
-        id: None,
-        date: "254-07-05:1061".to_owned(),
-        report_type: None,
-        category: "arrivals".to_owned(),
-        text: "A caravan arrived.".to_owned(),
-    })
+    ExternalEvent::PluginGameEvent {
+        session_id: "a".to_owned(),
+        event: GameEvent {
+            id: None,
+            date: "254-07-05:1061".to_owned(),
+            report_type: None,
+            category: "arrivals".to_owned(),
+            text: "A caravan arrived.".to_owned(),
+        },
+    }
 }
 
 #[tokio::test(start_paused = true)]
 async fn events_trigger_an_ai_turn_after_the_flush_delay_then_pause_automatic_turns_on_failure() {
-    let (app, queue_rx) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
+    app.update_lifecycle(true, true, None, Some("a".to_owned()));
     let config = app
         .ai
         .configurations
@@ -1543,7 +1608,7 @@ async fn events_trigger_an_ai_turn_after_the_flush_delay_then_pause_automatic_tu
     let mut notifications = app.history.subscribe(None).1;
     app.event_turns
         .store(true, std::sync::atomic::Ordering::Relaxed);
-    let worker = tokio::spawn(app.clone().run_companion_worker(queue_rx));
+    let worker = tokio::spawn(app.clone().run_companion_worker());
     app.queue_tx.try_send(sample_event()).unwrap();
 
     assert!(recv_added(&mut notifications).await.1.kind == DisplayMessageKind::GameEvent);
@@ -1561,7 +1626,8 @@ async fn events_trigger_an_ai_turn_after_the_flush_delay_then_pause_automatic_tu
 
 #[tokio::test(start_paused = true)]
 async fn automatic_turns_are_off_by_default() {
-    let (app, queue_rx) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
+    app.update_lifecycle(true, true, None, Some("a".to_owned()));
     app.ai
         .configurations
         .create(
@@ -1573,7 +1639,7 @@ async fn automatic_turns_are_off_by_default() {
         )
         .unwrap();
     let mut notifications = app.history.subscribe(None).1;
-    let worker = tokio::spawn(app.clone().run_companion_worker(queue_rx));
+    let worker = tokio::spawn(app.clone().run_companion_worker());
     app.queue_tx.try_send(sample_event()).unwrap();
     assert!(recv_added(&mut notifications).await.1.kind == DisplayMessageKind::GameEvent);
     let quiet = tokio::time::timeout(PERIODIC_CHECK_INTERVAL * 3, notifications.recv()).await;
@@ -1583,9 +1649,9 @@ async fn automatic_turns_are_off_by_default() {
 
 #[tokio::test(start_paused = true)]
 async fn periodic_checks_stay_silent_without_an_ai_configuration() {
-    let (app, queue_rx) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let mut notifications = app.history.subscribe(None).1;
-    let worker = tokio::spawn(app.run_companion_worker(queue_rx));
+    let worker = tokio::spawn(app.run_companion_worker());
     let quiet = tokio::time::timeout(PERIODIC_CHECK_INTERVAL * 3, notifications.recv()).await;
     assert!(quiet.is_err(), "unexpected notification: {quiet:?}");
     worker.abort();
@@ -1593,7 +1659,7 @@ async fn periodic_checks_stay_silent_without_an_ai_configuration() {
 
 #[test]
 fn should_reject_stale_clock_observations_after_settings_or_session_changes() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
     app.lifecycle_generation.store(1, Ordering::Relaxed);
     app.set_automatic_turns(false, true);
@@ -1607,7 +1673,7 @@ fn should_reject_stale_clock_observations_after_settings_or_session_changes() {
 }
 
 async fn post_plugin_event(app: Arc<CompanionApp>, body: &'static str) -> axum::response::Response {
-    crate::web::router(app)
+    crate::web::router(app.clone())
         .oneshot(
             HttpRequest::builder()
                 .method("POST")
@@ -1624,7 +1690,7 @@ async fn post_plugin_event(app: Arc<CompanionApp>, body: &'static str) -> axum::
 
 #[tokio::test]
 async fn automatic_turn_form_sets_each_trigger_independently() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     for (body, events, periodic) in [
         ("event_turns=on", true, false),
         ("periodic_turns=on", false, true),
@@ -1653,8 +1719,8 @@ async fn automatic_turn_form_sets_each_trigger_independently() {
 
 #[tokio::test]
 async fn main_page_prevents_caching_and_offers_the_event_toggle() {
-    let (app, _) = CompanionApp::new();
-    let response = crate::web::router(app)
+    let app = crate::app::tests::new_for_test();
+    let response = crate::web::router(app.clone())
         .oneshot(
             HttpRequest::builder()
                 .uri("/")
@@ -1695,7 +1761,7 @@ async fn main_page_prevents_caching_and_offers_the_event_toggle() {
 
 #[tokio::test]
 async fn htmx_scripts_are_served() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     for path in ["/assets/htmx.min.js", "/assets/hx-sse.min.js"] {
         let response = crate::web::router(app.clone())
             .oneshot(
@@ -1713,13 +1779,13 @@ async fn htmx_scripts_are_served() {
 
 #[tokio::test]
 async fn lua_http_event_is_enqueued() {
-    let (app, mut queue_rx) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     app.update_lifecycle(true, true, None, Some("a".to_owned()));
-    let response = post_plugin_event(app, EVENT_BODY).await;
+    let response = post_plugin_event(app.clone(), EVENT_BODY).await;
 
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(
-        queue_rx.recv().await.unwrap(),
+        test_recv_event(&app).await.unwrap(),
         ExternalEvent::PluginGameEvent {
             session_id: "a".to_owned(),
             event: GameEvent {
@@ -1735,8 +1801,8 @@ async fn lua_http_event_is_enqueued() {
 
 #[tokio::test]
 async fn lua_http_event_rejects_browser_requests() {
-    let (app, mut queue_rx) = CompanionApp::new();
-    let response = crate::web::router(app)
+    let app = crate::app::tests::new_for_test();
+    let response = crate::web::router(app.clone())
         .oneshot(
             HttpRequest::builder()
                 .method("POST")
@@ -1751,14 +1817,14 @@ async fn lua_http_event_rejects_browser_requests() {
         .unwrap();
 
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
-    assert!(queue_rx.try_recv().is_err());
+    assert!(test_try_recv_event(&app).is_err());
 }
 
 #[tokio::test]
 async fn should_reject_a_plugin_report_when_its_session_differs() {
-    let (app, mut queue_rx) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     app.update_lifecycle(true, true, None, Some("a".to_owned()));
-    let response = crate::web::router(app)
+    let response = crate::web::router(app.clone())
         .oneshot(
             HttpRequest::builder()
                 .method("POST")
@@ -1773,13 +1839,13 @@ async fn should_reject_a_plugin_report_when_its_session_differs() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::CONFLICT);
     assert_eq!(response.headers()["x-dfcompanion-session"], "a");
-    assert!(queue_rx.try_recv().is_err());
+    assert!(test_try_recv_event(&app).is_err());
 }
 
 #[tokio::test]
 async fn should_reject_a_plugin_report_when_its_session_header_is_missing() {
-    let (app, mut queue_rx) = CompanionApp::new();
-    let response = crate::web::router(app)
+    let app = crate::app::tests::new_for_test();
+    let response = crate::web::router(app.clone())
         .oneshot(
             HttpRequest::builder()
                 .method("POST")
@@ -1792,12 +1858,12 @@ async fn should_reject_a_plugin_report_when_its_session_header_is_missing() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    assert!(queue_rx.try_recv().is_err());
+    assert!(test_try_recv_event(&app).is_err());
 }
 
 #[tokio::test]
 async fn lua_http_event_rejects_invalid_events() {
-    let (app, mut queue_rx) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     app.update_lifecycle(true, true, None, Some("a".to_owned()));
     for body in [
         r#"{"date":"nope","category":"jobs","text":"bad date"}"#,
@@ -1808,12 +1874,12 @@ async fn lua_http_event_rejects_invalid_events() {
         let response = post_plugin_event(app.clone(), body).await;
         assert!(response.status().is_client_error(), "{body}");
     }
-    assert!(queue_rx.try_recv().is_err());
+    assert!(test_try_recv_event(&app).is_err());
 }
 
 #[tokio::test]
 async fn lua_http_event_reports_full_queue_without_accepting_event() {
-    let (app, queue_rx) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     app.update_lifecycle(true, true, None, Some("a".to_owned()));
     for i in 0..EVENT_QUEUE_CAPACITY {
         app.queue_tx
@@ -1821,8 +1887,8 @@ async fn lua_http_event_reports_full_queue_without_accepting_event() {
             .unwrap();
     }
 
-    let response = post_plugin_event(app, EVENT_BODY).await;
+    let response = post_plugin_event(app.clone(), EVENT_BODY).await;
 
     assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(queue_rx.len(), EVENT_QUEUE_CAPACITY);
+    assert_eq!(test_pending_event_count(&app), EVENT_QUEUE_CAPACITY);
 }

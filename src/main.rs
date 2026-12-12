@@ -127,10 +127,9 @@ async fn main() -> anyhow::Result<()> {
         .await
         .with_context(|| format!("Could not bind the localhost HTTP listener at {http_address}"))?;
 
-    let (app, queue_rx) = CompanionApp::load_with_knowledge(options.research.clone())
-        .map_err(std::io::Error::other)?;
+    let app = CompanionApp::load(options.research).map_err(std::io::Error::other)?;
     if options.capture_tool_evidence {
-        app.inspection.enable_tool_capture();
+        app.enable_tool_evidence();
     }
     if options.start_paused {
         app.set_paused(true);
@@ -180,7 +179,7 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!(http_address = %http_address, "Starting DFCompanion");
     tracing::info!(target: telemetry::TARGET, telemetry = r#"{"event":"process_started"}"#);
 
-    let worker = tokio::spawn(app.clone().run_companion_worker(queue_rx));
+    let worker = tokio::spawn(app.clone().run_companion_worker());
     let lifecycle_poller = tokio::spawn(app.clone().run_lifecycle_poller());
     let knowledge_watcher = tokio::spawn(app.clone().run_knowledge_watcher());
     let http_service = if options.http_tracing {

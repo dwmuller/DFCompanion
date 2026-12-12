@@ -8,18 +8,17 @@ use tokio::sync::{mpsc, watch};
 use tokio::time::{sleep_until, Instant};
 use tracing::debug;
 
+use crate::ai::PersistedChatState;
+use crate::chat_commands::ClearTarget;
 use crate::chat_session::{self, ChatEffect, ChatSession, Context};
-use crate::events::{
-    ChatSaveRequest, EventQueue, EventReceiver, ExternalEvent, GameEvent, LifecycleEvent,
-    LoadedChatState,
-};
-use crate::game_state::{GameState, LifecycleSnapshot, LifecycleState, LifecycleStatus};
+use crate::events::GameEvent;
+use crate::game_state::{GameClock, GameState, LifecycleSnapshot, LifecycleState, LifecycleStatus};
 use crate::notifications::{
     DisplayMessage, DisplayMessageKind, InputState, NotificationHistory, NotificationId, Notifier,
 };
 use crate::{ai, ai_config, ai_tools, chat_commands};
 
-pub use crate::chat_session::ChatState;
+pub(crate) use crate::chat_session::ChatState;
 
 const EVENT_QUEUE_CAPACITY: usize = 50;
 /// How often to re-check the game's loading state when no state-change push
@@ -30,6 +29,156 @@ const GAME_CLOCK_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const KNOWLEDGE_REPORT_ARTICLES: usize = 2;
 
 const ORIENT_MESSAGE: &str = "[Automatic session start] You are now connected to the player's Dwarf Fortress game. Use the read-only game-state tools to get your bearings on the fortress, then give the player a brief greeting and summary of its situation.";
+
+#[derive(Clone, Debug, PartialEq)]
+enum ExternalEvent {
+    UserInput(String),
+    ClearChatData {
+        session_id: String,
+        target: ClearTarget,
+    },
+    ChatDataCleared {
+        generation: u64,
+        session_id: String,
+        target: ClearTarget,
+        result: Result<String, String>,
+    },
+    Orient,
+    PluginGameEvent {
+        session_id: String,
+        event: GameEvent,
+    },
+    Lifecycle(LifecycleEvent),
+    ChatStateLoaded {
+        generation: u64,
+        session_id: String,
+        result: Result<Option<LoadedChatState>, String>,
+    },
+    ChatRestoreLifecycle {
+        generation: u64,
+        session_id: String,
+        snapshot: LifecycleSnapshot,
+    },
+    GameClockObserved {
+        generation: u64,
+        session_id: String,
+        settings_generation: u64,
+        result: Result<GameClock, String>,
+    },
+    ChatStateSaveRequested(ChatSaveRequest),
+    ChatStateSaved {
+        save_id: u64,
+        generation: u64,
+        session_id: String,
+        result: Result<(), String>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+enum LifecycleEvent {
+    Snapshot(LifecycleSnapshot),
+    Unreachable,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct LoadedChatState {
+    pub state: String,
+    pub current_game_date: String,
+    pub newly_initialized: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct ChatSaveRequest {
+    pub generation: u64,
+    pub session_id: String,
+    pub state: PersistedChatState,
+}
+
+#[derive(Clone)]
+struct EventQueue {
+    queue_tx: mpsc::Sender<ExternalEvent>,
+    lifecycle_tx: mpsc::UnboundedSender<ExternalEvent>,
+}
+
+impl EventQueue {
+    fn new(
+        queue_tx: mpsc::Sender<ExternalEvent>,
+        lifecycle_tx: mpsc::UnboundedSender<ExternalEvent>,
+    ) -> Self {
+        Self {
+            queue_tx,
+            lifecycle_tx,
+        }
+    }
+
+    fn try_send_normal(&self, item: ExternalEvent) -> Result<(), String> {
+        match self.queue_tx.try_send(item) {
+            Ok(_) => Ok(()),
+            Err(mpsc::error::TrySendError::Full(_)) => Err(format!(
+                "The event queue is full (capacity {}), failed to send.",
+                self.queue_tx.max_capacity()
+            )),
+            Err(mpsc::error::TrySendError::Closed(_)) => {
+                Err("The event queue is closed, failed to send.".to_owned())
+            }
+        }
+    }
+
+    #[cfg(test)]
+    fn try_send(&self, item: ExternalEvent) -> Result<(), String> {
+        match item {
+            ExternalEvent::Lifecycle(event) => self.try_send_lifecycle(event),
+            item @ (ExternalEvent::ChatStateLoaded { .. }
+            | ExternalEvent::ClearChatData { .. }
+            | ExternalEvent::ChatDataCleared { .. }
+            | ExternalEvent::ChatRestoreLifecycle { .. }
+            | ExternalEvent::GameClockObserved { .. }
+            | ExternalEvent::ChatStateSaveRequested(_)
+            | ExternalEvent::ChatStateSaved { .. }) => self.try_send_priority(item),
+            item => self.try_send_normal(item),
+        }
+    }
+
+    fn try_send_priority(&self, item: ExternalEvent) -> Result<(), String> {
+        self.lifecycle_tx
+            .send(item)
+            .map_err(|_| "The priority event queue is closed, failed to send.".to_owned())
+    }
+
+    fn try_send_lifecycle(&self, event: LifecycleEvent) -> Result<(), String> {
+        self.lifecycle_tx
+            .send(ExternalEvent::Lifecycle(event))
+            .map_err(|_| "The lifecycle event queue is closed, failed to send.".to_owned())
+    }
+
+    #[cfg(test)]
+    fn try_send_chat_state_loaded(
+        &self,
+        generation: u64,
+        session_id: String,
+        result: Result<Option<LoadedChatState>, String>,
+    ) -> Result<(), String> {
+        self.try_send_priority(ExternalEvent::ChatStateLoaded {
+            generation,
+            session_id,
+            result,
+        })
+    }
+
+    #[cfg(test)]
+    fn try_send_chat_restore_lifecycle(
+        &self,
+        generation: u64,
+        session_id: String,
+        snapshot: LifecycleSnapshot,
+    ) -> Result<(), String> {
+        self.try_send_priority(ExternalEvent::ChatRestoreLifecycle {
+            generation,
+            session_id,
+            snapshot,
+        })
+    }
+}
 
 struct PendingChatRestore {
     generation: u64,
@@ -83,10 +232,12 @@ fn prepare_knowledge_baseline(
 /// queue.
 pub struct CompanionApp {
     queue_tx: EventQueue,
+    normal_event_receiver: Mutex<Option<mpsc::Receiver<ExternalEvent>>>,
+    lifecycle_event_receiver: Mutex<Option<mpsc::UnboundedReceiver<ExternalEvent>>>,
     notifier: Notifier,
-    pub history: NotificationHistory,
-    pub ai: ai::AiRuntime,
-    pub inspection: Arc<crate::inspection::Inspection>,
+    pub(crate) history: NotificationHistory,
+    pub(crate) ai: ai::AiRuntime,
+    pub(crate) inspection: Arc<crate::inspection::Inspection>,
     /// The state of the AI conversation. All changes go through [`Self::dispatch`].
     session: Mutex<ChatSession>,
     /// Fortress-scoped next note ID. Rollback never restores this counter.
@@ -96,9 +247,9 @@ pub struct CompanionApp {
     lifecycle_resync_in_flight: AtomicBool,
     /// Whether the AI gets a turn shortly after game events arrive. Off by
     /// default because automatic turns spend tokens without the player asking.
-    pub event_turns: std::sync::atomic::AtomicBool,
+    event_turns: std::sync::atomic::AtomicBool,
     /// Whether the AI gets a daily game-time check-in. Off by default.
-    pub periodic_turns: std::sync::atomic::AtomicBool,
+    periodic_turns: std::sync::atomic::AtomicBool,
     periodic_settings_generation: watch::Sender<u64>,
     game_state: GameState,
     chat_state: watch::Sender<ChatState>,
@@ -111,23 +262,8 @@ pub struct CompanionApp {
 }
 
 impl CompanionApp {
-    pub fn new() -> (Arc<Self>, EventReceiver) {
-        // Create a fresh NotificationHistory and pass it in.
-        let history = NotificationHistory::new();
-        let (s, r) = Self::with_config_and_channels(
-            ai_config::ConfigurationRepository::in_memory(),
-            history,
-        );
-        (s, r)
-    }
-
-    pub fn load() -> Result<(Arc<Self>, EventReceiver), String> {
-        Self::load_with_knowledge(None)
-    }
-
-    pub fn load_with_knowledge(
-        research_base: Option<std::path::PathBuf>,
-    ) -> Result<(Arc<Self>, EventReceiver), String> {
+    /// Load a companion application instance from the default configuration and the given research base.
+    pub fn load(research_base: Option<std::path::PathBuf>) -> Result<Arc<Self>, String> {
         let configurations = ai_config::ConfigurationRepository::load_default()?;
         // Build a fresh NotificationHistory for the loaded configuration.
         let history = NotificationHistory::new();
@@ -139,22 +275,11 @@ impl CompanionApp {
         ))
     }
 
-    // Updated to accept a ready-to-use NotificationHistory.
-    fn with_config_and_channels(
-        configurations: ai_config::ConfigurationRepository,
-        history: NotificationHistory,
-    ) -> (Arc<Self>, EventReceiver) {
-        let knowledge = Arc::new(
-            crate::knowledge::KnowledgeBase::load(None).expect("Invalid bundled knowledge"),
-        );
-        Self::with_config_channels_and_knowledge(configurations, history, knowledge)
-    }
-
     fn with_config_channels_and_knowledge(
         configurations: ai_config::ConfigurationRepository,
         history: NotificationHistory,
         knowledge: Arc<crate::knowledge::KnowledgeBase>,
-    ) -> (Arc<Self>, EventReceiver) {
+    ) -> Arc<Self> {
         let (queue_tx, queue_rx) = mpsc::channel(EVENT_QUEUE_CAPACITY);
         let (lifecycle_tx, lifecycle_rx) = mpsc::unbounded_channel();
         let event_queue = EventQueue::new(queue_tx, lifecycle_tx);
@@ -163,36 +288,36 @@ impl CompanionApp {
         let lifecycle = watch::channel(LifecycleStatus::default()).0;
         let game_state = GameState::new(notifier.clone(), lifecycle.subscribe());
         let ai = ai::AiRuntime::with_knowledge(configurations, game_state.clone(), knowledge);
-        (
-            Arc::new(Self {
-                queue_tx: event_queue.clone(),
-                notifier,
-                history,
-                ai,
-                inspection: crate::inspection::Inspection::new(),
-                session: Mutex::new(ChatSession::new(Instant::now())),
-                next_note_id: Mutex::new(Arc::new(AtomicU64::new(1))),
-                lifecycle_generation: AtomicU64::new(0),
-                lifecycle_resync_in_flight: AtomicBool::new(false),
-                event_turns: Default::default(),
-                periodic_turns: Default::default(),
-                periodic_settings_generation: watch::channel(0).0,
-                game_state,
-                chat_state: watch::channel(ChatState::Idle).0,
-                rollback_floor: watch::channel(None).0,
-                knowledge_problem: Mutex::new(None),
-                knowledge_changed: watch::channel(()).0,
-                lifecycle,
-            }),
-            EventReceiver {
-                normal: queue_rx,
-                lifecycle: lifecycle_rx,
-            },
-        )
+        Arc::new(Self {
+            queue_tx: event_queue.clone(),
+            normal_event_receiver: Mutex::new(Some(queue_rx)),
+            lifecycle_event_receiver: Mutex::new(Some(lifecycle_rx)),
+            notifier,
+            history,
+            ai,
+            inspection: crate::inspection::Inspection::new(),
+            session: Mutex::new(ChatSession::new(Instant::now())),
+            next_note_id: Mutex::new(Arc::new(AtomicU64::new(1))),
+            lifecycle_generation: AtomicU64::new(0),
+            lifecycle_resync_in_flight: AtomicBool::new(false),
+            event_turns: Default::default(),
+            periodic_turns: Default::default(),
+            periodic_settings_generation: watch::channel(0).0,
+            game_state,
+            chat_state: watch::channel(ChatState::Idle).0,
+            rollback_floor: watch::channel(None).0,
+            knowledge_problem: Mutex::new(None),
+            knowledge_changed: watch::channel(()).0,
+            lifecycle,
+        })
     }
 
     pub fn notifier(&self) -> &Notifier {
         &self.notifier
+    }
+
+    pub fn enable_tool_evidence(&self) {
+        self.inspection.enable_tool_capture();
     }
 
     pub async fn run_knowledge_watcher(self: Arc<Self>) {
@@ -298,15 +423,51 @@ impl CompanionApp {
         }
     }
 
-    pub fn event_queue(&self) -> &EventQueue {
-        &self.queue_tx
+    pub(crate) fn submit_user_input(&self, text: String) -> Result<(), String> {
+        self.queue_tx
+            .try_send_normal(ExternalEvent::UserInput(text))
     }
 
-    pub fn chat_state(&self) -> ChatState {
+    pub(crate) fn clear_chat_data(
+        &self,
+        session_id: String,
+        target: ClearTarget,
+    ) -> Result<(), String> {
+        self.queue_tx
+            .try_send_priority(ExternalEvent::ClearChatData { session_id, target })
+    }
+
+    pub(crate) fn orient(&self) -> Result<(), String> {
+        self.queue_tx.try_send_normal(ExternalEvent::Orient)
+    }
+
+    pub(crate) fn observe_lifecycle(&self, snapshot: LifecycleSnapshot) -> Result<(), String> {
+        self.queue_tx
+            .try_send_lifecycle(LifecycleEvent::Snapshot(snapshot))
+    }
+
+    fn observe_lifecycle_unreachable(&self) -> Result<(), String> {
+        self.queue_tx
+            .try_send_lifecycle(LifecycleEvent::Unreachable)
+    }
+
+    pub(crate) fn submit_game_event(
+        &self,
+        event: GameEvent,
+        session_id: &str,
+    ) -> Result<(), String> {
+        self.queue_tx
+            .try_send_normal(ExternalEvent::PluginGameEvent {
+                session_id: session_id.to_owned(),
+                event,
+            })
+    }
+
+    pub(crate) fn chat_state(&self) -> ChatState {
         *self.chat_state.borrow()
     }
 
-    pub fn subscribe_chat_state(&self) -> watch::Receiver<ChatState> {
+    pub(crate) fn subscribe_chat_state(&self) -> watch::Receiver<ChatState> {
         self.chat_state.subscribe()
     }
 
@@ -314,22 +475,103 @@ impl CompanionApp {
         self.dispatch(chat_session::ChatEvent::SetPaused(paused));
     }
 
-    pub fn is_paused(&self) -> bool {
+    pub(crate) fn is_paused(&self) -> bool {
         self.chat_state() == ChatState::Paused
+    }
+
+    fn report_chat_data_cleared(
+        &self,
+        generation: u64,
+        session_id: String,
+        target: ClearTarget,
+        result: Result<String, String>,
+    ) -> Result<(), String> {
+        self.queue_tx
+            .try_send_priority(ExternalEvent::ChatDataCleared {
+                generation,
+                session_id,
+                target,
+                result,
+            })
+    }
+
+    fn report_chat_state_loaded(
+        &self,
+        generation: u64,
+        session_id: String,
+        result: Result<Option<LoadedChatState>, String>,
+    ) -> Result<(), String> {
+        self.queue_tx
+            .try_send_priority(ExternalEvent::ChatStateLoaded {
+                generation,
+                session_id,
+                result,
+            })
+    }
+
+    fn report_chat_restore_lifecycle(
+        &self,
+        generation: u64,
+        session_id: String,
+        snapshot: LifecycleSnapshot,
+    ) -> Result<(), String> {
+        self.queue_tx
+            .try_send_priority(ExternalEvent::ChatRestoreLifecycle {
+                generation,
+                session_id,
+                snapshot,
+            })
+    }
+
+    fn report_game_clock_observed(
+        &self,
+        generation: u64,
+        session_id: String,
+        settings_generation: u64,
+        result: Result<GameClock, String>,
+    ) -> Result<(), String> {
+        self.queue_tx
+            .try_send_priority(ExternalEvent::GameClockObserved {
+                generation,
+                session_id,
+                settings_generation,
+                result,
+            })
+    }
+
+    fn report_chat_state_save_requested(&self, request: ChatSaveRequest) -> Result<(), String> {
+        self.queue_tx
+            .try_send_priority(ExternalEvent::ChatStateSaveRequested(request))
+    }
+
+    fn report_chat_state_saved(
+        &self,
+        save_id: u64,
+        generation: u64,
+        session_id: String,
+        result: Result<(), String>,
+    ) -> Result<(), String> {
+        self.queue_tx
+            .try_send_priority(ExternalEvent::ChatStateSaved {
+                save_id,
+                generation,
+                session_id,
+                result,
+            })
     }
 
     /// The id of the oldest notification currently eligible for a rollback,
     /// if any. See [`session::Session::rollback_floor`].
-    pub fn rollback_floor(&self) -> Option<NotificationId> {
+    pub(crate) fn rollback_floor(&self) -> Option<NotificationId> {
         *self.rollback_floor.borrow()
     }
 
-    pub fn subscribe_rollback_floor(&self) -> watch::Receiver<Option<NotificationId>> {
+    pub(crate) fn subscribe_rollback_floor(&self) -> watch::Receiver<Option<NotificationId>> {
         self.rollback_floor.subscribe()
     }
 
     /// A snapshot of the game's loading state.
-    pub fn lifecycle(&self) -> LifecycleStatus {
+    pub(crate) fn lifecycle(&self) -> LifecycleStatus {
         self.lifecycle.borrow().clone()
     }
 
@@ -357,7 +599,7 @@ impl CompanionApp {
         self.set_lifecycle(state, fortress_name, session_id, None);
     }
 
-    pub fn update_lifecycle_snapshot(&self, snapshot: LifecycleSnapshot) {
+    fn update_lifecycle_snapshot(&self, snapshot: LifecycleSnapshot) {
         let state = if snapshot.map_loaded {
             LifecycleState::MapLoaded
         } else if snapshot.world_loaded {
@@ -373,7 +615,10 @@ impl CompanionApp {
         );
     }
 
-    pub async fn set_fortress_persona(&self, persona_id: Option<&str>) -> Result<(), String> {
+    pub(crate) async fn set_fortress_persona(
+        &self,
+        persona_id: Option<&str>,
+    ) -> Result<(), String> {
         let lifecycle = self.lifecycle.borrow().clone();
         if lifecycle.state != LifecycleState::MapLoaded {
             return Err("A fortress must be loaded to choose its Persona.".to_owned());
@@ -418,7 +663,7 @@ impl CompanionApp {
 
     /// Records that DFHack could not be reached, keeping the last fortress
     /// name so the UI can still name it.
-    pub fn mark_lifecycle_unreachable(&self) {
+    fn mark_lifecycle_unreachable(&self) {
         self.set_lifecycle(LifecycleState::Unreachable, None, None, None);
     }
 
@@ -511,15 +756,11 @@ impl CompanionApp {
         loop {
             match self.game_state.run(|game| game.query_lifecycle()).await {
                 Ok(snapshot) => {
-                    let _ = self
-                        .queue_tx
-                        .try_send_lifecycle(LifecycleEvent::Snapshot(snapshot));
+                    let _ = self.observe_lifecycle(snapshot);
                 }
 
                 Err(_) => {
-                    let _ = self
-                        .queue_tx
-                        .try_send_lifecycle(LifecycleEvent::Unreachable);
+                    let _ = self.observe_lifecycle_unreachable();
                 }
             }
             tokio::time::sleep(LIFECYCLE_POLL_INTERVAL).await;
@@ -527,7 +768,7 @@ impl CompanionApp {
     }
 
     /// Reconcile a mismatched plugin session after the HTTP response is sent.
-    pub fn request_lifecycle_resync(self: &Arc<Self>) {
+    pub(crate) fn request_lifecycle_resync(self: &Arc<Self>) {
         if self.lifecycle_resync_in_flight.swap(true, Ordering::AcqRel) {
             return;
         }
@@ -535,10 +776,7 @@ impl CompanionApp {
         tokio::spawn(async move {
             match this.game_state.run(|game| game.query_lifecycle()).await {
                 Ok(snapshot) => {
-                    if let Err(error) = this
-                        .queue_tx
-                        .try_send_lifecycle(LifecycleEvent::Snapshot(snapshot))
-                    {
+                    if let Err(error) = this.observe_lifecycle(snapshot) {
                         tracing::warn!(error = %error, "Could not report resynchronized lifecycle");
                     }
                 }
@@ -637,7 +875,7 @@ impl CompanionApp {
                     session_id,
                     state,
                 };
-                if let Err(error) = self.queue_tx.try_send_chat_state_save_requested(request) {
+                if let Err(error) = self.report_chat_state_save_requested(request) {
                     tracing::warn!(error = %error, "Could not queue chat state save");
                 }
             }
@@ -761,7 +999,7 @@ impl CompanionApp {
     }
 
     /// Pauses a running fortress if AI processing becomes blocked.
-    pub async fn pause_for_ai_block(&self, reason: &str) -> Result<bool, String> {
+    async fn pause_for_ai_block(&self, reason: &str) -> Result<bool, String> {
         // If this triggers we might have to move a test to live tests, or find
         // another way to simulate AI blocking.
         debug!(%reason, "Pausing for AI block");
@@ -778,17 +1016,18 @@ impl CompanionApp {
     fn has_active_configuration(&self) -> bool {
         matches!(self.ai.configurations.active(), Ok(Some(_)))
     }
-    pub fn event_turns_enabled(&self) -> bool {
+
+    fn event_turns_enabled(&self) -> bool {
         self.event_turns.load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    pub fn periodic_turns_enabled(&self) -> bool {
+    fn periodic_turns_enabled(&self) -> bool {
         self.periodic_turns
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     /// Updates automatic-turn settings and invalidates outstanding clock reads.
-    pub fn set_automatic_turns(self: &Arc<Self>, event_turns: bool, periodic_turns: bool) {
+    pub(crate) fn set_automatic_turns(self: &Arc<Self>, event_turns: bool, periodic_turns: bool) {
         let mut session = self.session.lock().unwrap();
         self.event_turns.store(event_turns, Ordering::Relaxed);
         if self.periodic_turns.swap(periodic_turns, Ordering::Relaxed) != periodic_turns {
@@ -812,7 +1051,25 @@ impl CompanionApp {
     /// failure, automatic turns stop until the player resumes and sends a
     /// message, so a broken configuration cannot flood the chat or burn
     /// requests.
-    pub async fn run_companion_worker(self: Arc<CompanionApp>, mut queue_rx: EventReceiver) {
+    pub async fn run_companion_worker(self: Arc<CompanionApp>) {
+        let mut normal_rx = match self.normal_event_receiver.lock().unwrap().take() {
+            Some(receiver) => receiver,
+            None => {
+                tracing::error!(
+                    "Could not start companion worker because no event receiver is available"
+                );
+                return;
+            }
+        };
+        let mut lifecycle_rx = match self.lifecycle_event_receiver.lock().unwrap().take() {
+            Some(receiver) => receiver,
+            None => {
+                tracing::error!(
+                    "Could not start companion worker because no lifecycle event receiver is available"
+                );
+                return;
+            }
+        };
         let mut knowledge_changed = self.knowledge_changed.subscribe();
         let mut periodic_settings = self.periodic_settings_generation.subscribe();
         let mut clock_poll_in_flight = false;
@@ -836,7 +1093,7 @@ impl CompanionApp {
             };
             tokio::select! {
                 biased;
-                item = queue_rx.lifecycle.recv(), if !queue_rx.lifecycle.is_closed() => match item {
+                item = lifecycle_rx.recv(), if !lifecycle_rx.is_closed() => match item {
                     Some(item) => {
                         let item = match item {
                             ExternalEvent::ChatRestoreLifecycle { generation, session_id, snapshot } => {
@@ -855,7 +1112,10 @@ impl CompanionApp {
                             };
                             let session_id = snapshot.session_id.clone().expect("new fortress has a session ID");
                             if !restoring_chat.as_ref().is_some_and(|restore| restore.session_id == session_id) {
-                                let dropped = queue_rx.drain_normal();
+                                let mut dropped = 0;
+                                while normal_rx.try_recv().is_ok() {
+                                    dropped += 1;
+                                }
                                 debug!(dropped, "Dropped queued external events for a new fortress");
                             }
                             restoring_chat = Some(PendingChatRestore {
@@ -888,9 +1148,12 @@ impl CompanionApp {
                                     let query_session = session_id.clone();
                                     let result = this.game_state.run(move |game|
                                         game.clear_chat_data(&query_session, target)).await;
-                                    if let Err(error) = this.queue_tx.try_send(ExternalEvent::ChatDataCleared {
-                                        generation, session_id, target, result,
-                                    }) {
+                                    if let Err(error) = this.report_chat_data_cleared(
+                                        generation,
+                                        session_id,
+                                        target,
+                                        result,
+                                    ) {
                                         tracing::error!("Could not report chat data clear result: {error}");
                                     }
                                 });
@@ -1067,7 +1330,7 @@ impl CompanionApp {
                     },
                     None => break,
                 },
-                item = queue_rx.normal.recv(), if restoring_chat.is_none() && clearing.is_none() => match item {
+                item = normal_rx.recv(), if restoring_chat.is_none() && clearing.is_none() => match item {
                     Some(item) => self.handle_external_event(item).await,
                     None => break,
                 },
@@ -1102,7 +1365,7 @@ impl CompanionApp {
                     tokio::spawn(async move {
                         let expected_session = session_id.clone();
                         let result = this.game_state.run(move |game| game.game_clock(&expected_session)).await;
-                        if let Err(error) = this.queue_tx.try_send_game_clock_observed(
+                        if let Err(error) = this.report_game_clock_observed(
                             generation, session_id, settings_generation, result,
                         ) {
                             tracing::error!(%error, "Could not report game clock observation");
@@ -1204,7 +1467,7 @@ impl CompanionApp {
                 unreachable!("chat restore events are coordinated by the worker loop")
             }
             ExternalEvent::Orient => {
-                self.orient();
+                self.perform_orient();
             }
             ExternalEvent::UserInput(text) => {
                 if let Some(command) = chat_commands::ChatCommand::parse(&text) {
@@ -1218,9 +1481,6 @@ impl CompanionApp {
                         .with_input_state(InputState::Pending),
                 );
                 self.dispatch(chat_session::ChatEvent::UserRequest { text, id: Some(id) });
-            }
-            ExternalEvent::GameEvent(event) => {
-                self.handle_game_event(event);
             }
             ExternalEvent::PluginGameEvent { session_id, event } => {
                 let lifecycle = self.lifecycle.borrow().clone();
@@ -1288,7 +1548,7 @@ impl CompanionApp {
                         if !snapshot.map_loaded
                             || snapshot.session_id.as_deref() != Some(&session_id) =>
                     {
-                        if let Err(error) = this.queue_tx.try_send_chat_restore_lifecycle(
+                        if let Err(error) = this.report_chat_restore_lifecycle(
                             generation,
                             session_id.clone(),
                             snapshot,
@@ -1304,9 +1564,7 @@ impl CompanionApp {
                     ),
                 }
             }
-            let _ = this
-                .queue_tx
-                .try_send_chat_state_loaded(generation, session_id, result);
+            let _ = this.report_chat_state_loaded(generation, session_id, result);
         });
     }
 
@@ -1340,9 +1598,7 @@ impl CompanionApp {
                     }
                 })
                 .await;
-            let _ = this
-                .queue_tx
-                .try_send_chat_state_saved(save_id, generation, session_id, result);
+            let _ = this.report_chat_state_saved(save_id, generation, session_id, result);
         });
     }
 
@@ -1448,11 +1704,11 @@ impl CompanionApp {
             return false;
         }
         self.deliver_pending_knowledge();
-        self.orient();
+        self.perform_orient();
         true
     }
 
-    fn orient(self: &Arc<Self>) {
+    fn perform_orient(self: &Arc<Self>) {
         if self.has_active_configuration()
             && self.lifecycle.borrow().state == LifecycleState::MapLoaded
         {
@@ -1465,17 +1721,11 @@ impl CompanionApp {
         }
     }
 
-    /// The id of the newest input still waiting for the AI that has a
-    /// notification. Everything waiting with a notification is at or before it.
-    pub fn pending_through(&self) -> Option<NotificationId> {
-        self.session.lock().unwrap().pending_through()
-    }
-
-    pub fn pending_user_message_count(&self) -> usize {
+    pub(crate) fn pending_user_message_count(&self) -> usize {
         self.session.lock().unwrap().pending_user_message_count()
     }
 
-    pub fn pending_report_count(&self) -> usize {
+    pub(crate) fn pending_report_count(&self) -> usize {
         self.session.lock().unwrap().pending_report_count()
     }
 
@@ -1484,7 +1734,7 @@ impl CompanionApp {
     }
 
     /// Clears the blocked state. Returns whether chat was blocked.
-    pub fn resume_if_blocked(self: &Arc<Self>) -> bool {
+    pub(crate) fn resume_if_blocked(self: &Arc<Self>) -> bool {
         self.dispatch_with(chat_session::ChatEvent::Resume, |session| {
             session.chat_state() == ChatState::Blocked
         })
@@ -1494,7 +1744,7 @@ impl CompanionApp {
     /// `target`, truncating the notification log at the same point. Returns the
     /// combined editor text (dropped user requests ahead of `editor_text`), or
     /// an error if `target` is no longer eligible. See [`session::Event::Rollback`].
-    pub fn rollback(
+    pub(crate) fn rollback(
         self: &Arc<Self>,
         target: NotificationId,
         editor_text: String,
@@ -1519,7 +1769,7 @@ impl CompanionApp {
 
     /// Classifies a chat message as an ordinary user message or a slash
     /// command, and returns a syntax error for malformed commands.
-    pub fn is_chat_message(&self, message: &str) -> Result<bool, String> {
+    pub(crate) fn is_chat_message(&self, message: &str) -> Result<bool, String> {
         match chat_commands::ChatCommand::parse(message) {
             None => Ok(false),
             Some(Ok(_)) => Ok(true),
@@ -1687,4 +1937,4 @@ fn format_tool_result(result: &str) -> Result<String, String> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

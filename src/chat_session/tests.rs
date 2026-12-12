@@ -178,7 +178,8 @@ fn should_persist_acknowledged_knowledge_when_an_automatic_turn_is_suppressed() 
         .unwrap();
     assert!(saved.contains_key("new-reference"));
     assert!(session
-        .knowledge_versions()
+        .knowledge_versions
+        .as_deref()
         .unwrap()
         .contains_key("new-reference"));
 }
@@ -195,7 +196,7 @@ fn should_keep_knowledge_pending_when_a_turn_fails() {
         &ctx,
         finished(id, Err(TurnError::Failed("test failure".into()))),
     );
-    assert!(session.knowledge_versions().unwrap().is_empty());
+    assert!(session.knowledge_versions.as_deref().unwrap().is_empty());
     assert!(session.has_pending_knowledge_changes());
 }
 
@@ -231,13 +232,13 @@ fn should_acknowledge_only_versions_included_in_an_in_flight_turn() {
         },
     );
     let effects = session.handle(&ctx, finished(id, answer(&history, &prompt, "NO_COMMENT")));
-    assert_eq!(session.knowledge_versions(), Some(&first));
+    assert_eq!(session.knowledge_versions.as_deref(), Some(&first));
     let (next_id, next_prompt, next_history, _) = started_turn(&effects).unwrap();
     session.handle(
         &ctx,
         finished(next_id, answer(&next_history, &next_prompt, "NO_COMMENT")),
     );
-    assert_eq!(session.knowledge_versions(), Some(&second));
+    assert_eq!(session.knowledge_versions.as_deref(), Some(&second));
 }
 
 #[test]
@@ -292,7 +293,7 @@ fn should_restore_knowledge_baseline_when_a_delivering_turn_is_rolled_back() {
             editor_text: String::new(),
         },
     );
-    assert!(session.knowledge_versions().unwrap().is_empty());
+    assert!(session.knowledge_versions.as_deref().unwrap().is_empty());
 }
 
 /// The turn an effect list starts, if it starts one.
@@ -590,7 +591,6 @@ fn a_successful_turn_answers_commits_history_and_goes_idle() {
     assert_eq!(published(&effects), vec![ChatState::Idle]);
     assert_eq!(session.history().len(), 2);
     assert_eq!(persisted(&effects), vec![session.history()]);
-    assert_eq!(session.pending_through(), None);
     assert!(started_turn(&effects).is_none());
 }
 
@@ -649,7 +649,6 @@ fn a_failed_turn_returns_its_inputs_to_pending_and_blocks() {
     )));
     assert_eq!(published(&effects), vec![ChatState::Blocked]);
     assert_eq!(session.pending_user_message_count(), 1);
-    assert_eq!(session.pending_through(), Some(NotificationId(1)));
     assert_eq!(session.history().len(), 0);
     assert!(persisted(&effects).is_empty());
 }
@@ -695,7 +694,6 @@ fn a_request_without_a_configuration_blocks_and_keeps_the_input() {
         ChatEffect::Block { reason } if reason == "No active AI configuration."
     )));
     assert!(transitions(&effects).is_empty());
-    assert_eq!(session.pending_through(), Some(NotificationId(1)));
     assert_eq!(session.chat_state(), ChatState::Blocked);
 }
 

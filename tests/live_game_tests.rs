@@ -143,7 +143,7 @@ async fn should_resynchronize_http_when_the_fortress_session_differs() {
     let session_id = snapshot.session_id.expect("No fortress session is loaded");
     let stale_session = if session_id == "a" { "b" } else { "a" };
 
-    let (app, receiver) = CompanionApp::new();
+    let app = CompanionApp::load(None).unwrap();
     app.update_lifecycle(
         true,
         true,
@@ -151,7 +151,7 @@ async fn should_resynchronize_http_when_the_fortress_session_differs() {
         Some(stale_session.to_owned()),
     );
     let mut lifecycle = app.subscribe_lifecycle();
-    let worker = tokio::spawn(app.clone().run_companion_worker(receiver));
+    let worker = tokio::spawn(app.clone().run_companion_worker());
     let request = || {
         Request::builder()
             .method("POST")

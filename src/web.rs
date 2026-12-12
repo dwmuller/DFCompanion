@@ -27,7 +27,7 @@ use crate::{
     },
     ai_providers::{self, built_in_providers},
     app::CompanionApp,
-    events::{ExternalEvent, GameEvent},
+    events::GameEvent,
     notifications::{DisplayMessage, DisplayMessageKind, HistoryEvent, InputState, NotificationId},
     web::templates::{render_configuration_form_error, ConfigurationListItem, RenderError},
 };
@@ -422,16 +422,12 @@ async fn plugin_event(
             "Game reports require an active fortress session.",
         );
     };
-    match app.event_queue().try_send(ExternalEvent::PluginGameEvent {
-        session_id: session_id.to_owned(),
-        event,
-    }) {
+    match app.submit_game_event(event, session_id) {
         Ok(()) => {
             // Disabled for a cleaner Conversation window when tracing there.
             // tracing::info!(
             //     date = event_date,
             //     category = event_category,
-            //     remaining = app.event_queue().capacity_remaining(),
             //     "accepted DFHack report"
             // );
             plugin_event_response(StatusCode::OK, "accepted", "Event accepted.")
@@ -493,10 +489,7 @@ async fn plugin_lifecycle(
             "Lifecycle state does not match the fortress session.",
         );
     }
-    match app
-        .event_queue()
-        .try_send_lifecycle(crate::events::LifecycleEvent::Snapshot(snapshot))
-    {
+    match app.observe_lifecycle(snapshot) {
         Ok(()) => plugin_event_response(StatusCode::OK, "accepted", "Game state accepted."),
         Err(error) => plugin_event_response(StatusCode::SERVICE_UNAVAILABLE, "unavailable", &error),
     }
@@ -1326,7 +1319,7 @@ async fn select_configuration_fragment(
         return active_configuration_response(&app, StatusCode::BAD_REQUEST, error);
     }
     if id.is_some() {
-        let _ = app.event_queue().try_send(ExternalEvent::Orient);
+        let _ = app.orient();
     }
 
     active_configuration_response(&app, StatusCode::OK, String::new())
@@ -1777,10 +1770,7 @@ async fn chat(
         );
     }
 
-    match app
-        .event_queue()
-        .try_send(ExternalEvent::UserInput(message.to_owned()))
-    {
+    match app.submit_user_input(message.to_owned()) {
         Ok(()) => fragment_response(StatusCode::OK, templates::render_chat_sent(), "chat status"),
         Err(error) => {
             app.notifier().notify(DisplayMessage::new(
@@ -1806,10 +1796,7 @@ async fn clear_chat(
         "all" => crate::chat_commands::ClearTarget::All,
         _ => return (StatusCode::BAD_REQUEST, "Unknown chat data target.").into_response(),
     };
-    match app.event_queue().try_send(ExternalEvent::ClearChatData {
-        session_id: form.session_id,
-        target,
-    }) {
+    match app.clear_chat_data(form.session_id, target) {
         Ok(()) => fragment_response(StatusCode::OK, templates::render_chat_sent(), "chat status"),
         Err(error) => (StatusCode::SERVICE_UNAVAILABLE, error).into_response(),
     }

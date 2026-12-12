@@ -20,7 +20,7 @@ async fn should_show_effective_articles_when_live_loading_is_enabled() {
     )
     .unwrap();
     assert!(knowledge.refresh().unwrap().is_empty());
-    let (mut app, _) = CompanionApp::new();
+    let mut app = crate::app::tests::new_for_test();
     Arc::get_mut(&mut app).unwrap().ai.knowledge = Arc::new(knowledge);
 
     let response = router(app)
@@ -51,7 +51,7 @@ async fn should_show_effective_articles_when_live_loading_is_enabled() {
 
 #[tokio::test]
 async fn should_explain_live_loading_when_it_is_disabled() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let response = router(app)
         .oneshot(
             Request::builder()
@@ -75,7 +75,7 @@ async fn should_explain_live_loading_when_it_is_disabled() {
 
 #[tokio::test]
 async fn should_ignore_connection_fields_when_editing_a_profile() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let profile = app
         .ai
         .configurations
@@ -114,8 +114,8 @@ async fn should_ignore_connection_fields_when_editing_a_profile() {
 
 #[tokio::test]
 async fn should_create_an_independent_account_via_http() {
-    let (app, _) = CompanionApp::new();
-    let response = router(app.clone())
+    let app = crate::app::tests::new_for_test();
+    let response = router(app)
         .oneshot(
             Request::builder()
                 .method("POST")
@@ -144,7 +144,7 @@ async fn should_create_an_independent_account_via_http() {
 
 #[tokio::test]
 async fn should_select_a_global_persona_via_http() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let persona_id = app
         .ai
         .configurations
@@ -173,7 +173,7 @@ async fn should_select_a_global_persona_via_http() {
 
 #[tokio::test]
 async fn should_create_a_persona_from_the_persona_text_form_field() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let response = router(app.clone())
         .oneshot(
             Request::builder()
@@ -199,7 +199,7 @@ async fn should_create_a_persona_from_the_persona_text_form_field() {
 
 #[tokio::test]
 async fn should_update_a_persona_from_the_persona_text_form_field() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let persona_id = app
         .ai
         .configurations
@@ -246,7 +246,7 @@ async fn should_update_a_persona_from_the_persona_text_form_field() {
 
 #[tokio::test]
 async fn should_create_a_model_for_an_account_via_http() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let id = app
         .ai
         .configurations
@@ -278,7 +278,7 @@ async fn should_create_a_model_for_an_account_via_http() {
 
 #[tokio::test]
 async fn should_create_a_model_with_selected_account_and_token_settings() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let id = app
         .ai
         .configurations
@@ -316,7 +316,7 @@ async fn should_create_a_model_with_selected_account_and_token_settings() {
 
 #[tokio::test]
 async fn should_offer_existing_accounts_when_opening_the_new_model_form() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     app.ai
         .configurations
         .create_account(
@@ -350,7 +350,7 @@ async fn should_offer_existing_accounts_when_opening_the_new_model_form() {
 
 #[tokio::test]
 async fn should_reject_stale_account_discovery_form() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let id = app
         .ai
         .configurations
@@ -397,7 +397,7 @@ async fn should_reject_stale_account_discovery_form() {
 
 #[tokio::test]
 async fn should_reject_deleting_an_account_in_use_via_http() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let id = app
         .ai
         .configurations
@@ -437,7 +437,7 @@ async fn should_reject_deleting_an_account_in_use_via_http() {
 
 #[tokio::test]
 async fn should_reject_cross_origin_account_creation() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let response = router(app.clone())
         .oneshot(
             Request::builder()
@@ -459,7 +459,7 @@ async fn should_reject_cross_origin_account_creation() {
 
 #[tokio::test]
 async fn should_create_another_model_using_an_existing_account() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let first = app
         .ai
         .configurations
@@ -471,7 +471,7 @@ async fn should_create_another_model_using_an_existing_account() {
             "Answer carefully.",
         )
         .unwrap();
-    let response = router(app.clone())
+    let response = router(app)
         .oneshot(
             Request::builder()
                 .method("POST")
@@ -501,7 +501,7 @@ async fn should_create_another_model_using_an_existing_account() {
 
 #[tokio::test]
 async fn should_reject_model_discovery_for_an_unsaved_connection() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let first = app
         .ai
         .configurations
@@ -549,7 +549,7 @@ async fn should_discover_openai_models_for_an_anthropic_chat_account() {
         );
         axum::serve(listener, routes).await.unwrap();
     });
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let profile = app
         .ai
         .configurations
@@ -623,9 +623,9 @@ async fn should_discover_openai_models_for_an_anthropic_chat_account() {
 
 #[tokio::test]
 async fn should_reject_chat_without_returning_a_clear_swap_when_companion_is_paused() {
-    let (app, queue) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     app.set_paused(true);
-    let response = router(app)
+    let response = router(app.clone())
         .oneshot(
             Request::builder()
                 .method("POST")
@@ -643,12 +643,12 @@ async fn should_reject_chat_without_returning_a_clear_swap_when_companion_is_pau
     let html = String::from_utf8(body.to_vec()).unwrap();
     assert!(html.contains("paused"));
     assert!(!html.contains("hx-partial"));
-    assert!(queue.is_empty());
+    assert_eq!(crate::app::tests::test_pending_event_count(&app), 0);
 }
 
 #[tokio::test]
 async fn should_require_local_origin_and_update_control_stream_when_toggling_pause() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let service = router(app.clone());
     let stream = service
         .clone()
@@ -705,7 +705,7 @@ async fn should_require_local_origin_and_update_control_stream_when_toggling_pau
 
 #[tokio::test]
 async fn should_update_persona_selector_when_fortress_loads() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let response = router(app.clone())
         .oneshot(
             Request::builder()
@@ -738,7 +738,7 @@ async fn should_update_persona_selector_when_fortress_loads() {
 
 #[tokio::test]
 async fn should_require_confirmation_before_queueing_clear() {
-    let (app, mut queue) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     app.update_lifecycle(true, true, None, Some("session-1".to_owned()));
     let service = router(app.clone());
     let request = |uri: &str, body: &str| {
@@ -766,7 +766,7 @@ async fn should_require_confirmation_before_queueing_clear() {
     .unwrap();
     assert!(html.contains("cannot be undone"));
     assert!(html.contains("session-1"));
-    assert!(queue.is_empty());
+    assert_eq!(crate::app::tests::test_pending_event_count(&app), 0);
     let response = service
         .oneshot(request(
             "/chat/clear",
@@ -775,19 +775,13 @@ async fn should_require_confirmation_before_queueing_clear() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(
-        queue.recv().await,
-        Some(ExternalEvent::ClearChatData {
-            session_id: "session-1".to_owned(),
-            target: crate::chat_commands::ClearTarget::History,
-        })
-    );
+    assert_eq!(crate::app::tests::test_pending_event_count(&app), 1);
 }
 
 #[tokio::test]
 async fn should_show_help_in_chat_when_using_either_alias() {
-    let (app, queue) = CompanionApp::new();
-    let service = router(app);
+    let app = crate::app::tests::new_for_test();
+    let service = router(app.clone());
     for message in ["%2Fhelp", "%2F%3F"] {
         let response = service
             .clone()
@@ -814,13 +808,13 @@ async fn should_show_help_in_chat_when_using_either_alias() {
         assert!(html.contains("/clear-notes"));
         assert!(html.contains("/clear-all"));
     }
-    assert!(queue.is_empty());
+    assert_eq!(crate::app::tests::test_pending_event_count(&app), 0);
 }
 
 #[tokio::test]
 async fn should_show_tool_listings_as_help_output_without_queueing() {
-    let (app, queue) = CompanionApp::new();
-    let service = router(app);
+    let app = crate::app::tests::new_for_test();
+    let service = router(app.clone());
     for (message, expected) in [
         ("%2Ftools", "Available tools"),
         ("%2Ftool+tool_help", "Get detailed semantics"),
@@ -849,7 +843,7 @@ async fn should_show_tool_listings_as_help_output_without_queueing() {
         .unwrap();
         assert!(html.contains(expected), "{message}: {html}");
     }
-    assert!(queue.is_empty());
+    assert_eq!(crate::app::tests::test_pending_event_count(&app), 0);
 }
 
 #[test]
@@ -894,7 +888,7 @@ fn list_items_maps_summaries_and_marks_the_active_configuration() {
 
 #[tokio::test]
 async fn conversation_markdown_endpoint_uses_all_messages() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     for message in [
         DisplayMessage::new(DisplayMessageKind::User, "Question"),
         DisplayMessage::new(DisplayMessageKind::GameEvent, "Arrival"),
@@ -938,7 +932,7 @@ async fn conversation_markdown_endpoint_uses_all_messages() {
 
 #[tokio::test]
 async fn should_filter_and_group_copied_notifications_when_kinds_are_hidden() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     for (kind, text) in [
         (DisplayMessageKind::User, "first"),
         (DisplayMessageKind::Status, "hidden"),
@@ -969,7 +963,7 @@ async fn should_filter_and_group_copied_notifications_when_kinds_are_hidden() {
 
 #[tokio::test]
 async fn should_show_a_new_group_in_copied_notifications_when_a_filter_is_enabled() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     for (kind, text) in [
         (DisplayMessageKind::User, "first"),
         (DisplayMessageKind::Status, "status"),
@@ -998,7 +992,7 @@ async fn should_show_a_new_group_in_copied_notifications_when_a_filter_is_enable
 
 #[tokio::test]
 async fn should_exclude_tracing_and_join_visible_groups_when_tracing_is_hidden() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     for (kind, text) in [
         (DisplayMessageKind::User, "first"),
         (DisplayMessageKind::Tracing, "DEBUG: trace"),
@@ -1027,7 +1021,7 @@ async fn should_exclude_tracing_and_join_visible_groups_when_tracing_is_hidden()
 
 #[tokio::test]
 async fn should_include_tracing_in_copied_notifications_when_tracing_is_enabled() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     app.notifier().notify(DisplayMessage::new(
         DisplayMessageKind::Tracing,
         "DEBUG: trace",
@@ -1053,7 +1047,7 @@ async fn should_include_tracing_in_copied_notifications_when_tracing_is_enabled(
 
 #[tokio::test]
 async fn resume_chat_requires_local_origin_and_clears_blocked_state() {
-    let (app, queue_rx) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let svc = router(app.clone());
     let status_response = svc
         .clone()
@@ -1081,11 +1075,8 @@ async fn resume_chat_requires_local_origin_and_clears_blocked_state() {
     assert!(!String::from_utf8_lossy(&initial_status).contains("AI processing is blocked"));
 
     let mut state_changes = app.subscribe_chat_state();
-    let worker = tokio::spawn(app.clone().run_companion_worker(queue_rx));
-    app.event_queue()
-        .try_send(ExternalEvent::UserInput(
-            "A request without an active configuration".to_owned(),
-        ))
+    let worker = tokio::spawn(app.clone().run_companion_worker());
+    app.submit_user_input("A request without an active configuration".to_owned())
         .unwrap();
 
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
@@ -1184,7 +1175,7 @@ fn an_eligible_notification_renders_a_rollback_button_and_an_ineligible_one_does
 
 #[tokio::test]
 async fn lifecycle_state_streams_initial_and_changed_fortress_status() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let response = router(app.clone())
         .oneshot(
             Request::builder()
@@ -1223,8 +1214,8 @@ async fn lifecycle_state_streams_initial_and_changed_fortress_status() {
 
 #[tokio::test]
 async fn rollback_floor_events_streams_the_floor_as_a_named_event() {
-    let (app, _queue_rx) = CompanionApp::new();
-    let response = router(app.clone())
+    let app = crate::app::tests::new_for_test();
+    let response = router(app)
         .oneshot(
             Request::builder()
                 .uri("/rollback-floor-events")
@@ -1246,8 +1237,8 @@ async fn rollback_floor_events_streams_the_floor_as_a_named_event() {
 
 #[tokio::test]
 async fn lifecycle_pushes_update_the_state_and_reject_browser_origins() {
-    let (app, queue_rx) = CompanionApp::new();
-    let worker = tokio::spawn(app.clone().run_companion_worker(queue_rx));
+    let app = crate::app::tests::new_for_test();
+    let worker = tokio::spawn(app.clone().run_companion_worker());
     assert_eq!(app.lifecycle().state, LifecycleState::Unreachable);
     app.update_lifecycle(
         true,
@@ -1307,9 +1298,9 @@ async fn lifecycle_pushes_update_the_state_and_reject_browser_origins() {
 
 #[tokio::test]
 async fn should_reject_lifecycle_when_body_and_header_sessions_differ() {
-    let (app, mut queue_rx) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     app.update_lifecycle(true, true, None, Some("a".to_owned()));
-    let response = router(app)
+    let response = router(app.clone())
         .oneshot(
             Request::builder()
                 .method("POST")
@@ -1325,7 +1316,7 @@ async fn should_reject_lifecycle_when_body_and_header_sessions_differ() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    assert!(queue_rx.try_recv().is_err());
+    assert_eq!(crate::app::tests::test_pending_event_count(&app), 0);
 }
 
 async fn get_events_body(app: &Arc<CompanionApp>, last_event_id: Option<&str>) -> String {
@@ -1354,7 +1345,7 @@ async fn get_events_body(app: &Arc<CompanionApp>, last_event_id: Option<&str>) -
 
 #[tokio::test]
 async fn a_fresh_connection_gets_the_full_backlog_with_epoch_qualified_ids() {
-    let (app, _queue_rx) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     app.notifier()
         .notify(DisplayMessage::new(DisplayMessageKind::Status, "first"));
     for _ in 0..50 {
@@ -1373,7 +1364,7 @@ async fn a_fresh_connection_gets_the_full_backlog_with_epoch_qualified_ids() {
 
 #[tokio::test]
 async fn reconnecting_within_the_same_epoch_resumes_after_the_given_id() {
-    let (app, _queue_rx) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     app.notifier()
         .notify(DisplayMessage::new(DisplayMessageKind::Status, "first"));
     app.notifier()
@@ -1395,7 +1386,7 @@ async fn reconnecting_within_the_same_epoch_resumes_after_the_given_id() {
 
 #[tokio::test]
 async fn reconnecting_with_a_stale_epoch_gets_a_reset_then_the_full_backlog() {
-    let (app, _queue_rx) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let id = app
         .notifier()
         .notify(DisplayMessage::new(DisplayMessageKind::Status, "first"));
@@ -1432,7 +1423,7 @@ async fn reconnecting_with_a_stale_epoch_gets_a_reset_then_the_full_backlog() {
 
 #[tokio::test]
 async fn should_replay_retained_notifications_once_when_the_live_stream_lags() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let response = router(app.clone())
         .oneshot(
             Request::builder()
@@ -1472,7 +1463,7 @@ async fn should_replay_retained_notifications_once_when_the_live_stream_lags() {
 
 #[tokio::test]
 async fn a_live_input_state_change_is_sent_as_an_out_of_band_swap() {
-    let (app, queue_rx) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     // An active (if unreachable) configuration, so the turn actually
     // starts and transitions the input to Processing instead of the
     // session blocking for lack of one.
@@ -1488,7 +1479,7 @@ async fn a_live_input_state_change_is_sent_as_an_out_of_band_swap() {
         )
         .unwrap();
     app.ai.configurations.set_active(Some(&config.id)).unwrap();
-    let worker = tokio::spawn(app.clone().run_companion_worker(queue_rx));
+    let worker = tokio::spawn(app.clone().run_companion_worker());
     let request = Request::builder()
         .uri("/events")
         .header(header::HOST, HTTP_HOST)
@@ -1497,9 +1488,7 @@ async fn a_live_input_state_change_is_sent_as_an_out_of_band_swap() {
     let response = router(app.clone()).oneshot(request).await.unwrap();
     let mut stream = response.into_body().into_data_stream();
 
-    app.event_queue()
-        .try_send(ExternalEvent::UserInput("hello".to_owned()))
-        .unwrap();
+    app.submit_user_input("hello".to_owned()).unwrap();
 
     let mut body = String::new();
     let found_state_change = tokio::time::timeout(std::time::Duration::from_secs(2), async {

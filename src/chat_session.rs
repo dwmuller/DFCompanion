@@ -33,9 +33,9 @@ use crate::{
 };
 
 /// How often to report pending-input diagnostics.
-pub const PERIODIC_CHECK_INTERVAL: Duration = Duration::from_secs(30);
+pub(crate) const PERIODIC_CHECK_INTERVAL: Duration = Duration::from_secs(30);
 /// How long a game event may wait before the AI gets a turn that includes it.
-pub const EVENT_FLUSH_DELAY: Duration = Duration::from_secs(5);
+pub(crate) const EVENT_FLUSH_DELAY: Duration = Duration::from_secs(5);
 /// How many completed turns are kept as rollback checkpoints.
 const MAX_TURN_RECORDS: usize = 50;
 /// How many history-growing turns may follow compaction before the soft
@@ -43,7 +43,7 @@ const MAX_TURN_RECORDS: usize = 50;
 const COMPACTION_COOLDOWN_TURNS: usize = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ChatState {
+pub(crate) enum ChatState {
     Idle,
     Processing,
     Blocked,
@@ -52,7 +52,7 @@ pub enum ChatState {
 
 /// What the session needs to know about the world to handle an event.
 #[derive(Clone, Debug)]
-pub struct Context {
+pub(crate) struct Context {
     pub now: Instant,
     /// The active AI configuration, if there is one.
     pub configuration: Result<Option<AiConfiguration>, String>,
@@ -73,7 +73,7 @@ impl Context {
 /// Inputs to the chat session, representing events that the session needs to
 /// handle.
 #[derive(Debug, NamedVariant)]
-pub enum ChatEvent {
+pub(crate) enum ChatEvent {
     /// Something to ask the AI, which gets a turn right away. `id` is the id of
     /// the notification that displays it, if any.
     UserRequest {
@@ -117,6 +117,7 @@ pub enum ChatEvent {
         result: Result<CompactionOutput, TurnError>,
     },
     /// Cancel the turn in flight, if there is one. Its inputs go back to pending.
+    #[allow(dead_code, reason = "Used in tests.")] // TODO: Verify need.
     CancelTurn,
     /// Cancel hidden inputs, such as the fortress orientation prompt, which
     /// have not started or are in an entirely hidden in-flight turn.
@@ -153,7 +154,7 @@ pub enum ChatEvent {
 }
 
 #[derive(Debug)]
-pub enum ChatEffect {
+pub(crate) enum ChatEffect {
     Notify(DisplayMessage),
     /// Change the state of the inputs up to and including `through`.
     TransitionInputs {
@@ -270,7 +271,7 @@ impl TurnRecord {
 ///
 /// Decides when when AI runs, tracks turns for rollback, and manages history
 /// compaction. Uses a turn-dispatch pattern to facilitate testing.
-pub struct ChatSession {
+pub(crate) struct ChatSession {
     /// Inputs for the AI, oldest first.
     queue: VecDeque<AiInput>,
     history: History,
@@ -340,7 +341,7 @@ impl ChatSession {
         }
     }
 
-    pub fn chat_state(&self) -> ChatState {
+    pub(crate) fn chat_state(&self) -> ChatState {
         if self.paused {
             ChatState::Paused
         } else if self.blocked {
@@ -352,20 +353,12 @@ impl ChatSession {
         }
     }
 
-    pub fn history(&self) -> &History {
-        &self.history
-    }
-
-    pub fn notes(&self) -> &Notes {
+    pub(crate) fn notes(&self) -> &Notes {
         &self.notes
     }
 
-    pub fn set_knowledge_versions(&mut self, versions: crate::knowledge::KnowledgeVersions) {
+    pub(crate) fn set_knowledge_versions(&mut self, versions: crate::knowledge::KnowledgeVersions) {
         self.knowledge_versions = Some(Arc::new(versions));
-    }
-
-    pub fn knowledge_versions(&self) -> Option<&crate::knowledge::KnowledgeVersions> {
-        self.knowledge_versions.as_deref()
     }
 
     pub(crate) fn shared_knowledge_versions(
@@ -376,7 +369,7 @@ impl ChatSession {
 
     /// Installs validated chat state for the current site and makes the next
     /// prompt explain the possible gap between the saved and live game dates.
-    pub fn restore_chat_state(
+    pub(crate) fn restore_chat_state(
         &mut self,
         history: History,
         mut notes: Notes,
@@ -402,7 +395,7 @@ impl ChatSession {
     /// Discards all state belonging to the previous fortress. Operation IDs
     /// remain monotonic so a late result from cancelled work cannot be
     /// mistaken for work in the new session.
-    pub fn reset_for_fortress(&mut self, now: Instant) {
+    pub(crate) fn reset_for_fortress(&mut self, now: Instant) {
         self.clear_flush("fortress_reset");
         if let Some(in_flight) = &self.in_flight {
             in_flight.request_cancel(CancellationCause::FortressChanged);
@@ -423,16 +416,16 @@ impl ChatSession {
     }
 
     /// When to send [`Event::FlushDue`], if a flush is waiting.
-    pub fn flush_deadline(&self) -> Option<Instant> {
+    pub(crate) fn flush_deadline(&self) -> Option<Instant> {
         self.flush_at
     }
 
     /// When to send [`Event::CheckDue`].
-    pub fn check_deadline(&self) -> Instant {
+    pub(crate) fn check_deadline(&self) -> Instant {
         self.next_check
     }
 
-    pub fn pending_report_count(&self) -> usize {
+    pub(crate) fn pending_report_count(&self) -> usize {
         self.queue
             .iter()
             .filter(|i| {
@@ -444,7 +437,13 @@ impl ChatSession {
             .count()
     }
 
-    pub fn pending_knowledge_changes(&self) -> crate::knowledge::KnowledgeChanges {
+    #[cfg(test)]
+    pub(crate) fn history(&self) -> &History {
+        &self.history
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pending_knowledge_changes(&self) -> crate::knowledge::KnowledgeChanges {
         let mut changes = crate::knowledge::KnowledgeChanges::default();
         for input in &self.queue {
             if let AiInput::KnowledgeUpdate {
@@ -457,13 +456,13 @@ impl ChatSession {
         changes
     }
 
-    pub fn has_pending_knowledge_changes(&self) -> bool {
+    pub(crate) fn has_pending_knowledge_changes(&self) -> bool {
         self.queue
             .iter()
             .any(|input| matches!(input, AiInput::KnowledgeUpdate { .. }))
     }
 
-    pub fn pending_user_message_count(&self) -> usize {
+    pub(crate) fn pending_user_message_count(&self) -> usize {
         self.queue.iter().filter(|i| i.is_request()).count()
     }
 
@@ -610,17 +609,11 @@ impl ChatSession {
         }
     }
 
-    /// The id of the newest queued input that has a notification. Everything
-    /// queued with a notification is at or before it.
-    pub fn pending_through(&self) -> Option<NotificationId> {
-        self.queue.iter().rev().find_map(AiInput::notification_id)
-    }
-
     /// The id of the oldest notification still eligible for a rollback: the
     /// first notification covered by a retained checkpoint, or, if no
     /// completed turn has a notification yet, the first still-queued input.
     /// `None` when there is nothing eligible to roll back to.
-    pub fn rollback_floor(&self) -> Option<NotificationId> {
+    pub(crate) fn rollback_floor(&self) -> Option<NotificationId> {
         self.records
             .iter()
             .find_map(TurnRecord::first_notification)
@@ -628,7 +621,7 @@ impl ChatSession {
     }
 
     /// Handles an event and returns what the caller has to do about it, in order.
-    pub fn handle(&mut self, context: &Context, event: ChatEvent) -> Vec<ChatEffect> {
+    pub(crate) fn handle(&mut self, context: &Context, event: ChatEvent) -> Vec<ChatEffect> {
         let mut effects = Vec::new();
         self.step(context, event, &mut effects);
         let state = self.chat_state();

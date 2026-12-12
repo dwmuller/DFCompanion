@@ -25,7 +25,7 @@ async fn get(app: Arc<CompanionApp>, uri: &str) -> (StatusCode, Value) {
 
 #[tokio::test]
 async fn should_return_recent_notification_ids_and_report_rollback_resets() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     app.notifier()
         .notify(DisplayMessage::new(DisplayMessageKind::User, "first"));
     let last = app
@@ -50,7 +50,7 @@ async fn should_return_recent_notification_ids_and_report_rollback_resets() {
 
 #[tokio::test]
 async fn should_reject_browser_inspection_and_mutating_queries() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let browser = router(app.clone())
         .oneshot(
             Request::builder()
@@ -76,7 +76,7 @@ async fn should_reject_browser_inspection_and_mutating_queries() {
 
 #[tokio::test]
 async fn should_query_bundled_knowledge_without_queueing_a_chat_turn() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let (status, value) = send(
         app.clone(),
         "/api/inspect/query",
@@ -92,7 +92,7 @@ async fn should_query_bundled_knowledge_without_queueing_a_chat_turn() {
 
 #[tokio::test]
 async fn should_reject_operation_lookup_after_process_restart_or_eviction() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let (status, _) = get(
         app.clone(),
         "/api/inspect/operations/1?instance_id=previous",
@@ -112,7 +112,7 @@ async fn should_reject_operation_lookup_after_process_restart_or_eviction() {
 
 #[tokio::test]
 async fn should_reject_overlapping_inspection_queries_instead_of_queueing() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let _slot = app
         .inspection
         .query_slot
@@ -132,7 +132,7 @@ async fn should_reject_overlapping_inspection_queries_instead_of_queueing() {
 
 #[tokio::test]
 async fn should_page_forward_without_skipping_filtered_or_budget_limited_messages() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let baseline = app
         .notifier()
         .notify(DisplayMessage::new(DisplayMessageKind::Status, "baseline"));
@@ -180,7 +180,7 @@ async fn should_page_forward_without_skipping_filtered_or_budget_limited_message
 
 #[tokio::test]
 async fn should_backfill_before_the_first_returned_message() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let first = app
         .notifier()
         .notify(DisplayMessage::new(DisplayMessageKind::User, "first"));
@@ -204,7 +204,7 @@ async fn should_backfill_before_the_first_returned_message() {
 
 #[tokio::test]
 async fn should_read_selected_message_text_beyond_the_old_excerpt_limit() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let id = app.notifier().notify(DisplayMessage::new(
         DisplayMessageKind::User,
         "\u{20ac}".repeat(9000),
@@ -228,7 +228,7 @@ async fn should_read_selected_message_text_beyond_the_old_excerpt_limit() {
 #[tokio::test]
 async fn should_identify_repeated_tool_calls_and_page_only_retained_evidence() {
     use crate::inspection::{record_metadata, record_tool};
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     app.inspection.enable_tool_capture();
     app.inspection
         .scope(async {
@@ -278,7 +278,7 @@ async fn should_identify_repeated_tool_calls_and_page_only_retained_evidence() {
 
 #[tokio::test]
 async fn should_return_only_the_selected_tool_schema() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let (status, value) = get(app, "/api/inspect/tools?name=read_knowledge&schemas=true").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(value["tools"].as_array().unwrap().len(), 1);
@@ -291,7 +291,7 @@ async fn should_return_only_the_selected_tool_schema() {
 
 #[tokio::test]
 async fn should_page_read_only_query_text_without_treating_it_as_complete_json() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let (status, value) = send(
         app,
         "/api/inspect/query",
@@ -316,7 +316,7 @@ async fn should_page_read_only_query_text_without_treating_it_as_complete_json()
 
 #[tokio::test]
 async fn should_report_a_trimmed_history_cursor_as_an_evidence_gap() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let old = app
         .notifier()
         .notify(DisplayMessage::new(DisplayMessageKind::User, "old"));
@@ -340,7 +340,7 @@ async fn should_report_a_trimmed_history_cursor_as_an_evidence_gap() {
 
 #[tokio::test]
 async fn should_reject_selected_message_reads_after_identity_changes() {
-    let (app, _) = CompanionApp::new();
+    let app = crate::app::tests::new_for_test();
     let id = app
         .notifier()
         .notify(DisplayMessage::new(DisplayMessageKind::User, "current"));
