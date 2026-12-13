@@ -46,35 +46,29 @@ fn should_preserve_pending_inputs_and_other_data_when_clearing_history() {
         .add(Note::new("n1".to_owned(), "keep".to_owned(), NoteSource::Player).unwrap())
         .unwrap();
     let turn = started_turn(&session.handle(&ctx, user("pending", 1))).unwrap();
-    let effects = session.handle(&ctx, ChatEvent::BeginClear);
+    let effects = session.begin_clear();
     assert!(turn.3.is_cancelled());
     assert_eq!(
         transitions(&effects),
         vec![(1, InputState::Processing, InputState::Pending)]
     );
-    session.handle(
-        &ctx,
-        ChatEvent::FinishClear {
-            target: Some(ClearTarget::History),
-        },
-    );
+    session.finish_clear(Some(ClearTarget::History));
     assert_eq!(session.pending_user_message_count(), 1);
     assert_eq!(session.notes.find("n1").unwrap().text(), "keep");
     assert!(session.history.is_empty());
-    assert!(started_turn(&session.handle(&ctx, ChatEvent::RestartPending)).is_some());
+    assert!(started_turn(&session.restart_pending(&ctx)).is_some());
 }
 
 #[test]
 fn should_keep_memory_unchanged_when_clear_fails() {
     let now = Instant::now();
-    let ctx = context(now);
     let mut session = ChatSession::new(now);
     session
         .notes
         .add(Note::new("n1".to_owned(), "keep".to_owned(), NoteSource::Player).unwrap())
         .unwrap();
-    session.handle(&ctx, ChatEvent::BeginClear);
-    session.handle(&ctx, ChatEvent::FinishClear { target: None });
+    session.begin_clear();
+    session.finish_clear(None);
     assert_eq!(session.notes.find("n1").unwrap().text(), "keep");
     assert_eq!(session.chat_state(), ChatState::Blocked);
 }
@@ -90,13 +84,8 @@ fn should_preserve_history_and_ignore_cancelled_turn_when_clearing_notes() {
         .add(Note::new("n1".to_owned(), "delete".to_owned(), NoteSource::Player).unwrap())
         .unwrap();
     let (id, prompt, history, _) = started_turn(&session.handle(&ctx, user("pending", 1))).unwrap();
-    session.handle(&ctx, ChatEvent::BeginClear);
-    session.handle(
-        &ctx,
-        ChatEvent::FinishClear {
-            target: Some(ClearTarget::Notes),
-        },
-    );
+    session.begin_clear();
+    session.finish_clear(Some(ClearTarget::Notes));
     session.handle(&ctx, finished(id, answer(&history, &prompt, "stale")));
     assert_eq!(session.history.summary(), "preserved");
     assert!(session
@@ -286,13 +275,10 @@ fn should_restore_knowledge_baseline_when_a_delivering_turn_is_rolled_back() {
     let (id, prompt, history, _) =
         started_turn(&session.handle(&ctx, ChatEvent::FlushDue)).unwrap();
     session.handle(&ctx, finished(id, answer(&history, &prompt, "noted")));
-    session.handle(
-        &ctx,
-        ChatEvent::Rollback {
-            target: NotificationId(1),
-            editor_text: String::new(),
-        },
-    );
+    session
+        .rollback(&ctx, NotificationId(1), String::new())
+        .0
+        .unwrap();
     assert!(session.knowledge_versions.as_deref().unwrap().is_empty());
 }
 
@@ -542,13 +528,8 @@ fn rollback_restores_companion_notes_but_keeps_current_player_notes_and_id_state
     ])
     .unwrap();
 
-    let effects = session.handle(
-        &context,
-        ChatEvent::Rollback {
-            target: NotificationId(1),
-            editor_text: String::new(),
-        },
-    );
+    let (reply, effects) = session.rollback(&context, NotificationId(1), String::new());
+    reply.unwrap();
 
     let notes = &session.notes;
     assert_eq!(
@@ -1309,7 +1290,10 @@ fn should_persist_history_appends_and_remove_them_on_turn_rollback() {
     output.notes = Some(workspace);
     let effects = session.handle(&context(now), finished(turn_id, Ok(output)));
     assert!(effects.iter().any(|effect| matches!(effect, ChatEffect::PersistChatState(state) if state.notes.find(crate::notes::FORT_HISTORY_ID).unwrap().text() == "entry")));
-    session.handle(&context(now), rollback(1, ""));
+    session
+        .rollback(&context(now), NotificationId(1), String::new())
+        .0
+        .unwrap();
     assert!(session
         .notes()
         .find(crate::notes::FORT_HISTORY_ID)
@@ -1369,7 +1353,10 @@ fn should_restore_companion_notes_but_keep_player_notes_when_a_turn_is_rolled_ba
     output.notes = Some(workspace);
     session.handle(&player_context, finished(turn_id, Ok(output)));
 
-    session.handle(&player_context, rollback(1, ""));
+    session
+        .rollback(&player_context, NotificationId(1), String::new())
+        .0
+        .unwrap();
 
     assert!(session.notes().find("n1").is_none());
     assert!(session.notes().find("n2").is_some());
@@ -1492,25 +1479,11 @@ fn the_rollback_floor_returns_to_a_failed_turns_inputs() {
     assert!(published_floors(&effects).is_empty());
 }
 
-fn editor_reply(effects: &[ChatEffect]) -> Option<Result<String, String>> {
-    effects.iter().find_map(|effect| match effect {
-        ChatEffect::ReplyEditorText(result) => Some(result.clone()),
-        _ => None,
-    })
-}
-
 fn truncated_from(effects: &[ChatEffect]) -> Option<NotificationId> {
     effects.iter().find_map(|effect| match effect {
         ChatEffect::TruncateLog(id) => Some(*id),
         _ => None,
     })
-}
-
-fn rollback(target: u64, editor_text: &str) -> ChatEvent {
-    ChatEvent::Rollback {
-        target: NotificationId(target),
-        editor_text: editor_text.to_owned(),
-    }
 }
 
 #[test]
@@ -1532,16 +1505,13 @@ fn rolling_back_to_a_committed_turn_restores_its_history_and_drops_later_work() 
     );
     assert_eq!(session.history().len(), 4);
 
-    let effects = session.handle(&context(now), rollback(1, "typed"));
+    let (reply, effects) = session.rollback(&context(now), NotificationId(1), "typed".to_owned());
 
     // History is back to before the first turn; both dropped requests are
     // recovered in order, ahead of what was already typed.
     assert_eq!(session.history().len(), 0);
     assert_eq!(truncated_from(&effects), Some(NotificationId(1)));
-    assert_eq!(
-        editor_reply(&effects),
-        Some(Ok("one\n\n\ntwo\n\n\ntyped".to_owned()))
-    );
+    assert_eq!(reply, Ok("one\n\n\ntwo\n\n\ntyped".to_owned()));
     assert_eq!(notified(&effects, DisplayMessageKind::Status).len(), 1);
     assert_eq!(session.rollback_floor(), None);
     assert_eq!(persisted(&effects), vec![session.history()]);
@@ -1556,15 +1526,12 @@ fn rolling_back_into_the_in_flight_batch_cancels_the_turn_and_drops_the_queue() 
     session.handle(&context(now), game_report("report", 2));
     session.handle(&context(now), user("three", 3));
 
-    let effects = session.handle(&context(now), rollback(1, ""));
+    let (reply, effects) = session.rollback(&context(now), NotificationId(1), String::new());
 
     assert!(cancel.is_cancelled());
     assert_eq!(truncated_from(&effects), Some(NotificationId(1)));
     // Reports are not recovered; only the dropped requests appear.
-    assert_eq!(
-        editor_reply(&effects),
-        Some(Ok("one\n\n\nthree".to_owned()))
-    );
+    assert_eq!(reply, Ok("one\n\n\nthree".to_owned()));
     assert_eq!(session.chat_state(), ChatState::Idle);
     assert_eq!(session.pending_user_message_count(), 0);
     assert_eq!(session.pending_report_count(), 0);
@@ -1578,15 +1545,12 @@ fn rolling_back_to_a_queued_input_leaves_the_in_flight_turn_alone() {
     let (_, _, _, cancel) = started_turn(&effects).unwrap();
     session.handle(&context(now), user("two", 2));
 
-    let effects = session.handle(&context(now), rollback(2, "typed"));
+    let (reply, effects) = session.rollback(&context(now), NotificationId(2), "typed".to_owned());
 
     assert!(!cancel.is_cancelled());
     assert_eq!(session.chat_state(), ChatState::Processing);
     assert_eq!(truncated_from(&effects), Some(NotificationId(2)));
-    assert_eq!(
-        editor_reply(&effects),
-        Some(Ok("two\n\n\ntyped".to_owned()))
-    );
+    assert_eq!(reply, Ok("two\n\n\ntyped".to_owned()));
     // The in-flight input is untouched and is still the floor.
     assert_eq!(session.rollback_floor(), Some(NotificationId(1)));
     assert_eq!(session.pending_user_message_count(), 1);
@@ -1603,9 +1567,9 @@ fn rolling_back_to_an_ineligible_target_errors_without_changing_anything() {
         finished(turn_id, answer(&history, &prompt, "a")),
     );
 
-    let effects = session.handle(&context(now), rollback(999, "typed"));
+    let (reply, effects) = session.rollback(&context(now), NotificationId(999), "typed".to_owned());
 
-    assert!(matches!(editor_reply(&effects), Some(Err(_))));
+    assert!(reply.is_err());
     assert!(truncated_from(&effects).is_none());
     assert_eq!(session.history().len(), 2);
     assert_eq!(session.rollback_floor(), Some(NotificationId(1)));
@@ -1620,11 +1584,11 @@ fn rolling_back_clears_a_block() {
     session.handle(&context, user("one", 1));
     assert_eq!(session.chat_state(), ChatState::Blocked);
 
-    let effects = session.handle(&context, rollback(1, ""));
+    let (reply, effects) = session.rollback(&context, NotificationId(1), String::new());
 
     assert_eq!(session.chat_state(), ChatState::Idle);
     assert_eq!(truncated_from(&effects), Some(NotificationId(1)));
-    assert_eq!(editor_reply(&effects), Some(Ok("one".to_owned())));
+    assert_eq!(reply, Ok("one".to_owned()));
 }
 
 #[test]
@@ -1637,7 +1601,10 @@ fn a_rollback_note_is_sent_once_on_the_next_turn() {
         &context(now),
         finished(turn_id, answer(&history, &prompt, "a")),
     );
-    session.handle(&context(now), rollback(1, ""));
+    session
+        .rollback(&context(now), NotificationId(1), String::new())
+        .0
+        .unwrap();
 
     // The first turn after the rollback carries the note.
     let effects = session.handle(&context(now), user("two", 2));
@@ -1692,8 +1659,8 @@ fn only_the_newest_fifty_turns_can_be_rolled_back() {
     // The oldest turn was evicted, so the floor moved to the second oldest and
     // the first input is no longer eligible.
     assert_eq!(session.rollback_floor(), Some(NotificationId(2)));
-    let effects = session.handle(&context(now), rollback(1, ""));
-    assert!(matches!(editor_reply(&effects), Some(Err(_))));
+    let (reply, _) = session.rollback(&context(now), NotificationId(1), String::new());
+    assert!(reply.is_err());
 }
 
 /// The compaction an effect list starts, if it starts one.
@@ -2125,7 +2092,10 @@ fn a_stale_compaction_result_is_ignored() {
     let (compaction_id, _, _) = started_compaction(&effects).unwrap();
 
     // A rollback cancels the compaction and restores older history.
-    session.handle(&context(now), rollback(1, ""));
+    session
+        .rollback(&context(now), NotificationId(1), String::new())
+        .0
+        .unwrap();
     let restored = session.history().clone();
     assert_eq!(restored.len(), 0);
 
@@ -2150,7 +2120,10 @@ fn rollback_cancels_in_flight_compaction() {
     let (_, _, cancel) = started_compaction(&effects).unwrap();
     assert!(!cancel.is_cancelled());
 
-    session.handle(&context(now), rollback(1, ""));
+    session
+        .rollback(&context(now), NotificationId(1), String::new())
+        .0
+        .unwrap();
 
     assert!(cancel.is_cancelled());
 }

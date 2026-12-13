@@ -822,16 +822,25 @@ impl CompanionApp {
         event: chat_session::ChatEvent,
         inspect: impl FnOnce(&ChatSession) -> T,
     ) -> T {
+        self.update_session(|session, context| {
+            let inspected = inspect(session);
+            (inspected, session.handle(context, event))
+        })
+    }
+
+    fn update_session<T>(
+        self: &Arc<Self>,
+        update: impl FnOnce(&mut ChatSession, &Context) -> (T, Vec<ChatEffect>),
+    ) -> T {
         let mut session = self.session.lock().unwrap();
-        let inspected = inspect(&session);
-        let effects = session.handle(&self.session_context(), event);
+        let (result, effects) = update(&mut session, &self.session_context());
         for effect in effects {
             self.perform(effect);
         }
         if !session.has_pending_knowledge_changes() {
             self.knowledge_changed.send_modify(|_| {});
         }
-        inspected
+        result
     }
 
     fn perform(self: &Arc<Self>, effect: ChatEffect) {
@@ -857,10 +866,6 @@ impl CompanionApp {
             ChatEffect::TruncateLog(from) => {
                 self.history.truncate_from(from);
             }
-            // Rollback reads this out of the effect list itself, in
-            // [`Self::rollback`], before the rest reach here. This arm keeps
-            // the match exhaustive.
-            ChatEffect::ReplyEditorText(_) => {}
             ChatEffect::PersistChatState(state) => {
                 let lifecycle = self.lifecycle.borrow();
                 let Some(session_id) = lifecycle
@@ -1145,7 +1150,7 @@ impl CompanionApp {
                                         "The fortress session changed; chat data was not cleared."));
                                     continue;
                                 }
-                                self.dispatch(chat_session::ChatEvent::BeginClear);
+                                self.update_session(|session, _| ((), session.begin_clear()));
                                 let generation = self.lifecycle_generation.fetch_add(1, Ordering::Relaxed) + 1;
                                 clearing = Some(PendingChatClear { generation, session_id: session_id.clone(), target });
                                 let this = self.clone();
@@ -1177,9 +1182,7 @@ impl CompanionApp {
                                         "The fortress session changed or became unreachable while chat data was being cleared; its saved state may have changed."));
                                     if self.lifecycle_generation.load(Ordering::Relaxed) == generation
                                         && self.lifecycle.borrow().session_id.as_deref() == Some(&session_id) {
-                                        self.dispatch(chat_session::ChatEvent::FinishClear {
-                                            target: None,
-                                        });
+                                        self.update_session(|session, _| ((), session.finish_clear(None)));
                                     }
                                     if let Some(restore) = restoring_chat.as_mut() {
                                         if restore.session_id == session_id
@@ -1195,9 +1198,7 @@ impl CompanionApp {
                                 if success && matches!(target, chat_commands::ClearTarget::Notes | chat_commands::ClearTarget::All) {
                                     *self.next_note_id.lock().unwrap() = Arc::new(AtomicU64::new(1));
                                 }
-                                self.dispatch(chat_session::ChatEvent::FinishClear {
-                                    target: success.then_some(target),
-                                });
+                                self.update_session(|session, _| ((), session.finish_clear(success.then_some(target))));
                                 match result {
                                     Ok(message) => {
                                         pending_save = None;
@@ -1219,7 +1220,7 @@ impl CompanionApp {
                                     self.start_chat_restore(generation, session_id);
                                 }
                                 if success && restoring_chat.is_none() {
-                                    self.dispatch(chat_session::ChatEvent::RestartPending);
+                                    self.update_session(|session, context| ((), session.restart_pending(context)));
                                 }
                             }
                             ExternalEvent::ChatStateLoaded { generation, session_id, result } => {
@@ -1759,28 +1760,13 @@ impl CompanionApp {
     /// Rolls the AI conversation back to just before the turn containing
     /// `target`, truncating the notification log at the same point. Returns the
     /// combined editor text (dropped user requests ahead of `editor_text`), or
-    /// an error if `target` is no longer eligible. See [`session::Event::Rollback`].
+    /// an error if `target` is no longer eligible.
     pub(crate) fn rollback(
         self: &Arc<Self>,
         target: NotificationId,
         editor_text: String,
     ) -> Result<String, String> {
-        let mut reply = None;
-        let mut session = self.session.lock().unwrap();
-        let effects = session.handle(
-            &self.session_context(),
-            chat_session::ChatEvent::Rollback {
-                target,
-                editor_text,
-            },
-        );
-        for effect in effects {
-            match effect {
-                ChatEffect::ReplyEditorText(result) => reply = Some(result),
-                other => self.perform(other),
-            }
-        }
-        reply.unwrap_or_else(|| Err("Rollback failed.".to_owned()))
+        self.update_session(|session, context| session.rollback(context, target, editor_text))
     }
 
     /// Classifies a chat message as an ordinary user message or a slash

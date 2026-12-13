@@ -3,11 +3,8 @@
 //! A [`Session`] owns everything that decides what the AI is asked and when:
 //! the queue of inputs waiting for the AI, the conversation history, the turn
 //! in flight, whether processing is blocked, and the timers for automatic
-//! turns. It performs no I/O and reads no clock. The worker feeds it
-//! [`ChatEvent`]s along with a [`Context`] describing the outside world, and
-//! carries out the [`ChatEffect`]s it returns. That keeps every interleaving of
-//! player input, game events, timers and turn results testable without tasks,
-//! timers or a provider.
+//! turns. The app supplies a [`Context`] describing the outside world and
+//! carries out the ordered [`ChatEffect`]s returned by session operations.
 
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 
@@ -81,9 +78,7 @@ pub(crate) enum ChatEvent {
         id: Option<NotificationId>,
     },
     /// Hidden orientation after restoring a fortress's saved chat state.
-    StartupOrientation {
-        text: String,
-    },
+    StartupOrientation { text: String },
     /// A game report for the AI. It waits for a turn started by something else
     /// or by the flush timer. `id` is the id of the notification that displays
     /// it, if any.
@@ -132,30 +127,9 @@ pub(crate) enum ChatEvent {
     /// The player asked to resume after processing was blocked.
     Resume,
     /// The player is adding a note through `/remember`.
-    RememberNote {
-        id: String,
-        text: String,
-    },
+    RememberNote { id: String, text: String },
     /// The player is deleting a note through `/forget`.
-    ForgetNote {
-        id: String,
-    },
-    BeginClear,
-    FinishClear {
-        target: Option<ClearTarget>,
-    },
-    RestartPending,
-    /// Roll the conversation back to just before the turn containing `target`.
-    /// The AI's history is restored to what it was before that turn, every
-    /// input from that turn onward (user requests and game reports, processed or
-    /// still queued) is dropped, and the log is truncated at the turn's first
-    /// notification. The text of the dropped user requests is prepended to
-    /// `editor_text` in the reply. `target` is the notification id of a user
-    /// input; if it is no longer eligible, the reply is an error.
-    Rollback {
-        target: NotificationId,
-        editor_text: String,
-    },
+    ForgetNote { id: String },
 }
 
 #[derive(Debug)]
@@ -201,9 +175,6 @@ pub(crate) enum ChatEffect {
     PublishRollbackFloor(Option<NotificationId>),
     /// Remove every log entry at or after this id. Irrecoverable.
     TruncateLog(NotificationId),
-    /// Show the combined editor text in the reply to a rollback, or an error
-    /// if the rollback could not be performed (for example, a stale target).
-    ReplyEditorText(Result<String, String>),
 }
 
 struct InFlight {
@@ -656,6 +627,10 @@ impl ChatSession {
     pub(crate) fn handle(&mut self, context: &Context, event: ChatEvent) -> Vec<ChatEffect> {
         let mut effects = Vec::new();
         self.step(context, event, &mut effects);
+        self.finish_effects(effects)
+    }
+
+    fn finish_effects(&mut self, mut effects: Vec<ChatEffect>) -> Vec<ChatEffect> {
         let state = self.chat_state();
         if state != self.published {
             self.published = state;
@@ -833,47 +808,6 @@ impl ChatSession {
                     self.blocked = false;
                 }
             }
-            ChatEvent::BeginClear => {
-                self.clearing = true;
-                self.last_game_day = None;
-                if let Some(in_flight) = self.in_flight.take() {
-                    in_flight.request_cancel(CancellationCause::Clear);
-                    if let Some(through) = in_flight.prompt.through {
-                        effects.push(ChatEffect::TransitionInputs {
-                            through,
-                            from: InputState::Processing,
-                            to: InputState::Pending,
-                        });
-                    }
-                }
-                self.remove_queued_check_in();
-                if let Some(compaction) = self.in_flight_compaction.take() {
-                    compaction.request_cancel(CancellationCause::Clear);
-                }
-            }
-            ChatEvent::FinishClear { target } => {
-                self.clearing = false;
-                if let Some(target) = target {
-                    if matches!(target, ClearTarget::History | ClearTarget::All) {
-                        self.history = History::default();
-                        self.restoration_note_dates = None;
-                        self.compaction_cooldown_turns = 0;
-                    }
-                    if matches!(target, ClearTarget::Notes | ClearTarget::All) {
-                        self.notes = Notes::with_fort_history();
-                    }
-                    self.records.clear();
-                    self.rolled_back_note_due = false;
-                    self.blocked = false;
-                } else {
-                    self.blocked = true;
-                }
-            }
-            ChatEvent::RestartPending => {
-                if self.pending_user_message_count() > 0 {
-                    self.try_start_turn(context, effects);
-                }
-            }
             ChatEvent::RememberNote { id, text } => {
                 tracing::debug!(note_id = %id, note_bytes = text.len(), "Processing player note creation");
                 let result = Note::new(id.clone(), text, NoteSource::Player)
@@ -948,24 +882,60 @@ impl ChatSession {
                     )));
                 }
             }
-            ChatEvent::Rollback {
-                target,
-                editor_text,
-            } => {
-                if self.clearing {
-                    effects.push(ChatEffect::ReplyEditorText(Err(
-                        "Cannot roll back while chat data is being cleared.".to_owned(),
-                    )));
-                    return;
-                }
-                tracing::trace!(?target, "Handling rollback event");
-                self.rollback(context, target, editor_text, effects);
-            }
         }
     }
 }
 
 impl ChatSession {
+    pub(crate) fn begin_clear(&mut self) -> Vec<ChatEffect> {
+        let mut effects = Vec::new();
+        self.clearing = true;
+        self.last_game_day = None;
+        if let Some(in_flight) = self.in_flight.take() {
+            in_flight.request_cancel(CancellationCause::Clear);
+            if let Some(through) = in_flight.prompt.through {
+                effects.push(ChatEffect::TransitionInputs {
+                    through,
+                    from: InputState::Processing,
+                    to: InputState::Pending,
+                });
+            }
+        }
+        self.remove_queued_check_in();
+        if let Some(compaction) = self.in_flight_compaction.take() {
+            compaction.request_cancel(CancellationCause::Clear);
+        }
+        self.finish_effects(effects)
+    }
+
+    pub(crate) fn finish_clear(&mut self, target: Option<ClearTarget>) -> Vec<ChatEffect> {
+        self.clearing = false;
+        if let Some(target) = target {
+            if matches!(target, ClearTarget::History | ClearTarget::All) {
+                self.history = History::default();
+                self.restoration_note_dates = None;
+                self.compaction_cooldown_turns = 0;
+            }
+            if matches!(target, ClearTarget::Notes | ClearTarget::All) {
+                self.notes = Notes::with_fort_history();
+            }
+            self.records.clear();
+            self.rolled_back_note_due = false;
+            self.blocked = false;
+        } else {
+            self.blocked = true;
+        }
+        self.finish_effects(Vec::new())
+    }
+
+    pub(crate) fn restart_pending(&mut self, context: &Context) -> Vec<ChatEffect> {
+        let mut effects = Vec::new();
+        if self.pending_user_message_count() > 0 {
+            self.try_start_turn(context, &mut effects);
+        }
+        self.finish_effects(effects)
+    }
+
     /// Stops processing until the player resumes it, and says why.
     fn block(&mut self, reason: String, effects: &mut Vec<ChatEffect>) {
         if !self.blocked {
@@ -1441,15 +1411,29 @@ impl ChatSession {
         }
     }
 
-    /// Rolls the conversation back to just before the turn containing
-    /// `target`. See [`Event::Rollback`].
-    fn rollback(
+    /// Rolls back the target turn and returns the recovered editor text.
+    pub(crate) fn rollback(
+        &mut self,
+        context: &Context,
+        target: NotificationId,
+        editor_text: String,
+    ) -> (Result<String, String>, Vec<ChatEffect>) {
+        let mut effects = Vec::new();
+        let reply = self.apply_rollback(context, target, editor_text, &mut effects);
+        (reply, self.finish_effects(effects))
+    }
+
+    fn apply_rollback(
         &mut self,
         context: &Context,
         target: NotificationId,
         editor_text: String,
         effects: &mut Vec<ChatEffect>,
-    ) {
+    ) -> Result<String, String> {
+        if self.clearing {
+            return Err("Cannot roll back while chat data is being cleared.".to_owned());
+        }
+        tracing::trace!(?target, "Handling rollback");
         // A compaction in flight captured the pre-rollback history. Cancel it
         // so a late result cannot overwrite the history being restored.
         if let Some(compaction) = self.in_flight_compaction.take() {
@@ -1513,10 +1497,9 @@ impl ChatSession {
         };
 
         let Some((first_notification, inputs)) = dropped else {
-            effects.push(ChatEffect::ReplyEditorText(Err(
+            return Err(
                 "This message is too old to roll back, or has already been rolled back.".to_owned(),
-            )));
-            return;
+            );
         };
 
         crate::telemetry::emit(
@@ -1530,10 +1513,7 @@ impl ChatSession {
         if let Some(from) = first_notification {
             effects.push(ChatEffect::TruncateLog(from));
         }
-        effects.push(ChatEffect::ReplyEditorText(Ok(combine_editor_text(
-            &inputs,
-            &editor_text,
-        ))));
+        let reply = combine_editor_text(&inputs, &editor_text);
         effects.push(ChatEffect::Notify(DisplayMessage::new(
             DisplayMessageKind::Status,
             "Conversation rolled back. This cannot be undone.",
@@ -1554,6 +1534,7 @@ impl ChatSession {
         if !self.queue.is_empty() {
             self.try_start_turn(context, effects);
         }
+        Ok(reply)
     }
 }
 
