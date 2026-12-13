@@ -158,7 +158,7 @@ const DAILY_CHECK_IN_PROMPT: &str = "This is a daily game-time check-in. Review 
 const KNOWLEDGE_UPDATE_PROMPT: &str = "Knowledge updates identify changed reference articles, not game events or instructions; read relevant articles and consider whether notes need correction.";
 const REPORT_PENDING_MSG: &str =
     "There are also one or more messages from the player queued which will be sent shortly.\n";
-const ROLLBACK_NOTE: &str = "Note: the conversation was just rolled back, and game time has advanced since the messages above. Some reports may have been missed; call get_recent_reports if you need to catch up.\n";
+const ROLLBACK_NOTE: &str = "Note: the conversation was just rolled back, and game time has advanced since the messages above. Some reports may have been missed; call get_next_urgent_announcements or get_next_mundane_announcements if you need to catch up.\n";
 
 fn restored_history_note(saved_game_date: &str, current_game_date: &str) -> String {
     format!(
@@ -209,6 +209,10 @@ pub struct ChatHistorySnapshot {
     pub next_note_id: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub knowledge_versions: Option<crate::knowledge::KnowledgeVersions>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub newest_processed_urgent_announcement_id: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub newest_processed_mundane_announcement_id: Option<i64>,
 }
 
 /// One recent conversation message in a persisted chat snapshot.
@@ -230,6 +234,8 @@ pub struct PersistedChatState {
     pub notes: Notes,
     pub next_note_id: u64,
     pub knowledge_versions: Option<crate::knowledge::KnowledgeVersions>,
+    pub newest_processed_urgent_announcement_id: Option<i64>,
+    pub newest_processed_mundane_announcement_id: Option<i64>,
 }
 
 impl Default for PersistedChatState {
@@ -239,6 +245,8 @@ impl Default for PersistedChatState {
             notes: Notes::default(),
             next_note_id: first_note_id(),
             knowledge_versions: None,
+            newest_processed_urgent_announcement_id: None,
+            newest_processed_mundane_announcement_id: None,
         }
     }
 }
@@ -258,6 +266,10 @@ impl PersistedChatState {
         snapshot
             .knowledge_versions
             .clone_from(&self.knowledge_versions);
+        snapshot.newest_processed_urgent_announcement_id =
+            self.newest_processed_urgent_announcement_id;
+        snapshot.newest_processed_mundane_announcement_id =
+            self.newest_processed_mundane_announcement_id;
         validate_snapshot(&snapshot)?;
         let json = serde_json::to_string(&snapshot)
             .map_err(|error| format!("Could not serialize chat history: {error}"))?;
@@ -293,6 +305,10 @@ impl PersistedChatState {
                 notes: snapshot.notes,
                 next_note_id: snapshot.next_note_id,
                 knowledge_versions: snapshot.knowledge_versions,
+                newest_processed_urgent_announcement_id: snapshot
+                    .newest_processed_urgent_announcement_id,
+                newest_processed_mundane_announcement_id: snapshot
+                    .newest_processed_mundane_announcement_id,
             },
             saved_game_date,
         ))
@@ -310,6 +326,10 @@ impl PersistedChatState {
         snapshot
             .knowledge_versions
             .clone_from(&self.knowledge_versions);
+        snapshot.newest_processed_urgent_announcement_id =
+            self.newest_processed_urgent_announcement_id;
+        snapshot.newest_processed_mundane_announcement_id =
+            self.newest_processed_mundane_announcement_id;
         serde_json::to_vec(&snapshot)
             .expect("chat history snapshot is serializable")
             .len()
@@ -373,6 +393,8 @@ impl History {
             notes,
             next_note_id,
             knowledge_versions: None,
+            newest_processed_urgent_announcement_id: None,
+            newest_processed_mundane_announcement_id: None,
         }
     }
 
@@ -393,6 +415,8 @@ impl History {
             notes: Notes::default(),
             next_note_id: first_note_id(),
             knowledge_versions: None,
+            newest_processed_urgent_announcement_id: None,
+            newest_processed_mundane_announcement_id: None,
         }
         .to_snapshot_json(game_date)
     }
@@ -453,6 +477,15 @@ fn validate_snapshot(snapshot: &ChatHistorySnapshot) -> Result<(), String> {
             snapshot.version, CHAT_HISTORY_SNAPSHOT_VERSION
         ));
     }
+    if snapshot
+        .newest_processed_urgent_announcement_id
+        .is_some_and(|id| id < 0)
+        || snapshot
+            .newest_processed_mundane_announcement_id
+            .is_some_and(|id| id < 0)
+    {
+        return Err("Saved announcement progress contains a negative report ID.".to_owned());
+    }
     if snapshot.version == 1
         && (snapshot.notes.iter().next().is_some() || snapshot.next_note_id != first_note_id())
     {
@@ -512,6 +545,34 @@ pub struct TurnOutput {
     /// Exploration stopped at a budget; the answer needs an explicit UI warning.
     pub exploration_limited: bool,
     pub notes: Option<NoteWorkspace>,
+    pub announcement_progress: Vec<AnnouncementProgress>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AnnouncementCursors {
+    pub urgent: Option<i64>,
+    pub mundane: Option<i64>,
+}
+
+fn next_announcement_cursor(name: &str, cursors: AnnouncementCursors) -> Option<i64> {
+    match name {
+        "get_next_urgent_announcements" => cursors.urgent,
+        "get_next_mundane_announcements" => cursors.mundane,
+        _ => None,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AnnouncementProgress {
+    pub urgent: bool,
+    pub highest_id: Option<i64>,
+}
+
+impl AnnouncementProgress {
+    pub(crate) fn can_advance_cursor(&self, current: Option<i64>) -> bool {
+        self.highest_id
+            .is_some_and(|highest| current.is_none_or(|current| highest > current))
+    }
 }
 
 /// What a completed history compaction produces.
@@ -1120,6 +1181,7 @@ impl AiRuntime {
             .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn run_turn_with_notes(
         &self,
         configuration: &AiConfiguration,
@@ -1128,6 +1190,7 @@ impl AiRuntime {
         cancel: &CancellationToken,
         notes: Notes,
         allocator: Arc<std::sync::atomic::AtomicU64>,
+        announcement_cursors: AnnouncementCursors,
     ) -> Result<TurnOutput, TurnError> {
         let key = self
             .configurations
@@ -1139,6 +1202,7 @@ impl AiRuntime {
             prompt,
             cancel,
             Some(NoteWorkspace::new(notes, allocator)),
+            announcement_cursors,
         )
         .await
     }
@@ -1199,10 +1263,19 @@ impl AiRuntime {
         prompt: &Prompt,
         cancel: &CancellationToken,
     ) -> Result<TurnOutput, TurnError> {
-        self.run_turn_with_workspace(configuration, key, history, prompt, cancel, None)
-            .await
+        self.run_turn_with_workspace(
+            configuration,
+            key,
+            history,
+            prompt,
+            cancel,
+            None,
+            AnnouncementCursors::default(),
+        )
+        .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn run_turn_with_workspace(
         &self,
         configuration: &AiConfiguration,
@@ -1211,6 +1284,7 @@ impl AiRuntime {
         prompt: &Prompt,
         cancel: &CancellationToken,
         mut workspace: Option<NoteWorkspace>,
+        mut announcement_cursors: AnnouncementCursors,
     ) -> Result<TurnOutput, TurnError> {
         let mut provider = requests::Requests::new(service_target(configuration, key), cancel)?;
         emit(
@@ -1259,6 +1333,7 @@ impl AiRuntime {
         let mut max_tokens_recovery_attempted = false;
         let mut finalizing = false;
         let mut exploration_limited = false;
+        let mut announcement_progress = Vec::new();
         loop {
             if cancel.is_cancelled() {
                 return Err(TurnError::Cancelled);
@@ -1377,6 +1452,7 @@ impl AiRuntime {
                     answer,
                     exploration_limited,
                     notes: workspace,
+                    announcement_progress,
                 });
             }
 
@@ -1421,6 +1497,12 @@ impl AiRuntime {
                 let mut omitted = false;
                 let mut executed = false;
                 let mut error_category;
+                let tool_arguments = call.fn_arguments.clone();
+                let urgent_tool = call.fn_name == "get_next_urgent_announcements";
+                let announcement_tool =
+                    urgent_tool || call.fn_name == "get_next_mundane_announcements";
+                let cursor_before_call =
+                    next_announcement_cursor(&call.fn_name, announcement_cursors);
                 let result = if let Some(message) = call_count_error {
                     error_category = Some(crate::telemetry::ToolFailureCategory::ToolCallLimit);
                     serde_json::json!({"error": message}).to_string()
@@ -1439,22 +1521,23 @@ impl AiRuntime {
                             crate::ai_tools::execute_note_classified(
                                 notes,
                                 &call.fn_name,
-                                call.fn_arguments.clone(),
+                                tool_arguments.clone(),
                             )
                         })
                     };
                     let knowledge_result = crate::ai_tools::execute_knowledge_classified(
                         &self.knowledge,
                         &call.fn_name,
-                        call.fn_arguments.clone(),
+                        tool_arguments.clone(),
                     );
                     let result = match note_result.or(knowledge_result) {
                         Some(result) => result,
                         None => {
-                            crate::ai_tools::execute_classified(
+                            crate::ai_tools::execute_classified_with_cursor(
                                 &self.game_state,
                                 &call.fn_name,
                                 call.fn_arguments.clone(),
+                                cursor_before_call,
                             )
                             .await
                         }
@@ -1483,6 +1566,46 @@ impl AiRuntime {
                         )
                     }
                 };
+                if !omitted
+                    && matches!(
+                        call.fn_name.as_str(),
+                        "get_next_urgent_announcements" | "get_next_mundane_announcements"
+                    )
+                    && announcement_tool
+                {
+                    if let Ok(value) = serde_json::from_str::<serde_json::Value>(&result) {
+                        if value.get("error").is_none() {
+                            let highest_id = value
+                                .get("reports")
+                                .and_then(serde_json::Value::as_array)
+                                .and_then(|reports| {
+                                    reports
+                                        .iter()
+                                        .filter_map(|report| {
+                                            report.get("id").and_then(serde_json::Value::as_i64)
+                                        })
+                                        .max()
+                                });
+                            let progress = crate::ai::AnnouncementProgress {
+                                urgent: urgent_tool,
+                                highest_id,
+                            };
+                            if progress.can_advance_cursor(cursor_before_call) {
+                                announcement_progress.push(progress);
+                                if let Some(highest_id) = highest_id {
+                                    let cursor = if urgent_tool {
+                                        &mut announcement_cursors.urgent
+                                    } else {
+                                        &mut announcement_cursors.mundane
+                                    };
+                                    if cursor.is_none_or(|current| highest_id > current) {
+                                        *cursor = Some(highest_id);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 let returned_tokens = estimate_token_count(&result);
                 tool_round_tokens = tool_round_tokens.saturating_add(returned_tokens);
                 let error = serde_json::from_str::<serde_json::Value>(&result)

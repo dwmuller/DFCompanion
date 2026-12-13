@@ -79,7 +79,7 @@ impl ToolOutput {
     }
 }
 
-type Handler = Box<dyn Fn(&GameState, Value) -> ToolOutput + Send + Sync>;
+type Handler = Box<dyn Fn(&GameState, Value, Option<i64>) -> ToolOutput + Send + Sync>;
 
 struct ToolSpec {
     name: &'static str,
@@ -132,6 +132,22 @@ fn tool_with_validation<A: DeserializeOwned>(
     validate: impl Fn(&A) -> Result<(), String> + Send + Sync + 'static,
     run: impl Fn(&GameState, A) -> Result<Value, String> + Send + Sync + 'static,
 ) -> ToolSpec {
+    tool_with_cursor_validation(
+        name,
+        description,
+        properties,
+        validate,
+        move |game, args, _| run(game, args),
+    )
+}
+
+fn tool_with_cursor_validation<A: DeserializeOwned>(
+    name: &'static str,
+    description: &'static str,
+    properties: Value,
+    validate: impl Fn(&A) -> Result<(), String> + Send + Sync + 'static,
+    run: impl Fn(&GameState, A, Option<i64>) -> Result<Value, String> + Send + Sync + 'static,
+) -> ToolSpec {
     let constraints = properties.clone();
     ToolSpec {
         name,
@@ -141,7 +157,7 @@ fn tool_with_validation<A: DeserializeOwned>(
             "properties": properties,
             "additionalProperties": false,
         }),
-        handler: Box::new(move |game, arguments| {
+        handler: Box::new(move |game, arguments, announcement_cursor| {
             // Arguments are validated first so bad calls fail the same way
             // regardless of game state. Every current tool reads fort data, so
             // the fortress gate and session check apply to all of them.
@@ -165,7 +181,7 @@ fn tool_with_validation<A: DeserializeOwned>(
             if let Err(error) = game.check_session() {
                 return ToolOutput::error(ToolFailureCategory::SessionCheck, error);
             }
-            ToolOutput::from_result(run(game, parsed))
+            ToolOutput::from_result(run(game, parsed, announcement_cursor))
         }),
     }
 }
@@ -183,7 +199,7 @@ fn validate_constraints(name: &str, properties: &Value, arguments: &Value) -> Re
             continue;
         }
         // An empty report category is an existing alias for no filter.
-        if !(name == "get_recent_reports" && field == "category" && value == "") {
+        if !(name == "get_recent_announcements" && field == "category" && value == "") {
             validate_enum(field, value, schema)?;
         }
         if let Some(number) = value
@@ -245,7 +261,7 @@ fn note_tool(
         name,
         description,
         schema: json!({"type": "object", "properties": properties, "required": required, "additionalProperties": false}),
-        handler: Box::new(|_, _| {
+        handler: Box::new(|_, _, _| {
             ToolOutput::error(
                 ToolFailureCategory::UnavailableContext,
                 "Note tools are available only during an AI turn.",
@@ -511,6 +527,10 @@ fn with_compact_paging(properties: Value) -> Value {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct EmptyArgs {}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SearchItemsArgs {
     #[serde(default)]
     offset: usize,
@@ -530,6 +550,7 @@ struct ReportsArgs {
     category: Option<String>,
     since_id: Option<i64>,
     until_id: Option<i64>,
+    before_id: Option<i64>,
 }
 
 fn default_report_limit() -> usize {
@@ -725,6 +746,75 @@ fn registry() -> &'static [ToolSpec] {
                         args.unit_id,
                         args.offset,
                         args.limit,
+                    )
+                },
+            ),
+            tool_with_cursor_validation(
+                "get_next_mundane_announcements",
+                "Return the next page of unprocessed non-urgent announcements, oldest first. Call again while `has_more` is true to drain the backlog.",
+                json!({}),
+                |_: &EmptyArgs| Ok(()),
+                |game, _: EmptyArgs, cursor| {
+                    game.next_mundane_announcements(DEFAULT_REPORT_LIMIT, cursor)
+                },
+            ),
+            tool_with_validation(
+                "get_recent_announcements",
+                "Search announcement history using optional filters, newest first. Use `before_id` to page toward older results; this query never advances processed cursors.",
+                json!({
+                    "limit": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": MAX_REPORTS,
+                        "description": "Maximum number of announcements to return. Defaults to 10."
+                    },
+                    "from": {
+                        "type": "string",
+                        "description": "Only return announcements at or after this game date (inclusive)."
+                    },
+                    "to": {
+                        "type": "string",
+                        "description": "Only return announcements at or before this game date (inclusive)."
+                    },
+                    "category": {
+                        "type": "string",
+                        "enum": ["death", "combat", "mood", "arrivals", "jobs", "mining", "population", "environment", "other"],
+                        "description": "Only return announcements in this category."
+                    },
+                    "since_id": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Only return announcements with an id greater than this (exclusive)."
+                    },
+                    "until_id": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Only return announcements with an id up to and including this one."
+                    },
+                    "before_id": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "For newest-first pagination, only return announcements with an id lower than this (exclusive). Use the previous page's oldest_id."
+                    }
+                }),
+                |args: &ReportsArgs| {
+                    for (name, value) in [("from", args.from.as_deref()), ("to", args.to.as_deref())] {
+                        if let Some(value) = value.filter(|value| !value.is_empty()) {
+                            crate::game_state::validate_game_date(value)
+                                .map_err(|error| format!("Invalid {name}: {error}"))?;
+                        }
+                    }
+                    Ok(())
+                },
+                |game, args: ReportsArgs| {
+                    game.recent_announcements(
+                        args.limit,
+                        args.from.as_deref(),
+                        args.to.as_deref(),
+                        args.category.as_deref(),
+                        args.since_id,
+                        args.until_id,
+                        args.before_id,
                     )
                 },
             ),
@@ -1057,58 +1147,13 @@ fn registry() -> &'static [ToolSpec] {
                     )
                 },
             ),
-            tool_with_validation(
-                "get_recent_reports",
-                "Get in-game announcements; death announcements can be delayed or absent, so they are not a complete record of deaths. Returns the newest `limit` announcements, optionally restricted to a game-date range. Each report has a unique, increasing `id`, and the result includes `latest_id`; use `since_id` (and `until_id`) to fetch exactly the reports after a known id, for example to check for new reports or to confirm none were missed. Dates are written YYYY-MM-DD or YYYY-MM-DD:T, where T is the tick within the day (0-1199); a date without ticks covers the whole day. This is read-only.",
-                json!({
-                    "limit": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": MAX_REPORTS,
-                        "description": "Maximum number of reports to return (the newest ones in range). Defaults to 10."
-                    },
-                    "from": {
-                        "type": "string",
-                        "description": "Only return reports at or after this game date (inclusive), e.g. 254-06-01 or 254-06-01:600."
-                    },
-                    "to": {
-                        "type": "string",
-                        "description": "Only return reports at or before this game date (inclusive)."
-                    },
-                    "since_id": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "description": "Only return reports with an id greater than this (exclusive). When given, the OLDEST matching reports are returned, so repeating the call with the last returned id as since_id pages forward without gaps. Use the `latest_id` field of a result as the starting point for later checks."
-                    },
-                    "until_id": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "description": "Only return reports with an id up to and including this one."
-                    },
-                    "category": {
-                        "type": "string",
-                        "enum": ["death", "combat", "mood", "arrivals", "jobs", "mining", "population", "environment", "other"],
-                        "description": "Only return reports of this category: death (citizen/pet deaths), combat (ambushes, sieges, attacks, thefts), mood (strange moods, berserk, stress), arrivals (migrants, caravans, visitors), jobs (cancelled jobs, quotas, masterworks, artifacts), mining (ore and gem strikes, discoveries), population (births, military and noble changes), environment (weather, seasons)."
-                    }
-                }),
-                |args: &ReportsArgs| {
-                    for (name, value) in [("from", args.from.as_deref()), ("to", args.to.as_deref())] {
-                        if let Some(value) = value.filter(|value| !value.is_empty()) {
-                            crate::game_state::validate_game_date(value)
-                                .map_err(|error| format!("Invalid {name}: {error}"))?;
-                        }
-                    }
-                    Ok(())
-                },
-                |game, args: ReportsArgs| {
-                    game.recent_reports(
-                        args.limit,
-                        args.from.as_deref(),
-                        args.to.as_deref(),
-                        args.category.as_deref(),
-                        args.since_id,
-                        args.until_id,
-                    )
+            tool_with_cursor_validation(
+                "get_next_urgent_announcements",
+                "Return the next page of unprocessed urgent announcements, oldest first. Call again while `has_more` is true to drain the backlog.",
+                json!({}),
+                |_: &EmptyArgs| Ok(()),
+                |game, _: EmptyArgs, cursor| {
+                    game.next_urgent_announcements(DEFAULT_REPORT_LIMIT, cursor)
                 },
             ),
         ]
@@ -1213,7 +1258,9 @@ pub(crate) fn is_inspection_tool(name: &str) -> bool {
             | "get_dfhack_automation"
             | "get_strange_moods"
             | "search_items"
-            | "get_recent_reports"
+            | "get_next_urgent_announcements"
+            | "get_next_mundane_announcements"
+            | "get_recent_announcements"
     )
 }
 
@@ -1439,7 +1486,12 @@ fn parse_args<T: DeserializeOwned>(arguments: Value) -> Result<T, String> {
     serde_json::from_value(arguments).map_err(|error| format!("Invalid tool arguments: {error}"))
 }
 
-async fn run(game_state: &GameState, name: &str, arguments: Value) -> ToolOutput {
+async fn run(
+    game_state: &GameState,
+    name: &str,
+    arguments: Value,
+    announcement_cursor: Option<i64>,
+) -> ToolOutput {
     let Some(spec) = registry().iter().find(|spec| spec.name == name) else {
         return ToolOutput::error(
             ToolFailureCategory::UnknownTool,
@@ -1447,7 +1499,7 @@ async fn run(game_state: &GameState, name: &str, arguments: Value) -> ToolOutput
         );
     };
     match game_state
-        .run(move |game| Ok((spec.handler)(game, arguments)))
+        .run(move |game| Ok((spec.handler)(game, arguments, announcement_cursor)))
         .await
     {
         Ok(output) => output,
@@ -1470,6 +1522,15 @@ pub(crate) async fn execute_classified(
     name: &str,
     arguments: Value,
 ) -> ToolOutput {
+    execute_classified_with_cursor(game_state, name, arguments, None).await
+}
+
+pub(crate) async fn execute_classified_with_cursor(
+    game_state: &GameState,
+    name: &str,
+    arguments: Value,
+    announcement_cursor: Option<i64>,
+) -> ToolOutput {
     if name == "tool_help" {
         return execute_help(arguments);
     }
@@ -1479,7 +1540,7 @@ pub(crate) async fn execute_classified(
             "Note tools are available only during an AI turn.",
         );
     }
-    run(game_state, name, arguments).await
+    run(game_state, name, arguments, announcement_cursor).await
 }
 
 fn execute_help(arguments: Value) -> ToolOutput {

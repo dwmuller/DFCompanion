@@ -80,6 +80,8 @@ struct SplitChatState {
     history: String,
     notes: String,
     knowledge_versions: Option<String>,
+    newest_processed_urgent_announcement_id: Option<i64>,
+    newest_processed_mundane_announcement_id: Option<i64>,
 }
 
 /// Splits a snapshot into history, notebook, and knowledge versions.
@@ -98,11 +100,19 @@ fn split_chat_state(state: &str) -> Result<SplitChatState, String> {
         }
     }
     let knowledge_versions = history.remove("knowledge_versions").map(|v| v.to_string());
+    let newest_processed_urgent_announcement_id = history
+        .remove("newest_processed_urgent_announcement_id")
+        .and_then(|v| v.as_i64());
+    let newest_processed_mundane_announcement_id = history
+        .remove("newest_processed_mundane_announcement_id")
+        .and_then(|v| v.as_i64());
     Ok(SplitChatState {
         game_date,
         history: serde_json::Value::Object(history).to_string(),
         notes: serde_json::Value::Object(notes).to_string(),
         knowledge_versions,
+        newest_processed_urgent_announcement_id,
+        newest_processed_mundane_announcement_id,
     })
 }
 
@@ -113,6 +123,8 @@ fn merge_chat_state(
     history: Option<&str>,
     notes: Option<&str>,
     knowledge_versions: Option<&str>,
+    newest_processed_urgent_announcement_id: Option<i64>,
+    newest_processed_mundane_announcement_id: Option<i64>,
 ) -> Result<String, String> {
     let parse =
         |json: &str, what: &str| -> Result<serde_json::Map<String, serde_json::Value>, String> {
@@ -154,6 +166,18 @@ fn merge_chat_state(
         }
         merged.insert("knowledge_versions".to_owned(), value);
     }
+    if let Some(id) = newest_processed_urgent_announcement_id {
+        merged.insert(
+            "newest_processed_urgent_announcement_id".to_owned(),
+            serde_json::json!(id),
+        );
+    }
+    if let Some(id) = newest_processed_mundane_announcement_id {
+        merged.insert(
+            "newest_processed_mundane_announcement_id".to_owned(),
+            serde_json::json!(id),
+        );
+    }
     Ok(serde_json::Value::Object(merged).to_string())
 }
 
@@ -172,6 +196,8 @@ fn decode_chat_state(reply: &str) -> Result<Option<String>, String> {
             chat_history: Option<String>,
             chat_notes: Option<String>,
             knowledge_versions: Option<String>,
+            newest_processed_urgent_announcement_id: Option<i64>,
+            newest_processed_mundane_announcement_id: Option<i64>,
         }
         let parts: Parts = serde_json::from_str(split)
             .map_err(|error| format!("Saved chat state is malformed: {error}"))?;
@@ -182,7 +208,12 @@ fn decode_chat_state(reply: &str) -> Result<Option<String>, String> {
         };
         let history = decode(parts.chat_history)?;
         let notes = decode(parts.chat_notes)?;
-        if history.is_none() && notes.is_none() && parts.knowledge_versions.is_none() {
+        if history.is_none()
+            && notes.is_none()
+            && parts.knowledge_versions.is_none()
+            && parts.newest_processed_urgent_announcement_id.is_none()
+            && parts.newest_processed_mundane_announcement_id.is_none()
+        {
             return Ok(None);
         }
         return merge_chat_state(
@@ -190,6 +221,8 @@ fn decode_chat_state(reply: &str) -> Result<Option<String>, String> {
             history.as_deref(),
             notes.as_deref(),
             parts.knowledge_versions.as_deref(),
+            parts.newest_processed_urgent_announcement_id,
+            parts.newest_processed_mundane_announcement_id,
         )
         .map(Some);
     }
@@ -864,6 +897,14 @@ impl GameState {
                         history.clone(),
                         notes.clone(),
                         split.knowledge_versions.clone().unwrap_or_default(),
+                        split
+                            .newest_processed_urgent_announcement_id
+                            .map(|id| id.to_string())
+                            .unwrap_or_default(),
+                        split
+                            .newest_processed_mundane_announcement_id
+                            .map(|id| id.to_string())
+                            .unwrap_or_default(),
                     ],
                 })
             })?
@@ -1423,12 +1464,42 @@ impl GameState {
         Ok(result)
     }
 
-    /// Returns the newest `limit` announcements, oldest first, optionally
-    /// restricted to the inclusive game-date range `from`..`to`
-    /// ("YYYY-MM-DD" or "YYYY-MM-DD:T") and to report ids in
-    /// `since_id < id <= until_id`. With `since_id`, returns the oldest
-    /// `limit` matches instead, so callers can page forward without gaps.
-    pub fn recent_reports(
+    pub fn next_urgent_announcements(
+        &self,
+        limit: usize,
+        since_id: Option<i64>,
+    ) -> Result<Value, String> {
+        self.announcement_reports(
+            "next_urgent_announcements",
+            limit,
+            None,
+            None,
+            None,
+            since_id,
+            None,
+            None,
+        )
+    }
+
+    pub fn next_mundane_announcements(
+        &self,
+        limit: usize,
+        since_id: Option<i64>,
+    ) -> Result<Value, String> {
+        self.announcement_reports(
+            "next_mundane_announcements",
+            limit,
+            None,
+            None,
+            None,
+            since_id,
+            None,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn recent_announcements(
         &self,
         limit: usize,
         from: Option<&str>,
@@ -1436,6 +1507,31 @@ impl GameState {
         category: Option<&str>,
         since_id: Option<i64>,
         until_id: Option<i64>,
+        before_id: Option<i64>,
+    ) -> Result<Value, String> {
+        self.announcement_reports(
+            "recent_announcements",
+            limit,
+            from,
+            to,
+            category,
+            since_id,
+            until_id,
+            before_id,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn announcement_reports(
+        &self,
+        kind: &str,
+        limit: usize,
+        from: Option<&str>,
+        to: Option<&str>,
+        category: Option<&str>,
+        since_id: Option<i64>,
+        until_id: Option<i64>,
+        before_id: Option<i64>,
     ) -> Result<Value, String> {
         if !(1..=MAX_REPORTS).contains(&limit) {
             return Err(format!(
@@ -1447,28 +1543,46 @@ impl GameState {
                 validate_game_date(value).map_err(|error| format!("Invalid {name}: {error}"))?;
             }
         }
+        for (name, value) in [
+            ("since_id", since_id),
+            ("until_id", until_id),
+            ("before_id", before_id),
+        ] {
+            if value.is_some_and(|id| id < 0) {
+                return Err(format!("{name} must be non-negative."));
+            }
+        }
+        let lua_arguments = match kind {
+            "next_urgent_announcements" | "next_mundane_announcements" => vec![
+                limit.to_string(),
+                since_id.map(|id| id.to_string()).unwrap_or_default(),
+            ],
+            "recent_announcements" => vec![
+                limit.to_string(),
+                from.unwrap_or_default().to_owned(),
+                to.unwrap_or_default().to_owned(),
+                category.unwrap_or_default().to_owned(),
+                since_id.map(|id| id.to_string()).unwrap_or_default(),
+                until_id.map(|id| id.to_string()).unwrap_or_default(),
+                before_id.map(|id| id.to_string()).unwrap_or_default(),
+            ],
+            _ => return Err(format!("Unknown announcement query: {kind}.")),
+        };
         let reply = self
             .with_client(
-                "Could not retrieve game reports (is the DFCompanion Lua module installed?)",
+                "Could not retrieve game announcements (is the DFCompanion Lua module installed?)",
                 |client| {
                     client.core().run_lua(CoreRunLuaRequest {
                         module: LUA_MODULE.to_owned(),
-                        function: "recent_reports".to_owned(),
-                        arguments: self.with_session(vec![
-                            limit.to_string(),
-                            from.unwrap_or_default().to_owned(),
-                            to.unwrap_or_default().to_owned(),
-                            category.unwrap_or_default().to_owned(),
-                            since_id.map(|id| id.to_string()).unwrap_or_default(),
-                            until_id.map(|id| id.to_string()).unwrap_or_default(),
-                        ]),
+                        function: kind.to_owned(),
+                        arguments: self.with_session(lua_arguments.clone()),
                     })
                 },
             )?
             .reply
             .value;
         serde_json::from_str(&reply.concat())
-            .map_err(|error| format!("Could not parse the game reports: {error}"))
+            .map_err(|error| format!("Could not parse game announcement reply: {error}"))
     }
 
     /// Returns food and drink stocks with rough days of supply (see

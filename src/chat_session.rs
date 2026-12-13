@@ -96,6 +96,11 @@ pub(crate) enum ChatEvent {
         changes: crate::knowledge::KnowledgeChanges,
         id: Option<NotificationId>,
     },
+    /// A chat snapshot finished saving in the current fortress.
+    ChatStateSaved {
+        state: PersistedChatState,
+        success: bool,
+    },
     /// The time to flush game reports arrived. See [`Session::flush_deadline`].
     FlushDue,
     /// The time for a periodic check arrived. See [`Session::check_deadline`].
@@ -171,6 +176,7 @@ pub(crate) enum ChatEffect {
         prompt: Prompt,
         cancel: CancellationToken,
         notes: Notes,
+        announcement_cursors: crate::ai::AnnouncementCursors,
     },
     /// Replace older history with an AI-written summary. Report its end with
     /// [`Event::CompactionFinished`] and the same `compaction_id`. Cancelled
@@ -250,6 +256,8 @@ struct TurnRecord {
     history_before: History,
     notes_before: Notes,
     knowledge_before: Option<Arc<crate::knowledge::KnowledgeVersions>>,
+    newest_processed_urgent_announcement_id_before: Option<i64>,
+    newest_processed_mundane_announcement_id_before: Option<i64>,
 }
 
 impl TurnRecord {
@@ -277,6 +285,11 @@ pub(crate) struct ChatSession {
     history: History,
     notes: Notes,
     knowledge_versions: Option<Arc<crate::knowledge::KnowledgeVersions>>,
+    newest_processed_urgent_announcement_id: Option<i64>,
+    newest_processed_mundane_announcement_id: Option<i64>,
+    saved_newest_processed_urgent_announcement_id: Option<i64>,
+    saved_newest_processed_mundane_announcement_id: Option<i64>,
+    announcement_progress_unpersisted: bool,
     /// Completed turns, oldest first, for rollback. At most
     /// [`MAX_TURN_RECORDS`].
     records: VecDeque<TurnRecord>,
@@ -321,6 +334,11 @@ impl ChatSession {
             history: History::default(),
             notes: Notes::with_fort_history(),
             knowledge_versions: None,
+            newest_processed_urgent_announcement_id: None,
+            newest_processed_mundane_announcement_id: None,
+            saved_newest_processed_urgent_announcement_id: None,
+            saved_newest_processed_mundane_announcement_id: None,
+            announcement_progress_unpersisted: false,
             records: VecDeque::new(),
             in_flight: None,
             in_flight_compaction: None,
@@ -367,6 +385,18 @@ impl ChatSession {
         self.knowledge_versions.clone()
     }
 
+    pub(crate) fn restore_announcement_progress(
+        &mut self,
+        urgent: Option<i64>,
+        mundane: Option<i64>,
+    ) {
+        self.newest_processed_urgent_announcement_id = urgent;
+        self.newest_processed_mundane_announcement_id = mundane;
+        self.saved_newest_processed_urgent_announcement_id = urgent;
+        self.saved_newest_processed_mundane_announcement_id = mundane;
+        self.announcement_progress_unpersisted = false;
+    }
+
     /// Installs validated chat state for the current site and makes the next
     /// prompt explain the possible gap between the saved and live game dates.
     pub(crate) fn restore_chat_state(
@@ -389,6 +419,8 @@ impl ChatSession {
             notes: self.notes.clone(),
             next_note_id,
             knowledge_versions: self.knowledge_versions.as_deref().cloned(),
+            newest_processed_urgent_announcement_id: self.newest_processed_urgent_announcement_id,
+            newest_processed_mundane_announcement_id: self.newest_processed_mundane_announcement_id,
         }
     }
 
@@ -667,6 +699,30 @@ impl ChatSession {
                 self.queue
                     .push_back(AiInput::KnowledgeUpdate { changes, id });
                 self.schedule_flush(context, "knowledge_update");
+            }
+            ChatEvent::ChatStateSaved { state, success } => {
+                let save_is_current = state.history == self.history
+                    && state.newest_processed_urgent_announcement_id
+                        == self.newest_processed_urgent_announcement_id
+                    && state.newest_processed_mundane_announcement_id
+                        == self.newest_processed_mundane_announcement_id;
+                if success {
+                    self.saved_newest_processed_urgent_announcement_id =
+                        state.newest_processed_urgent_announcement_id;
+                    self.saved_newest_processed_mundane_announcement_id =
+                        state.newest_processed_mundane_announcement_id;
+                    self.announcement_progress_unpersisted = self
+                        .newest_processed_urgent_announcement_id
+                        != self.saved_newest_processed_urgent_announcement_id
+                        || self.newest_processed_mundane_announcement_id
+                            != self.saved_newest_processed_mundane_announcement_id;
+                } else if save_is_current && self.announcement_progress_unpersisted {
+                    self.newest_processed_urgent_announcement_id =
+                        self.saved_newest_processed_urgent_announcement_id;
+                    self.newest_processed_mundane_announcement_id =
+                        self.saved_newest_processed_mundane_announcement_id;
+                    self.announcement_progress_unpersisted = false;
+                }
             }
             ChatEvent::FlushDue => {
                 self.trace_pending_reports(context);
@@ -1017,6 +1073,10 @@ impl ChatSession {
             prompt,
             cancel,
             notes: self.notes.clone(),
+            announcement_cursors: crate::ai::AnnouncementCursors {
+                urgent: self.newest_processed_urgent_announcement_id,
+                mundane: self.newest_processed_mundane_announcement_id,
+            },
         });
     }
 
@@ -1080,11 +1140,40 @@ impl ChatSession {
                 answer,
                 exploration_limited,
                 notes,
+                announcement_progress,
             }) => {
                 let notes_changed = notes.as_ref().is_some_and(|notes| notes.has_changes());
                 let knowledge_before = self.knowledge_versions.clone();
                 let mut knowledge_versions = knowledge_before.clone();
                 let mut knowledge_changed = false;
+                let mut newest_processed_urgent = self.newest_processed_urgent_announcement_id;
+                let mut newest_processed_mundane = self.newest_processed_mundane_announcement_id;
+                let mut announcement_progress_changed = false;
+                for progress in announcement_progress {
+                    let current = if progress.urgent {
+                        newest_processed_urgent
+                    } else {
+                        newest_processed_mundane
+                    };
+                    if !progress.can_advance_cursor(current) {
+                        continue;
+                    }
+                    if let Some(highest) = progress.highest_id {
+                        let updated = match current {
+                            Some(current) => highest > current,
+                            None => true,
+                        };
+                        if updated {
+                            if progress.urgent {
+                                newest_processed_urgent = Some(highest);
+                            } else {
+                                newest_processed_mundane = Some(highest);
+                            }
+                            announcement_progress_changed = true;
+                        }
+                    }
+                }
+                self.announcement_progress_unpersisted |= announcement_progress_changed;
                 for input in self.queue.iter().take(prompt.included_inputs) {
                     if let (AiInput::KnowledgeUpdate { changes, .. }, Some(versions)) =
                         (input, &mut knowledge_versions)
@@ -1122,6 +1211,8 @@ impl ChatSession {
                         notes: committed_notes.clone(),
                         next_note_id: context.next_note_id,
                         knowledge_versions: knowledge_versions.as_deref().cloned(),
+                        newest_processed_urgent_announcement_id: newest_processed_urgent,
+                        newest_processed_mundane_announcement_id: newest_processed_mundane,
                     };
                     if candidate.exceeds_snapshot_limit() {
                         crate::telemetry::emit(
@@ -1151,7 +1242,13 @@ impl ChatSession {
                     history_before,
                     notes_before,
                     knowledge_before,
+                    newest_processed_urgent_announcement_id_before: self
+                        .newest_processed_urgent_announcement_id,
+                    newest_processed_mundane_announcement_id_before: self
+                        .newest_processed_mundane_announcement_id,
                 });
+                self.newest_processed_urgent_announcement_id = newest_processed_urgent;
+                self.newest_processed_mundane_announcement_id = newest_processed_mundane;
                 while self.records.len() > MAX_TURN_RECORDS {
                     self.records.pop_front();
                 }
@@ -1193,12 +1290,17 @@ impl ChatSession {
                     }),
                 );
                 effects.extend(finish_inputs(InputState::Done));
-                let state = self.persisted_state(context.next_note_id);
-                if (is_user_interaction || notes_changed || knowledge_changed)
-                    && !state.exceeds_snapshot_limit()
-                {
+                let mut state = self.persisted_state(context.next_note_id);
+                state.newest_processed_urgent_announcement_id = newest_processed_urgent;
+                state.newest_processed_mundane_announcement_id = newest_processed_mundane;
+                let should_persist = is_user_interaction
+                    || notes_changed
+                    || knowledge_changed
+                    || announcement_progress_changed;
+                let snapshot_too_large = state.exceeds_snapshot_limit();
+                if should_persist && !snapshot_too_large {
                     effects.push(ChatEffect::PersistChatState(state));
-                } else if is_user_interaction {
+                } else if snapshot_too_large && is_user_interaction {
                     effects.push(ChatEffect::Notify(DisplayMessage::new(
                         DisplayMessageKind::Warning,
                         "The chat state was not saved because the combined snapshot exceeds its size limit.",
@@ -1369,6 +1471,11 @@ impl ChatSession {
             let dropped_records = self.records.split_off(index);
             self.history = dropped_records[0].history_before.clone();
             self.knowledge_versions = dropped_records[0].knowledge_before.clone();
+            self.newest_processed_urgent_announcement_id =
+                dropped_records[0].newest_processed_urgent_announcement_id_before;
+            self.newest_processed_mundane_announcement_id =
+                dropped_records[0].newest_processed_mundane_announcement_id_before;
+            self.announcement_progress_unpersisted = false;
             self.notes = self
                 .notes
                 .merged_for_rollback(&dropped_records[0].notes_before);

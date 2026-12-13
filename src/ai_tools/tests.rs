@@ -467,8 +467,12 @@ async fn bad_arguments_are_rejected_before_touching_the_game() {
         ("find_candidates", json!({"sort_by": "skill"})),
         ("find_candidates", json!({"unknown": true})),
         ("get_fortress_overview", json!({"x": 1})),
-        ("get_recent_reports", json!({"limit": 0})),
-        ("get_recent_reports", json!({"from": "not a date"})),
+        ("get_next_urgent_announcements", json!({"limit": 0})),
+        (
+            "get_next_mundane_announcements",
+            json!({"from": "not a date"}),
+        ),
+        ("get_recent_announcements", json!({"from": "not a date"})),
         ("diagnose_production_block", json!({})),
     ];
     for state in [LifecycleState::Unreachable, LifecycleState::MapLoaded] {
@@ -490,7 +494,11 @@ async fn should_preserve_fortress_gate_for_valid_boundary_arguments() {
     let game = game_state_with(LifecycleState::Unreachable);
     for (name, args) in [
         ("list_residents", json!({"offset": 5000, "limit": 1})),
-        ("get_recent_reports", json!({"category": "", "from": null})),
+        ("get_next_urgent_announcements", json!({})),
+        (
+            "get_recent_announcements",
+            json!({"category": "", "from": null}),
+        ),
         (
             "get_unit_details",
             json!({"unit_ids": [1], "include": ["skills"]}),
@@ -572,6 +580,16 @@ fn tool_descriptions_list_arguments() {
     assert!(describe_tool("get_fortress_overview")
         .unwrap()
         .contains("Arguments: none"));
+    assert!(describe_tool("get_next_urgent_announcements")
+        .unwrap()
+        .contains("Arguments: none"));
+    assert!(describe_tool("get_next_mundane_announcements")
+        .unwrap()
+        .contains("Arguments: none"));
+    assert!(describe_tool("get_recent_announcements")
+        .unwrap()
+        .contains("before_id"));
+    assert!(describe_tool("get_urgent_announcements").is_err());
     let text = describe_tool("get_floor_plan").unwrap();
     assert!(text.contains("z (integer, required)"));
     assert!(text.contains("hidden and unavailable tiles are '?'"));

@@ -45,6 +45,8 @@ fn should_round_trip_large_append_only_history_through_snapshot_codec() {
         notes: workspace.commit(&initial).unwrap(),
         next_note_id: 3,
         knowledge_versions: None,
+        newest_processed_urgent_announcement_id: None,
+        newest_processed_mundane_announcement_id: None,
     };
     let json = state.to_snapshot_json("250-01-01:0").unwrap();
     assert!(json.len() > 1024 * 1024);
@@ -88,6 +90,8 @@ fn should_round_trip_chat_state_when_split_into_history_and_notes() {
         Some(&split.history),
         Some(&split.notes),
         None,
+        None,
+        None,
     )
     .unwrap();
     let expected: serde_json::Value = serde_json::from_str(state).unwrap();
@@ -125,6 +129,8 @@ fn should_preserve_knowledge_baseline_when_one_chat_part_is_cleared() {
             history,
             notes,
             split.knowledge_versions.as_deref(),
+            split.newest_processed_urgent_announcement_id,
+            split.newest_processed_mundane_announcement_id,
         )
         .unwrap();
         assert_eq!(
@@ -145,7 +151,9 @@ fn should_reject_a_knowledge_baseline_in_the_saved_history_part() {
             "250-01-01:0",
             Some(history),
             None,
-            Some(r#"{"reference":{"fingerprint":"different"}}"#)
+            Some(r#"{"reference":{"fingerprint":"different"}}"#),
+            None,
+            None,
         )
         .unwrap_err(),
         "Saved chat history contains a misplaced knowledge baseline."
@@ -195,16 +203,17 @@ fn should_round_trip_a_separate_knowledge_baseline_through_the_split_reply() {
 #[test]
 fn should_reject_a_malformed_separate_knowledge_baseline() {
     for versions in ["[1]", "{"] {
-        assert!(merge_chat_state("250-01-01:0", None, None, Some(versions)).is_err());
+        assert!(merge_chat_state("250-01-01:0", None, None, Some(versions), None, None).is_err());
     }
 }
 
 #[test]
 fn should_restore_empty_history_when_only_notes_are_saved() {
     let notes = r#"{"notes":[],"next_note_id":4}"#;
-    let merged: serde_json::Value =
-        serde_json::from_str(&merge_chat_state("255-02-12:610", None, Some(notes), None).unwrap())
-            .unwrap();
+    let merged: serde_json::Value = serde_json::from_str(
+        &merge_chat_state("255-02-12:610", None, Some(notes), None, None, None).unwrap(),
+    )
+    .unwrap();
     assert_eq!(merged["messages"], serde_json::json!([]));
     assert_eq!(merged["game_date"], "255-02-12:610");
     assert_eq!(merged["next_note_id"], 4);

@@ -356,6 +356,7 @@ fn answer(history: &History, prompt: &Prompt, text: &str) -> Result<TurnOutput, 
         answer: text.to_owned(),
         exploration_limited: false,
         notes: None,
+        announcement_progress: Vec::new(),
     })
 }
 
@@ -1877,20 +1878,83 @@ fn a_turn_compacts_when_its_snapshot_exceeds_the_byte_limit() {
             "250-01-01:1".to_owned(),
         )
         .unwrap();
+    session.restore_announcement_progress(Some(5), None);
     let effects = session.handle(&context, user(&large_text, 2));
     let (turn_id, prompt, history, _) = started_turn(&effects).unwrap();
-    let effects = session.handle(
-        &context,
-        finished(turn_id, answer(&history, &prompt, "done")),
-    );
+    let mut output = answer(&history, &prompt, "done").unwrap();
+    output
+        .announcement_progress
+        .push(crate::ai::AnnouncementProgress {
+            urgent: true,
+            highest_id: Some(10),
+        });
+    let effects = session.handle(&context, finished(turn_id, Ok(output)));
 
     assert!(crate::ai::history_exceeds_snapshot_limit(session.history()));
     assert!(started_compaction(&effects).is_some());
     assert!(persisted(&effects).is_empty());
+    assert_eq!(session.newest_processed_urgent_announcement_id, Some(10));
+    assert_eq!(
+        session.saved_newest_processed_urgent_announcement_id,
+        Some(5)
+    );
+    assert!(session.announcement_progress_unpersisted);
     assert!(session
         .persisted_state(context.next_note_id)
         .to_snapshot_json("250-01-01:0")
         .is_err());
+}
+
+#[test]
+fn a_stale_successful_save_updates_the_cursor_baseline_without_reverting_newer_progress() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new(now);
+    session.restore_announcement_progress(Some(5), None);
+
+    let (first_turn, prompt, history, _) =
+        started_turn(&session.handle(&ctx, user("first", 1))).unwrap();
+    let mut first_output = answer(&history, &prompt, "first answer").unwrap();
+    first_output
+        .announcement_progress
+        .push(crate::ai::AnnouncementProgress {
+            urgent: true,
+            highest_id: Some(10),
+        });
+    let first_effects = session.handle(&ctx, finished(first_turn, Ok(first_output)));
+    let first_saved_state = first_effects
+        .iter()
+        .find_map(|effect| match effect {
+            ChatEffect::PersistChatState(state) => Some(state.clone()),
+            _ => None,
+        })
+        .expect("the first turn saves its progress");
+
+    let (second_turn, prompt, history, _) =
+        started_turn(&session.handle(&ctx, user("second", 2))).unwrap();
+    let mut second_output = answer(&history, &prompt, "second answer").unwrap();
+    second_output
+        .announcement_progress
+        .push(crate::ai::AnnouncementProgress {
+            urgent: true,
+            highest_id: Some(20),
+        });
+    session.handle(&ctx, finished(second_turn, Ok(second_output)));
+
+    session.handle(
+        &ctx,
+        ChatEvent::ChatStateSaved {
+            state: first_saved_state,
+            success: true,
+        },
+    );
+
+    assert_eq!(
+        session.saved_newest_processed_urgent_announcement_id,
+        Some(10)
+    );
+    assert_eq!(session.newest_processed_urgent_announcement_id, Some(20));
+    assert!(session.announcement_progress_unpersisted);
 }
 
 #[test]

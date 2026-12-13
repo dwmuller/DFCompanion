@@ -19,6 +19,43 @@ use tokio::net::TcpListener;
 struct TelemetryCapture(Arc<std::sync::Mutex<Vec<Value>>>);
 
 #[test]
+fn should_select_the_matching_cursor_for_next_announcement_tools() {
+    let cursors = AnnouncementCursors {
+        urgent: Some(12),
+        mundane: Some(34),
+    };
+
+    assert_eq!(
+        next_announcement_cursor("get_next_urgent_announcements", cursors),
+        Some(12)
+    );
+    assert_eq!(
+        next_announcement_cursor("get_next_mundane_announcements", cursors),
+        Some(34)
+    );
+    assert_eq!(
+        next_announcement_cursor("get_recent_announcements", cursors),
+        None
+    );
+}
+
+#[test]
+fn announcement_progress_advances_only_to_a_higher_returned_id() {
+    let progress = AnnouncementProgress {
+        urgent: true,
+        highest_id: Some(12),
+    };
+    assert!(progress.can_advance_cursor(None));
+    assert!(progress.can_advance_cursor(Some(11)));
+    assert!(!progress.can_advance_cursor(Some(12)));
+    assert!(!AnnouncementProgress {
+        highest_id: None,
+        ..progress
+    }
+    .can_advance_cursor(None));
+}
+
+#[test]
 fn should_report_discarded_list_coverage_without_exposing_rows() {
     let result = json!({
         "detail": "full", "work_orders": [{"id": 99, "name": "private discarded evidence"}],
@@ -948,6 +985,8 @@ fn should_round_trip_notes_and_the_next_note_id_in_snapshot_version_two() {
         .unwrap(),
         next_note_id: 19,
         knowledge_versions: None,
+        newest_processed_urgent_announcement_id: Some(140),
+        newest_processed_mundane_announcement_id: Some(200),
     };
 
     let json = state.to_snapshot_json("251-01-01:0").unwrap();
@@ -1024,6 +1063,8 @@ fn should_reject_a_snapshot_whose_next_note_id_would_reuse_an_existing_id() {
         .unwrap(),
         next_note_id: 7,
         knowledge_versions: None,
+        newest_processed_urgent_announcement_id: None,
+        newest_processed_mundane_announcement_id: None,
     };
 
     let error = state.to_snapshot_json("250-01-01:0").unwrap_err();
@@ -1545,6 +1586,7 @@ async fn should_stage_note_tool_mutations_when_the_provider_completes_the_turn()
             &test_prompt(PromptKind::Automated, "Check"),
             &CancellationToken::new(),
             Some(workspace),
+            AnnouncementCursors::default(),
         )
         .await
         .unwrap();
@@ -1592,6 +1634,7 @@ async fn should_discard_a_mutation_when_its_tool_result_exceeds_the_budget() {
             &test_prompt(PromptKind::UserRequest, "Remember"),
             &CancellationToken::new(),
             Some(workspace),
+            AnnouncementCursors::default(),
         )
         .await
         .unwrap();

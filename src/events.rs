@@ -2,7 +2,7 @@ use serde::Serialize;
 
 use crate::game_state::validate_game_date;
 
-/// A game event in the format of the `get_recent_reports` tool.
+/// A game event in the format of the announcement tools.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct GameEvent {
     #[serde(skip_serializing_if = "Option::is_none")]

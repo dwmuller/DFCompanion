@@ -181,6 +181,15 @@ local function read_saved_state()
             error('Saved encoded ' .. field .. ' exceeds the supported size limit.')
         end
     end
+    for _, field in ipairs{
+        'newest_processed_urgent_announcement_id',
+        'newest_processed_mundane_announcement_id',
+    } do
+        local value = state[field]
+        if value ~= nil and (type(value) ~= 'number' or value < 0 or value % 1 ~= 0) then
+            error('Saved companion state has invalid ' .. field .. '.')
+        end
+    end
     if state.chat_history or state.chat_notes or state.knowledge_versions then
         if type(state.game_date) ~= 'string' or state.game_date == '' then
             error('Saved companion state has an invalid game date.')
@@ -203,12 +212,16 @@ local function load_chat_state(expected_session)
         return 'zstd:' .. state.chat_history
     end
     if state.chat_history == nil and state.chat_notes == nil
-        and state.knowledge_versions == nil then return '' end
+        and state.knowledge_versions == nil
+        and state.newest_processed_urgent_announcement_id == nil
+        and state.newest_processed_mundane_announcement_id == nil then return '' end
     return 'split:' .. json.encode({
         game_date = state.game_date,
         chat_history = state.chat_history,
         chat_notes = state.chat_notes,
         knowledge_versions = state.knowledge_versions,
+        newest_processed_urgent_announcement_id = state.newest_processed_urgent_announcement_id,
+        newest_processed_mundane_announcement_id = state.newest_processed_mundane_announcement_id,
     }, {pretty = false})
 end
 
@@ -230,8 +243,23 @@ local function save_enabled_state(enabled)
     dfhack.persistent.saveSiteData(CHAT_STATE_KEY, saved)
 end
 
-local function save_chat_state(expected_session, game_date, history, notes, knowledge_versions)
+local function parse_announcement_id(value, field)
+    if value == nil or value == '' then return nil end
+    local number = tonumber(value)
+    if not number or number < 0 or number % 1 ~= 0 then
+        error('Saved announcement progress contains an invalid report ID for ' .. field .. '.')
+    end
+    return number
+end
+
+local function save_chat_state(expected_session, game_date, history, notes, knowledge_versions,
+                               newest_processed_urgent_announcement_id,
+                               newest_processed_mundane_announcement_id)
     require_chat_site(expected_session or '')
+    newest_processed_urgent_announcement_id = parse_announcement_id(
+        newest_processed_urgent_announcement_id, 'newest_processed_urgent_announcement_id')
+    newest_processed_mundane_announcement_id = parse_announcement_id(
+        newest_processed_mundane_announcement_id, 'newest_processed_mundane_announcement_id')
     if type(game_date) ~= 'string' or game_date == '' then
         error('Chat state must include a game date.')
     end
@@ -254,6 +282,8 @@ local function save_chat_state(expected_session, game_date, history, notes, know
         chat_history = history,
         chat_notes = notes,
         knowledge_versions = knowledge_versions ~= '' and knowledge_versions or nil,
+        newest_processed_urgent_announcement_id = newest_processed_urgent_announcement_id,
+        newest_processed_mundane_announcement_id = newest_processed_mundane_announcement_id,
     }
     dfhack.persistent.saveSiteData(CHAT_STATE_KEY, saved)
     return 'true'

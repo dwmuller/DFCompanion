@@ -70,6 +70,7 @@ enum ExternalEvent {
         save_id: u64,
         generation: u64,
         session_id: String,
+        state: PersistedChatState,
         result: Result<(), String>,
     },
 }
@@ -549,6 +550,7 @@ impl CompanionApp {
         save_id: u64,
         generation: u64,
         session_id: String,
+        state: PersistedChatState,
         result: Result<(), String>,
     ) -> Result<(), String> {
         self.queue_tx
@@ -556,6 +558,7 @@ impl CompanionApp {
                 save_id,
                 generation,
                 session_id,
+                state,
                 result,
             })
     }
@@ -886,6 +889,7 @@ impl CompanionApp {
                 prompt,
                 cancel,
                 notes,
+                announcement_cursors,
             } => {
                 let this = self.clone();
                 let allocator = self.next_note_id.lock().unwrap().clone();
@@ -917,6 +921,7 @@ impl CompanionApp {
                                 &cancel,
                                 notes,
                                 allocator,
+                                announcement_cursors,
                             )
                             .await;
                         if result.as_ref().is_ok_and(|output| {
@@ -1265,6 +1270,7 @@ impl CompanionApp {
                                 save_id,
                                 generation,
                                 session_id,
+                                state,
                                 result,
                             } => {
                                 if save_in_flight != Some(save_id) {
@@ -1272,13 +1278,18 @@ impl CompanionApp {
                                     continue;
                                 }
                                 save_in_flight = None;
+                                let save_success = result.is_ok();
                                 debug!(
                                     save_id,
                                     generation,
-                                    success = result.is_ok(),
+                                    success = save_success,
                                     pending_save = pending_save.is_some(),
                                     "Chat state save completed"
                                 );
+                                self.dispatch(chat_session::ChatEvent::ChatStateSaved {
+                                    state,
+                                    success: save_success,
+                                });
                                 if generation
                                     == self.lifecycle_generation.load(Ordering::Relaxed)
                                     && self.lifecycle.borrow().session_id.as_deref() == Some(&session_id)
@@ -1580,6 +1591,7 @@ impl CompanionApp {
         let this = self.clone();
         tokio::spawn(async move {
             let state = request.state;
+            let saved_state = state.clone();
             let session_id = request.session_id;
             let generation = request.generation;
             let result = this
@@ -1598,7 +1610,8 @@ impl CompanionApp {
                     }
                 })
                 .await;
-            let _ = this.report_chat_state_saved(save_id, generation, session_id, result);
+            let _ =
+                this.report_chat_state_saved(save_id, generation, session_id, saved_state, result);
         });
     }
 
@@ -1639,6 +1652,8 @@ impl CompanionApp {
             }
             Ok(Some(saved)) => match ai::PersistedChatState::from_snapshot_json(&saved.state) {
                 Ok((state, saved_game_date)) => {
+                    let newest_urgent = state.newest_processed_urgent_announcement_id;
+                    let newest_mundane = state.newest_processed_mundane_announcement_id;
                     tracing::info!(
                         generation,
                         history_messages = state.history.len(),
@@ -1663,6 +1678,7 @@ impl CompanionApp {
                                     saved.current_game_date.clone(),
                                 )?;
                             }
+                            session.restore_announcement_progress(newest_urgent, newest_mundane);
                             session.set_knowledge_versions(versions);
                             Ok(())
                         })

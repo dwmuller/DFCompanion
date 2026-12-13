@@ -1236,30 +1236,83 @@ async fn ai_tools_end_to_end() {
     )
     .await;
     assert!(bad.get("error").is_some(), "{bad}");
-    let reports = call("get_recent_reports", serde_json::json!({"limit": 5})).await;
-    assert!(reports.get("error").is_none(), "{reports}");
+    let urgent = call("get_next_urgent_announcements", serde_json::json!({})).await;
+    assert!(urgent.get("error").is_none(), "{urgent}");
     assert!(
-        !reports["reports"].as_array().unwrap().is_empty(),
+        urgent["reports"].as_array().unwrap().len() <= 10,
+        "{urgent}"
+    );
+    let urgent_ids: Vec<i64> = urgent["reports"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|report| report["id"].as_i64().unwrap())
+        .collect();
+    assert!(
+        urgent_ids.windows(2).all(|window| window[0] < window[1]),
+        "{urgent}"
+    );
+    assert!(urgent["has_more"].is_boolean(), "{urgent}");
+    let invalid_next_args = call(
+        "get_next_urgent_announcements",
+        serde_json::json!({"limit": 5}),
+    )
+    .await;
+    assert!(
+        invalid_next_args.get("error").is_some(),
+        "{invalid_next_args}"
+    );
+
+    let mundane = call("get_next_mundane_announcements", serde_json::json!({})).await;
+    assert!(mundane.get("error").is_none(), "{mundane}");
+    assert!(
+        mundane["reports"]
+            .as_array()
+            .unwrap()
+            .windows(2)
+            .all(|window| {
+                window[0]["id"].as_i64().unwrap() < window[1]["id"].as_i64().unwrap()
+            }),
+        "{mundane}"
+    );
+
+    let reports = call("get_recent_announcements", serde_json::json!({"limit": 5})).await;
+    assert!(reports.get("error").is_none(), "{reports}");
+    let report_ids: Vec<i64> = reports["reports"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|report| report["id"].as_i64().unwrap())
+        .collect();
+    assert!(
+        report_ids.windows(2).all(|window| window[0] > window[1]),
         "{reports}"
     );
+    assert_eq!(reports["latest_id"].as_i64(), report_ids.first().copied());
+    assert_eq!(reports["oldest_id"].as_i64(), report_ids.last().copied());
+
     let date = overview["game_date"].as_str().expect("game_date string");
     let today = &date[..date.rfind(':').unwrap()];
     let ranged = call(
-        "get_recent_reports",
+        "get_recent_announcements",
         serde_json::json!({"from": "000-01-01", "to": today}),
     )
     .await;
     assert!(ranged.get("error").is_none(), "{ranged}");
     let none = call(
-        "get_recent_reports",
+        "get_recent_announcements",
         serde_json::json!({"from": "9999-01-01"}),
     )
     .await;
     assert_eq!(none["total_matching"], 0, "{none}");
-    let bad = call("get_recent_reports", serde_json::json!({"from": "nope"})).await;
+    let bad = call(
+        "get_recent_announcements",
+        serde_json::json!({"from": "nope"}),
+    )
+    .await;
     assert!(bad.get("error").is_some(), "{bad}");
     let deaths = call(
-        "get_recent_reports",
+        "get_recent_announcements",
         serde_json::json!({"category": "death", "limit": 50}),
     )
     .await;
@@ -1273,53 +1326,37 @@ async fn ai_tools_end_to_end() {
         "{deaths}"
     );
     let bad = call(
-        "get_recent_reports",
+        "get_recent_announcements",
         serde_json::json!({"category": "nope"}),
     )
     .await;
     assert!(bad.get("error").is_some(), "{bad}");
-    // Paging forward by id: the oldest reports after an id, with no gaps.
-    let latest_id = reports["latest_id"].as_i64().expect("latest_id");
-    let newest_id = reports["reports"].as_array().unwrap().last().unwrap()["id"]
-        .as_i64()
-        .unwrap();
-    assert!(latest_id >= newest_id, "{reports}");
-    let nothing_newer = call(
-        "get_recent_reports",
-        serde_json::json!({"since_id": latest_id}),
-    )
-    .await;
-    assert_eq!(nothing_newer["total_matching"], 0, "{nothing_newer}");
-    let page = call(
-        "get_recent_reports",
-        serde_json::json!({"since_id": newest_id - 200, "limit": 3}),
-    )
-    .await;
-    assert!(page.get("error").is_none(), "{page}");
-    let ids: Vec<i64> = page["reports"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|r| r["id"].as_i64().unwrap())
-        .collect();
-    assert!(
-        !ids.is_empty()
-            && ids.iter().all(|id| *id > newest_id - 200)
-            && ids.windows(2).all(|w| w[0] < w[1]),
-        "{page}"
-    );
-    let bounded = call(
-        "get_recent_reports",
-        serde_json::json!({"since_id": newest_id - 200, "until_id": ids[0], "limit": 50}),
-    )
-    .await;
-    let bounded_ids: Vec<i64> = bounded["reports"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|r| r["id"].as_i64().unwrap())
-        .collect();
-    assert_eq!(bounded_ids, vec![ids[0]], "{bounded}");
+    if let Some(oldest_id) = reports["oldest_id"].as_i64() {
+        let older = call(
+            "get_recent_announcements",
+            serde_json::json!({"before_id": oldest_id, "limit": 5}),
+        )
+        .await;
+        assert!(older.get("error").is_none(), "{older}");
+        assert!(
+            older["reports"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|report| { report["id"].as_i64().is_some_and(|id| id < oldest_id) }),
+            "{older}"
+        );
+        assert!(
+            older["reports"]
+                .as_array()
+                .unwrap()
+                .windows(2)
+                .all(|window| {
+                    window[0]["id"].as_i64().unwrap() > window[1]["id"].as_i64().unwrap()
+                }),
+            "{older}"
+        );
+    }
     let items = call(
         "search_items",
         serde_json::json!({"item_type": "WOOD", "limit": 5}),
