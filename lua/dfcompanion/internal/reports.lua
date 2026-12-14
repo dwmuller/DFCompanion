@@ -54,7 +54,7 @@ local URGENT_ANNOUNCEMENT_TYPES = {
 ['AMBUSH_THIEF_SUPPORT_SKULKING']=true,['BANDIT_EMPTY_CONTAINER']=true,['BANDIT_GRAB_ITEM']=true,
 ['BARTENDER_SLACKING']=true,['BEAST_AMBUSH']=true,['BEGIN_ACTIVITY']=true,['BERSERK_CITIZEN']=true,
 ['BLOCK_FIRE']=true,['BODY_TRANSFORMATION']=true,['BREAK_GRIP']=true,['BREATHE_FIRE']=true,
-['BUILDING_DESTROYED_OR_TOPPLED']=true,['BUILDING_TOPPLED_BY_GHOST']=true,['CANCEL_JOB']=true,
+['BUILDING_DESTROYED_OR_TOPPLED']=true,['BUILDING_TOPPLED_BY_GHOST']=true,
 ['CANNOT_CHOP_TREE']=true,['CANNOT_CLIMB']=true,['CANNOT_CONSTRUCT']=true,['CANNOT_JUMP']=true,
 ['CANNOT_MAKE_CAMPFIRE']=true,['CANNOT_MOUNT']=true,['CANNOT_REST']=true,['CANNOT_SET_FIRE']=true,
 ['CANNOT_SPEAK']=true,['CANNOT_STAND']=true,['CAUGHT_IN_FLAMES']=true,['CAUGHT_IN_WEB']=true,
@@ -199,6 +199,13 @@ end
 local M = {}
 M.report_entry = report_entry
 M.recent_reports = recent_reports
+
+function M.is_urgent_announcement(report)
+    if not report.flags.announcement then return false end
+    local type_name = df.announcement_type[report.type] or tostring(report.type)
+    return URGENT_ANNOUNCEMENT_TYPES[type_name] == true
+end
+
 local function announcement_reports(limit, from, to, category, since_id, until_id, before_id,
                                     urgent, oldest_first)
     limit = tonumber(limit)
@@ -244,8 +251,7 @@ local function announcement_reports(limit, from, to, category, since_id, until_i
     for i = start_index, end_index, step do
         local r = reports[i]
         if r.flags.announcement then
-            local type_name = df.announcement_type[r.type] or tostring(r.type)
-            local is_urgent = URGENT_ANNOUNCEMENT_TYPES[type_name] == true
+            local is_urgent = M.is_urgent_announcement(r)
             if urgent == nil or is_urgent == urgent then
                 local when = r.year * 403200 + r.time
                 if (not low or when >= low) and (not high or when <= high)

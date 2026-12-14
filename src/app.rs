@@ -1612,6 +1612,14 @@ impl CompanionApp {
     }
 
     fn handle_game_event(self: &Arc<Self>, event: GameEvent) {
+        debug!(
+            id = ?event.id,
+            date = %event.date,
+            category = %event.category,
+            report_type = ?event.report_type,
+            text = %event.text,
+            "Received game event"
+        );
         let id = self.notifier.notify(
             DisplayMessage::new(
                 DisplayMessageKind::GameEvent,
