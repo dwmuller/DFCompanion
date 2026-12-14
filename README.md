@@ -28,8 +28,10 @@ DFCompanion and DFHack accept connections from localhost only; there is no share
 When enabled, `dfcompanion.lua` listens for DFHack `REPORT` events and forwards
 report text to DFCompanion. Only announcements are forwarded, in the same format
 as the announcement tools (game date, type, category, text). Forwarding is
-synchronous. If sending fails, the script retains the undelivered report, stays
-enabled, pauses the game, and writes the reason to the DFHack log. Fix or
+synchronous. Announcement text is not shown in the conversation; received
+events are logged at DEBUG level. If sending fails, the script retains the
+undelivered report, stays enabled, pauses the game, and writes the reason to
+the DFHack log. Fix or
 restart DFCompanion and unpause; the plugin retries that report and resumes
 forwarding, or pauses again if the service is still unavailable. Run `disable
 dfcompanion` to stop forwarding. If AI processing becomes blocked while the game

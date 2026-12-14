@@ -4,8 +4,8 @@
 
 - Finish urgent-announcement signals: use the shared urgency classifier in the
   plugin, send/coalesce IDs, retain unprocessed work until retrieval succeeds,
-  report retention gaps, and remove announcement text from the chat display.
-  Keep plugin status messages distinct and verify DEBUG reception logging.
+  and handle catch-up and possible retention gaps. Keep plugin status messages
+  distinct from announcements.
 - Playtest plugin-scheduled game-time check-ins across pause, save/load, fortress
   switches, Companion outages, and overlapping AI turns. Verify the per-fortress
   toggle and retry behavior with the updated Lua modules loaded.

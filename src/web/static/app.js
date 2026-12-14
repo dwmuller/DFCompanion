@@ -4,7 +4,6 @@ const bottomTolerance = 4;
 let followIncoming = false;
 
 const notificationFilters = {
-  "game-event": document.getElementById("show-game-events"),
   status: document.getElementById("show-status"),
   diagnostic: document.getElementById("show-diagnostic"),
   tracing: document.getElementById("show-tracing"),
@@ -170,7 +169,6 @@ document.getElementById("copy-conversation").addEventListener("click", async () 
   const status = document.getElementById("copy-conversation-status");
   try {
     const filters = new URLSearchParams({
-      game_events: notificationFilters["game-event"].checked,
       status: notificationFilters.status.checked,
       diagnostic: notificationFilters.diagnostic.checked,
       tracing: notificationFilters.tracing.checked,

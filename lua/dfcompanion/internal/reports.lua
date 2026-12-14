@@ -219,6 +219,17 @@ local function announcement_reports(limit, from, to, category, since_id, until_i
     until_id = (until_id and until_id ~= '') and tonumber(until_id) or nil
     before_id = (before_id and before_id ~= '') and tonumber(before_id) or nil
     local reports = df.global.world.status.reports
+    local oldest_retained_id = #reports > 0 and reports[0].id or nil
+    local retention_gap
+    if urgent ~= nil then
+        if not since_id or not oldest_retained_id then
+            retention_gap = 'unknown'
+        elseif since_id < oldest_retained_id then
+            retention_gap = 'possible'
+        else
+            retention_gap = 'not_detected'
+        end
+    end
     local first, last = 0, #reports - 1
     if since_id then
         local _, found, position = utils.binsearch(reports, since_id, 'id')
@@ -239,6 +250,8 @@ local function announcement_reports(limit, from, to, category, since_id, until_i
             oldest_id = nil,
             has_more = false,
             reports = {},
+            oldest_retained_id = oldest_retained_id,
+            retention_gap = retention_gap,
         }, {pretty = false})
     end
     local picked, total = {}, 0
@@ -275,6 +288,8 @@ local function announcement_reports(limit, from, to, category, since_id, until_i
         oldest_id = oldest_id,
         has_more = total > #picked,
         reports = picked,
+        oldest_retained_id = oldest_retained_id,
+        retention_gap = retention_gap,
     }, {pretty = false})
 end
 

@@ -751,7 +751,7 @@ fn registry() -> &'static [ToolSpec] {
             ),
             tool_with_cursor_validation(
                 "get_next_mundane_announcements",
-                "Return the next page of unprocessed non-urgent announcements, oldest first. Call again while `has_more` is true to drain the backlog.",
+                "Return the next page of unprocessed non-urgent announcements, oldest first. Call again while `has_more` is true. `retention_gap` is `possible` when the cursor predates all retained reports, `unknown` without a cursor or retained reports, and `not_detected` otherwise; it cannot prove whether announcements were lost.",
                 json!({}),
                 |_: &EmptyArgs| Ok(()),
                 |game, _: EmptyArgs, cursor| {
@@ -1149,7 +1149,7 @@ fn registry() -> &'static [ToolSpec] {
             ),
             tool_with_cursor_validation(
                 "get_next_urgent_announcements",
-                "Return the next page of unprocessed urgent announcements, oldest first. Call again while `has_more` is true to drain the backlog.",
+                "Return the next page of unprocessed urgent announcements, oldest first. Call again while `has_more` is true. `retention_gap` is `possible` when the cursor predates all retained reports, `unknown` without a cursor or retained reports, and `not_detected` otherwise; it cannot prove whether announcements were lost.",
                 json!({}),
                 |_: &EmptyArgs| Ok(()),
                 |game, _: EmptyArgs, cursor| {

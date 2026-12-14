@@ -1620,17 +1620,17 @@ impl CompanionApp {
             text = %event.text,
             "Received game event"
         );
-        let id = self.notifier.notify(
-            DisplayMessage::new(
-                DisplayMessageKind::GameEvent,
-                format!("{} [{}] {}", event.date, event.category, event.text),
-            )
-            .with_input_state(InputState::Pending),
-        );
-        self.dispatch(chat_session::ChatEvent::Report {
-            event,
-            id: Some(id),
-        });
+        let id = (event.id.is_none() && event.report_type.is_none() && event.category == "test")
+            .then(|| {
+                self.notifier.notify(
+                    DisplayMessage::new(
+                        DisplayMessageKind::Status,
+                        format!("{} [{}] {}", event.date, event.category, event.text),
+                    )
+                    .with_input_state(InputState::Pending),
+                )
+            });
+        self.dispatch(chat_session::ChatEvent::Report { event, id });
     }
 
     fn start_chat_restore(self: &Arc<Self>, generation: u64, session_id: String) {

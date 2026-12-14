@@ -1205,7 +1205,7 @@ async fn pending_ai_inputs_carry_the_ids_of_their_notifications() {
         })
         .unwrap();
     let (event_id, event) = recv_added(&mut notifications).await;
-    assert_eq!(event.kind, DisplayMessageKind::GameEvent);
+    assert_eq!(event.kind, DisplayMessageKind::Status);
     queue_tx
         .try_send(ExternalEvent::UserInput("hello".to_owned()))
         .unwrap();
@@ -1604,7 +1604,6 @@ async fn chat_without_api_key_retains_pending_context_after_failure() {
         .unwrap();
     let worker = tokio::spawn(app.clone().run_companion_worker());
 
-    assert!(recv_added(&mut notifications_rx).await.1.kind == DisplayMessageKind::GameEvent);
     let failure = recv_kind(&mut notifications_rx, DisplayMessageKind::Warning).await;
     if !failure.text.contains("AI request failed") {
         println!("Expected AI request failure, got: {:?}", failure);
@@ -1632,6 +1631,40 @@ fn sample_event() -> ExternalEvent {
     }
 }
 
+#[tokio::test]
+async fn should_log_received_game_announcements_at_debug_level() {
+    use std::io::Write;
+
+    struct Writer(Arc<Mutex<Vec<u8>>>);
+    impl Write for Writer {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().write(data)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let output = Arc::new(Mutex::new(Vec::new()));
+    let writer = output.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_max_level(tracing::Level::DEBUG)
+        .with_writer(move || Writer(writer.clone()))
+        .finish();
+    let app = crate::app::tests::new_for_test();
+    let ExternalEvent::PluginGameEvent { mut event, .. } = sample_event() else {
+        unreachable!()
+    };
+    event.id = Some(42);
+    tracing::subscriber::with_default(subscriber, || app.handle_game_event(event));
+    let trace = String::from_utf8(output.lock().unwrap().clone()).unwrap();
+    assert!(trace.contains("DEBUG") && trace.contains("Received game event"));
+    assert!(trace.contains("id=Some(42)") && trace.contains("A caravan arrived."));
+}
+
 #[tokio::test(start_paused = true)]
 async fn events_trigger_an_ai_turn_after_the_flush_delay_then_pause_automatic_turns_on_failure() {
     let app = crate::app::tests::new_for_test();
@@ -1654,7 +1687,9 @@ async fn events_trigger_an_ai_turn_after_the_flush_delay_then_pause_automatic_tu
     let worker = tokio::spawn(app.clone().run_companion_worker());
     app.queue_tx.try_send(sample_event()).unwrap();
 
-    assert!(recv_added(&mut notifications).await.1.kind == DisplayMessageKind::GameEvent);
+    while app.pending_report_count() == 0 {
+        tokio::task::yield_now().await;
+    }
     let started = Instant::now();
     let failure = recv_kind(&mut notifications, DisplayMessageKind::Warning).await;
     assert!(failure.text.contains("AI request failed"), "{failure:?}");
@@ -1684,7 +1719,6 @@ async fn automatic_turns_are_off_by_default() {
     let mut notifications = app.history.subscribe(None).1;
     let worker = tokio::spawn(app.clone().run_companion_worker());
     app.queue_tx.try_send(sample_event()).unwrap();
-    assert!(recv_added(&mut notifications).await.1.kind == DisplayMessageKind::GameEvent);
     let quiet = tokio::time::timeout(PERIODIC_CHECK_INTERVAL * 3, notifications.recv()).await;
     assert!(quiet.is_err(), "unexpected notification: {quiet:?}");
     worker.abort();
@@ -1948,7 +1982,7 @@ async fn main_page_prevents_caching_and_offers_the_event_toggle() {
         .unwrap();
     let html = String::from_utf8(body.to_vec()).unwrap();
     assert!(html.contains("enable dfcompanion"));
-    assert!(html.contains("show-game-events"));
+    assert!(!html.contains("show-game-events"));
     assert!(!html.contains("show-ai-usage"));
     assert!(html.contains("show-status"));
     assert!(html.contains("show-diagnostic"));

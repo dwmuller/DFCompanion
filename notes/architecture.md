@@ -493,7 +493,11 @@ application purpose in its [terms](https://aistudio.google.com/docs/terms) do
 not permit the project's intended use.
 
 Currently, player messages trigger one sequential AI turn and reports accumulate
-as context; optionally, the AI also gets an automatic turn within 5 seconds of a
+as context without appearing in the conversation; their receipt is logged at
+DEBUG level. Announcement retrieval reports a possible retention gap when a
+processed cursor predates the oldest retained report; an absent cursor or empty
+report list makes retention unknown. This is not proof of missing announcements.
+Optionally, the AI also gets an automatic turn within 5 seconds of a
 game event or check in at game-time intervals, and may abstain by replying
 `NO_COMMENT`. The plugin schedules check-ins with `dfhack.timeout` against a
 fortress-specific tick interval; the browser toggle defaults to one game day.
