@@ -1256,6 +1256,8 @@ impl CompanionApp {
         let mut clearing: Option<PendingChatClear> = None;
         let mut deferred_checkin: Option<ExternalEvent> = None;
         let mut deferred_urgent: Option<ExternalEvent> = None;
+        // Retain the first non-signal encountered while collecting a batch.
+        let mut pending_normal: Option<ExternalEvent> = None;
         let mut interactive_burst = 0;
         loop {
             if restoring_chat.is_none()
@@ -1278,6 +1280,7 @@ impl CompanionApp {
                 self.deliver_pending_knowledge();
             }
             let restore_retry_at = restoring_chat.as_ref().and_then(|restore| restore.retry_at);
+            let normal_waiting = pending_normal.is_some() || !normal_rx.is_empty();
             tokio::select! {
                 biased;
                 item = lifecycle_rx.recv(), if !lifecycle_rx.is_closed() => match item {
@@ -1299,7 +1302,7 @@ impl CompanionApp {
                             };
                             let session_id = snapshot.session_id.clone().expect("new fortress has a session ID");
                             if !restoring_chat.as_ref().is_some_and(|restore| restore.session_id == session_id) {
-                                let mut dropped = 0;
+                                let mut dropped = usize::from(pending_normal.take().is_some());
                                 while normal_rx.try_recv().is_ok() {
                                     dropped += 1;
                                 }
@@ -1501,18 +1504,47 @@ impl CompanionApp {
                     None => break,
                 },
                 item = interactive_rx.recv(), if restoring_chat.is_none() && clearing.is_none()
-                    && (interactive_burst < INTERACTIVE_BURST_LIMIT || normal_rx.is_empty()) => match item {
+                    && (interactive_burst < INTERACTIVE_BURST_LIMIT || !normal_waiting) => match item {
                     Some(item) => {
-                        interactive_burst = if normal_rx.is_empty() {
+                        interactive_burst = if !normal_waiting {
                             0
                         } else {
                             interactive_burst + 1
                         };
-                        self.handle_external_event(item).await;
+                        match item {
+                            ExternalEvent::UserInput(text)
+                                if chat_commands::ChatCommand::parse(&text).is_none()
+                                    && self.lifecycle.borrow().state == LifecycleState::MapLoaded
+                                    && pending_normal.is_none() => {
+                                let mut signals = Vec::new();
+                                // Do not wait for, or chase, signals arriving after this snapshot.
+                                for _ in 0..normal_rx.len() {
+                                    match normal_rx.try_recv() {
+                                        Ok(signal @ (ExternalEvent::UrgentAnnouncement { .. }
+                                            | ExternalEvent::PeriodicCheckDue { .. })) => signals.push(signal),
+                                        Ok(other) => {
+                                            pending_normal = Some(other);
+                                            break;
+                                        }
+                                        Err(_) => break,
+                                    }
+                                }
+                                if !signals.is_empty() {
+                                    interactive_burst = 0;
+                                }
+                                self.handle_player_with_game_signals(text, signals);
+                            }
+                            item => self.handle_external_event(item).await,
+                        }
                     }
                     None => break,
                 },
-                item = normal_rx.recv(), if restoring_chat.is_none() && clearing.is_none() => match item {
+                item = async {
+                    match pending_normal.take() {
+                        Some(item) => Some(item),
+                        None => normal_rx.recv().await,
+                    }
+                }, if restoring_chat.is_none() && clearing.is_none() => match item {
                     Some(item @ ExternalEvent::PeriodicCheckDue { .. })
                         if self.lifecycle.borrow().state == LifecycleState::Unreachable => {
                             interactive_burst = 0;
@@ -1581,6 +1613,73 @@ impl CompanionApp {
             && self.lifecycle.borrow().session_id.as_deref() == Some(&request.session_id)
     }
 
+    fn urgent_announcement_is_current(&self, session_id: &str, id: i64) -> bool {
+        let lifecycle = self.lifecycle.borrow();
+        let current = lifecycle.state == LifecycleState::MapLoaded
+            && lifecycle.session_id.as_deref() == Some(session_id);
+        if !current {
+            tracing::warn!(
+                announcement_id = id,
+                "Discarded an urgent announcement from an obsolete fortress session."
+            );
+        }
+        current
+    }
+
+    fn checkin_is_current(&self, session_id: &str, revision: u32) -> bool {
+        let lifecycle = self.lifecycle.borrow();
+        let settings = self.checkin_settings.borrow();
+        let current = lifecycle.state == LifecycleState::MapLoaded
+            && lifecycle.session_id.as_deref() == Some(session_id)
+            && settings.as_ref().is_some_and(|active| {
+                active.session_id == session_id
+                    && active.settings.revision == revision
+                    && active.settings.interval.is_some()
+            });
+        if !current {
+            tracing::debug!("Discarded an obsolete periodic check-in.");
+        }
+        current
+    }
+
+    fn handle_player_with_game_signals(
+        self: &Arc<Self>,
+        text: String,
+        signals: Vec<ExternalEvent>,
+    ) {
+        let id = self.notifier.notify(
+            DisplayMessage::new(DisplayMessageKind::User, &text)
+                .with_input_state(InputState::Pending),
+        );
+        self.update_session(|session, context| {
+            let mut urgent_id: Option<i64> = None;
+            let mut checkin_date = None;
+            for signal in signals {
+                match signal {
+                    ExternalEvent::UrgentAnnouncement { session_id, id }
+                        if self.urgent_announcement_is_current(&session_id, id) =>
+                    {
+                        urgent_id = Some(urgent_id.map_or(id, |previous| previous.max(id)));
+                    }
+                    ExternalEvent::PeriodicCheckDue {
+                        session_id,
+                        revision,
+                        game_date,
+                    } if self.checkin_is_current(&session_id, revision) => {
+                        checkin_date = Some(game_date);
+                    }
+                    ExternalEvent::UrgentAnnouncement { .. }
+                    | ExternalEvent::PeriodicCheckDue { .. } => {}
+                    _ => unreachable!("only game signals are collected for player turns"),
+                }
+            }
+            (
+                (),
+                session.handle_player_with_signals(context, text, id, urgent_id, checkin_date),
+            )
+        });
+    }
+
     async fn handle_external_event(self: &Arc<Self>, item: ExternalEvent) {
         match item {
             ExternalEvent::Lifecycle(LifecycleEvent::Unreachable) => {
@@ -1631,16 +1730,8 @@ impl CompanionApp {
                 self.dispatch(chat_session::ChatEvent::UserRequest { text, id: Some(id) });
             }
             ExternalEvent::UrgentAnnouncement { session_id, id } => {
-                let lifecycle = self.lifecycle.borrow().clone();
-                if lifecycle.state == LifecycleState::MapLoaded
-                    && lifecycle.session_id.as_deref() == Some(&session_id)
-                {
+                if self.urgent_announcement_is_current(&session_id, id) {
                     self.dispatch(chat_session::ChatEvent::UrgentAnnouncement { id });
-                } else {
-                    tracing::warn!(
-                        announcement_id = id,
-                        "Discarded an urgent announcement from an obsolete fortress session."
-                    );
                 }
             }
             ExternalEvent::PeriodicCheckDue {
@@ -1649,16 +1740,7 @@ impl CompanionApp {
                 game_date,
             } => {
                 self.update_session(|session, context| {
-                    let lifecycle = self.lifecycle.borrow();
-                    let settings = self.checkin_settings.borrow();
-                    let current = lifecycle.state == LifecycleState::MapLoaded
-                        && lifecycle.session_id.as_deref() == Some(&session_id)
-                        && settings.as_ref().is_some_and(|active| {
-                            active.session_id == session_id
-                                && active.settings.revision == revision
-                                && active.settings.interval.is_some()
-                        });
-                    if current {
+                    if self.checkin_is_current(&session_id, revision) {
                         (
                             (),
                             session.handle(
@@ -1667,7 +1749,6 @@ impl CompanionApp {
                             ),
                         )
                     } else {
-                        tracing::debug!("Discarded an obsolete periodic check-in.");
                         ((), Vec::new())
                     }
                 });

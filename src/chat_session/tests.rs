@@ -913,6 +913,26 @@ fn cancelling_returns_the_inputs_to_pending_without_blocking() {
 }
 
 #[test]
+fn should_retain_batched_signals_and_player_input_when_the_turn_is_cancelled() {
+    let ctx = context(Instant::now());
+    let mut session = ChatSession::new();
+    let effects = session.handle_player_with_signals(
+        &ctx,
+        "question".into(),
+        NotificationId(1),
+        Some(42),
+        Some("250-01-01:100".into()),
+    );
+    let (turn_id, prompt, _, _) = started_turn(&effects).unwrap();
+    assert_eq!(prompt.included_inputs, 3);
+    session.handle(&ctx, ChatEvent::CancelTurn);
+    session.handle(&ctx, finished(turn_id, Err(TurnError::Cancelled)));
+    assert_eq!(session.pending_user_message_count(), 1);
+    assert_eq!(session.pending_urgent_announcement_id(), Some(42));
+    assert_eq!(session.pending_checkin_date(), Some("250-01-01:100"));
+}
+
+#[test]
 fn cancelling_an_unnotified_turn_discards_its_hidden_input() {
     let now = Instant::now();
     let mut session = ChatSession::new();

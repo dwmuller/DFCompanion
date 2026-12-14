@@ -2,9 +2,9 @@
 
 ## Current Focus
 
-- Continue worker scheduling: collect bounded snapshots of game signals still
-  waiting at ingress into player turns, review lifecycle/control fairness and
-  backpressure, then reassess the `ChatEvent`/`ChatEffect` boundary.
+- Playtest batching queued game signals with player messages. Review worker
+  lifecycle/control fairness and backpressure, then reassess the
+  `ChatEvent`/`ChatEffect` boundary.
 - Playtest urgent-announcement signals, including catch-up after restart,
   outage retry, save/load, fortress switches, and AI turns that do not retrieve
   all pending announcements. Verify plugin status announcements and review

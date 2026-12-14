@@ -1875,7 +1875,7 @@ fn should_clear_checkin_settings_when_a_different_session_omits_them() {
 }
 
 #[tokio::test]
-async fn should_prioritize_player_input_without_starving_queued_announcements() {
+async fn should_prioritize_player_input_without_starving_a_queued_orientation() {
     use tracing_subscriber::prelude::*;
 
     let app = new_for_test();
@@ -1892,9 +1892,8 @@ async fn should_prioritize_player_input_without_starving_queued_announcements() 
         .unwrap();
     app.ai.configurations.set_active(Some(&config.id)).unwrap();
     app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
-    app.set_event_turns(true);
     app.set_paused(true);
-    app.submit_urgent_announcement("a", 42).unwrap();
+    app.queue_tx.try_send_normal(ExternalEvent::Orient).unwrap();
     for i in 0..INTERACTIVE_BURST_LIMIT + 2 {
         app.submit_user_input(format!("message {i}")).unwrap();
     }
@@ -1906,9 +1905,7 @@ async fn should_prioritize_player_input_without_starving_queued_announcements() 
     let worker = tokio::spawn(app.clone().run_companion_worker());
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
-            if app.pending_user_message_count() == INTERACTIVE_BURST_LIMIT + 2
-                && app.pending_report_count() == 1
-            {
+            if app.pending_user_message_count() == INTERACTIVE_BURST_LIMIT + 3 {
                 break;
             }
             tokio::task::yield_now().await;
@@ -1919,15 +1916,217 @@ async fn should_prioritize_player_input_without_starving_queued_announcements() 
     worker.abort();
 
     let messages = app.history.subscribe_from(None).backlog;
-    let urgent = messages
+    let orientation = messages
         .iter()
-        .position(|(_, message)| message.text.contains("after urgent announcement"))
-        .expect("urgent announcement should be processed");
-    let preceding_users = messages[..urgent]
+        .position(|(_, message)| {
+            message
+                .text
+                .contains("Queuing automatic fortress orientation")
+        })
+        .expect("orientation should be processed");
+    let preceding_users = messages[..orientation]
         .iter()
         .filter(|(_, message)| message.kind == DisplayMessageKind::User)
         .count();
     assert_eq!(preceding_users, INTERACTIVE_BURST_LIMIT);
+}
+
+#[tokio::test]
+async fn should_batch_queued_game_signals_into_the_first_player_turn() {
+    use axum::{routing::post, Json, Router};
+    use tokio::net::TcpListener;
+
+    let (requests, mut received) = mpsc::unbounded_channel::<serde_json::Value>();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/v1/", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let route = post(move |Json(body): Json<serde_json::Value>| {
+            let requests = requests.clone();
+            async move {
+                requests.send(body).unwrap();
+                Json(serde_json::json!({
+                    "id": "test", "object": "chat.completion", "created": 1,
+                    "model": "test-model", "choices": [{
+                        "index": 0, "message": {"role": "assistant", "content": "Ready."},
+                        "finish_reason": "stop"
+                    }],
+                    "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2}
+                }))
+            }
+        });
+        axum::serve(listener, Router::new().route("/v1/chat/completions", route))
+            .await
+            .unwrap();
+    });
+
+    let app = new_for_test();
+    let profile = app
+        .ai
+        .configurations
+        .create(
+            "Test",
+            genai::adapter::AdapterKind::OpenAI,
+            "test-model",
+            &url,
+            "Test persona.",
+        )
+        .unwrap();
+    app.ai
+        .configurations
+        .save_api_key(&profile.id, "test-key")
+        .unwrap();
+    app.ai.configurations.set_active(Some(&profile.id)).unwrap();
+    app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
+    app.apply_checkin_settings(
+        "a",
+        CheckinSettings {
+            interval: Some(1200),
+            revision: 2,
+        },
+    );
+    app.set_event_turns(true);
+    app.queue_tx
+        .try_send_normal(ExternalEvent::UrgentAnnouncement {
+            session_id: "old".into(),
+            id: 999,
+        })
+        .unwrap();
+    app.submit_urgent_announcement("a", 42).unwrap();
+    app.queue_tx
+        .try_send_normal(ExternalEvent::PeriodicCheckDue {
+            session_id: "a".into(),
+            revision: 1,
+            game_date: "stale date".into(),
+        })
+        .unwrap();
+    app.submit_checkin("a", 2, 100, "250-01-01:100".into())
+        .unwrap();
+    app.submit_user_input("What happened?".into()).unwrap();
+
+    let worker = tokio::spawn(app.clone().run_companion_worker());
+    let body = tokio::time::timeout(Duration::from_secs(5), received.recv())
+        .await
+        .expect("player turn should reach the provider")
+        .unwrap()
+        .to_string();
+    assert!(body.contains("What happened?"));
+    assert!(body.contains("through ID 42"));
+    assert!(body.contains("250-01-01:100"));
+    assert!(!body.contains("through ID 999"));
+    assert!(!body.contains("stale date"));
+    worker.abort();
+    server.abort();
+}
+
+#[tokio::test]
+async fn should_leave_signals_after_an_orientation_out_of_the_player_batch() {
+    use tracing_subscriber::prelude::*;
+
+    let app = new_for_test();
+    let profile = app
+        .ai
+        .configurations
+        .create(
+            "Test",
+            genai::adapter::AdapterKind::OpenAI,
+            "test-model",
+            "http://localhost/",
+            "Test persona.",
+        )
+        .unwrap();
+    app.ai.configurations.set_active(Some(&profile.id)).unwrap();
+    app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
+    app.set_paused(true);
+    app.set_event_turns(true);
+    app.queue_tx.try_send_normal(ExternalEvent::Orient).unwrap();
+    app.submit_urgent_announcement("a", 42).unwrap();
+    app.submit_user_input("Question".into()).unwrap();
+    let layer = crate::user_events::UserEventLayer::new(Notifier::new(app.history.clone()))
+        .with_filter(tracing_subscriber::filter::LevelFilter::DEBUG);
+    let _guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(layer));
+    let worker = tokio::spawn(app.clone().run_companion_worker());
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if app.pending_user_message_count() == 2 && app.pending_report_count() == 1 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("queued work should be processed");
+    worker.abort();
+    let messages = app.history.subscribe_from(None).backlog;
+    let player = messages
+        .iter()
+        .position(|(_, message)| message.kind == DisplayMessageKind::User)
+        .unwrap();
+    let orientation = messages
+        .iter()
+        .position(|(_, message)| {
+            message
+                .text
+                .contains("Queuing automatic fortress orientation")
+        })
+        .unwrap();
+    let urgent = messages
+        .iter()
+        .position(|(_, message)| message.text.contains("after urgent announcement"))
+        .unwrap();
+    assert!(player < orientation && orientation < urgent);
+}
+
+#[tokio::test]
+async fn should_execute_a_slash_command_without_treating_it_as_a_player_turn() {
+    let app = new_for_test();
+    app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
+    app.set_paused(true);
+    app.submit_urgent_announcement("a", 42).unwrap();
+    app.submit_user_input("/help".into()).unwrap();
+    let worker = tokio::spawn(app.clone().run_companion_worker());
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while app.pending_report_count() != 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("urgent signal should be processed");
+    worker.abort();
+    let messages = app.history.subscribe_from(None).backlog;
+    assert!(messages.iter().any(
+        |(_, message)| message.kind == DisplayMessageKind::Diagnostic && message.text == "/help"
+    ));
+    assert_eq!(app.pending_user_message_count(), 0);
+}
+
+#[tokio::test]
+async fn should_coalesce_a_full_ingress_snapshot_with_the_player_message() {
+    let app = new_for_test();
+    app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
+    app.set_paused(true);
+    for id in 0..EVENT_QUEUE_CAPACITY {
+        app.submit_urgent_announcement("a", id as i64).unwrap();
+    }
+    app.submit_user_input("Question".into()).unwrap();
+
+    let worker = tokio::spawn(app.clone().run_companion_worker());
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let complete = {
+                let session = app.session.lock().unwrap();
+                session.pending_urgent_announcement_id() == Some(EVENT_QUEUE_CAPACITY as i64 - 1)
+                    && session.pending_user_message_count() == 1
+            };
+            if complete {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("full snapshot should be coalesced");
+    worker.abort();
+    assert_eq!(app.pending_report_count(), 1);
 }
 
 #[test]

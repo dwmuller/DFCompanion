@@ -497,14 +497,9 @@ impl ChatSession {
         }
     }
 
-    fn periodic_check_due(
-        &mut self,
-        context: &Context,
-        game_date: String,
-        effects: &mut Vec<ChatEffect>,
-    ) {
+    fn queue_periodic_check(&mut self, context: &Context, game_date: String) -> bool {
         if !context.periodic_turns {
-            return;
+            return false;
         }
 
         let in_flight = self
@@ -525,9 +520,7 @@ impl ChatSession {
             self.queue.push_back(AiInput::PeriodicCheck { game_date });
         }
         self.queue_unprocessed_urgent_announcement();
-        if context.has_configuration() {
-            self.try_start_turn(context, effects, "periodic check-in");
-        }
+        true
     }
 
     fn queue_urgent_announcement(&mut self, id: i64) {
@@ -560,6 +553,26 @@ impl ChatSession {
         }
     }
 
+    fn observe_urgent_announcement(&mut self, id: i64) -> bool {
+        if self
+            .newest_processed_urgent_announcement_id
+            .is_some_and(|done| id <= done)
+        {
+            return false;
+        }
+        let previous = self.highest_observed_urgent_announcement_id;
+        self.highest_observed_urgent_announcement_id = Some(previous.map_or(id, |old| old.max(id)));
+        if previous.is_none_or(|old| id > old)
+            || !self
+                .queue
+                .iter()
+                .any(|input| matches!(input, AiInput::UrgentAnnouncements { .. }))
+        {
+            self.queue_urgent_announcement(previous.map_or(id, |old| old.max(id)));
+        }
+        true
+    }
+
     fn queued_turn_ready(&self, context: &Context) -> bool {
         self.queue.iter().any(|input| {
             context.event_turns
@@ -586,6 +599,24 @@ impl ChatSession {
         let mut effects = Vec::new();
         self.step(context, event, &mut effects);
         self.finish_effects(effects)
+    }
+
+    /// Admits a player request together with already-validated game signals.
+    pub(crate) fn handle_player_with_signals(
+        &mut self,
+        context: &Context,
+        text: String,
+        id: NotificationId,
+        urgent_id: Option<i64>,
+        checkin_date: Option<String>,
+    ) -> Vec<ChatEffect> {
+        if let Some(urgent_id) = urgent_id {
+            self.observe_urgent_announcement(urgent_id);
+        }
+        if let Some(checkin_date) = checkin_date {
+            self.queue_periodic_check(context, checkin_date);
+        }
+        self.handle(context, ChatEvent::UserRequest { text, id: Some(id) })
     }
 
     fn finish_effects(&mut self, mut effects: Vec<ChatEffect>) -> Vec<ChatEffect> {
@@ -620,24 +651,10 @@ impl ChatSession {
                 self.try_start_turn(context, effects, "player message or orientation");
             }
             ChatEvent::UrgentAnnouncement { id } => {
-                if self
-                    .newest_processed_urgent_announcement_id
-                    .is_some_and(|done| id <= done)
+                if self.observe_urgent_announcement(id)
+                    && context.event_turns
+                    && context.has_configuration()
                 {
-                    return;
-                }
-                let previous = self.highest_observed_urgent_announcement_id;
-                self.highest_observed_urgent_announcement_id =
-                    Some(previous.map_or(id, |old| old.max(id)));
-                if previous.is_none_or(|old| id > old)
-                    || !self
-                        .queue
-                        .iter()
-                        .any(|input| matches!(input, AiInput::UrgentAnnouncements { .. }))
-                {
-                    self.queue_urgent_announcement(previous.map_or(id, |old| old.max(id)));
-                }
-                if context.event_turns && context.has_configuration() {
                     self.try_start_turn(context, effects, "urgent announcement");
                 }
             }
@@ -673,7 +690,9 @@ impl ChatSession {
                 }
             }
             ChatEvent::PeriodicCheckDue { game_date } => {
-                self.periodic_check_due(context, game_date, effects);
+                if self.queue_periodic_check(context, game_date) && context.has_configuration() {
+                    self.try_start_turn(context, effects, "periodic check-in");
+                }
             }
             ChatEvent::AutomaticTurnsChanged => {
                 if self.periodic_enabled != context.periodic_turns {

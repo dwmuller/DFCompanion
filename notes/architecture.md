@@ -49,15 +49,18 @@ updates.
 `CompanionApp` owns the shared application state and event ingress. Player
 messages and game signals use separate bounded FIFO queues (capacity 50 each),
 while lifecycle and persistence control events use a priority channel. The
-worker prefers player input but handles a waiting game signal after at most eight
-player inputs. A newly loaded fortress preempts and clears both input queues,
+worker prefers player input but handles waiting normal work after at most eight
+player inputs. When selecting a player message, it incorporates a bounded
+snapshot of leading queued urgent announcements and check-ins into the same
+turn, stopping before other normal work and revalidating their fortress and
+check-in settings. Commands are handled separately. A newly loaded fortress preempts and clears both input queues,
 resets fortress-scoped state, and pauses input consumption
 until saved chat state has been loaded. The DFHack plugin pauses the game and
 alerts the player if a report cannot be delivered, rather than silently losing
 it.
 
 `ChatSession` is the conversation state machine. It contains pending inputs,
-conversation history, the in-flight turn or compaction, automatic-turn timers,
+conversation history, the in-flight turn or compaction, automatic-turn settings,
 and rollback checkpoints. It consumes `ChatEvent` for asynchronous inputs;
 rollback and clear use direct session methods. Session operations return
 ordered `ChatEffect` values, which `CompanionApp` performs,
