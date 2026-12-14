@@ -5,7 +5,6 @@ use tokio::sync::broadcast;
 pub enum DisplayMessageKind {
     User,
     Companion,
-    GameEvent,
     Status,
     Warning,
     Diagnostic,
@@ -18,7 +17,6 @@ impl DisplayMessageKind {
         match self {
             Self::User => "You",
             Self::Companion => "Companion",
-            Self::GameEvent => "Game event",
             Self::Status => "Status",
             Self::Warning => "Warning",
             Self::Diagnostic => "Diagnostic",
@@ -31,7 +29,6 @@ impl DisplayMessageKind {
         match self {
             Self::User => "user",
             Self::Companion => "companion",
-            Self::GameEvent => "game-event",
             Self::Status => "status",
             Self::Warning => "warning",
             Self::Diagnostic => "diagnostic",

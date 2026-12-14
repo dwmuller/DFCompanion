@@ -102,6 +102,12 @@ function clear_chat_data(expected_session, what)
     return reqscript('dfcompanion').clearCompanionData(what)
 end
 
+function latest_urgent_announcement_id(expected_session)
+    modules.lifecycle.require_session(expected_session)
+    if not reqscript('dfcompanion').isEnabled() then return '' end
+    return modules.reports.latest_urgent_announcement_id()
+end
+
 function set_checkin_interval(expected_session, interval)
     modules.lifecycle.require_session(expected_session)
     return reqscript('dfcompanion').setCheckinInterval(expected_session, interval)

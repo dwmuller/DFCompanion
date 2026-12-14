@@ -193,7 +193,6 @@ pub(super) async fn activity(
         ![
             "user",
             "companion",
-            "game-event",
             "status",
             "warning",
             "diagnostic",

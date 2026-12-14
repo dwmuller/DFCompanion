@@ -11,8 +11,8 @@ Command: "dfcompanion"
 
     Connects Dwarf Fortress to the local DFCompanion service.
 
-Forwards announced game reports and lifecycle changes over localhost, while the
-service uses a separate RPC module to inspect fortress state. If event
+Forwards urgent announcement IDs and lifecycle changes over localhost, while
+the service uses a separate RPC module to inspect fortress state. If event
 delivery fails, DFCompanion pauses the game and retains the failed event for
 retry.
 
@@ -51,6 +51,7 @@ local luasocket = require('plugins.luasocket')
 local eventful = require('plugins.eventful')
 local rpc = require('rpc.dfcompanion')
 local lifecycle = require('dfcompanion.internal.lifecycle')
+local reports = require('dfcompanion.internal.reports')
 
 local COMPANION_HOST = '127.0.0.1'
 local COMPANION_PORT = 3000
@@ -65,7 +66,7 @@ local CHECKIN_NAME = 'periodic-checkin'
 local TICKS_PER_DAY = 1200
 local TICKS_PER_YEAR = 403200
 local CHECKIN_RETRY_FRAMES = 300
--- Prefix of this script's own announcements, so they are never forwarded.
+-- Prefix for messages written to the DFHack log.
 local MESSAGE_PREFIX = 'DFCompanion:'
 
 pending_event = pending_event or nil
@@ -154,7 +155,8 @@ end
 -- Sends one event; raises an error describing the failure if DFCompanion does
 -- not accept it.
 local function submit_event(event)
-    local ok, status_code, result = pcall(http_post, '/api/plugin/events', json.encode(event, {pretty = false}))
+    local ok, status_code, result = pcall(http_post, '/api/plugin/urgent-announcement',
+        json.encode(event, {pretty = false}))
     if not ok then
         error('Could not submit an event to DFCompanion: ' .. tostring(status_code), 0)
     end
@@ -330,13 +332,18 @@ local function is_session_mismatch(err)
 end
 
 local function status_event(is_enabled)
-    return {
-        date = rpc.game_date(),
-        category = 'test',
-        text = is_enabled
-            and 'DFHack Lua connection test; DFCompanion is enabled and forwarding announcements.'
-            or 'DFCompanion is disabled; game announcements are not being forwarded.',
-    }
+    local flags = df.announcement_flags:new()
+    flags.D_DISPLAY = true
+    flags.ALERT = true
+    local ok, index = pcall(dfhack.gui.makeAnnouncement,
+        df.announcement_type.REACHED_PEAK, flags,
+        {x = 0, y = 0, z = 0}, reports.companion_status_text(is_enabled))
+    flags:delete()
+    if not ok then error(index, 0) end
+    if index < 0 then error('Could not create the plugin status announcement.') end
+    local report = df.global.world.status.reports[index]
+    if not report then error('Created plugin status announcement is unavailable.') end
+    return {id = report.id}
 end
 
 -- Like submit_event for a status message, but only logs a failure: it must not
@@ -344,8 +351,8 @@ end
 local status_retry_timer
 local status_retry_count = 0
 
-local function announce_status(is_enabled)
-    local ok, err = pcall(submit_event, status_event(is_enabled))
+local function send_status(event, is_enabled)
+    local ok, err = pcall(submit_event, event)
     if not ok then
         dfhack.printerr(MESSAGE_PREFIX .. ' could not announce the plugin state: ' .. tostring(err))
         if is_session_mismatch(err) and not status_retry_timer
@@ -357,7 +364,7 @@ local function announce_status(is_enabled)
                 if status_retry_timer ~= timer then return end
                 status_retry_timer = nil
                 if lifecycle.current_session() == session and enabled == is_enabled then
-                    announce_status(is_enabled)
+                    send_status(event, is_enabled)
                 end
             end)
             status_retry_timer = timer
@@ -368,6 +375,15 @@ local function announce_status(is_enabled)
     else
         status_retry_count = 0
     end
+end
+
+local function announce_status(is_enabled)
+    local ok, event = pcall(status_event, is_enabled)
+    if not ok then
+        dfhack.printerr(MESSAGE_PREFIX .. ' could not create the plugin status announcement: ' .. tostring(event))
+        return
+    end
+    send_status(event, is_enabled)
 end
 
 local function disable()
@@ -392,6 +408,9 @@ end
 -- because opening one from a DF state/report callback can block game input.
 local function report_failure(err, event)
     if event then
+        if event.id and pending_event and pending_event.id then
+            event.id = math.max(event.id, pending_event.id)
+        end
         pending_event = event
     end
     -- Drop the "Could not submit" wrapper, source file prefixes and C++ exception
@@ -498,19 +517,15 @@ local function on_state_change(state)
     end
 end
 
-local function on_report(report_id)
-    if not dfhack.world.isFortressMode() or not dfhack.isSiteLoaded() then
-        return
-    end
-    local report = df.report.find(report_id)
-    if not report or not report.flags.announcement or not report.text or report.text == ''
-        or report.text:sub(1, #MESSAGE_PREFIX) == MESSAGE_PREFIX then
-        return
-    end
-
-    local event = rpc.report_entry(report)
+local function push_urgent_announcement(report_id)
+    local event = {id = report_id}
     local ok, err = pcall(submit_event, event)
-    if not ok then
+    if ok then
+        if pending_event and pending_event.id and pending_event.id <= report_id then
+            pending_event = nil
+            event_retry_count = 0
+        end
+    else
         if is_session_mismatch(err) then
             event_retry_count = 0
             report_failure(err, event)
@@ -521,6 +536,24 @@ local function on_report(report_id)
             report_failure(err, event)
         end
     end
+end
+
+local function on_report(report_id)
+    if not dfhack.world.isFortressMode() or not dfhack.isSiteLoaded() then
+        return
+    end
+    local report = df.report.find(report_id)
+    -- Status announcements are submitted directly, including while disabled.
+    if not report or reports.is_companion_status(report)
+        or not reports.is_urgent_announcement(report) then
+        return
+    end
+    push_urgent_announcement(report_id)
+end
+
+local function catch_up_urgent_announcements()
+    local id = tonumber(reports.latest_urgent_announcement_id())
+    if id then push_urgent_announcement(id) end
 end
 
 local function start_forwarding()
@@ -625,7 +658,12 @@ local function enable()
         site_state_loaded = true
         start_forwarding()
 
-        local event = status_event(true)
+        local created, event = pcall(status_event, true)
+        if not created then
+            report_failure(event)
+            catch_up_urgent_announcements()
+            return
+        end
         local ok, err = pcall(submit_event, event)
         if not ok then
             report_failure(err, event)

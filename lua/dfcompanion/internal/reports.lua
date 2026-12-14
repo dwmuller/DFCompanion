@@ -117,6 +117,14 @@ local URGENT_ANNOUNCEMENT_TYPES = {
 ['YOU_TEMPERATURE_EFFECTS']=true,['YOU_UNYIELDED']=true,['YOU_YIELDED']=true,
 }
 
+local STATUS_ENABLED = 'DFCompanion: announcement forwarding enabled.'
+local STATUS_DISABLED = 'DFCompanion: announcement forwarding disabled.'
+
+local function is_companion_status(report)
+    return report.type == df.announcement_type.REACHED_PEAK
+        and (report.text == STATUS_ENABLED or report.text == STATUS_DISABLED)
+end
+
 local function category_of(type_name)
     for _, rule in ipairs(CATEGORY_RULES) do
         for _, pattern in ipairs(rule[2]) do
@@ -128,10 +136,11 @@ local function category_of(type_name)
     return 'other'
 end
 
--- A report in the format shared by the announcement tools and forwarded events:
+-- An announcement in the format returned by the announcement tools:
 -- {id, date, type, category, text}.
 local function report_entry(r)
-    local type_name = df.announcement_type[r.type] or tostring(r.type)
+    local type_name = is_companion_status(r) and 'DFCOMPANION_STATUS'
+        or df.announcement_type[r.type] or tostring(r.type)
     return {
         id = r.id,
         date = format_date(r.year, r.time),
@@ -199,11 +208,27 @@ end
 local M = {}
 M.report_entry = report_entry
 M.recent_reports = recent_reports
+M.is_companion_status = is_companion_status
+
+function M.companion_status_text(enabled)
+    return enabled and STATUS_ENABLED or STATUS_DISABLED
+end
 
 function M.is_urgent_announcement(report)
     if not report.flags.announcement then return false end
+    if is_companion_status(report) then return true end
     local type_name = df.announcement_type[report.type] or tostring(report.type)
     return URGENT_ANNOUNCEMENT_TYPES[type_name] == true
+end
+
+function M.latest_urgent_announcement_id()
+    local reports = df.global.world.status.reports
+    for i = #reports - 1, 0, -1 do
+        if M.is_urgent_announcement(reports[i]) then
+            return tostring(reports[i].id)
+        end
+    end
+    return ''
 end
 
 local function announcement_reports(limit, from, to, category, since_id, until_id, before_id,

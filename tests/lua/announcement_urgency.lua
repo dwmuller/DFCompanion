@@ -8,6 +8,9 @@ local entries = {
     {id = 10, type = 1, flags = {announcement = true}, year = 250, time = 0, text = 'Death'},
     {id = 11, type = 2, flags = {announcement = true}, year = 250, time = 1, text = 'Cancelled'},
     {id = 12, type = 3, flags = {announcement = false}, year = 250, time = 2, text = 'Combat detail'},
+    {id = 13, type = 0, flags = {announcement = true}, year = 250, time = 3, text = 'DFCompanion: announcement forwarding enabled.'},
+    {id = 14, type = 0, flags = {announcement = true}, year = 250, time = 4, text = 'DFCompanion: announcement forwarding disabled.'},
+    {id = 15, type = 0, flags = {announcement = true}, year = 250, time = 5, text = 'Population reached a new peak.'},
 }
 local reports = setmetatable({}, {
     __len = function() return #entries end,
@@ -15,7 +18,7 @@ local reports = setmetatable({}, {
 })
 local env = setmetatable({
     df = {
-        announcement_type = {[1] = 'CITIZEN_DEATH', [2] = 'CANCEL_JOB', [3] = 'COMBAT_BLOCK'},
+        announcement_type = {REACHED_PEAK = 0, [0] = 'REACHED_PEAK', [1] = 'CITIZEN_DEATH', [2] = 'CANCEL_JOB', [3] = 'COMBAT_BLOCK'},
         global = {world = {status = {reports = reports}}},
     },
     require = function(name)
@@ -38,14 +41,43 @@ local module = assert(loadfile(path, 't', env))()
 assert(module.is_urgent_announcement(entries[1]))
 assert(not module.is_urgent_announcement(entries[2]))
 assert(not module.is_urgent_announcement(entries[3]))
+assert(module.is_urgent_announcement(entries[4]) and module.is_urgent_announcement(entries[5]))
+assert(not module.is_urgent_announcement(entries[6]))
+assert(module.report_entry(entries[4]).type == 'DFCOMPANION_STATUS')
+assert(module.latest_urgent_announcement_id() == '14')
 local urgent = json.decode(module.next_urgent_announcements('10', ''))
 local mundane = json.decode(module.next_mundane_announcements('10', ''))
-assert(#urgent.reports == 1 and urgent.reports[1].id == 10)
-assert(#mundane.reports == 1 and mundane.reports[1].id == 11)
+assert(#urgent.reports == 3 and urgent.reports[1].id == 10 and urgent.reports[3].id == 14)
+assert(#mundane.reports == 2 and mundane.reports[1].id == 11 and mundane.reports[2].id == 15)
 assert(urgent.retention_gap == 'unknown' and urgent.oldest_retained_id == 10)
 assert(json.decode(module.next_urgent_announcements('10', '9')).retention_gap == 'possible')
 assert(json.decode(module.next_urgent_announcements('10', '10')).retention_gap == 'not_detected')
 assert(json.decode(module.next_urgent_announcements('10', '99')).retention_gap == 'not_detected')
+local enabled = true
+local facade_env
+facade_env = {
+    mkmodule = function() return setmetatable({}, {__index = facade_env}) end,
+    reqscript = function() return {isEnabled = function() return enabled end} end,
+    require = function(name)
+        if name == 'dfcompanion.internal.reports' then return module end
+        if name == 'dfcompanion.internal.lifecycle' then
+            return setmetatable({require_session = function(session)
+                assert(session == 'current')
+            end}, {__index = function() return function() end end})
+        end
+        return setmetatable({}, {__index = function() return function() end end})
+    end,
+}
+local facade_path = installed_root
+    and installed_root .. '\\hack\\lua\\rpc\\dfcompanion.lua'
+    or root .. '\\lua\\rpc\\dfcompanion.lua'
+local facade = assert(loadfile(facade_path, 't',
+    setmetatable(facade_env, {__index = _G})))()
+assert(facade.latest_urgent_announcement_id('current') == '14')
+assert(not pcall(facade.latest_urgent_announcement_id, 'stale'))
+enabled = false
+assert(facade.latest_urgent_announcement_id('current') == '')
 for index = #entries, 1, -1 do entries[index] = nil end
+assert(module.latest_urgent_announcement_id() == '')
 assert(json.decode(module.next_urgent_announcements('10', '10')).retention_gap == 'unknown')
 print('Announcement urgency tests passed.')

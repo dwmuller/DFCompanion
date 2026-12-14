@@ -1,6 +1,4 @@
 use super::*;
-use crate::chat_session::{EVENT_FLUSH_DELAY, PERIODIC_CHECK_INTERVAL};
-use crate::events::GameEvent;
 use crate::notifications::{HistoryEvent, NotificationId};
 use tokio::sync::broadcast;
 
@@ -128,6 +126,36 @@ fn should_initialize_a_new_fortress_with_the_current_knowledge_baseline() {
 }
 
 #[test]
+fn should_queue_latest_urgent_announcement_when_restoring_chat() {
+    let app = new_for_test();
+    app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
+    app.lifecycle_generation.store(1, Ordering::Relaxed);
+    let (mut saved, _) =
+        prepare_knowledge_baseline(None, "250-01-01:0", &app.ai.knowledge).unwrap();
+    saved.latest_urgent_announcement_id = Some(42);
+    assert!(app.finish_chat_restore(1, "a", Ok(Some(saved)), true));
+    assert_eq!(app.pending_report_count(), 1);
+}
+
+#[test]
+fn should_not_queue_an_urgent_announcement_already_processed_before_restore() {
+    let app = new_for_test();
+    app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
+    app.lifecycle_generation.store(1, Ordering::Relaxed);
+    let state = PersistedChatState {
+        newest_processed_urgent_announcement_id: Some(42),
+        ..PersistedChatState::default()
+    }
+    .to_snapshot_json("250-01-01:0")
+    .unwrap();
+    let (mut saved, _) =
+        prepare_knowledge_baseline(Some(state), "250-01-01:0", &app.ai.knowledge).unwrap();
+    saved.latest_urgent_announcement_id = Some(42);
+    assert!(app.finish_chat_restore(1, "a", Ok(Some(saved)), true));
+    assert_eq!(app.pending_report_count(), 0);
+}
+
+#[test]
 fn should_detect_offline_changes_when_restoring_a_fortress_baseline() {
     let root =
         std::env::temp_dir().join(format!("dfcompanion-kb-restart-{}", rand::random::<u64>()));
@@ -248,6 +276,7 @@ async fn should_defer_live_knowledge_changes_until_a_fortress_is_loaded() {
                 state,
                 current_game_date: "250-01-01:0".into(),
                 newly_initialized: false,
+                latest_urgent_announcement_id: None,
             })),
         )
         .unwrap();
@@ -316,6 +345,7 @@ async fn should_requeue_pending_knowledge_after_fortress_changes() {
                 state,
                 current_game_date: "250-01-01:0".into(),
                 newly_initialized: false,
+                latest_urgent_announcement_id: None,
             })),
         )
         .unwrap();
@@ -518,19 +548,12 @@ fn should_block_ai_processing_when_the_fortress_persona_was_deleted() {
 }
 
 #[tokio::test]
-async fn should_discard_a_queued_report_when_its_session_is_obsolete() {
+async fn should_discard_a_queued_urgent_announcement_when_its_session_is_obsolete() {
     let app = crate::app::tests::new_for_test();
     app.update_lifecycle(true, true, None, Some("b".to_owned()));
-    let event = GameEvent {
-        id: None,
-        date: "254-07-05:1061".to_owned(),
-        report_type: None,
-        category: "jobs".to_owned(),
-        text: "Old report".to_owned(),
-    };
-    app.handle_external_event(ExternalEvent::PluginGameEvent {
+    app.handle_external_event(ExternalEvent::UrgentAnnouncement {
         session_id: "a".to_owned(),
-        event,
+        id: 42,
     })
     .await;
     assert_eq!(app.pending_report_count(), 0);
@@ -640,6 +663,7 @@ fn a_chat_restore_installs_valid_history_for_the_current_session() {
             state: saved,
             current_game_date: "250-02-03:400".to_owned(),
             newly_initialized: false,
+            latest_urgent_announcement_id: None,
         })),
         true,
     );
@@ -708,6 +732,7 @@ async fn should_send_restored_orientation_when_resuming_a_paused_companion() {
             state,
             current_game_date: "250-02-03:400".into(),
             newly_initialized: false,
+            latest_urgent_announcement_id: None,
         })),
         true
     ));
@@ -775,6 +800,7 @@ fn a_stale_chat_restore_cannot_replace_the_current_sessions_history() {
             state: saved,
             current_game_date: "250-02-03:400".to_owned(),
             newly_initialized: false,
+            latest_urgent_announcement_id: None,
         })),
         true,
     );
@@ -846,6 +872,7 @@ async fn should_keep_inputs_queued_when_chat_restore_fails_until_retry_succeeds(
                 state: saved,
                 current_game_date: "250-02-03:400".to_owned(),
                 newly_initialized: false,
+                latest_urgent_announcement_id: None,
             })),
         )
         .unwrap();
@@ -1013,6 +1040,7 @@ fn should_reject_invalid_saved_history_without_starting_a_fresh_session() {
             state: "invalid".to_owned(),
             current_game_date: "250-02-03:400".to_owned(),
             newly_initialized: false,
+            latest_urgent_announcement_id: None,
         })),
         true,
     );
@@ -1193,33 +1221,18 @@ async fn pending_ai_inputs_carry_the_ids_of_their_notifications() {
     let queue_tx = app.queue_tx.clone();
     let worker = tokio::spawn(app.clone().run_companion_worker());
     queue_tx
-        .try_send(ExternalEvent::PluginGameEvent {
+        .try_send(ExternalEvent::UrgentAnnouncement {
             session_id: "a".to_owned(),
-            event: GameEvent {
-                id: None,
-                date: "250-01-01:0".to_owned(),
-                report_type: None,
-                category: "test".to_owned(),
-                text: "A dwarf arrived.".to_owned(),
-            },
+            id: 42,
         })
         .unwrap();
-    let (event_id, event) = recv_added(&mut notifications).await;
-    assert_eq!(event.kind, DisplayMessageKind::Status);
     queue_tx
         .try_send(ExternalEvent::UserInput("hello".to_owned()))
         .unwrap();
     let (user_id, user) = recv_added(&mut notifications).await;
     assert_eq!(user.kind, DisplayMessageKind::User);
     let states = input_states(&app);
-    assert_eq!(
-        states,
-        vec![
-            (event_id, InputState::Pending),
-            (user_id, InputState::Pending),
-        ]
-    );
-    assert!(event_id < user_id);
+    assert_eq!(states, vec![(user_id, InputState::Pending)]);
     worker.abort();
 }
 
@@ -1587,18 +1600,7 @@ async fn chat_without_api_key_retains_pending_context_after_failure() {
     app.ai.configurations.set_active(Some(&config.id)).unwrap();
     app.update_lifecycle(true, true, None, Some("a".to_owned()));
     let (_, mut notifications_rx) = app.history.subscribe(None);
-    app.queue_tx
-        .try_send(ExternalEvent::PluginGameEvent {
-            session_id: "a".to_owned(),
-            event: GameEvent {
-                id: None,
-                date: "254-07-05:1061".to_owned(),
-                report_type: None,
-                category: "arrivals".to_owned(),
-                text: "A caravan arrived.".to_owned(),
-            },
-        })
-        .unwrap();
+    app.submit_urgent_announcement("a", 42).unwrap();
     app.queue_tx
         .try_send(ExternalEvent::UserInput("What happened?".to_owned()))
         .unwrap();
@@ -1616,18 +1618,10 @@ async fn chat_without_api_key_retains_pending_context_after_failure() {
     worker.abort();
 }
 
-const EVENT_BODY: &str = r#"{"id":42,"date":"254-07-05:1061","type":"CANCEL_JOB","category":"jobs","text":"Make ash cancelled."}"#;
-
 fn sample_event() -> ExternalEvent {
-    ExternalEvent::PluginGameEvent {
+    ExternalEvent::UrgentAnnouncement {
         session_id: "a".to_owned(),
-        event: GameEvent {
-            id: None,
-            date: "254-07-05:1061".to_owned(),
-            report_type: None,
-            category: "arrivals".to_owned(),
-            text: "A caravan arrived.".to_owned(),
-        },
+        id: 42,
     }
 }
 
@@ -1655,18 +1649,17 @@ async fn should_log_received_game_announcements_at_debug_level() {
         .with_writer(move || Writer(writer.clone()))
         .finish();
     let app = crate::app::tests::new_for_test();
-    let ExternalEvent::PluginGameEvent { mut event, .. } = sample_event() else {
-        unreachable!()
-    };
-    event.id = Some(42);
-    tracing::subscriber::with_default(subscriber, || app.handle_game_event(event));
+    app.update_lifecycle(true, true, None, Some("a".to_owned()));
+    tracing::subscriber::with_default(subscriber, || {
+        app.submit_urgent_announcement("a", 42).unwrap()
+    });
     let trace = String::from_utf8(output.lock().unwrap().clone()).unwrap();
-    assert!(trace.contains("DEBUG") && trace.contains("Received game event"));
-    assert!(trace.contains("id=Some(42)") && trace.contains("A caravan arrived."));
+    assert!(trace.contains("DEBUG") && trace.contains("Received urgent announcement"));
+    assert!(trace.contains("announcement_id=42"));
 }
 
 #[tokio::test(start_paused = true)]
-async fn events_trigger_an_ai_turn_after_the_flush_delay_then_pause_automatic_turns_on_failure() {
+async fn urgent_announcements_trigger_an_immediate_turn_then_pause_automatic_turns_on_failure() {
     let app = crate::app::tests::new_for_test();
     app.update_lifecycle(true, true, None, Some("a".to_owned()));
     let config = app
@@ -1687,16 +1680,13 @@ async fn events_trigger_an_ai_turn_after_the_flush_delay_then_pause_automatic_tu
     let worker = tokio::spawn(app.clone().run_companion_worker());
     app.queue_tx.try_send(sample_event()).unwrap();
 
-    while app.pending_report_count() == 0 {
-        tokio::task::yield_now().await;
-    }
     let started = Instant::now();
     let failure = recv_kind(&mut notifications, DisplayMessageKind::Warning).await;
     assert!(failure.text.contains("AI request failed"), "{failure:?}");
-    assert_eq!(started.elapsed(), EVENT_FLUSH_DELAY);
+    assert_eq!(started.elapsed(), Duration::ZERO);
 
     // Automatic turns stay paused after the failure, however long we wait.
-    let quiet = tokio::time::timeout(PERIODIC_CHECK_INTERVAL * 3, notifications.recv()).await;
+    let quiet = tokio::time::timeout(Duration::from_secs(90), notifications.recv()).await;
     assert!(quiet.is_err(), "unexpected notification: {quiet:?}");
     assert_eq!(app.pending_report_count(), 1);
     worker.abort();
@@ -1719,7 +1709,7 @@ async fn automatic_turns_are_off_by_default() {
     let mut notifications = app.history.subscribe(None).1;
     let worker = tokio::spawn(app.clone().run_companion_worker());
     app.queue_tx.try_send(sample_event()).unwrap();
-    let quiet = tokio::time::timeout(PERIODIC_CHECK_INTERVAL * 3, notifications.recv()).await;
+    let quiet = tokio::time::timeout(Duration::from_secs(90), notifications.recv()).await;
     assert!(quiet.is_err(), "unexpected notification: {quiet:?}");
     worker.abort();
 }
@@ -1729,9 +1719,51 @@ async fn periodic_checks_stay_silent_without_an_ai_configuration() {
     let app = crate::app::tests::new_for_test();
     let mut notifications = app.history.subscribe(None).1;
     let worker = tokio::spawn(app.run_companion_worker());
-    let quiet = tokio::time::timeout(PERIODIC_CHECK_INTERVAL * 3, notifications.recv()).await;
+    let quiet = tokio::time::timeout(Duration::from_secs(90), notifications.recv()).await;
     assert!(quiet.is_err(), "unexpected notification: {quiet:?}");
     worker.abort();
+}
+
+#[test]
+fn should_not_retry_paused_announcements_when_checkin_settings_are_unchanged() {
+    use tracing_subscriber::prelude::*;
+
+    let app = new_for_test();
+    let config = app
+        .ai
+        .configurations
+        .create(
+            "test config",
+            genai::adapter::AdapterKind::OpenAI,
+            "test-model",
+            "http://localhost/",
+            "Test persona.",
+        )
+        .unwrap();
+    app.ai.configurations.set_active(Some(&config.id)).unwrap();
+    app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
+    app.set_event_turns(true);
+    app.set_paused(true);
+
+    let history = NotificationHistory::new();
+    let layer = crate::user_events::UserEventLayer::new(Notifier::new(history.clone()));
+    tracing::subscriber::with_default(tracing_subscriber::registry().with(layer), || {
+        app.dispatch(chat_session::ChatEvent::UrgentAnnouncement { id: 42 });
+        let settings = CheckinSettings {
+            interval: None,
+            revision: 1,
+        };
+        app.apply_checkin_settings("a", settings.clone());
+        app.apply_checkin_settings("a", settings);
+    });
+
+    let messages = history.subscribe_from(None).backlog;
+    assert_eq!(messages.len(), 1);
+    assert_eq!(
+        messages[0].1.text,
+        "DEBUG: AI turn deferred after urgent announcement: Companion is paused"
+    );
+    assert_eq!(app.pending_report_count(), 1);
 }
 
 #[test]
@@ -1826,6 +1858,85 @@ fn should_clear_checkin_settings_when_a_different_session_omits_them() {
 }
 
 #[tokio::test]
+async fn should_validate_and_enqueue_urgent_announcement_signals() {
+    let app = crate::app::tests::new_for_test();
+    app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
+    for (body, expected) in [
+        (r#"{"id":42}"#, StatusCode::OK),
+        (r#"{"id":-1}"#, StatusCode::BAD_REQUEST),
+        (
+            r#"{"id":43,"text":"unexpected"}"#,
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+    ] {
+        let response = crate::web::router(app.clone())
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/plugin/urgent-announcement")
+                    .header(header::HOST, "127.0.0.1:3000")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header("x-dfcompanion-session", "a")
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), expected);
+    }
+    assert!(matches!(
+        test_try_recv_event(&app),
+        Ok(ExternalEvent::UrgentAnnouncement { id: 42, .. })
+    ));
+    assert!(test_try_recv_event(&app).is_err());
+}
+
+#[tokio::test]
+async fn should_reject_urgent_announcement_from_an_obsolete_session() {
+    let app = new_for_test();
+    app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
+    let response = crate::web::router(app.clone())
+        .oneshot(
+            HttpRequest::builder()
+                .method("POST")
+                .uri("/api/plugin/urgent-announcement")
+                .header(header::HOST, "127.0.0.1:3000")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-dfcompanion-session", "b")
+                .body(Body::from(r#"{"id":42}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert_eq!(test_pending_event_count(&app), 0);
+}
+
+#[tokio::test]
+async fn should_reject_urgent_announcement_when_the_queue_is_full() {
+    let app = new_for_test();
+    app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
+    for i in 0..EVENT_QUEUE_CAPACITY {
+        app.submit_user_input(format!("filler {i}")).unwrap();
+    }
+    let response = crate::web::router(app.clone())
+        .oneshot(
+            HttpRequest::builder()
+                .method("POST")
+                .uri("/api/plugin/urgent-announcement")
+                .header(header::HOST, "127.0.0.1:3000")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header("x-dfcompanion-session", "a")
+                .body(Body::from(r#"{"id":42}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(test_pending_event_count(&app), EVENT_QUEUE_CAPACITY);
+}
+
+#[tokio::test]
 async fn should_accept_plugin_check_ins_once_and_reject_invalid_dates() {
     let app = crate::app::tests::new_for_test();
     app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
@@ -1912,20 +2023,35 @@ async fn should_defer_an_accepted_check_in_while_the_game_is_unreachable() {
     worker.abort();
 }
 
-async fn post_plugin_event(app: Arc<CompanionApp>, body: &'static str) -> axum::response::Response {
-    crate::web::router(app.clone())
-        .oneshot(
-            HttpRequest::builder()
-                .method("POST")
-                .uri("/api/plugin/events")
-                .header(header::HOST, "127.0.0.1:3000")
-                .header(header::CONTENT_TYPE, "application/json")
-                .header("x-dfcompanion-session", "a")
-                .body(Body::from(body))
-                .unwrap(),
-        )
-        .await
-        .unwrap()
+#[tokio::test]
+async fn should_defer_and_coalesce_urgent_announcements_while_the_game_is_unreachable() {
+    let app = new_for_test();
+    app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
+    app.observe_lifecycle_unreachable().unwrap();
+    app.submit_urgent_announcement("a", 10).unwrap();
+    app.submit_urgent_announcement("a", 20).unwrap();
+    let worker = tokio::spawn(app.clone().run_companion_worker());
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert_eq!(app.lifecycle().state, LifecycleState::Unreachable);
+    assert_eq!(app.pending_report_count(), 0);
+    app.observe_lifecycle(LifecycleSnapshot {
+        world_loaded: true,
+        map_loaded: true,
+        fortress_name: "Test fortress".into(),
+        session_id: Some("a".into()),
+        fortress_persona_id: None,
+        checkin: None,
+    })
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while app.session.lock().unwrap().pending_urgent_announcement_id() != Some(20) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("urgent announcements should survive reconnection");
+    assert_eq!(app.pending_report_count(), 1);
+    worker.abort();
 }
 
 #[tokio::test]
@@ -2012,39 +2138,34 @@ async fn htmx_scripts_are_served() {
 }
 
 #[tokio::test]
-async fn lua_http_event_is_enqueued() {
+async fn should_not_expose_the_legacy_general_event_endpoint() {
     let app = crate::app::tests::new_for_test();
-    app.update_lifecycle(true, true, None, Some("a".to_owned()));
-    let response = post_plugin_event(app.clone(), EVENT_BODY).await;
-
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(
-        test_recv_event(&app).await.unwrap(),
-        ExternalEvent::PluginGameEvent {
-            session_id: "a".to_owned(),
-            event: GameEvent {
-                id: Some(42),
-                date: "254-07-05:1061".to_owned(),
-                report_type: Some("CANCEL_JOB".to_owned()),
-                category: "jobs".to_owned(),
-                text: "Make ash cancelled.".to_owned(),
-            },
-        }
-    );
-}
-
-#[tokio::test]
-async fn lua_http_event_rejects_browser_requests() {
-    let app = crate::app::tests::new_for_test();
-    let response = crate::web::router(app.clone())
+    let response = crate::web::router(app)
         .oneshot(
             HttpRequest::builder()
                 .method("POST")
                 .uri("/api/plugin/events")
                 .header(header::HOST, "127.0.0.1:3000")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn urgent_announcement_rejects_browser_requests() {
+    let app = crate::app::tests::new_for_test();
+    let response = crate::web::router(app.clone())
+        .oneshot(
+            HttpRequest::builder()
+                .method("POST")
+                .uri("/api/plugin/urgent-announcement")
+                .header(header::HOST, "127.0.0.1:3000")
                 .header(header::ORIGIN, "http://127.0.0.1:3000")
                 .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(EVENT_BODY))
+                .body(Body::from(r#"{"id":42}"#))
                 .unwrap(),
         )
         .await
@@ -2055,18 +2176,18 @@ async fn lua_http_event_rejects_browser_requests() {
 }
 
 #[tokio::test]
-async fn should_reject_a_plugin_report_when_its_session_differs() {
+async fn should_reject_an_urgent_announcement_when_its_session_differs() {
     let app = crate::app::tests::new_for_test();
     app.update_lifecycle(true, true, None, Some("a".to_owned()));
     let response = crate::web::router(app.clone())
         .oneshot(
             HttpRequest::builder()
                 .method("POST")
-                .uri("/api/plugin/events")
+                .uri("/api/plugin/urgent-announcement")
                 .header(header::HOST, "127.0.0.1:3000")
                 .header(header::CONTENT_TYPE, "application/json")
                 .header("x-dfcompanion-session", "b")
-                .body(Body::from(EVENT_BODY))
+                .body(Body::from(r#"{"id":42}"#))
                 .unwrap(),
         )
         .await
@@ -2077,52 +2198,20 @@ async fn should_reject_a_plugin_report_when_its_session_differs() {
 }
 
 #[tokio::test]
-async fn should_reject_a_plugin_report_when_its_session_header_is_missing() {
+async fn should_reject_an_urgent_announcement_when_its_session_header_is_missing() {
     let app = crate::app::tests::new_for_test();
     let response = crate::web::router(app.clone())
         .oneshot(
             HttpRequest::builder()
                 .method("POST")
-                .uri("/api/plugin/events")
+                .uri("/api/plugin/urgent-announcement")
                 .header(header::HOST, "127.0.0.1:3000")
                 .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(EVENT_BODY))
+                .body(Body::from(r#"{"id":42}"#))
                 .unwrap(),
         )
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     assert!(test_try_recv_event(&app).is_err());
-}
-
-#[tokio::test]
-async fn lua_http_event_rejects_invalid_events() {
-    let app = crate::app::tests::new_for_test();
-    app.update_lifecycle(true, true, None, Some("a".to_owned()));
-    for body in [
-        r#"{"date":"nope","category":"jobs","text":"bad date"}"#,
-        r#"{"date":"254-07-05:1061","category":"","text":"no category"}"#,
-        r#"{"date":"254-07-05:1061","category":"jobs","text":"  "}"#,
-        r#"{"date":"254-07-05:1061","category":"jobs","text":"x","real_world_time_utc":1}"#,
-    ] {
-        let response = post_plugin_event(app.clone(), body).await;
-        assert!(response.status().is_client_error(), "{body}");
-    }
-    assert!(test_try_recv_event(&app).is_err());
-}
-
-#[tokio::test]
-async fn lua_http_event_reports_full_queue_without_accepting_event() {
-    let app = crate::app::tests::new_for_test();
-    app.update_lifecycle(true, true, None, Some("a".to_owned()));
-    for i in 0..EVENT_QUEUE_CAPACITY {
-        app.queue_tx
-            .try_send(ExternalEvent::UserInput(format!("filler {i}")))
-            .unwrap();
-    }
-
-    let response = post_plugin_event(app.clone(), EVENT_BODY).await;
-
-    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
-    assert_eq!(test_pending_event_count(&app), EVENT_QUEUE_CAPACITY);
 }

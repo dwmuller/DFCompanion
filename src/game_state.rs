@@ -874,6 +874,36 @@ impl GameState {
         decode_chat_state(&reply)
     }
 
+    pub(crate) fn latest_urgent_announcement_id(
+        &self,
+        session_id: &str,
+    ) -> Result<Option<i64>, String> {
+        let reply = self
+            .with_client(
+                "Could not check for missed urgent announcements",
+                |client| {
+                    client.core().run_lua(CoreRunLuaRequest {
+                        module: LUA_MODULE.to_owned(),
+                        function: "latest_urgent_announcement_id".to_owned(),
+                        arguments: vec![session_id.to_owned()],
+                    })
+                },
+            )?
+            .reply
+            .value
+            .concat();
+        if reply.is_empty() {
+            return Ok(None);
+        }
+        let id = reply
+            .parse::<i64>()
+            .map_err(|error| format!("Invalid urgent announcement ID from DFHack: {error}"))?;
+        if id < 0 {
+            return Err("Invalid negative urgent announcement ID from DFHack.".to_owned());
+        }
+        Ok(Some(id))
+    }
+
     pub fn save_fortress_persona(
         &self,
         session_id: &str,

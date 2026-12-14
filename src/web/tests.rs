@@ -891,7 +891,6 @@ async fn conversation_markdown_endpoint_uses_all_messages() {
     let app = crate::app::tests::new_for_test();
     for message in [
         DisplayMessage::new(DisplayMessageKind::User, "Question"),
-        DisplayMessage::new(DisplayMessageKind::GameEvent, "Arrival"),
         DisplayMessage::new(DisplayMessageKind::Diagnostic, "/tools"),
         DisplayMessage::new(DisplayMessageKind::Tracing, "DEBUG: 2 requests"),
         DisplayMessage::new(DisplayMessageKind::Status, "Connected"),
@@ -901,7 +900,7 @@ async fn conversation_markdown_endpoint_uses_all_messages() {
         app.notifier().notify(message);
     }
     for _ in 0..50 {
-        if app.history.subscribe(None).0.len() == 7 {
+        if app.history.subscribe(None).0.len() == 6 {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -910,7 +909,7 @@ async fn conversation_markdown_endpoint_uses_all_messages() {
     let response = router(app)
         .oneshot(
             Request::builder()
-                .uri("/conversation.md?game_events=true&status=true&diagnostic=true&tracing=true")
+                .uri("/conversation.md?status=true&diagnostic=true&tracing=true")
                 .header(header::HOST, HTTP_HOST)
                 .body(Body::empty())
                 .unwrap(),
@@ -926,7 +925,7 @@ async fn conversation_markdown_endpoint_uses_all_messages() {
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     assert_eq!(
         String::from_utf8(body.to_vec()).unwrap(),
-        "**You:**\n\nQuestion\n\n**Game event:**\n\nArrival\n\n**Diagnostic:**\n\n/tools\n\n**Tracing:**\n\nDEBUG: 2 requests\n\n**Status:**\n\nConnected\n\n**Warning:**\n\nHeads up\n\n**Companion:**\n\n**Answer**"
+        "**You:**\n\nQuestion\n\n**Diagnostic:**\n\n/tools\n\n**Tracing:**\n\nDEBUG: 2 requests\n\n**Status:**\n\nConnected\n\n**Warning:**\n\nHeads up\n\n**Companion:**\n\n**Answer**"
     );
 }
 
@@ -946,7 +945,7 @@ async fn should_filter_and_group_copied_notifications_when_kinds_are_hidden() {
     let response = router(app)
         .oneshot(
             Request::builder()
-                .uri("/conversation.md?game_events=false&status=false&diagnostic=false")
+                .uri("/conversation.md?status=false&diagnostic=false")
                 .header(header::HOST, HTTP_HOST)
                 .body(Body::empty())
                 .unwrap(),

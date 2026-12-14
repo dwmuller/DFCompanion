@@ -1251,7 +1251,6 @@ mod test {
     #[test]
     fn all_categories_render_standard_headers_and_escape_plain_text() {
         let cases = [
-            (DisplayMessageKind::GameEvent, "Game event", "game-event"),
             (DisplayMessageKind::Status, "Status", "status"),
             (DisplayMessageKind::Warning, "Warning", "warning"),
             (DisplayMessageKind::Diagnostic, "Diagnostic", "diagnostic"),

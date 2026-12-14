@@ -146,6 +146,7 @@ local env = {
         if name == 'plugins.eventful' then return eventful end
         if name == 'rpc.dfcompanion' then return {} end
         if name == 'dfcompanion.internal.lifecycle' then return plugin_lifecycle end
+        if name == 'dfcompanion.internal.reports' then return {} end
         if name == 'gui.dialogs' then
             return {showYesNoPrompt = function(title, text, color, accept)
                 prompt = {title = title, text = text, color = color, accept = accept}

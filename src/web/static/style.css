@@ -155,7 +155,6 @@ body {
   padding: 0.1rem 0.4rem;
 }
 
-[data-kind="game-event"],
 [data-kind="status"],
 [data-kind="diagnostic"],
 [data-kind="tracing"] {

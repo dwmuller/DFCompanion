@@ -8,11 +8,23 @@ local plugin_path = installed_root
     or root .. '\\lua\\plugin\\dfcompanion.lua'
 local json = require('json')
 local raw_by_site = {}
+local other_data = {}
 local current_site_id = 1
 local site_loaded = true
 local random_value = 0
 local scheduled = {}
+local status_reports = {}
+local status_by_id = {}
 local fake_dfhack = {
+    gui = {makeAnnouncement = function(_, flags, _, text)
+        assert(flags.D_DISPLAY and flags.ALERT)
+        local index = #status_by_id
+        local report = {id = 1000 + index, text = text, status = true,
+            flags = {announcement = true}}
+        status_reports[index] = report
+        table.insert(status_by_id, report)
+        return index
+    end},
     random = {new = function()
         return {random = function()
             random_value = random_value + 1
@@ -32,9 +44,17 @@ local fake_dfhack = {
     isWorldLoaded = function() return site_loaded end,
     translation = {translateName = function() return 'Test fortress' end},
     persistent = {
-        getSiteDataString = function() return raw_by_site[current_site_id] end,
-        saveSiteData = function(_, state)
-            raw_by_site[current_site_id] = json.encode(state, {pretty = false})
+        getSiteDataString = function(key)
+            if key == 'dfcompanion/chat' then return raw_by_site[current_site_id] end
+            return other_data[current_site_id] and other_data[current_site_id][key]
+        end,
+        saveSiteData = function(key, state)
+            if key == 'dfcompanion/chat' then
+                raw_by_site[current_site_id] = json.encode(state, {pretty = false})
+            else
+                other_data[current_site_id] = other_data[current_site_id] or {}
+                other_data[current_site_id][key] = json.encode(state, {pretty = false})
+            end
         end,
     },
     onStateChange = {},
@@ -63,11 +83,11 @@ assert(lifecycle.load_enabled_state() == nil)
 lifecycle.save_enabled_state(false)
 assert(lifecycle.load_enabled_state() == false)
 assert(lifecycle.load_chat_state(session) == '')
-assert(lifecycle.save_chat_state(session, 'zstd:abc') == 'true')
+assert(lifecycle.save_chat_state(session, '250-01-01:0', 'abc', 'notes', '') == 'true')
 assert(lifecycle.load_enabled_state() == false)
-assert(lifecycle.load_chat_state(session) == 'zstd:abc')
+assert(json.decode(lifecycle.load_chat_state(session):sub(7)).chat_history == 'abc')
 lifecycle.save_enabled_state(true)
-assert(lifecycle.load_chat_state(session) == 'zstd:abc')
+assert(json.decode(lifecycle.load_chat_state(session):sub(7)).chat_history == 'abc')
 
 current_site_id = 2
 raw_by_site[2] = '{"version":1,"site_id":2,"game_date":"250-01-01:0","summary":"","messages":[]}'
@@ -75,9 +95,9 @@ assert(lifecycle.load_enabled_state() == true)
 lifecycle.save_enabled_state(false)
 local legacy = json.decode(lifecycle.load_chat_state(session):sub(6))
 assert(legacy.enabled == nil and #legacy.messages == 0)
-lifecycle.save_chat_state(session, 'zstd:xyz')
+lifecycle.save_chat_state(session, '250-01-01:0', 'xyz', 'notes', '')
 assert(lifecycle.load_enabled_state() == false)
-assert(lifecycle.load_chat_state(session) == 'zstd:xyz')
+assert(json.decode(lifecycle.load_chat_state(session):sub(7)).chat_history == 'xyz')
 
 current_site_id = 3
 raw_by_site[3] = '{"version":2,"enabled":"false","chat_history":"abc"}'
@@ -111,7 +131,7 @@ local sent_sessions = {}
 local response_session
 local function last_status()
     local last = sent_events[#sent_events]
-    return last and json.decode(last).text or ''
+    return last and last.text or ''
 end
 local socket = {tcp = {connect = function()
     if not service_available then error('service unavailable') end
@@ -125,8 +145,11 @@ local socket = {tcp = {connect = function()
             local body = '{"status":"accepted"}'
             replies = {'HTTP/1.1 200 OK', 'x-dfcompanion-session: ' .. (response_session or session),
                 'Content-Length: ' .. #body, '', body}
-            if request:find('/api/plugin/events', 1, true) then
-                table.insert(sent_events, request:match('\r\n\r\n(.*)$'))
+            if request:find('/api/plugin/urgent-announcement', 1, true) then
+                local event = json.decode(assert(request:match('\r\n\r\n(.*)$')))
+                for _, report in ipairs(status_by_id) do
+                    if report.id == event.id then table.insert(sent_events, report) end
+                end
             end
         end,
         receive = function(_, mode)
@@ -144,9 +167,15 @@ local paused = false
 fake_dfhack.world.SetPauseState = function(value) paused = value end
 local env = {
     dfhack = fake_dfhack,
-    df = {report = {find = function()
-        return {flags = {announcement = true}, text = 'report'}
-    end}},
+    df = {announcement_type = {REACHED_PEAK = 0},
+        announcement_flags = {new = function() return {delete = function() end} end},
+        global = {world = {status = {reports = status_reports}}},
+        report = {find = function(id)
+            for _, report in ipairs(status_by_id) do
+                if report.id == id then return report end
+            end
+            return {flags = {announcement = true}, text = 'report'}
+        end}},
     dfhack_flags = {module = true},
     SC_MAP_LOADED = 1,
     SC_MAP_UNLOADED = 2,
@@ -160,6 +189,15 @@ local env = {
         if name == 'plugins.eventful' then return eventful end
         if name == 'rpc.dfcompanion' then return rpc end
         if name == 'dfcompanion.internal.lifecycle' then return lifecycle end
+        if name == 'dfcompanion.internal.reports' then
+            return {is_urgent_announcement = function() return true end,
+                is_companion_status = function(report) return report.status end,
+                companion_status_text = function(enabled)
+                    return enabled and 'DFCompanion: announcement forwarding enabled.'
+                        or 'DFCompanion: announcement forwarding disabled.'
+                end,
+                latest_urgent_announcement_id = function() return '' end}
+        end
         error('Unexpected module: ' .. name)
     end,
 }
@@ -190,7 +228,7 @@ service_available = true
 eventful.onReport.dfcompanion(1)
 assert(env.isEnabled() and lifecycle.load_enabled_state() == true)
 assert(sent_sessions[#sent_sessions] == first_session)
-assert(last_status():find('is enabled', 1, true))
+assert(last_status():find('forwarding enabled', 1, true))
 
 response_session = 'other'
 eventful.onReport.dfcompanion(1)
@@ -203,7 +241,7 @@ env.dfhack_flags = {enable = true, enable_state = false}
 run_plugin()
 assert(not env.isEnabled() and not eventful.onReport.dfcompanion)
 assert(lifecycle.load_enabled_state() == false)
-assert(last_status():find('is disabled', 1, true))
+assert(last_status():find('forwarding disabled', 1, true))
 local count = #sent_events
 env.dfhack_flags = {enable = true, enable_state = false}
 run_plugin()
@@ -218,7 +256,7 @@ fake_dfhack.onStateChange.dfcompanion_lifecycle(env.SC_MAP_LOADED)
 assert(lifecycle.current_session() ~= first_session)
 assert(reloaded_lifecycle.current_session() == lifecycle.current_session())
 assert(not env.isEnabled() and not eventful.onReport.dfcompanion)
-assert(#sent_events == count + 1 and last_status():find('is disabled', 1, true))
+assert(#sent_events == count + 1 and last_status():find('forwarding disabled', 1, true))
 
 env.dfhack_flags = {enable = true, enable_state = true}
 run_plugin()
@@ -229,17 +267,17 @@ assert(env.enabled == nil and env.pending_event == nil)
 current_site_id = 2
 fake_dfhack.onStateChange.dfcompanion_lifecycle(env.SC_MAP_LOADED)
 assert(not env.isEnabled() and not eventful.onReport.dfcompanion)
-assert(lifecycle.load_chat_state(lifecycle.current_session()) == 'zstd:xyz')
+assert(json.decode(lifecycle.load_chat_state(lifecycle.current_session()):sub(7)).chat_history == 'xyz')
 assert(not pcall(lifecycle.load_chat_state, session))
 
 fake_dfhack.onStateChange.dfcompanion_lifecycle(env.SC_MAP_UNLOADED)
 current_site_id = 3
-local error_message
-fake_dfhack.printerr = function(message) error_message = message end
+local error_messages = {}
+fake_dfhack.printerr = function(message) table.insert(error_messages, message) end
 fake_dfhack.onStateChange.dfcompanion_lifecycle(env.SC_MAP_LOADED)
 assert(env.enabled == nil and not env.isEnabled())
 assert(not eventful.onReport.dfcompanion)
-assert(error_message and error_message:find('could not restore enabled state', 1, true))
+assert(table.concat(error_messages, '\n'):find('could not restore enabled state', 1, true))
 assert(raw_by_site[3] == '{"version":1,"enabled":"false","messages":[]}')
 
 fake_dfhack.onStateChange.dfcompanion_lifecycle(env.SC_MAP_UNLOADED)
@@ -290,6 +328,16 @@ run_plugin()
 fake_dfhack.onStateChange.dfcompanion_lifecycle(env.SC_MAP_UNLOADED)
 count = #sent_events
 fake_dfhack.onStateChange.dfcompanion_lifecycle(env.SC_MAP_LOADED)
-assert(env.isEnabled() and #sent_events == count + 1 and last_status():find('is enabled', 1, true))
+assert(env.isEnabled() and #sent_events == count + 1 and last_status():find('forwarding enabled', 1, true))
+
+local status_count = #status_by_id
+response_session = 'other'
+env.dfhack_flags = {enable = true, enable_state = false}
+run_plugin()
+assert(#status_by_id == status_count + 1)
+local retry_id = status_by_id[#status_by_id].id
+response_session = nil
+while #scheduled > 0 do table.remove(scheduled, 1)() end
+assert(#status_by_id == status_count + 1 and sent_events[#sent_events].id == retry_id)
 
 print('Enable-state and chat-persistence tests passed.')

@@ -64,7 +64,7 @@ The service tracks how far the game has loaded—DFHack reachable, world loaded,
 
 Plugin HTTP requests and responses carry an ephemeral fortress session ID. On a
 mismatch, the request is rejected, the service queries DFHack to resynchronize,
-and the plugin retries on a later frame. A failed game report is retained and
+and the plugin retries on a later frame. A failed urgent announcement ID is retained and
 the game is paused; the player can unpause after delivery. Game RPCs are
 session-guarded.
 
@@ -74,7 +74,7 @@ browser toggle enables a 1,200-tick interval. A missed check-in is retained and
 retried without pausing the game. Site settings and deadlines become durable
 when the game is saved, while the service acknowledges delivery in memory.
 
-The push is registered when the script runs, independently of the `enable dfcompanion` event-forwarding toggle. Once loaded, the script restores the forwarding setting from fortress site data on map load. A fortress with no companion site data remains unconfigured until it contacts the service, then enables forwarding and saves the setting; older site data without an enabled field defaults to enabled. Failed announcements while unconfigured are logged and skipped without pausing. `enable dfcompanion` and `disable dfcompanion` save the setting for the current fortress. The service's lifecycle poll loads the script; to load it at DFHack startup, add `dfcompanion status` to a `dfhack-config/init/dfhack*.init` file (it works with no fortress loaded). When forwarding is enabled, a delivery failure retains the failed report and pauses the game; restarting the service and unpausing retries that report. Pending reports are discarded with a warning on fortress unload rather than sent to a different fortress.
+The push is registered when the script runs, independently of the `enable dfcompanion` event-forwarding toggle. Once loaded, the script restores the forwarding setting from fortress site data on map load. A fortress with no companion site data remains unconfigured until it contacts the service, then enables forwarding and saves the setting; older site data without an enabled field defaults to enabled. Failed announcements while unconfigured are logged and skipped without pausing. `enable dfcompanion` and `disable dfcompanion` save the setting for the current fortress. The service's lifecycle poll loads the script; to load it at DFHack startup, add `dfcompanion status` to a `dfhack-config/init/dfhack*.init` file (it works with no fortress loaded). When forwarding is enabled, only urgent announcement IDs are pushed. A delivery failure retains the highest undelivered ID and pauses the game; restarting the service and unpausing retries it. Pending IDs are discarded with a warning on fortress unload rather than sent to a different fortress. On restoration or re-enabling, the latest retained urgent announcement is checked for missed work.
 
 For a release build:
 

@@ -3,6 +3,8 @@ use crate::ai::{build_prompt, history_exceeds_hard_limit, should_compact};
 use crate::ai::{COMPACTION_KEEP_RECENT_MESSAGES, MAX_HISTORY_MESSAGES};
 use crate::notes::{Note, NoteSource, Notes};
 use genai::adapter::AdapterKind;
+use std::time::Duration;
+use tokio::time::Instant;
 
 fn configuration() -> AiConfiguration {
     AiConfiguration {
@@ -18,9 +20,8 @@ fn configuration() -> AiConfiguration {
     }
 }
 
-fn context(now: Instant) -> Context {
+fn context(_now: Instant) -> Context {
     Context {
-        now,
         configuration: Ok(Some(configuration())),
         event_turns: true,
         periodic_turns: true,
@@ -35,9 +36,234 @@ fn checkin(day: u32) -> ChatEvent {
 }
 
 #[test]
+fn should_coalesce_urgent_announcements_while_automatic_turns_are_disabled() {
+    let now = Instant::now();
+    let mut ctx = context(now);
+    ctx.event_turns = false;
+    let mut session = ChatSession::new();
+    assert!(
+        started_turn(&session.handle(&ctx, ChatEvent::UrgentAnnouncement { id: 10 })).is_none()
+    );
+    session.handle(&ctx, ChatEvent::UrgentAnnouncement { id: 12 });
+    session.handle(&ctx, ChatEvent::UrgentAnnouncement { id: 11 });
+    assert!(matches!(
+        session.queue.front(),
+        Some(AiInput::UrgentAnnouncements { through_id: 12 })
+    ));
+    assert_eq!(session.queue.len(), 1);
+}
+
+#[test]
+fn should_start_queued_urgent_announcements_when_event_turns_are_enabled() {
+    let now = Instant::now();
+    let mut ctx = context(now);
+    ctx.event_turns = false;
+    let mut session = ChatSession::new();
+    session.handle(&ctx, ChatEvent::UrgentAnnouncement { id: 10 });
+    ctx.event_turns = true;
+    assert!(started_turn(&session.handle(&ctx, ChatEvent::AutomaticTurnsChanged)).is_some());
+}
+
+#[test]
+fn should_not_start_urgent_announcements_after_an_in_flight_turn_when_event_turns_are_disabled() {
+    let now = Instant::now();
+    let mut ctx = context(now);
+    ctx.event_turns = false;
+    let mut session = ChatSession::new();
+    let (id, prompt, history, _) =
+        started_turn(&session.handle(&ctx, user("Question", 1))).unwrap();
+    session.handle(&ctx, ChatEvent::UrgentAnnouncement { id: 10 });
+    let effects = session.handle(&ctx, finished(id, answer(&history, &prompt, "Answer")));
+    assert!(started_turn(&effects).is_none());
+    assert_eq!(session.pending_report_count(), 1);
+}
+
+#[test]
+fn should_retain_unretrieved_urgent_announcements_without_retrying_automatically() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new();
+    let (id, prompt, history, _) =
+        started_turn(&session.handle(&ctx, ChatEvent::UrgentAnnouncement { id: 10 })).unwrap();
+    let effects = session.handle(&ctx, finished(id, answer(&history, &prompt, "NO_COMMENT")));
+    assert!(started_turn(&effects).is_none());
+    assert!(session.queue.is_empty());
+    assert_eq!(session.highest_observed_urgent_announcement_id, Some(10));
+    session.handle(&ctx, user("What happened?", 1));
+    assert!(session
+        .queue
+        .iter()
+        .any(|input| matches!(input, AiInput::UrgentAnnouncements { through_id: 10 })));
+}
+
+#[test]
+fn should_preserve_newer_urgent_announcements_when_an_older_turn_finishes() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new();
+    let (id, prompt, history, _) =
+        started_turn(&session.handle(&ctx, ChatEvent::UrgentAnnouncement { id: 10 })).unwrap();
+    session.handle(&ctx, ChatEvent::UrgentAnnouncement { id: 20 });
+    let mut output = answer(&history, &prompt, "NO_COMMENT").unwrap();
+    output
+        .announcement_progress
+        .push(crate::ai::AnnouncementProgress {
+            urgent: true,
+            highest_id: Some(10),
+        });
+    let effects = session.handle(&ctx, finished(id, Ok(output)));
+    assert!(started_turn(&effects).is_some());
+    assert!(matches!(
+        session.queue.front(),
+        Some(AiInput::UrgentAnnouncements { through_id: 20 })
+    ));
+}
+
+#[test]
+fn should_not_retry_a_newer_signal_when_the_turn_already_retrieved_it() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new();
+    let (id, prompt, history, _) =
+        started_turn(&session.handle(&ctx, ChatEvent::UrgentAnnouncement { id: 10 })).unwrap();
+    session.handle(&ctx, ChatEvent::UrgentAnnouncement { id: 20 });
+    let mut output = answer(&history, &prompt, "NO_COMMENT").unwrap();
+    output
+        .announcement_progress
+        .push(crate::ai::AnnouncementProgress {
+            urgent: true,
+            highest_id: Some(20),
+        });
+    let effects = session.handle(&ctx, finished(id, Ok(output)));
+    assert!(started_turn(&effects).is_none());
+    assert!(session.queue.is_empty());
+}
+
+#[test]
+fn should_retry_highest_urgent_announcement_when_an_older_signal_arrives() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new();
+    let (id, prompt, history, _) =
+        started_turn(&session.handle(&ctx, ChatEvent::UrgentAnnouncement { id: 20 })).unwrap();
+    session.handle(&ctx, finished(id, answer(&history, &prompt, "NO_COMMENT")));
+    let (_, prompt, _, _) =
+        started_turn(&session.handle(&ctx, ChatEvent::UrgentAnnouncement { id: 10 })).unwrap();
+    assert!(matches!(
+        session.queue.front(),
+        Some(AiInput::UrgentAnnouncements { through_id: 20 })
+    ));
+    assert_eq!(prompt.included_inputs, 1);
+}
+
+#[test]
+fn should_include_parked_urgent_announcements_in_a_periodic_check() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new();
+    let (id, prompt, history, _) =
+        started_turn(&session.handle(&ctx, ChatEvent::UrgentAnnouncement { id: 20 })).unwrap();
+    session.handle(&ctx, finished(id, answer(&history, &prompt, "NO_COMMENT")));
+    let (_, prompt, _, _) = started_turn(&session.handle(&ctx, checkin(1))).unwrap();
+    assert_eq!(prompt.included_inputs, 2);
+    assert!(session
+        .queue
+        .iter()
+        .any(|input| matches!(input, AiInput::UrgentAnnouncements { through_id: 20 })));
+}
+
+#[test]
+fn should_park_urgent_announcements_after_partial_retrieval() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new();
+    let (id, prompt, history, _) =
+        started_turn(&session.handle(&ctx, ChatEvent::UrgentAnnouncement { id: 20 })).unwrap();
+    let mut output = answer(&history, &prompt, "NO_COMMENT").unwrap();
+    output
+        .announcement_progress
+        .push(crate::ai::AnnouncementProgress {
+            urgent: true,
+            highest_id: Some(10),
+        });
+    let effects = session.handle(&ctx, finished(id, Ok(output)));
+    assert!(started_turn(&effects).is_none());
+    session.handle(&ctx, user("What happened?", 1));
+    assert!(session
+        .queue
+        .iter()
+        .any(|input| matches!(input, AiInput::UrgentAnnouncements { through_id: 20 })));
+}
+
+#[test]
+fn should_retain_urgent_announcements_when_a_turn_fails() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new();
+    let (id, _, _, _) =
+        started_turn(&session.handle(&ctx, ChatEvent::UrgentAnnouncement { id: 20 })).unwrap();
+    let effects = session.handle(&ctx, finished(id, Err(TurnError::Failed("failure".into()))));
+    assert!(started_turn(&effects).is_none());
+    assert!(matches!(
+        session.queue.front(),
+        Some(AiInput::UrgentAnnouncements { through_id: 20 })
+    ));
+    session.handle(&ctx, ChatEvent::Resume);
+    assert!(started_turn(&session.handle(&ctx, user("Continue", 1))).is_some());
+}
+
+#[test]
+fn should_retain_urgent_announcements_when_a_turn_is_paused() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new();
+    let (_, _, _, cancellation) =
+        started_turn(&session.handle(&ctx, ChatEvent::UrgentAnnouncement { id: 20 })).unwrap();
+    session.handle(&ctx, ChatEvent::SetPaused(true));
+    assert!(cancellation.is_cancelled());
+    assert!(started_turn(&session.handle(&ctx, ChatEvent::SetPaused(false))).is_some());
+}
+
+#[test]
+fn should_retry_urgent_announcements_after_progress_cannot_be_saved() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new();
+    let (id, prompt, history, _) =
+        started_turn(&session.handle(&ctx, ChatEvent::UrgentAnnouncement { id: 20 })).unwrap();
+    let mut output = answer(&history, &prompt, "NO_COMMENT").unwrap();
+    output
+        .announcement_progress
+        .push(crate::ai::AnnouncementProgress {
+            urgent: true,
+            highest_id: Some(20),
+        });
+    let effects = session.handle(&ctx, finished(id, Ok(output)));
+    let saved = effects
+        .iter()
+        .find_map(|effect| match effect {
+            ChatEffect::PersistChatState(state) => Some(state.clone()),
+            _ => None,
+        })
+        .unwrap();
+    session.handle(
+        &ctx,
+        ChatEvent::ChatStateSaved {
+            state: saved,
+            success: false,
+        },
+    );
+    session.handle(&ctx, user("Continue", 1));
+    assert!(session
+        .queue
+        .iter()
+        .any(|input| matches!(input, AiInput::UrgentAnnouncements { through_id: 20 })));
+}
+
+#[test]
 fn should_preserve_pending_inputs_and_other_data_when_clearing_history() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let ctx = context(now);
     session
         .notes
@@ -59,8 +285,7 @@ fn should_preserve_pending_inputs_and_other_data_when_clearing_history() {
 
 #[test]
 fn should_keep_memory_unchanged_when_clear_fails() {
-    let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     session
         .notes
         .add(Note::new("n1".to_owned(), "keep".to_owned(), NoteSource::Player).unwrap())
@@ -75,7 +300,7 @@ fn should_keep_memory_unchanged_when_clear_fails() {
 fn should_preserve_history_and_ignore_cancelled_turn_when_clearing_notes() {
     let now = Instant::now();
     let ctx = context(now);
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     session.history = History::with_test_summary("preserved", &History::default());
     session
         .notes
@@ -96,11 +321,10 @@ fn should_preserve_history_and_ignore_cancelled_turn_when_clearing_notes() {
     assert_eq!(session.pending_user_message_count(), 1);
 }
 
-fn context_with_large_input_budget(now: Instant) -> Context {
+fn context_with_large_input_budget(_now: Instant) -> Context {
     let mut configuration = configuration();
     configuration.context_window_tokens = 2_000_000;
     Context {
-        now,
         configuration: Ok(Some(configuration)),
         event_turns: true,
         periodic_turns: true,
@@ -108,26 +332,9 @@ fn context_with_large_input_budget(now: Instant) -> Context {
     }
 }
 
-fn report(text: &str) -> GameEvent {
-    GameEvent {
-        id: None,
-        date: "250-01-01:0".to_owned(),
-        report_type: None,
-        category: "test".to_owned(),
-        text: text.to_owned(),
-    }
-}
-
 fn user(text: &str, id: u64) -> ChatEvent {
     ChatEvent::UserRequest {
         text: text.to_owned(),
-        id: Some(NotificationId(id)),
-    }
-}
-
-fn game_report(text: &str, id: u64) -> ChatEvent {
-    ChatEvent::Report {
-        event: report(text),
         id: Some(NotificationId(id)),
     }
 }
@@ -150,11 +357,10 @@ fn knowledge_update(id: u64) -> ChatEvent {
 fn should_persist_acknowledged_knowledge_when_an_automatic_turn_is_suppressed() {
     let now = Instant::now();
     let ctx = context(now);
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     session.set_knowledge_versions(Default::default());
-    session.handle(&ctx, knowledge_update(1));
     let (id, prompt, history, _) =
-        started_turn(&session.handle(&ctx, ChatEvent::FlushDue)).unwrap();
+        started_turn(&session.handle(&ctx, knowledge_update(1))).unwrap();
     let effects = session.handle(&ctx, finished(id, answer(&history, &prompt, "NO_COMMENT")));
     let saved = effects
         .iter()
@@ -175,10 +381,9 @@ fn should_persist_acknowledged_knowledge_when_an_automatic_turn_is_suppressed() 
 fn should_keep_knowledge_pending_when_a_turn_fails() {
     let now = Instant::now();
     let ctx = context(now);
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     session.set_knowledge_versions(Default::default());
-    session.handle(&ctx, knowledge_update(1));
-    let (id, _, _, _) = started_turn(&session.handle(&ctx, ChatEvent::FlushDue)).unwrap();
+    let (id, _, _, _) = started_turn(&session.handle(&ctx, knowledge_update(1))).unwrap();
     session.handle(
         &ctx,
         finished(id, Err(TurnError::Failed("test failure".into()))),
@@ -191,11 +396,10 @@ fn should_keep_knowledge_pending_when_a_turn_fails() {
 fn should_acknowledge_only_versions_included_in_an_in_flight_turn() {
     let now = Instant::now();
     let ctx = context(now);
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     session.set_knowledge_versions(Default::default());
-    session.handle(&ctx, knowledge_update(1));
     let (id, prompt, history, _) =
-        started_turn(&session.handle(&ctx, ChatEvent::FlushDue)).unwrap();
+        started_turn(&session.handle(&ctx, knowledge_update(1))).unwrap();
     let mut updated = crate::knowledge::Article {
         id: "new-reference".into(),
         title: "New reference".into(),
@@ -232,7 +436,7 @@ fn should_acknowledge_only_versions_included_in_an_in_flight_turn() {
 fn should_share_the_knowledge_baseline_across_turns_without_updates() {
     let now = Instant::now();
     let ctx = context(now);
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     session.set_knowledge_versions(Default::default());
     for id in 1..=2 {
         let (turn_id, prompt, history, _) =
@@ -250,11 +454,10 @@ fn should_share_the_knowledge_baseline_across_turns_without_updates() {
 fn should_keep_the_previous_knowledge_baseline_when_an_update_is_acknowledged() {
     let now = Instant::now();
     let ctx = context(now);
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     session.set_knowledge_versions(Default::default());
-    session.handle(&ctx, knowledge_update(1));
     let (id, prompt, history, _) =
-        started_turn(&session.handle(&ctx, ChatEvent::FlushDue)).unwrap();
+        started_turn(&session.handle(&ctx, knowledge_update(1))).unwrap();
     session.handle(&ctx, finished(id, answer(&history, &prompt, "NO_COMMENT")));
     let previous = session.records[0].knowledge_before.as_ref().unwrap();
     let current = session.knowledge_versions.as_ref().unwrap();
@@ -267,11 +470,10 @@ fn should_keep_the_previous_knowledge_baseline_when_an_update_is_acknowledged() 
 fn should_restore_knowledge_baseline_when_a_delivering_turn_is_rolled_back() {
     let now = Instant::now();
     let ctx = context(now);
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     session.set_knowledge_versions(Default::default());
-    session.handle(&ctx, knowledge_update(1));
     let (id, prompt, history, _) =
-        started_turn(&session.handle(&ctx, ChatEvent::FlushDue)).unwrap();
+        started_turn(&session.handle(&ctx, knowledge_update(1))).unwrap();
     session.handle(&ctx, finished(id, answer(&history, &prompt, "noted")));
     session
         .rollback(&ctx, NotificationId(1), String::new())
@@ -352,7 +554,7 @@ fn finished(turn_id: u64, result: Result<TurnOutput, TurnError>) -> ChatEvent {
 fn should_cancel_and_retry_pending_inputs_when_paused_and_resumed() {
     let now = Instant::now();
     let ctx = context(now);
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let (id, prompt, history, cancel) =
         started_turn(&session.handle(&ctx, user("question", 1))).unwrap();
 
@@ -363,9 +565,7 @@ fn should_cancel_and_retry_pending_inputs_when_paused_and_resumed() {
         transitions(&paused),
         vec![(1, InputState::Processing, InputState::Pending)]
     );
-    session.handle(&ctx, game_report("report", 2));
-    assert!(session.flush_deadline().is_none());
-    assert!(started_turn(&session.handle(&ctx, ChatEvent::FlushDue)).is_none());
+    assert!(started_turn(&session.handle(&ctx, knowledge_update(2))).is_none());
     assert!(started_turn(&session.handle(&ctx, checkin(2))).is_none());
     session.handle(&ctx, finished(id, answer(&history, &prompt, "stale")));
     assert!(session.history().is_empty());
@@ -383,9 +583,9 @@ fn should_cancel_and_retry_pending_inputs_when_paused_and_resumed() {
 #[test]
 fn should_keep_pause_state_when_the_fortress_changes() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     session.handle(&context(now), ChatEvent::SetPaused(true));
-    session.reset_for_fortress(now);
+    session.reset_for_fortress();
     assert_eq!(session.chat_state(), ChatState::Paused);
     assert!(started_turn(&session.handle(&context(now), user("question", 1))).is_none());
 }
@@ -394,7 +594,7 @@ fn should_keep_pause_state_when_the_fortress_changes() {
 fn should_preserve_failure_block_when_pausing_and_resuming() {
     let now = Instant::now();
     let ctx = context(now);
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let (id, _, _, _) = started_turn(&session.handle(&ctx, user("question", 1))).unwrap();
     session.handle(
         &ctx,
@@ -410,7 +610,7 @@ fn should_preserve_failure_block_when_pausing_and_resuming() {
 fn should_warn_player_when_a_successful_answer_reached_an_exploration_budget() {
     let now = Instant::now();
     let ctx = context(now);
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let (id, prompt, history, _) =
         started_turn(&session.handle(&ctx, user("investigate", 1))).unwrap();
     let mut result = answer(&history, &prompt, "Evidence so far.").unwrap();
@@ -424,7 +624,7 @@ fn should_warn_player_when_a_successful_answer_reached_an_exploration_budget() {
 #[test]
 fn a_user_request_starts_a_turn_right_away() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let effects = session.handle(&context(now), user("hello", 1));
 
     let (turn_id, prompt, _, _) = started_turn(&effects).expect("a turn starts");
@@ -441,7 +641,7 @@ fn a_user_request_starts_a_turn_right_away() {
 #[test]
 fn player_note_changes_persist_with_the_current_note_id_high_water_mark() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let mut context = context(now);
     context.next_note_id = 2;
 
@@ -472,7 +672,7 @@ fn player_note_changes_persist_with_the_current_note_id_high_water_mark() {
 #[test]
 fn rollback_restores_companion_notes_but_keeps_current_player_notes_and_id_state() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     session.notes = Notes::from_records(vec![
         Note::new(
             "n1".to_owned(),
@@ -550,7 +750,7 @@ fn rollback_restores_companion_notes_but_keeps_current_player_notes_and_id_state
 #[test]
 fn a_successful_turn_answers_commits_history_and_goes_idle() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let effects = session.handle(&context(now), user("hello", 1));
     let (turn_id, prompt, history, _) = started_turn(&effects).unwrap();
 
@@ -576,7 +776,7 @@ fn a_successful_turn_answers_commits_history_and_goes_idle() {
 #[test]
 fn input_arriving_during_a_turn_waits_and_then_gets_its_own_turn() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let effects = session.handle(&context(now), user("first", 1));
     let (turn_id, prompt, history, _) = started_turn(&effects).unwrap();
 
@@ -609,7 +809,7 @@ fn input_arriving_during_a_turn_waits_and_then_gets_its_own_turn() {
 #[test]
 fn a_failed_turn_returns_its_inputs_to_pending_and_blocks() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let effects = session.handle(&context(now), user("hello", 1));
     let (turn_id, ..) = started_turn(&effects).unwrap();
 
@@ -635,7 +835,7 @@ fn a_failed_turn_returns_its_inputs_to_pending_and_blocks() {
 #[test]
 fn nothing_starts_while_blocked_until_resumed() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let effects = session.handle(&context(now), user("hello", 1));
     let (turn_id, ..) = started_turn(&effects).unwrap();
     session.handle(
@@ -661,7 +861,7 @@ fn nothing_starts_while_blocked_until_resumed() {
 #[test]
 fn a_request_without_a_configuration_blocks_and_keeps_the_input() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let mut context = context(now);
     context.configuration = Ok(None);
 
@@ -679,7 +879,7 @@ fn a_request_without_a_configuration_blocks_and_keeps_the_input() {
 #[test]
 fn a_configuration_error_blocks_with_the_error() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let mut context = context(now);
     context.configuration = Err("cannot read configuration".to_owned());
 
@@ -694,7 +894,7 @@ fn a_configuration_error_blocks_with_the_error() {
 #[test]
 fn cancelling_returns_the_inputs_to_pending_without_blocking() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let effects = session.handle(&context(now), user("hello", 1));
     let (turn_id, _, _, cancel) = started_turn(&effects).unwrap();
 
@@ -716,7 +916,7 @@ fn cancelling_returns_the_inputs_to_pending_without_blocking() {
 #[test]
 fn cancelling_an_unnotified_turn_discards_its_hidden_input() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let effects = session.handle(
         &context(now),
         ChatEvent::StartupOrientation {
@@ -737,7 +937,7 @@ fn cancelling_an_unnotified_turn_discards_its_hidden_input() {
 fn should_discard_deferred_orientation_without_losing_visible_inputs_when_unloaded() {
     let now = Instant::now();
     let ctx = context(now);
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     session.handle(&ctx, ChatEvent::SetPaused(true));
     session.handle(
         &ctx,
@@ -746,7 +946,7 @@ fn should_discard_deferred_orientation_without_losing_visible_inputs_when_unload
         },
     );
     session.handle(&ctx, user("Keep this", 1));
-    session.handle(&ctx, game_report("Keep this report", 2));
+    session.handle(&ctx, knowledge_update(2));
     session.handle(&ctx, ChatEvent::CancelUnnotifiedTurn);
     assert_eq!(session.pending_user_message_count(), 1);
     assert_eq!(session.pending_report_count(), 1);
@@ -759,7 +959,7 @@ fn should_discard_deferred_orientation_without_losing_visible_inputs_when_unload
 fn should_preserve_an_in_flight_user_request_when_discarding_queued_orientation() {
     let now = Instant::now();
     let ctx = context(now);
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let (id, prompt, history, cancel) =
         started_turn(&session.handle(&ctx, user("first", 1))).unwrap();
     session.handle(
@@ -768,7 +968,7 @@ fn should_preserve_an_in_flight_user_request_when_discarding_queued_orientation(
             text: "[Automatic session start]".to_owned(),
         },
     );
-    session.handle(&ctx, game_report("report", 2));
+    session.handle(&ctx, knowledge_update(2));
     session.handle(&ctx, ChatEvent::CancelUnnotifiedTurn);
     assert!(!cancel.is_cancelled());
     let effects = session.handle(&ctx, finished(id, answer(&history, &prompt, "done")));
@@ -779,7 +979,7 @@ fn should_preserve_an_in_flight_user_request_when_discarding_queued_orientation(
 #[test]
 fn a_report_from_a_turn_that_is_not_in_flight_is_ignored() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let effects = session.handle(&context(now), user("hello", 1));
     let (turn_id, prompt, history, _) = started_turn(&effects).unwrap();
 
@@ -808,11 +1008,11 @@ fn a_report_from_a_turn_that_is_not_in_flight_is_ignored() {
 #[test]
 fn resetting_for_a_new_fortress_cancels_old_work_and_starts_new_operation_ids() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let (old_turn_id, old_prompt, old_history, old_cancel) =
         started_turn(&session.handle(&context(now), user("old", 1))).unwrap();
 
-    session.reset_for_fortress(now + Duration::from_secs(1));
+    session.reset_for_fortress();
     let stale_effects = session.handle(
         &context(now + Duration::from_secs(1)),
         finished(old_turn_id, answer(&old_history, &old_prompt, "stale")),
@@ -833,138 +1033,21 @@ fn resetting_for_a_new_fortress_cancels_old_work_and_starts_new_operation_ids() 
 }
 
 #[test]
-fn reports_wait_for_the_flush_timer_and_are_sent_together() {
+fn should_start_knowledge_update_immediately_when_event_turns_are_enabled() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
-    assert_eq!(session.flush_deadline(), None);
-
-    let effects = session.handle(&context(now), game_report("one", 1));
-    // The first queued input moves the rollback floor from none to itself.
-    assert_eq!(published_floors(&effects), vec![Some(NotificationId(1))]);
-    assert_eq!(session.flush_deadline(), Some(now + EVENT_FLUSH_DELAY));
-    // The deadline belongs to the first report; later ones do not postpone it.
-    let later = now + Duration::from_secs(2);
-    session.handle(&context(later), game_report("two", 2));
-    assert_eq!(session.flush_deadline(), Some(now + EVENT_FLUSH_DELAY));
-
-    let due = now + EVENT_FLUSH_DELAY;
-    let effects = session.handle(&context(due), ChatEvent::FlushDue);
-    let (_, prompt, ..) = started_turn(&effects).expect("the flush starts a turn");
-    assert_eq!(prompt.included_inputs, 2);
-    assert_eq!(session.flush_deadline(), None);
-    assert_eq!(session.check_deadline(), due + PERIODIC_CHECK_INTERVAL);
-}
-
-fn capture_dispatch_trace(run: impl FnOnce()) -> String {
-    use std::io::Write;
-    use std::sync::Mutex;
-
-    struct Writer(Arc<Mutex<Vec<u8>>>);
-    impl Write for Writer {
-        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
-            self.0.lock().unwrap().write(data)
-        }
-
-        fn flush(&mut self) -> std::io::Result<()> {
-            Ok(())
-        }
-    }
-
-    let output = Arc::new(Mutex::new(Vec::new()));
-    let writer_output = output.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .without_time()
-        .with_ansi(false)
-        .with_max_level(tracing::Level::DEBUG)
-        .with_writer(move || Writer(writer_output.clone()))
-        .finish();
-    tracing::subscriber::with_default(subscriber, run);
-    let bytes = output.lock().unwrap().clone();
-    String::from_utf8(bytes).unwrap()
+    let mut session = ChatSession::new();
+    let effects = session.handle(&context(now), knowledge_update(1));
+    let (_, prompt, ..) = started_turn(&effects).expect("knowledge update starts a turn");
+    assert_eq!(prompt.included_inputs, 1);
 }
 
 #[test]
-fn should_trace_flush_gates_without_report_or_configuration_contents() {
-    let trace = capture_dispatch_trace(|| {
-        let now = Instant::now();
-        let mut session = ChatSession::new(now);
-        let mut ctx = context(now);
-        ctx.event_turns = false;
-        ctx.configuration
-            .as_mut()
-            .unwrap()
-            .as_mut()
-            .unwrap()
-            .persona_text = "private configuration".to_owned();
-        session.handle(&ctx, game_report("private report", 1));
-        ctx.now += EVENT_FLUSH_DELAY;
-        session.handle(&ctx, ChatEvent::FlushDue);
-        session.handle(&ctx, ChatEvent::CheckDue);
-    });
-
-    assert!(trace.contains("Scheduled report flush"));
-    assert!(trace.contains("Cleared report flush"));
-    assert!(trace.contains("reason=\"flush_due\""));
-    assert!(trace.contains("flush_deadline=\"due\""));
-    assert!(trace.contains("flush_deadline=\"absent\""));
-    assert!(trace.contains("event_turns=false"));
-    assert!(trace.contains("pending_reports=1"));
-    assert!(!trace.contains("private report"));
-    assert!(!trace.contains("private configuration"));
-}
-
-#[test]
-fn should_trace_future_deadlines_only_when_reports_are_pending() {
-    let trace = capture_dispatch_trace(|| {
-        let now = Instant::now();
-        let mut session = ChatSession::new(now);
-        session.handle(&context(now), ChatEvent::CheckDue);
-        session.handle(&context(now), game_report("report", 1));
-        session.handle(&context(now + Duration::from_secs(1)), ChatEvent::CheckDue);
-    });
-
-    assert_eq!(trace.matches("Pending report dispatch state").count(), 1);
-    assert!(trace.contains("flush_deadline=\"future\""));
-}
-
-#[test]
-fn should_trace_when_an_in_flight_turn_prevents_report_dispatch() {
-    let trace = capture_dispatch_trace(|| {
-        let now = Instant::now();
-        let mut session = ChatSession::new(now);
-        session.handle(&context(now), user("question", 1));
-        session.handle(&context(now), game_report("report", 2));
-        session.handle(&context(now + EVENT_FLUSH_DELAY), ChatEvent::FlushDue);
-    });
-
-    assert!(trace.contains("Report turn could not start"));
-    assert!(trace.contains("turn_in_flight=true"));
-}
-
-#[test]
-fn flushing_does_nothing_when_event_turns_are_off() {
+fn should_queue_knowledge_update_when_event_turns_are_off() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
-    session.handle(&context(now), game_report("one", 1));
-
+    let mut session = ChatSession::new();
     let mut off = context(now);
     off.event_turns = false;
-    let effects = session.handle(&off, ChatEvent::FlushDue);
-
-    assert!(started_turn(&effects).is_none());
-    // The report stays queued for the next turn.
-    assert_eq!(session.pending_report_count(), 1);
-    assert_eq!(session.flush_deadline(), None);
-}
-
-#[test]
-fn should_queue_knowledge_update_like_a_report_when_event_turns_are_off() {
-    let now = Instant::now();
-    let mut session = ChatSession::new(now);
-    let mut off = context(now);
-    off.event_turns = false;
-    session.handle(&off, knowledge_update(1));
-    assert!(started_turn(&session.handle(&off, ChatEvent::FlushDue)).is_none());
+    assert!(started_turn(&session.handle(&off, knowledge_update(1))).is_none());
     assert_eq!(session.pending_report_count(), 1);
     let (_, prompt, ..) = started_turn(&session.handle(&off, user("question", 2))).unwrap();
     assert_eq!(prompt.kind, crate::ai::PromptKind::Automated);
@@ -973,11 +1056,36 @@ fn should_queue_knowledge_update_like_a_report_when_event_turns_are_off() {
 }
 
 #[test]
+fn should_start_queued_knowledge_when_event_turns_are_enabled() {
+    let now = Instant::now();
+    let mut session = ChatSession::new();
+    let mut ctx = context(now);
+    ctx.event_turns = false;
+    ctx.periodic_turns = false;
+    session.handle(&ctx, knowledge_update(1));
+    ctx.event_turns = true;
+    assert!(started_turn(&session.handle(&ctx, ChatEvent::AutomaticTurnsChanged)).is_some());
+}
+
+#[test]
+fn should_not_start_queued_knowledge_after_a_turn_when_event_turns_are_off() {
+    let now = Instant::now();
+    let mut session = ChatSession::new();
+    let mut ctx = context(now);
+    ctx.event_turns = false;
+    let (id, prompt, history, _) =
+        started_turn(&session.handle(&ctx, user("question", 1))).unwrap();
+    session.handle(&ctx, knowledge_update(2));
+    let effects = session.handle(&ctx, finished(id, answer(&history, &prompt, "answer")));
+    assert!(started_turn(&effects).is_none());
+    assert!(session.has_pending_knowledge_changes());
+}
+
+#[test]
 fn should_keep_pending_knowledge_changes_available_during_an_in_flight_turn() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     session.handle(&context(now), knowledge_update(1));
-    session.handle(&context(now), ChatEvent::FlushDue);
     assert!(session
         .pending_knowledge_changes()
         .articles
@@ -985,41 +1093,22 @@ fn should_keep_pending_knowledge_changes_available_during_an_in_flight_turn() {
 }
 
 #[test]
-fn flushing_does_nothing_while_blocked() {
+fn should_queue_knowledge_update_while_blocked() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let mut none = context(now);
     none.configuration = Ok(None);
     session.handle(&none, user("hello", 1)); // Blocks: no configuration.
-    session.handle(&context(now), game_report("one", 2));
-
-    let effects = session.handle(&context(now), ChatEvent::FlushDue);
+    let effects = session.handle(&context(now), knowledge_update(2));
 
     assert!(started_turn(&effects).is_none());
     assert_eq!(session.pending_report_count(), 1);
 }
 
 #[test]
-fn a_user_request_cancels_the_pending_flush() {
-    let now = Instant::now();
-    let mut session = ChatSession::new(now);
-    session.handle(&context(now), game_report("one", 1));
-    assert!(session.flush_deadline().is_some());
-
-    let effects = session.handle(&context(now), user("question", 2));
-
-    assert_eq!(session.flush_deadline(), None);
-    // The queue starts with a report, so the first turn is an automated one
-    // for the report alone; the request follows.
-    let (_, prompt, ..) = started_turn(&effects).unwrap();
-    assert_eq!(prompt.kind, crate::ai::PromptKind::Automated);
-    assert_eq!(prompt.included_inputs, 1);
-}
-
-#[test]
 fn should_start_check_in_without_reports_when_notification_arrives() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let ctx = context(now);
     let effects = session.handle(&ctx, checkin(2));
     let (_, prompt, ..) = started_turn(&effects).expect("a running game gets a check");
@@ -1031,7 +1120,7 @@ fn should_start_check_in_without_reports_when_notification_arrives() {
 #[test]
 fn should_not_check_in_when_disabled() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let mut off = context(now);
     off.periodic_turns = false;
     assert!(started_turn(&session.handle(&off, checkin(2))).is_none());
@@ -1042,7 +1131,7 @@ fn should_not_check_in_when_disabled() {
 fn should_coalesce_missed_days_while_another_turn_is_in_flight() {
     let now = Instant::now();
     let ctx = context(now);
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let (id, prompt, history, _) =
         started_turn(&session.handle(&ctx, user("question", 1))).unwrap();
     session.handle(&ctx, checkin(2));
@@ -1060,7 +1149,7 @@ fn should_coalesce_missed_days_while_another_turn_is_in_flight() {
 fn should_discard_pending_check_in_when_disabled() {
     let now = Instant::now();
     let mut ctx = context(now);
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     session.handle(&ctx, ChatEvent::AutomaticTurnsChanged);
     session.handle(&ctx, ChatEvent::SetPaused(true));
     session.handle(&ctx, checkin(2));
@@ -1078,10 +1167,10 @@ fn should_discard_pending_check_in_when_disabled() {
 fn should_discard_pending_check_in_after_a_fortress_change() {
     let now = Instant::now();
     let ctx = context(now);
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     session.handle(&ctx, ChatEvent::SetPaused(true));
     session.handle(&ctx, checkin(2));
-    session.reset_for_fortress(now);
+    session.reset_for_fortress();
     assert!(session.queue.is_empty());
 }
 
@@ -1089,7 +1178,7 @@ fn should_discard_pending_check_in_after_a_fortress_change() {
 fn should_suppress_no_comment_from_a_daily_check_in() {
     let now = Instant::now();
     let ctx = context(now);
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let (id, prompt, history, _) = started_turn(&session.handle(&ctx, checkin(2))).unwrap();
     let effects = session.handle(&ctx, finished(id, answer(&history, &prompt, "NO_COMMENT")));
     assert!(notified(&effects, DisplayMessageKind::Companion).is_empty());
@@ -1100,7 +1189,7 @@ fn should_suppress_no_comment_from_a_daily_check_in() {
 fn should_coalesce_a_failed_in_flight_check_in_with_a_newer_pending_one() {
     let now = Instant::now();
     let ctx = context(now);
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let (id, _, _, _) = started_turn(&session.handle(&ctx, checkin(2))).unwrap();
     session.handle(&ctx, checkin(3));
     session.handle(&ctx, finished(id, Err(TurnError::Failed("test".into()))));
@@ -1114,7 +1203,7 @@ fn should_coalesce_a_failed_in_flight_check_in_with_a_newer_pending_one() {
 fn should_preserve_a_new_check_in_when_an_older_check_in_succeeds() {
     let now = Instant::now();
     let ctx = context(now);
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let (id, prompt, history, _) = started_turn(&session.handle(&ctx, checkin(2))).unwrap();
     session.handle(&ctx, checkin(3));
     let effects = session.handle(&ctx, finished(id, answer(&history, &prompt, "NO_COMMENT")));
@@ -1130,7 +1219,7 @@ fn should_preserve_a_new_check_in_when_an_older_check_in_succeeds() {
 fn should_discard_disabled_in_flight_check_in_if_it_fails_after_reenabling() {
     let now = Instant::now();
     let mut ctx = context(now);
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     session.handle(&ctx, ChatEvent::AutomaticTurnsChanged);
     let (id, _, _, _) = started_turn(&session.handle(&ctx, checkin(2))).unwrap();
     ctx.periodic_turns = false;
@@ -1146,7 +1235,7 @@ fn should_not_start_a_check_in_without_a_configuration() {
     let now = Instant::now();
     let mut ctx = context(now);
     ctx.configuration = Ok(None);
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     assert!(started_turn(&session.handle(&ctx, checkin(2))).is_none());
     assert_eq!(session.chat_state(), ChatState::Idle);
     assert!(
@@ -1162,9 +1251,8 @@ fn should_not_start_a_check_in_without_a_configuration() {
 #[test]
 fn a_no_comment_answer_to_an_automatic_turn_is_neither_shown_nor_remembered() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
-    session.handle(&context(now), game_report("one", 1));
-    let effects = session.handle(&context(now), ChatEvent::FlushDue);
+    let mut session = ChatSession::new();
+    let effects = session.handle(&context(now), knowledge_update(1));
     let (turn_id, prompt, history, _) = started_turn(&effects).unwrap();
 
     let effects = session.handle(
@@ -1184,9 +1272,8 @@ fn a_no_comment_answer_to_an_automatic_turn_is_neither_shown_nor_remembered() {
 fn should_persist_note_changes_when_an_automatic_turn_returns_no_comment() {
     use std::sync::{atomic::AtomicU64, Arc};
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
-    session.handle(&context(now), game_report("one", 1));
-    let effects = session.handle(&context(now), ChatEvent::FlushDue);
+    let mut session = ChatSession::new();
+    let effects = session.handle(&context(now), knowledge_update(1));
     let (turn_id, prompt, history, _) = started_turn(&effects).unwrap();
     let mut workspace =
         crate::notes::NoteWorkspace::new(Notes::default(), Arc::new(AtomicU64::new(1)));
@@ -1205,7 +1292,7 @@ fn should_persist_note_changes_when_an_automatic_turn_returns_no_comment() {
 fn should_discard_note_changes_when_a_cancelled_turn_returns_success() {
     use std::sync::{atomic::AtomicU64, Arc};
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let effects = session.handle(&context(now), user("hello", 1));
     let (turn_id, prompt, history, _) = started_turn(&effects).unwrap();
     let mut workspace =
@@ -1225,7 +1312,7 @@ fn should_discard_note_changes_when_a_cancelled_turn_returns_success() {
 #[test]
 fn should_restore_history_without_migrating_diaries_and_persist_player_clearing() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let legacy = Notes::from_records(vec![Note::new(
         "n5".to_owned(),
         "old diary".to_owned(),
@@ -1275,7 +1362,7 @@ fn should_restore_history_without_migrating_diaries_and_persist_player_clearing(
 #[test]
 fn should_persist_history_appends_and_remove_them_on_turn_rollback() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let effects = session.handle(&context(now), user("hello", 1));
     let (turn_id, prompt, history, _) = started_turn(&effects).unwrap();
     let mut workspace = crate::notes::NoteWorkspace::new(
@@ -1305,7 +1392,7 @@ fn should_persist_history_appends_and_remove_them_on_turn_rollback() {
 fn should_preserve_pending_input_when_concurrent_notes_prevent_commit() {
     use std::sync::{atomic::AtomicU64, Arc};
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let effects = session.handle(&context(now), user("hello", 1));
     let (turn_id, prompt, history, _) = started_turn(&effects).unwrap();
     let mut workspace =
@@ -1333,7 +1420,7 @@ fn should_preserve_pending_input_when_concurrent_notes_prevent_commit() {
 fn should_restore_companion_notes_but_keep_player_notes_when_a_turn_is_rolled_back() {
     use std::sync::{atomic::AtomicU64, Arc};
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let effects = session.handle(&context(now), user("hello", 1));
     let (turn_id, prompt, history, _) = started_turn(&effects).unwrap();
     let allocator = Arc::new(AtomicU64::new(1));
@@ -1364,9 +1451,8 @@ fn should_restore_companion_notes_but_keep_player_notes_when_a_turn_is_rolled_ba
 #[test]
 fn an_automatic_answer_is_shown_with_a_beep_and_remembered() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
-    session.handle(&context(now), game_report("one", 1));
-    let effects = session.handle(&context(now), ChatEvent::FlushDue);
+    let mut session = ChatSession::new();
+    let effects = session.handle(&context(now), knowledge_update(1));
     let (turn_id, prompt, history, _) = started_turn(&effects).unwrap();
 
     let effects = session.handle(
@@ -1388,9 +1474,11 @@ fn an_automatic_answer_is_shown_with_a_beep_and_remembered() {
 #[test]
 fn only_changes_of_chat_state_are_published() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
+    let mut off = context(now);
+    off.event_turns = false;
     // Still idle: nothing to publish.
-    assert!(published(&session.handle(&context(now), game_report("one", 1))).is_empty());
+    assert!(published(&session.handle(&off, knowledge_update(1))).is_empty());
     assert!(published(&session.handle(&context(now), ChatEvent::Resume)).is_empty());
 }
 
@@ -1406,15 +1494,14 @@ fn published_floors(effects: &[ChatEffect]) -> Vec<Option<NotificationId>> {
 
 #[test]
 fn the_rollback_floor_is_none_until_something_is_queued() {
-    let now = Instant::now();
-    let session = ChatSession::new(now);
+    let session = ChatSession::new();
     assert_eq!(session.rollback_floor(), None);
 }
 
 #[test]
 fn the_rollback_floor_is_the_oldest_queued_input() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let mut context = context(now);
     // No configuration, so inputs stay queued instead of starting a turn.
     context.configuration = Ok(None);
@@ -1432,7 +1519,7 @@ fn the_rollback_floor_is_the_oldest_queued_input() {
 #[test]
 fn the_rollback_floor_moves_to_processing_inputs_while_a_turn_is_in_flight() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let effects = session.handle(&context(now), user("hello", 1));
     // The input is now Processing, not Pending, but it is still queued and
     // still the floor: it has not been committed to history yet. It was
@@ -1445,7 +1532,7 @@ fn the_rollback_floor_moves_to_processing_inputs_while_a_turn_is_in_flight() {
 #[test]
 fn the_rollback_floor_stays_on_a_committed_turns_inputs() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let effects = session.handle(&context(now), user("hello", 1));
     let (turn_id, prompt, history, _) = started_turn(&effects).unwrap();
 
@@ -1463,7 +1550,7 @@ fn the_rollback_floor_stays_on_a_committed_turns_inputs() {
 #[test]
 fn the_rollback_floor_returns_to_a_failed_turns_inputs() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let effects = session.handle(&context(now), user("hello", 1));
     let (turn_id, ..) = started_turn(&effects).unwrap();
     // Already the floor while in flight: failure does not move it.
@@ -1488,7 +1575,7 @@ fn truncated_from(effects: &[ChatEffect]) -> Option<NotificationId> {
 #[test]
 fn rolling_back_to_a_committed_turn_restores_its_history_and_drops_later_work() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let effects = session.handle(&context(now), user("one", 1));
     let (turn_id, prompt, history, _) = started_turn(&effects).unwrap();
     session.handle(
@@ -1519,10 +1606,10 @@ fn rolling_back_to_a_committed_turn_restores_its_history_and_drops_later_work() 
 #[test]
 fn rolling_back_into_the_in_flight_batch_cancels_the_turn_and_drops_the_queue() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let effects = session.handle(&context(now), user("one", 1));
     let (_, _, _, cancel) = started_turn(&effects).unwrap();
-    session.handle(&context(now), game_report("report", 2));
+    session.handle(&context(now), knowledge_update(2));
     session.handle(&context(now), user("three", 3));
 
     let (reply, effects) = session.rollback(&context(now), NotificationId(1), String::new());
@@ -1539,7 +1626,7 @@ fn rolling_back_into_the_in_flight_batch_cancels_the_turn_and_drops_the_queue() 
 #[test]
 fn rolling_back_to_a_queued_input_leaves_the_in_flight_turn_alone() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let effects = session.handle(&context(now), user("one", 1));
     let (_, _, _, cancel) = started_turn(&effects).unwrap();
     session.handle(&context(now), user("two", 2));
@@ -1558,7 +1645,7 @@ fn rolling_back_to_a_queued_input_leaves_the_in_flight_turn_alone() {
 #[test]
 fn rolling_back_to_an_ineligible_target_errors_without_changing_anything() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let effects = session.handle(&context(now), user("one", 1));
     let (turn_id, prompt, history, _) = started_turn(&effects).unwrap();
     session.handle(
@@ -1577,7 +1664,7 @@ fn rolling_back_to_an_ineligible_target_errors_without_changing_anything() {
 #[test]
 fn rolling_back_clears_a_block() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let mut context = context(now);
     context.configuration = Ok(None);
     session.handle(&context, user("one", 1));
@@ -1593,7 +1680,7 @@ fn rolling_back_clears_a_block() {
 #[test]
 fn a_rollback_note_is_sent_once_on_the_next_turn() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let effects = session.handle(&context(now), user("one", 1));
     let (turn_id, prompt, history, _) = started_turn(&effects).unwrap();
     session.handle(
@@ -1623,7 +1710,7 @@ fn a_rollback_note_is_sent_once_on_the_next_turn() {
 #[test]
 fn a_restoration_note_is_sent_once_on_the_next_turn() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     session
         .restore_chat_state(
             History::with_test_summary("Durable strategy.", &History::default()),
@@ -1649,7 +1736,7 @@ fn a_restoration_note_is_sent_once_on_the_next_turn() {
 #[test]
 fn only_the_newest_fifty_turns_can_be_rolled_back() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     for id in 1..=MAX_TURN_RECORDS as u64 + 1 {
         let effects = session.handle(&context(now), user(&format!("m{id}"), id));
         complete_pending_work(&mut session, now, effects);
@@ -1710,7 +1797,7 @@ fn drive_past_compaction_threshold(session: &mut ChatSession, now: Instant) {
 fn should_cancel_compaction_and_retry_when_resuming() {
     let now = Instant::now();
     let ctx = context(now);
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     drive_past_compaction_threshold(&mut session, now);
     let (id, history, cancel) =
         started_compaction(&session.handle(&ctx, user("pending", 901))).unwrap();
@@ -1725,9 +1812,11 @@ fn should_cancel_compaction_and_retry_when_resuming() {
 fn should_preserve_periodic_source_when_compaction_gates_report_processing() {
     let now = Instant::now();
     let ctx = context(now);
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     drive_past_compaction_threshold(&mut session, now);
-    session.handle(&ctx, game_report("pending", 901));
+    let mut off = ctx.clone();
+    off.event_turns = false;
+    session.handle(&off, knowledge_update(901));
     let (id, _, _) = started_compaction(&session.handle(&ctx, checkin(2))).unwrap();
     let effects = session.handle(
         &ctx,
@@ -1743,7 +1832,7 @@ fn should_preserve_periodic_source_when_compaction_gates_report_processing() {
 fn should_not_start_a_check_in_after_it_is_disabled_during_compaction() {
     let now = Instant::now();
     let mut ctx = context(now);
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     session.handle(&ctx, ChatEvent::AutomaticTurnsChanged);
     drive_past_compaction_threshold(&mut session, now);
     let (id, _, _) = started_compaction(&session.handle(&ctx, checkin(2))).unwrap();
@@ -1755,6 +1844,26 @@ fn should_not_start_a_check_in_after_it_is_disabled_during_compaction() {
     );
     assert!(started_turn(&effects).is_none());
     assert!(session.queue.is_empty());
+}
+
+#[test]
+fn should_not_start_urgent_announcements_after_compaction_when_event_turns_are_disabled() {
+    let now = Instant::now();
+    let mut ctx = context(now);
+    ctx.event_turns = false;
+    let mut session = ChatSession::new();
+    session.handle(&ctx, ChatEvent::AutomaticTurnsChanged);
+    drive_past_compaction_threshold(&mut session, now);
+    let (id, _, _) = started_compaction(&session.handle(&ctx, checkin(2))).unwrap();
+    ctx.periodic_turns = false;
+    session.handle(&ctx, ChatEvent::AutomaticTurnsChanged);
+    session.handle(&ctx, ChatEvent::UrgentAnnouncement { id: 20 });
+    let effects = session.handle(
+        &ctx,
+        compaction_finished(id, compacted("summary", &History::default())),
+    );
+    assert!(started_turn(&effects).is_none());
+    assert_eq!(session.pending_urgent_announcement_id(), Some(20));
 }
 
 /// Completes whatever work the effects start — a turn or a compaction — until
@@ -1782,7 +1891,7 @@ fn complete_pending_work(session: &mut ChatSession, now: Instant, mut effects: V
 #[test]
 fn a_large_history_triggers_compaction_before_the_next_turn() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     // Complete turns up to the message limit: exactly 20 messages, so no
     // compaction is needed yet even though the verbatim window is smaller.
     for id in 1..=(MAX_HISTORY_MESSAGES as u64 / 2) {
@@ -1827,13 +1936,13 @@ fn a_turn_compacts_when_its_snapshot_exceeds_the_byte_limit() {
     let now = Instant::now();
     let context = context_with_large_input_budget(now);
     let large_text = "\0".repeat(100_000);
-    let mut seed_session = ChatSession::new(now);
+    let mut seed_session = ChatSession::new();
     let effects = seed_session.handle(&context, user(&large_text, 1));
     let (_, prompt, history, _) = started_turn(&effects).unwrap();
     let history = crate::ai::history_after_turn(&history, &prompt, "seed");
     assert!(!history_exceeds_snapshot_budget(&history));
 
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     session
         .restore_chat_state(
             history,
@@ -1873,7 +1982,7 @@ fn a_turn_compacts_when_its_snapshot_exceeds_the_byte_limit() {
 fn a_stale_successful_save_updates_the_cursor_baseline_without_reverting_newer_progress() {
     let now = Instant::now();
     let ctx = context(now);
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     session.restore_announcement_progress(Some(5), None);
 
     let (first_turn, prompt, history, _) =
@@ -1924,7 +2033,7 @@ fn a_stale_successful_save_updates_the_cursor_baseline_without_reverting_newer_p
 #[test]
 fn a_successful_compaction_replaces_history_and_resumes_the_turn() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     drive_past_compaction_threshold(&mut session, now);
     let before = session.history().clone();
 
@@ -1946,7 +2055,7 @@ fn a_successful_compaction_replaces_history_and_resumes_the_turn() {
 #[test]
 fn a_successful_compaction_should_allow_two_growing_turns_before_soft_compaction_again() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let mut context = context(now);
     let mut configuration = configuration();
     configuration.context_window_tokens = 32_768;
@@ -2010,7 +2119,7 @@ fn a_successful_compaction_should_allow_two_growing_turns_before_soft_compaction
 #[test]
 fn hard_limit_should_override_cooldown_even_without_older_messages() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     let mut context = context(now);
     let mut configuration = configuration();
     configuration.context_window_tokens = 16_384;
@@ -2037,7 +2146,7 @@ fn hard_limit_should_override_cooldown_even_without_older_messages() {
 #[test]
 fn a_failed_compaction_blocks_without_changing_history() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     drive_past_compaction_threshold(&mut session, now);
     let before = session.history().clone();
 
@@ -2061,7 +2170,7 @@ fn a_failed_compaction_blocks_without_changing_history() {
 #[test]
 fn a_cancelled_compaction_does_not_block_or_change_history() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     drive_past_compaction_threshold(&mut session, now);
     let before = session.history().clone();
 
@@ -2081,7 +2190,7 @@ fn a_cancelled_compaction_does_not_block_or_change_history() {
 #[test]
 fn a_stale_compaction_result_is_ignored() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     drive_past_compaction_threshold(&mut session, now);
     let before = session.history().clone();
 
@@ -2110,7 +2219,7 @@ fn a_stale_compaction_result_is_ignored() {
 #[test]
 fn rollback_cancels_in_flight_compaction() {
     let now = Instant::now();
-    let mut session = ChatSession::new(now);
+    let mut session = ChatSession::new();
     drive_past_compaction_threshold(&mut session, now);
 
     let effects = session.handle(&context(now), user("next", 500));

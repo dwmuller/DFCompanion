@@ -353,9 +353,7 @@ Console tracing on stdout is restricted to WARN and ERROR. To capture more
 diagnostics, set `RUST_LOG=dfcompanion=debug` and enable a tracing destination.
 Compaction traces report trigger thresholds, queue and history sizes, provider
 token usage, and summary limits without recording chat or note text.
-Report-dispatch debug traces record flush scheduling and clearing, dispatch
-gates, and periodic pending-report snapshots without report or configuration
-contents. These snapshots run only while reports are pending.
+Urgent-announcement receipts are logged at DEBUG level without announcement text.
 Save traces distinguish in-memory note changes from save requests, coalescing,
 and completion.
 
@@ -492,13 +490,21 @@ Google Gemini is intentionally unsupported because the limitations on age and
 application purpose in its [terms](https://aistudio.google.com/docs/terms) do
 not permit the project's intended use.
 
-Currently, player messages trigger one sequential AI turn and reports accumulate
-as context without appearing in the conversation; their receipt is logged at
-DEBUG level. Announcement retrieval reports a possible retention gap when a
+Player messages trigger sequential AI turns. The plugin pushes only IDs of
+urgent announcements, using the same classification as the retrieval tool;
+the Companion logs receipt at DEBUG level and keeps the highest observed ID
+separate from its successfully processed cursor. A signal can trigger an
+immediate automatic turn when event turns are enabled; otherwise it waits for
+another turn. The AI retrieves announcement text through its tool, not the
+conversation UI. Non-urgent announcements are not pushed; the AI discovers
+them through its tools when needed. Unretrieved urgent work remains eligible for
+a later user request, check-in, or new signal without an automatic retry loop.
+On chat restoration and plugin re-enabling, the latest retained urgent announcement is checked for
+missed work. Announcement retrieval reports a possible retention gap when a
 processed cursor predates the oldest retained report; an absent cursor or empty
 report list makes retention unknown. This is not proof of missing announcements.
-Optionally, the AI also gets an automatic turn within 5 seconds of a
-game event or check in at game-time intervals, and may abstain by replying
+Optionally, the AI also gets automatic turns or check-ins at game-time
+intervals, and may abstain by replying
 `NO_COMMENT`. The plugin schedules check-ins with `dfhack.timeout` against a
 fortress-specific tick interval; the browser toggle defaults to one game day.
 The first check-in is due after a full interval, and paused game time does not
@@ -515,6 +521,8 @@ includes the game date and may run without reports. Site data is only durable
 when the game is saved, and neither transport acceptance nor an AI turn is an
 exactly-once guarantee across crashes or restored saves. Automatic event turns
 and periodic turns are independent and off by default.
+Knowledge-library updates are queued immediately and can start an automatic
+turn without a flush timer when event turns are enabled.
 
 Each model profile configures its total context window and reserved output
 budget. Prompt construction subtracts the output reservation and accounts for
@@ -746,13 +754,15 @@ The plugin's enabled state is stored in the same site data table as an
 plugin's state is nil ("unconfigured or no fortress loaded"), true, or false;
 `isEnabled()` is true only for true. Map load restores it: missing site data
 leaves it nil, and site data without an `enabled` field means true. While nil
-the plugin still forwards reports (failures are logged, not paused) and enables
+the plugin still forwards urgent announcements (failures are logged, not paused) and enables
 itself and persists that on contact with DFCompanion in either direction (an
 event or lifecycle POST accepted, or an RPC poll). Map unload resets it to nil
 and discards any undelivered event rather than forwarding it into another
 fortress. Every transition to enabled or disabled, including restoring a saved
-state on load, posts a status event to the conversation; failure to post it is
-only logged. The `enabled` field is stripped before chat state is returned to
+state on load, creates a DFHack announcement and sends its ID over the urgent
+path. Retrieval labels these announcements `DFCOMPANION_STATUS`, distinct from
+game events. Delivery failures are logged, except explicit enable pauses and
+retains the ID for retry. The `enabled` field is stripped before chat state is returned to
 Rust, whose snapshot type rejects unknown fields.
 
 ## Learning goals

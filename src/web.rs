@@ -27,7 +27,6 @@ use crate::{
     },
     ai_providers::{self, built_in_providers},
     app::CompanionApp,
-    events::GameEvent,
     notifications::{DisplayMessage, DisplayMessageKind, HistoryEvent, InputState, NotificationId},
     web::templates::{render_configuration_form_error, ConfigurationListItem, RenderError},
 };
@@ -140,21 +139,16 @@ struct SelectConfigurationForm {
     id: String,
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PluginEvent {
-    id: Option<i64>,
-    date: String,
-    #[serde(rename = "type")]
-    report_type: Option<String>,
-    category: String,
-    text: String,
-}
-
 #[derive(Serialize)]
 struct PluginEventResult {
     status: &'static str,
     message: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PluginUrgentAnnouncement {
+    id: i64,
 }
 
 #[derive(Deserialize)]
@@ -294,17 +288,17 @@ pub fn router(app: Arc<CompanionApp>) -> Router {
             post(discover_configuration_models),
         )
         .route(
-            "/api/plugin/events",
-            post(plugin_event)
-                .layer(DefaultBodyLimit::max(16_384))
+            "/api/plugin/checkin",
+            post(plugin_checkin)
+                .layer(DefaultBodyLimit::max(2_048))
                 .layer(middleware::from_fn_with_state(
                     app.clone(),
                     validate_plugin_session,
                 )),
         )
         .route(
-            "/api/plugin/checkin",
-            post(plugin_checkin)
+            "/api/plugin/urgent-announcement",
+            post(plugin_urgent_announcement)
                 .layer(DefaultBodyLimit::max(2_048))
                 .layer(middleware::from_fn_with_state(
                     app.clone(),
@@ -331,6 +325,34 @@ pub fn router(app: Arc<CompanionApp>) -> Router {
         .route("/assets/style.css", get(stylesheet))
         .layer(middleware::from_fn(validate_local_request))
         .with_state(app)
+}
+
+async fn plugin_urgent_announcement(
+    State(app): State<Arc<CompanionApp>>,
+    headers: HeaderMap,
+    axum::Json(announcement): axum::Json<PluginUrgentAnnouncement>,
+) -> Response {
+    if let Some(error) = reject_browser_requests(&headers) {
+        return error;
+    }
+    let Some(session_id) = plugin_session(&headers).filter(|id| *id != NO_PLUGIN_SESSION) else {
+        return plugin_event_response(
+            StatusCode::BAD_REQUEST,
+            "rejected",
+            "A fortress session is required.",
+        );
+    };
+    if announcement.id < 0 {
+        return plugin_event_response(
+            StatusCode::BAD_REQUEST,
+            "rejected",
+            "Invalid announcement ID.",
+        );
+    }
+    match app.submit_urgent_announcement(session_id, announcement.id) {
+        Ok(()) => plugin_event_response(StatusCode::OK, "accepted", "Announcement accepted."),
+        Err(error) => plugin_event_response(StatusCode::SERVICE_UNAVAILABLE, "unavailable", &error),
+    }
 }
 
 async fn plugin_checkin(
@@ -437,66 +459,6 @@ async fn validate_plugin_session(
         }
     }
     response
-}
-
-/// Handles POST requests for events from DFHack plugin.
-async fn plugin_event(
-    State(app): State<Arc<CompanionApp>>,
-    headers: HeaderMap,
-    axum::Json(event): axum::Json<PluginEvent>,
-) -> impl IntoResponse {
-    if let Some(error) = reject_browser_requests(&headers) {
-        return error;
-    }
-
-    let event = GameEvent {
-        id: event.id,
-        date: event.date,
-        report_type: event.report_type,
-        category: event.category.trim().to_owned(),
-        text: event.text.trim().to_owned(),
-    };
-    if let Err(message) = event.validate() {
-        let status_code = if event.text.len() > 8_000 {
-            StatusCode::PAYLOAD_TOO_LARGE
-        } else {
-            StatusCode::BAD_REQUEST
-        };
-        return plugin_event_response(status_code, "rejected", &message);
-    }
-
-    let event_date = event.date.clone();
-    let event_category = event.category.clone();
-    let Some(session_id) = plugin_session(&headers).filter(|id| *id != NO_PLUGIN_SESSION) else {
-        return plugin_event_response(
-            StatusCode::BAD_REQUEST,
-            "rejected",
-            "Game reports require an active fortress session.",
-        );
-    };
-    match app.submit_game_event(event, session_id) {
-        Ok(()) => {
-            // Disabled for a cleaner Conversation window when tracing there.
-            // tracing::info!(
-            //     date = event_date,
-            //     category = event_category,
-            //     "accepted DFHack report"
-            // );
-            plugin_event_response(StatusCode::OK, "accepted", "Event accepted.")
-        }
-        Err(message) => {
-            tracing::warn!(
-                date = event_date,
-                category = event_category,
-                "DFHack report queue rejected event: {message}"
-            );
-            app.notifier().notify(DisplayMessage::new(
-                DisplayMessageKind::Warning,
-                message.clone(),
-            ));
-            plugin_event_response(StatusCode::TOO_MANY_REQUESTS, "queue_full", &message)
-        }
-    }
 }
 
 fn plugin_event_response(status_code: StatusCode, status: &'static str, message: &str) -> Response {
@@ -1765,7 +1727,6 @@ async fn events(
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct NotificationFilters {
-    game_events: bool,
     status: bool,
     diagnostic: bool,
     tracing: bool,
@@ -1774,7 +1735,6 @@ struct NotificationFilters {
 impl NotificationFilters {
     fn visible(&self, kind: DisplayMessageKind) -> bool {
         match kind {
-            DisplayMessageKind::GameEvent => self.game_events,
             DisplayMessageKind::Status => self.status,
             DisplayMessageKind::Diagnostic => self.diagnostic,
             DisplayMessageKind::Tracing => self.tracing,

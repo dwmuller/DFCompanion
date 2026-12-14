@@ -58,7 +58,7 @@
           <form hx-put="/api/automatic-turns" hx-trigger="load, change" hx-swap="none">
             <p>
               <input type="checkbox" id="event-turns" name="event_turns">
-              <label for="event-turns">Respond to game events (within 5 seconds of one). Uses AI tokens.</label>
+              <label for="event-turns">Respond to urgent announcements. Uses AI tokens.</label>
             </p>
           </form>
           <div id="checkin-control" hx-sse:connect="/checkin-state" hx-swap="innerHTML">

@@ -2,14 +2,13 @@
 //!
 //! A [`Session`] owns everything that decides what the AI is asked and when:
 //! the queue of inputs waiting for the AI, the conversation history, the turn
-//! in flight, whether processing is blocked, and the timers for automatic
-//! turns. The app supplies a [`Context`] describing the outside world and
+//! in flight, and whether processing is blocked. The app supplies a [`Context`]
+//! describing the outside world and
 //! carries out the ordered [`ChatEffect`]s returned by session operations.
 
-use std::{collections::VecDeque, sync::Arc, time::Duration};
+use std::{collections::VecDeque, sync::Arc};
 
 use name_variant::NamedVariant;
-use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use tracing::instrument;
 
@@ -22,16 +21,11 @@ use crate::{
     },
     ai_config::AiConfiguration,
     chat_commands::ClearTarget,
-    events::GameEvent,
     notes::{Note, NoteSource, Notes},
     notifications::{DisplayMessage, DisplayMessageKind, InputState, NotificationId},
     telemetry::CancellationCause,
 };
 
-/// How often to report pending-input diagnostics.
-pub(crate) const PERIODIC_CHECK_INTERVAL: Duration = Duration::from_secs(30);
-/// How long a game event may wait before the AI gets a turn that includes it.
-pub(crate) const EVENT_FLUSH_DELAY: Duration = Duration::from_secs(5);
 /// How many completed turns are kept as rollback checkpoints.
 const MAX_TURN_RECORDS: usize = 50;
 /// How many history-growing turns may follow compaction before the soft
@@ -49,10 +43,9 @@ pub(crate) enum ChatState {
 /// What the session needs to know about the world to handle an event.
 #[derive(Clone, Debug)]
 pub(crate) struct Context {
-    pub now: Instant,
     /// The active AI configuration, if there is one.
     pub configuration: Result<Option<AiConfiguration>, String>,
-    /// Whether the AI gets a turn shortly after game events arrive.
+    /// Whether urgent announcements and knowledge updates can start a turn.
     pub event_turns: bool,
     /// Whether the AI gets a turn at regular intervals while the game runs.
     pub periodic_turns: bool,
@@ -78,14 +71,9 @@ pub(crate) enum ChatEvent {
     },
     /// Hidden orientation after restoring a fortress's saved chat state.
     StartupOrientation { text: String },
-    /// A game report for the AI. It waits for a turn started by something else
-    /// or by the flush timer. `id` is the id of the notification that displays
-    /// it, if any.
-    Report {
-        event: GameEvent,
-        id: Option<NotificationId>,
-    },
-    /// An effective knowledge-library change, queued like a game report.
+    /// An urgent announcement has been observed in the current fortress.
+    UrgentAnnouncement { id: i64 },
+    /// An effective knowledge-library change.
     KnowledgeUpdate {
         changes: crate::knowledge::KnowledgeChanges,
         id: Option<NotificationId>,
@@ -95,10 +83,6 @@ pub(crate) enum ChatEvent {
         state: PersistedChatState,
         success: bool,
     },
-    /// The time to flush game reports arrived. See [`Session::flush_deadline`].
-    FlushDue,
-    /// The time for a periodic check arrived. See [`Session::check_deadline`].
-    CheckDue,
     /// A session-validated game-time check-in became due.
     PeriodicCheckDue { game_date: String },
     /// Automatic-turn settings changed.
@@ -257,6 +241,7 @@ pub(crate) struct ChatSession {
     knowledge_versions: Option<Arc<crate::knowledge::KnowledgeVersions>>,
     newest_processed_urgent_announcement_id: Option<i64>,
     newest_processed_mundane_announcement_id: Option<i64>,
+    highest_observed_urgent_announcement_id: Option<i64>,
     saved_newest_processed_urgent_announcement_id: Option<i64>,
     saved_newest_processed_mundane_announcement_id: Option<i64>,
     announcement_progress_unpersisted: bool,
@@ -280,8 +265,6 @@ pub(crate) struct ChatSession {
     restoration_note_dates: Option<(String, String)>,
     next_turn_id: u64,
     next_compaction_id: u64,
-    flush_at: Option<Instant>,
-    next_check: Instant,
     periodic_enabled: bool,
     /// The last chat state sent out in an [`ChatEffect::PublishChatState`].
     published: ChatState,
@@ -297,7 +280,7 @@ fn failure_message(error: &str) -> String {
 }
 
 impl ChatSession {
-    pub fn new(now: Instant) -> Self {
+    pub fn new() -> Self {
         Self {
             queue: VecDeque::new(),
             history: History::default(),
@@ -305,6 +288,7 @@ impl ChatSession {
             knowledge_versions: None,
             newest_processed_urgent_announcement_id: None,
             newest_processed_mundane_announcement_id: None,
+            highest_observed_urgent_announcement_id: None,
             saved_newest_processed_urgent_announcement_id: None,
             saved_newest_processed_mundane_announcement_id: None,
             announcement_progress_unpersisted: false,
@@ -319,8 +303,6 @@ impl ChatSession {
             restoration_note_dates: None,
             next_turn_id: 0,
             next_compaction_id: 0,
-            flush_at: None,
-            next_check: now + PERIODIC_CHECK_INTERVAL,
             periodic_enabled: false,
             published: ChatState::Idle,
             published_floor: None,
@@ -395,8 +377,7 @@ impl ChatSession {
     /// Discards all state belonging to the previous fortress. Operation IDs
     /// remain monotonic so a late result from cancelled work cannot be
     /// mistaken for work in the new session.
-    pub(crate) fn reset_for_fortress(&mut self, now: Instant) {
-        self.clear_flush("fortress_reset");
+    pub(crate) fn reset_for_fortress(&mut self) {
         if let Some(in_flight) = &self.in_flight {
             in_flight.request_cancel(CancellationCause::FortressChanged);
         }
@@ -407,22 +388,12 @@ impl ChatSession {
         let periodic_enabled = self.periodic_enabled;
         let next_turn_id = self.next_turn_id;
         let next_compaction_id = self.next_compaction_id;
-        *self = Self::new(now);
+        *self = Self::new();
         self.paused = paused;
         self.periodic_enabled = periodic_enabled;
         self.published = self.chat_state();
         self.next_turn_id = next_turn_id;
         self.next_compaction_id = next_compaction_id;
-    }
-
-    /// When to send [`Event::FlushDue`], if a flush is waiting.
-    pub(crate) fn flush_deadline(&self) -> Option<Instant> {
-        self.flush_at
-    }
-
-    /// When to send [`Event::CheckDue`].
-    pub(crate) fn check_deadline(&self) -> Instant {
-        self.next_check
     }
 
     pub(crate) fn pending_report_count(&self) -> usize {
@@ -431,7 +402,7 @@ impl ChatSession {
             .filter(|i| {
                 matches!(
                     i,
-                    AiInput::GameReport { .. } | AiInput::KnowledgeUpdate { .. }
+                    AiInput::UrgentAnnouncements { .. } | AiInput::KnowledgeUpdate { .. }
                 )
             })
             .count()
@@ -448,6 +419,17 @@ impl ChatSession {
             AiInput::PeriodicCheck { game_date } => Some(game_date.as_str()),
             _ => None,
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pending_urgent_announcement_id(&self) -> Option<i64> {
+        self.queue
+            .iter()
+            .filter_map(|input| match input {
+                AiInput::UrgentAnnouncements { through_id } => Some(*through_id),
+                _ => None,
+            })
+            .max()
     }
 
     #[cfg(test)]
@@ -472,57 +454,6 @@ impl ChatSession {
 
     pub(crate) fn pending_user_message_count(&self) -> usize {
         self.queue.iter().filter(|i| i.is_request()).count()
-    }
-
-    fn schedule_flush(&mut self, context: &Context, source: &'static str) {
-        if !self.paused && self.flush_at.is_none() {
-            self.flush_at = Some(context.now + EVENT_FLUSH_DELAY);
-            tracing::debug!(
-                source,
-                pending_reports = self.pending_report_count(),
-                event_turns = context.event_turns,
-                "Scheduled report flush"
-            );
-        }
-    }
-
-    fn clear_flush(&mut self, reason: &'static str) {
-        if self.flush_at.take().is_some() {
-            tracing::debug!(
-                reason,
-                pending_reports = self.pending_report_count(),
-                "Cleared report flush"
-            );
-        }
-    }
-
-    fn trace_pending_reports(&self, context: &Context) {
-        if !tracing::enabled!(tracing::Level::DEBUG) {
-            return;
-        }
-        let pending_reports = self.pending_report_count();
-        if pending_reports == 0 {
-            return;
-        }
-        let flush_deadline = match self.flush_at {
-            None => "absent",
-            Some(deadline) if deadline <= context.now => "due",
-            Some(_) => "future",
-        };
-        tracing::debug!(
-            pending_reports,
-            flush_deadline,
-            event_turns = context.event_turns,
-            periodic_turns = context.periodic_turns,
-            configuration_available = context.has_configuration(),
-            configuration_error = context.configuration.is_err(),
-            paused = self.paused,
-            blocked = self.blocked,
-            clearing = self.clearing,
-            turn_in_flight = self.in_flight.is_some(),
-            compaction_in_flight = self.in_flight_compaction.is_some(),
-            "Pending report dispatch state"
-        );
     }
 
     fn remove_queued_check_in(&mut self) {
@@ -575,6 +506,7 @@ impl ChatSession {
         if !context.periodic_turns {
             return;
         }
+
         let in_flight = self
             .in_flight
             .as_ref()
@@ -592,9 +524,50 @@ impl ChatSession {
         } else {
             self.queue.push_back(AiInput::PeriodicCheck { game_date });
         }
+        self.queue_unprocessed_urgent_announcement();
         if context.has_configuration() {
-            self.try_start_turn(context, effects);
+            self.try_start_turn(context, effects, "periodic check-in");
         }
+    }
+
+    fn queue_urgent_announcement(&mut self, id: i64) {
+        let in_flight = self
+            .in_flight
+            .as_ref()
+            .map_or(0, |flight| flight.prompt.included_inputs);
+        if let Some(through_id) = self.queue.iter_mut().skip(in_flight).find_map(|input| {
+            if let AiInput::UrgentAnnouncements { through_id } = input {
+                Some(through_id)
+            } else {
+                None
+            }
+        }) {
+            *through_id = (*through_id).max(id);
+        } else {
+            self.queue
+                .push_back(AiInput::UrgentAnnouncements { through_id: id });
+        }
+    }
+
+    fn queue_unprocessed_urgent_announcement(&mut self) {
+        if let Some(id) = self.highest_observed_urgent_announcement_id {
+            if self
+                .newest_processed_urgent_announcement_id
+                .is_none_or(|done| id > done)
+            {
+                self.queue_urgent_announcement(id);
+            }
+        }
+    }
+
+    fn queued_turn_ready(&self, context: &Context) -> bool {
+        self.queue.iter().any(|input| {
+            context.event_turns
+                || !matches!(
+                    input,
+                    AiInput::UrgentAnnouncements { .. } | AiInput::KnowledgeUpdate { .. }
+                )
+        })
     }
 
     /// The id of the oldest notification still eligible for a rollback: the
@@ -643,22 +616,37 @@ impl ChatSession {
                     "Handling user request"
                 );
                 self.queue.push_back(input);
-                self.clear_flush("user_request");
-                self.next_check = context.now + PERIODIC_CHECK_INTERVAL;
-                self.try_start_turn(context, effects);
+                self.queue_unprocessed_urgent_announcement();
+                self.try_start_turn(context, effects, "player message or orientation");
             }
-            ChatEvent::Report { event, id } => {
-                tracing::trace!(
-                    notification_id = ?id,
-                    "Handling game report"
-                );
-                self.queue.push_back(AiInput::GameReport { event, id });
-                self.schedule_flush(context, "game_report");
+            ChatEvent::UrgentAnnouncement { id } => {
+                if self
+                    .newest_processed_urgent_announcement_id
+                    .is_some_and(|done| id <= done)
+                {
+                    return;
+                }
+                let previous = self.highest_observed_urgent_announcement_id;
+                self.highest_observed_urgent_announcement_id =
+                    Some(previous.map_or(id, |old| old.max(id)));
+                if previous.is_none_or(|old| id > old)
+                    || !self
+                        .queue
+                        .iter()
+                        .any(|input| matches!(input, AiInput::UrgentAnnouncements { .. }))
+                {
+                    self.queue_urgent_announcement(previous.map_or(id, |old| old.max(id)));
+                }
+                if context.event_turns && context.has_configuration() {
+                    self.try_start_turn(context, effects, "urgent announcement");
+                }
             }
             ChatEvent::KnowledgeUpdate { changes, id } => {
                 self.queue
                     .push_back(AiInput::KnowledgeUpdate { changes, id });
-                self.schedule_flush(context, "knowledge_update");
+                if context.event_turns && context.has_configuration() {
+                    self.try_start_turn(context, effects, "knowledge update");
+                }
             }
             ChatEvent::ChatStateSaved { state, success } => {
                 let save_is_current = state.history == self.history
@@ -684,22 +672,6 @@ impl ChatSession {
                     self.announcement_progress_unpersisted = false;
                 }
             }
-            ChatEvent::FlushDue => {
-                self.trace_pending_reports(context);
-                self.clear_flush("flush_due");
-                if context.event_turns
-                    && !self.paused
-                    && !self.blocked
-                    && context.has_configuration()
-                {
-                    self.next_check = context.now + PERIODIC_CHECK_INTERVAL;
-                    self.try_start_turn(context, effects);
-                }
-            }
-            ChatEvent::CheckDue => {
-                self.trace_pending_reports(context);
-                self.next_check = context.now + PERIODIC_CHECK_INTERVAL;
-            }
             ChatEvent::PeriodicCheckDue { game_date } => {
                 self.periodic_check_due(context, game_date, effects);
             }
@@ -712,6 +684,17 @@ impl ChatSession {
                             flight.discard_check_in_on_failure = true;
                         }
                     }
+                }
+                if context.event_turns
+                    && context.has_configuration()
+                    && self.queue.iter().any(|input| {
+                        matches!(
+                            input,
+                            AiInput::UrgentAnnouncements { .. } | AiInput::KnowledgeUpdate { .. }
+                        )
+                    })
+                {
+                    self.try_start_turn(context, effects, "automatic-turn settings changed");
                 }
             }
             ChatEvent::TurnFinished { turn_id, result } => {
@@ -765,7 +748,6 @@ impl ChatSession {
                 }
                 self.paused = paused;
                 if paused {
-                    self.clear_flush("paused");
                     if let Some(in_flight) = self.in_flight.take() {
                         in_flight.request_cancel(CancellationCause::Paused);
                         if let Some(through) = in_flight.prompt.through {
@@ -784,7 +766,7 @@ impl ChatSession {
                         compaction.request_cancel(CancellationCause::Paused);
                     }
                 } else if !self.queue.is_empty() && !matches!(context.configuration, Ok(None)) {
-                    self.try_start_turn(context, effects);
+                    self.try_start_turn(context, effects, "Companion resumed");
                 }
             }
             ChatEvent::Resume => {
@@ -914,7 +896,7 @@ impl ChatSession {
     pub(crate) fn restart_pending(&mut self, context: &Context) -> Vec<ChatEffect> {
         let mut effects = Vec::new();
         if self.pending_user_message_count() > 0 {
-            self.try_start_turn(context, &mut effects);
+            self.try_start_turn(context, &mut effects, "pending player message");
         }
         self.finish_effects(effects)
     }
@@ -929,7 +911,12 @@ impl ChatSession {
 
     /// Starts a turn if nothing prevents it: processing is not blocked, no turn
     /// is in flight, and there is something to send.
-    fn try_start_turn(&mut self, context: &Context, effects: &mut Vec<ChatEffect>) {
+    fn try_start_turn(
+        &mut self,
+        context: &Context,
+        effects: &mut Vec<ChatEffect>,
+        trigger: &'static str,
+    ) {
         if self.clearing
             || self.paused
             || self.blocked
@@ -937,14 +924,26 @@ impl ChatSession {
             || self.in_flight_compaction.is_some()
         {
             if tracing::enabled!(tracing::Level::DEBUG) && self.pending_report_count() > 0 {
+                let reason = if self.clearing {
+                    "conversation is being cleared"
+                } else if self.paused {
+                    "Companion is paused"
+                } else if self.blocked {
+                    "Companion is blocked"
+                } else if self.in_flight.is_some() {
+                    "an AI turn is in progress"
+                } else {
+                    "history compaction is in progress"
+                };
                 tracing::debug!(
+                    trigger,
                     pending_reports = self.pending_report_count(),
                     paused = self.paused,
                     blocked = self.blocked,
                     clearing = self.clearing,
                     turn_in_flight = self.in_flight.is_some(),
                     compaction_in_flight = self.in_flight_compaction.is_some(),
-                    "Report turn could not start"
+                    "AI turn deferred after {trigger}: {reason}"
                 );
             }
             return;
@@ -1202,6 +1201,11 @@ impl ChatSession {
                 });
                 self.newest_processed_urgent_announcement_id = newest_processed_urgent;
                 self.newest_processed_mundane_announcement_id = newest_processed_mundane;
+                if let Some(done) = newest_processed_urgent {
+                    self.queue.retain(|input| {
+                        !matches!(input, AiInput::UrgentAnnouncements { through_id } if *through_id <= done)
+                    });
+                }
                 while self.records.len() > MAX_TURN_RECORDS {
                     self.records.pop_front();
                 }
@@ -1259,13 +1263,13 @@ impl ChatSession {
                         "The chat state was not saved because the combined snapshot exceeds its size limit.",
                     )));
                 }
-                if !self.queue.is_empty()
+                if self.queued_turn_ready(context)
                     || history_exceeds_snapshot_budget(&self.history)
                     || self
                         .persisted_state(context.next_note_id)
                         .exceeds_snapshot_limit()
                 {
-                    self.try_start_turn(context, effects);
+                    self.try_start_turn(context, effects, "previous turn completed");
                 }
             }
             Err(TurnError::Failed(error)) => {
@@ -1372,8 +1376,8 @@ impl ChatSession {
                     serde_json::json!({"compaction_id": compaction_id}),
                 );
                 effects.push(ChatEffect::PersistChatState(state));
-                if !self.queue.is_empty() {
-                    self.try_start_turn(context, effects);
+                if self.queued_turn_ready(context) {
+                    self.try_start_turn(context, effects, "history compaction completed");
                 }
             }
             Err(TurnError::Failed(error)) => {
@@ -1506,16 +1510,8 @@ impl ChatSession {
         effects.push(ChatEffect::PersistChatState(
             self.persisted_state(context.next_note_id),
         ));
-        if !self.queue.iter().any(|input| {
-            matches!(
-                input,
-                AiInput::GameReport { .. } | AiInput::KnowledgeUpdate { .. }
-            )
-        }) {
-            self.clear_flush("rollback");
-        }
         if !self.queue.is_empty() {
-            self.try_start_turn(context, effects);
+            self.try_start_turn(context, effects, "conversation rollback");
         }
         Ok(reply)
     }

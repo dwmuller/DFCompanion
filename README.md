@@ -26,19 +26,19 @@ DFCompanion and DFHack accept connections from localhost only; there is no share
 ## Using the DFHack script
 
 When enabled, `dfcompanion.lua` listens for DFHack `REPORT` events and forwards
-report text to DFCompanion. Only announcements are forwarded, in the same format
-as the announcement tools (game date, type, category, text). Forwarding is
-synchronous. Announcement text is not shown in the conversation; received
-events are logged at DEBUG level. If sending fails, the script retains the
-undelivered report, stays enabled, pauses the game, and writes the reason to
-the DFHack log. Fix or
-restart DFCompanion and unpause; the plugin retries that report and resumes
+only urgent announcement IDs to DFCompanion. Forwarding is synchronous;
+announcement text is retrieved separately by the AI and is not shown in the
+conversation. Non-urgent announcements are not pushed; the AI can retrieve them
+using its tools when needed. Received IDs are logged at DEBUG level. If sending
+fails, the script retains the highest undelivered ID, stays enabled, pauses the
+game, and writes the reason to the DFHack log. Fix or
+restart DFCompanion and unpause; the plugin retries that ID and resumes
 forwarding, or pauses again if the service is still unavailable. Run `disable
 dfcompanion` to stop forwarding. If AI processing becomes blocked while the game
 is running, DFCompanion pauses it and the script logs the reason without opening
 a dialog.
 
-- `disable dfcompanion` stops forwarding reports.
+- `disable dfcompanion` stops forwarding announcements.
 - `enable dfcompanion` re-enables it for the current fortress.
 - `dfcompanion status` displays its current in-memory state.
 
@@ -47,12 +47,16 @@ A fortress with no companion site data stays unconfigured until it contacts the
 service, then automatically enables forwarding. Failed announcements while
 unconfigured are logged and skipped without pausing. Older site data without
 an enabled setting defaults to enabled. Each change to enabled or disabled
-(including an enabled or disabled state restored on fortress load, or automatic enabling)
-posts a status message to the conversation; failures to post it are only logged. The service loads the script when it
+(including an enabled or disabled state restored on fortress load, or automatic
+enabling) creates a game announcement and sends its ID through the urgent path.
+Status-announcement delivery failures are logged, except that an explicit
+enable pauses the game if delivery fails. The service loads the script when it
 polls DFHack; to load it at DFHack startup instead, add `dfcompanion status`
 to a `dfhack-config/init/dfhack*.init` file. On fortress unload, an undelivered
-report is discarded with a warning rather than forwarded to another fortress.
-If the bounded event queue fills, the script retains the report, remains
+ID is discarded with a warning rather than forwarded to another fortress.
+On restoration or re-enabling, retained urgent announcements are checked for
+missed work; announcements already removed from the game cannot be recovered.
+If the bounded event queue fills, the script retains the ID, remains
 enabled, pauses the game, and reports the condition.
 
 ## AI providers and privacy
@@ -123,7 +127,7 @@ Treat these suggestions as perishable: the provider's current catalog and your o
   `--start-paused` to defer the initial orientation request until you resume.
   Changing the fortress Persona or model profile may prevent reuse of cached
   prompt context and increase subsequent request cost.
-- AI calls occur for player chat, a retry, and once when a configuration is selected or the service starts. Optional automatic turns can respond within 5 seconds after a game event or check in after each game day while the game is running; the page beeps when such a comment arrives. Check-ins are configured per fortress and their timing is saved with the game. Both options are off by default because they use your API quota. Automatic calls pause after an AI failure until you send a message or retry.
+- AI calls occur for player chat, a retry, and once when a configuration is selected or the service starts. Optional automatic turns can respond to urgent announcements or check in after each game day while the game is running; the page beeps when such a comment arrives. Check-ins are configured per fortress and their timing is saved with the game. Both options are off by default because they use your API quota. Automatic calls pause after an AI failure until you send a message or retry.
 - Input and reserved output budgets come from the selected model profile. Older
   conversation is compacted into an AI-written summary; inputs that do not fit
   remain queued. Tool results that exceed the remaining input budget are

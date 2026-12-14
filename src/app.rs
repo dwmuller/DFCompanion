@@ -11,7 +11,6 @@ use tracing::debug;
 use crate::ai::PersistedChatState;
 use crate::chat_commands::ClearTarget;
 use crate::chat_session::{self, ChatEffect, ChatSession, Context};
-use crate::events::GameEvent;
 use crate::game_state::{
     CheckinSettings, GameState, LifecycleSnapshot, LifecycleState, LifecycleStatus,
 };
@@ -45,9 +44,9 @@ enum ExternalEvent {
         result: Result<String, String>,
     },
     Orient,
-    PluginGameEvent {
+    UrgentAnnouncement {
         session_id: String,
-        event: GameEvent,
+        id: i64,
     },
     Lifecycle(LifecycleEvent),
     ChatStateLoaded {
@@ -86,6 +85,7 @@ struct LoadedChatState {
     pub state: String,
     pub current_game_date: String,
     pub newly_initialized: bool,
+    pub latest_urgent_announcement_id: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -229,6 +229,7 @@ fn prepare_knowledge_baseline(
             state,
             current_game_date: current_game_date.to_owned(),
             newly_initialized,
+            latest_urgent_announcement_id: None,
         },
         needs_save,
     ))
@@ -251,7 +252,7 @@ pub struct CompanionApp {
     /// Distinguishes restore completions from later fortress activations.
     lifecycle_generation: AtomicU64,
     lifecycle_resync_in_flight: AtomicBool,
-    /// Whether the AI gets a turn shortly after game events arrive. Off by
+    /// Whether urgent announcements and knowledge updates can start a turn. Off by
     /// default because automatic turns spend tokens without the player asking.
     event_turns: std::sync::atomic::AtomicBool,
     /// Whether the AI gets game-time check-ins. Off by default.
@@ -303,7 +304,7 @@ impl CompanionApp {
             history,
             ai,
             inspection: crate::inspection::Inspection::new(),
-            session: Mutex::new(ChatSession::new(Instant::now())),
+            session: Mutex::new(ChatSession::new()),
             next_note_id: Mutex::new(Arc::new(AtomicU64::new(1))),
             lifecycle_generation: AtomicU64::new(0),
             lifecycle_resync_in_flight: AtomicBool::new(false),
@@ -459,15 +460,22 @@ impl CompanionApp {
             .try_send_lifecycle(LifecycleEvent::Unreachable)
     }
 
-    pub(crate) fn submit_game_event(
+    pub(crate) fn submit_urgent_announcement(
         &self,
-        event: GameEvent,
         session_id: &str,
+        id: i64,
     ) -> Result<(), String> {
+        let lifecycle = self.lifecycle.borrow();
+        if lifecycle.state != LifecycleState::MapLoaded
+            || lifecycle.session_id.as_deref() != Some(session_id)
+        {
+            return Err("The fortress session changed; retry.".into());
+        }
+        debug!(announcement_id = id, "Received urgent announcement");
         self.queue_tx
-            .try_send_normal(ExternalEvent::PluginGameEvent {
+            .try_send_normal(ExternalEvent::UrgentAnnouncement {
                 session_id: session_id.to_owned(),
-                event,
+                id,
             })
     }
 
@@ -667,13 +675,15 @@ impl CompanionApp {
                 }
             }
             drop(lifecycle);
-            self.periodic_turns.store(false, Ordering::Relaxed);
+            let changed = self.periodic_turns.swap(false, Ordering::Relaxed);
             self.checkin_settings.send_replace(None);
-            for effect in session.handle(
-                &self.session_context(),
-                chat_session::ChatEvent::AutomaticTurnsChanged,
-            ) {
-                self.perform(effect);
+            if changed {
+                for effect in session.handle(
+                    &self.session_context(),
+                    chat_session::ChatEvent::AutomaticTurnsChanged,
+                ) {
+                    self.perform(effect);
+                }
             }
         }
     }
@@ -854,7 +864,6 @@ impl CompanionApp {
     fn session_context(&self) -> Context {
         let lifecycle = self.lifecycle.borrow();
         Context {
-            now: Instant::now(),
             configuration: self.ai.configurations.active_for_persona(
                 (lifecycle.state == LifecycleState::MapLoaded)
                     .then_some(lifecycle.fortress_persona_id.as_deref())
@@ -1096,8 +1105,10 @@ impl CompanionApp {
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    pub(crate) fn set_event_turns(&self, enabled: bool) {
-        self.event_turns.store(enabled, Ordering::Relaxed);
+    pub(crate) fn set_event_turns(self: &Arc<Self>, enabled: bool) {
+        if self.event_turns.swap(enabled, Ordering::Relaxed) != enabled {
+            self.dispatch(chat_session::ChatEvent::AutomaticTurnsChanged);
+        }
     }
 
     fn apply_checkin_settings(
@@ -1127,13 +1138,14 @@ impl CompanionApp {
         if previous != active {
             self.checkin_settings.send_replace(active);
         }
-        self.periodic_turns.store(enabled, Ordering::Relaxed);
-        let effects = session.handle(
-            &self.session_context(),
-            chat_session::ChatEvent::AutomaticTurnsChanged,
-        );
-        for effect in effects {
-            self.perform(effect);
+        if self.periodic_turns.swap(enabled, Ordering::Relaxed) != enabled {
+            let effects = session.handle(
+                &self.session_context(),
+                chat_session::ChatEvent::AutomaticTurnsChanged,
+            );
+            for effect in effects {
+                self.perform(effect);
+            }
         }
         true
     }
@@ -1181,10 +1193,9 @@ impl CompanionApp {
     }
 
     /// Processes the queue by turning its items into session events and firing
-    /// the session's timers. The session decides when the AI gets a turn: right
-    /// away for player input, at most `EVENT_FLUSH_DELAY` after a game event
-    /// arrives (if event turns are on), and daily in game time while the game
-    /// is running (if periodic turns are on). After an AI
+    /// the session's work. The session decides when the AI gets a turn: right
+    /// away for player input or urgent announcements (if event turns are on),
+    /// and on plugin-scheduled game-time check-ins (if periodic turns are on). After an AI
     /// failure, automatic turns stop until the player resumes and sends a
     /// message, so a broken configuration cannot flood the chat or burn
     /// requests.
@@ -1214,12 +1225,17 @@ impl CompanionApp {
         let mut pending_save: Option<ChatSaveRequest> = None;
         let mut clearing: Option<PendingChatClear> = None;
         let mut deferred_checkin: Option<ExternalEvent> = None;
+        let mut deferred_urgent: Option<ExternalEvent> = None;
         loop {
             if restoring_chat.is_none()
                 && clearing.is_none()
                 && self.lifecycle.borrow().state == LifecycleState::MapLoaded
             {
                 if let Some(item) = deferred_checkin.take() {
+                    self.handle_external_event(item).await;
+                    continue;
+                }
+                if let Some(item) = deferred_urgent.take() {
                     self.handle_external_event(item).await;
                     continue;
                 }
@@ -1230,10 +1246,7 @@ impl CompanionApp {
             {
                 self.deliver_pending_knowledge();
             }
-            let (flush_at, check_at) = {
-                let session = self.session.lock().unwrap();
-                (session.flush_deadline(), session.check_deadline())
-            };
+            let restore_retry_at = restoring_chat.as_ref().and_then(|restore| restore.retry_at);
             tokio::select! {
                 biased;
                 item = lifecycle_rx.recv(), if !lifecycle_rx.is_closed() => match item {
@@ -1269,6 +1282,7 @@ impl CompanionApp {
                             });
                             pending_save = None;
                             deferred_checkin = None;
+                            deferred_urgent = None;
                         }
                         match item {
                             ExternalEvent::ClearChatData { session_id, target } => {
@@ -1457,6 +1471,14 @@ impl CompanionApp {
                         if self.lifecycle.borrow().state == LifecycleState::Unreachable => {
                             deferred_checkin = Some(item);
                         }
+                    Some(ExternalEvent::UrgentAnnouncement { session_id, id })
+                        if self.lifecycle.borrow().state == LifecycleState::Unreachable => {
+                            match &mut deferred_urgent {
+                                Some(ExternalEvent::UrgentAnnouncement { session_id: previous_session, id: previous_id })
+                                    if previous_session == &session_id => *previous_id = (*previous_id).max(id),
+                                _ => deferred_urgent = Some(ExternalEvent::UrgentAnnouncement { session_id, id }),
+                            }
+                        }
                     Some(item) => self.handle_external_event(item).await,
                     None => break,
                 },
@@ -1467,14 +1489,8 @@ impl CompanionApp {
                         break;
                     }
                 },
-                _ = sleep_until(flush_at.unwrap_or(check_at)), if restoring_chat.is_none() && clearing.is_none() && flush_at.is_some() => {
-                    self.dispatch(chat_session::ChatEvent::FlushDue);
-                }
-                _ = sleep_until(check_at), if restoring_chat.is_none() && clearing.is_none() => {
-                    self.dispatch(chat_session::ChatEvent::CheckDue);
-                }
-                _ = sleep_until(restoring_chat.as_ref().and_then(|restore| restore.retry_at).unwrap_or(check_at)),
-                    if clearing.is_none() && restoring_chat.as_ref().is_some_and(|restore| restore.retry_at.is_some()) => {
+                _ = async { sleep_until(restore_retry_at.expect("restore retry deadline is present")).await },
+                    if clearing.is_none() && restore_retry_at.is_some() => {
                     if let Some(restore) = restoring_chat.as_mut() {
                         let lifecycle = self.lifecycle.borrow();
                         if lifecycle.state == LifecycleState::MapLoaded && lifecycle.session_id.as_deref() == Some(&restore.session_id) {
@@ -1530,7 +1546,7 @@ impl CompanionApp {
                 if is_new_fortress {
                     {
                         let mut session = self.session.lock().unwrap();
-                        session.reset_for_fortress(Instant::now());
+                        session.reset_for_fortress();
                         self.chat_state.send_replace(session.chat_state());
                         *self.next_note_id.lock().unwrap() = Arc::new(AtomicU64::new(1));
                     }
@@ -1563,14 +1579,17 @@ impl CompanionApp {
                 );
                 self.dispatch(chat_session::ChatEvent::UserRequest { text, id: Some(id) });
             }
-            ExternalEvent::PluginGameEvent { session_id, event } => {
+            ExternalEvent::UrgentAnnouncement { session_id, id } => {
                 let lifecycle = self.lifecycle.borrow().clone();
                 if lifecycle.state == LifecycleState::MapLoaded
                     && lifecycle.session_id.as_deref() == Some(&session_id)
                 {
-                    self.handle_game_event(event);
+                    self.dispatch(chat_session::ChatEvent::UrgentAnnouncement { id });
                 } else {
-                    tracing::warn!("Discarded a game report from an obsolete fortress session.");
+                    tracing::warn!(
+                        announcement_id = id,
+                        "Discarded an urgent announcement from an obsolete fortress session."
+                    );
                 }
             }
             ExternalEvent::PeriodicCheckDue {
@@ -1611,28 +1630,6 @@ impl CompanionApp {
         }
     }
 
-    fn handle_game_event(self: &Arc<Self>, event: GameEvent) {
-        debug!(
-            id = ?event.id,
-            date = %event.date,
-            category = %event.category,
-            report_type = ?event.report_type,
-            text = %event.text,
-            "Received game event"
-        );
-        let id = (event.id.is_none() && event.report_type.is_none() && event.category == "test")
-            .then(|| {
-                self.notifier.notify(
-                    DisplayMessage::new(
-                        DisplayMessageKind::Status,
-                        format!("{} [{}] {}", event.date, event.category, event.text),
-                    )
-                    .with_input_state(InputState::Pending),
-                )
-            });
-        self.dispatch(chat_session::ChatEvent::Report { event, id });
-    }
-
     fn start_chat_restore(self: &Arc<Self>, generation: u64, session_id: String) {
         let this = self.clone();
         let knowledge = self.ai.knowledge.clone();
@@ -1644,11 +1641,13 @@ impl CompanionApp {
                     let result = (|| {
                         let saved = game.load_chat_state(&query_session_id)?;
                         let current_game_date = game.game_date()?;
-                        let (state, needs_save) =
+                        let (mut state, needs_save) =
                             prepare_knowledge_baseline(saved, &current_game_date, &knowledge)?;
                         if needs_save {
                             game.save_chat_state(&query_session_id, &state.state)?;
                         }
+                        state.latest_urgent_announcement_id =
+                            game.latest_urgent_announcement_id(&query_session_id)?;
                         Ok(Some(state))
                     })();
                     let lifecycle = result.is_err().then(|| game.query_lifecycle());
@@ -1738,6 +1737,7 @@ impl CompanionApp {
             return false;
         }
 
+        let mut latest_urgent_announcement_id = None;
         let result = match result {
             Ok(None) => {
                 tracing::info!(
@@ -1758,6 +1758,7 @@ impl CompanionApp {
             }
             Ok(Some(saved)) => match ai::PersistedChatState::from_snapshot_json(&saved.state) {
                 Ok((state, saved_game_date)) => {
+                    latest_urgent_announcement_id = saved.latest_urgent_announcement_id;
                     let newest_urgent = state.newest_processed_urgent_announcement_id;
                     let newest_mundane = state.newest_processed_mundane_announcement_id;
                     tracing::info!(
@@ -1827,6 +1828,9 @@ impl CompanionApp {
         }
         self.deliver_pending_knowledge();
         self.perform_orient();
+        if let Some(id) = latest_urgent_announcement_id {
+            self.dispatch(chat_session::ChatEvent::UrgentAnnouncement { id });
+        }
         true
     }
 

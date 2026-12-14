@@ -2,10 +2,10 @@
 
 ## Current Focus
 
-- Finish urgent-announcement signals: use the shared urgency classifier in the
-  plugin, send/coalesce IDs, retain unprocessed work until retrieval succeeds,
-  and handle catch-up and possible retention gaps. Keep plugin status messages
-  distinct from announcements.
+- Playtest urgent-announcement signals, including catch-up after restart,
+  outage retry, save/load, fortress switches, and AI turns that do not retrieve
+  all pending announcements. Verify plugin status announcements and review
+  urgency classification in actual play.
 - Playtest plugin-scheduled game-time check-ins across pause, save/load, fortress
   switches, Companion outages, and overlapping AI turns. Verify the per-fortress
   toggle and retry behavior with the updated Lua modules loaded.

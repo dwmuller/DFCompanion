@@ -13,20 +13,34 @@ local loaded = true
 local now, frames = 0, 0
 local timers = {}
 local random = 0
-local game = {cur_year = 250, cur_year_tick = 50}
+local status_reports = {}
+local status_by_id = {}
+local game = {cur_year = 250, cur_year_tick = 50, world = {status = {reports = status_reports}}}
 local available = true
 local fail_ticks = false
 local sent = {}
+local sent_urgent = {}
 local errors = {}
+local paused = false
+local latest_urgent = ''
 
 local fake = {
+    gui = {makeAnnouncement = function(_, flags, _, text)
+        assert(flags.D_DISPLAY and flags.ALERT)
+        local index = #status_by_id
+        local report = {id = 100 + index, text = text, status = true,
+            flags = {announcement = true}, urgent = true}
+        status_reports[index] = report
+        table.insert(status_by_id, report)
+        return index
+    end},
     random = {new = function()
         return {random = function() random = random + 1; return random end}
     end},
     world = {
         isFortressMode = function() return loaded end,
         getCurrentSite = function() return {id = site, name = {}} end,
-        SetPauseState = function() error('check-in must not pause the game') end,
+        SetPauseState = function(value) paused = value end,
     },
     isMapLoaded = function() return loaded end,
     isWorldLoaded = function() return loaded end,
@@ -86,6 +100,9 @@ local socket = {tcp = {connect = function()
             if request:find('/api/plugin/checkin', 1, true) then
                 local event = json.decode(assert(request:match('\r\n\r\n(.*)$')))
                 table.insert(sent, event)
+            elseif request:find('/api/plugin/urgent-announcement', 1, true) then
+                local event = json.decode(assert(request:match('\r\n\r\n(.*)$')))
+                table.insert(sent_urgent, event)
             end
         end,
         receive = function(_, mode)
@@ -100,7 +117,14 @@ end}}
 local eventful = {eventType = {REPORT = 1}, onReport = {}, enableEvent = function() end}
 local env = {
     dfhack = fake,
-    df = {global = game},
+    df = {global = game, announcement_type = {REACHED_PEAK = 0},
+        announcement_flags = {new = function() return {delete = function() end} end},
+        report = {find = function(id)
+            for _, report in ipairs(status_by_id) do
+                if report.id == id then return report end
+            end
+            return {flags = {announcement = id ~= 8}, urgent = id ~= 7, text = 'report'}
+        end}},
     dfhack_flags = {module = true},
     SC_MAP_LOADED = 1, SC_MAP_UNLOADED = 2,
     SC_WORLD_LOADED = 3, SC_WORLD_UNLOADED = 4,
@@ -118,6 +142,16 @@ local env = {
             end}
         end
         if name == 'dfcompanion.internal.lifecycle' then return lifecycle end
+        if name == 'dfcompanion.internal.reports' then
+            return {is_urgent_announcement = function(report)
+                return report.flags.announcement and report.urgent
+            end, is_companion_status = function(report) return report.status end,
+                companion_status_text = function(enabled)
+                    return enabled and 'DFCompanion: announcement forwarding enabled.'
+                        or 'DFCompanion: announcement forwarding disabled.'
+                end,
+                latest_urgent_announcement_id = function() return latest_urgent end}
+        end
         error('Unexpected module: ' .. name)
     end,
 }
@@ -212,5 +246,37 @@ advance_ticks(1199)
 assert(#sent == 3)
 advance_ticks(1)
 assert(#sent == 4 and sent[4].date == '251-01-01:600')
+assert(not paused)
+
+sent_urgent = {}
+eventful.onReport.dfcompanion(7)
+eventful.onReport.dfcompanion(8)
+assert(#sent_urgent == 0)
+eventful.onReport.dfcompanion(1)
+assert(#sent_urgent == 1 and sent_urgent[1].id == 1 and sent_urgent[1].text == nil,
+    ('urgent sends: %s; errors: %s'):format(json.encode(sent_urgent), table.concat(errors, '; ')))
+available = false
+eventful.onReport.dfcompanion(3)
+eventful.onReport.dfcompanion(5)
+eventful.onReport.dfcompanion(2)
+assert(paused and env.pending_event.id == 5)
+available = true
+eventful.onReport.dfcompanion(4)
+assert(env.pending_event.id == 5)
+fake.onStateChange.dfcompanion(env.SC_UNPAUSED)
+assert(env.pending_event == nil and sent_urgent[#sent_urgent].id == 5)
+
+env.dfhack_flags = {enable = true, enable_state = false}
+load_with_env(plugin_path, env)
+local disabled_status = status_by_id[#status_by_id]
+assert(sent_urgent[#sent_urgent].id == disabled_status.id)
+latest_urgent = '13'
+env.dfhack_flags = {enable = true, enable_state = true}
+load_with_env(plugin_path, env)
+assert(sent_urgent[#sent_urgent].id == status_by_id[#status_by_id].id)
+assert(sent_urgent[#sent_urgent].id > 13)
+local before = #sent_urgent
+eventful.onReport.dfcompanion(status_by_id[#status_by_id].id)
+assert(#sent_urgent == before, 'status callback must not resend a directly submitted ID')
 
 print('Check-in scheduler tests passed.')

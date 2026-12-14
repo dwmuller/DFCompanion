@@ -329,7 +329,6 @@ fn should_record_known_session_cancellation_causes_without_input_payloads() {
     };
     let directory = Directory::new();
     let (layer, guard) = start(&directory.0, Arc::new(|message| panic!("{message}"))).unwrap();
-    let now = tokio::time::Instant::now();
     let configuration = AiConfiguration {
         id: "profile".to_owned(),
         name: String::new(),
@@ -342,7 +341,6 @@ fn should_record_known_session_cancellation_causes_without_input_payloads() {
         reasoning_mode: crate::ai_config::ReasoningMode::Default,
     };
     let context = Context {
-        now,
         configuration: Ok(Some(configuration)),
         event_turns: true,
         periodic_turns: true,
@@ -354,7 +352,7 @@ fn should_record_known_session_cancellation_causes_without_input_payloads() {
             ChatEvent::SetPaused(true),
             ChatEvent::CancelUnnotifiedTurn,
         ] {
-            let mut session = ChatSession::new(now);
+            let mut session = ChatSession::new();
             let input = if matches!(event, ChatEvent::CancelUnnotifiedTurn) {
                 ChatEvent::StartupOrientation {
                     text: "private orientation".to_owned(),
@@ -369,7 +367,7 @@ fn should_record_known_session_cancellation_causes_without_input_payloads() {
             session.handle(&context, event);
         }
         for clear in [true, false] {
-            let mut session = ChatSession::new(now);
+            let mut session = ChatSession::new();
             session.handle(
                 &context,
                 ChatEvent::UserRequest {
@@ -386,14 +384,14 @@ fn should_record_known_session_cancellation_causes_without_input_payloads() {
                     .unwrap();
             }
         }
-        let mut session = ChatSession::new(now);
+        let mut session = ChatSession::new();
         session.handle(
             &context,
             ChatEvent::StartupOrientation {
                 text: "private orientation".to_owned(),
             },
         );
-        session.reset_for_fortress(now);
+        session.reset_for_fortress();
     });
     drop(guard);
     let records = directory.records();
