@@ -528,8 +528,9 @@ turn without a flush timer when event turns are enabled.
 Each model profile configures its total context window and reserved output
 budget. Prompt construction subtracts the output reservation and accounts for
 the selected Persona instructions, mandatory game-entity ID guidance, tool definitions,
-history, and pending content, then includes a fitting contiguous prefix of user
-requests or reports; content that does not fit remains queued. The mandatory
+history, and pending content, then includes a fitting contiguous prefix of up to
+50 inputs. Player requests can share a turn with pending automatic context and
+explicit check-in tasks; inputs that do not fit remain queued. The mandatory
 guidance applies regardless of the selected Persona instructions: game
 entities should be identified by player-visible names and locations, with
 internal numeric IDs only as clearly labeled secondary references.

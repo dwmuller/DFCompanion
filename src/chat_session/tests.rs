@@ -573,11 +573,10 @@ fn should_cancel_and_retry_pending_inputs_when_paused_and_resumed() {
     let resumed = session.handle(&ctx, ChatEvent::SetPaused(false));
     let (id, prompt, history, _) =
         started_turn(&resumed).expect("pending user input should resume");
+    assert_eq!(prompt.included_inputs, 3);
     let next = session.handle(&ctx, finished(id, answer(&history, &prompt, "done")));
-    assert!(
-        started_turn(&next).is_some(),
-        "pending report should follow"
-    );
+    assert!(started_turn(&next).is_none());
+    assert_eq!(session.pending_report_count(), 0);
 }
 
 #[test]
@@ -952,7 +951,7 @@ fn should_discard_deferred_orientation_without_losing_visible_inputs_when_unload
     assert_eq!(session.pending_report_count(), 1);
     let (_, prompt, _, _) = started_turn(&session.handle(&ctx, ChatEvent::SetPaused(false)))
         .expect("visible input remains pending");
-    assert_eq!(prompt.through, Some(NotificationId(1)));
+    assert_eq!(prompt.through, Some(NotificationId(2)));
 }
 
 #[test]
@@ -1042,7 +1041,7 @@ fn should_start_knowledge_update_immediately_when_event_turns_are_enabled() {
 }
 
 #[test]
-fn should_queue_knowledge_update_when_event_turns_are_off() {
+fn should_include_queued_knowledge_with_player_request_when_event_turns_are_off() {
     let now = Instant::now();
     let mut session = ChatSession::new();
     let mut off = context(now);
@@ -1050,9 +1049,28 @@ fn should_queue_knowledge_update_when_event_turns_are_off() {
     assert!(started_turn(&session.handle(&off, knowledge_update(1))).is_none());
     assert_eq!(session.pending_report_count(), 1);
     let (_, prompt, ..) = started_turn(&session.handle(&off, user("question", 2))).unwrap();
-    assert_eq!(prompt.kind, crate::ai::PromptKind::Automated);
-    assert_eq!(prompt.included_inputs, 1);
-    assert_eq!(prompt.through, Some(NotificationId(1)));
+    assert_eq!(prompt.kind, crate::ai::PromptKind::UserRequest);
+    assert_eq!(prompt.included_inputs, 2);
+    assert_eq!(prompt.through, Some(NotificationId(2)));
+}
+
+#[test]
+fn should_retain_both_player_and_automatic_inputs_when_a_mixed_turn_fails() {
+    let mut ctx = context(Instant::now());
+    ctx.event_turns = false;
+    let mut session = ChatSession::new();
+    session.handle(&ctx, ChatEvent::UrgentAnnouncement { id: 20 });
+    session.handle(&ctx, knowledge_update(1));
+    let (id, prompt, _, _) = started_turn(&session.handle(&ctx, user("question", 2))).unwrap();
+    assert_eq!(prompt.included_inputs, 3);
+
+    let effects = session.handle(&ctx, finished(id, Err(TurnError::Failed("failure".into()))));
+    assert_eq!(session.pending_user_message_count(), 1);
+    assert_eq!(session.pending_report_count(), 2);
+    assert_eq!(
+        transitions(&effects),
+        vec![(2, InputState::Processing, InputState::Pending)]
+    );
 }
 
 #[test]

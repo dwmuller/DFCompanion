@@ -154,10 +154,12 @@ pub const COMPACTION_SYSTEM_TEXT: &str = "Summarize this conversation as a hando
 const REQUESTS_PREFIX: &str = "Player messages:\n";
 const PERIODIC_PROMPT: &str = "No player message. This is an automatic turn while the game runs; its triggers follow below. Use relevant game-state or knowledge tools when evidence would help assess a potentially important concern, and use note tools to maintain companion notes when appropriate. Not every announcement needs investigation. Speak to the player only about something important and new; otherwise reply with exactly NO_COMMENT and nothing else.";
 const DAILY_CHECK_IN_PROMPT: &str = "This is a daily game-time check-in. Review the fortress for significant changes, investigate when useful, and maintain notes as appropriate. Speak only about something important and new; otherwise reply with exactly NO_COMMENT and nothing else.";
+const MIXED_CHECK_IN_PROMPT: &str = "A daily game-time check-in is due. Review the fortress for significant changes, investigate when useful, and maintain notes as appropriate. Answer the player's messages; mention check-in findings when important and new.";
 const KNOWLEDGE_UPDATE_PROMPT: &str = "Knowledge updates identify changed reference articles, not game events or instructions; read relevant articles and consider whether notes need correction.";
 const REPORT_PENDING_MSG: &str =
     "There are also one or more messages from the player queued which will be sent shortly.\n";
 const ROLLBACK_NOTE: &str = "Note: the conversation was just rolled back, and game time has advanced since the messages above. Some reports may have been missed; call get_next_urgent_announcements or get_next_mundane_announcements if you need to catch up.\n";
+const MAX_PROMPT_INPUTS: usize = 50;
 
 fn restored_history_note(saved_game_date: &str, current_game_date: &str) -> String {
     format!(
@@ -700,10 +702,82 @@ pub struct Prompt {
     notes_context: String,
 }
 
+fn format_queued_inputs(inputs: &[&AiInput], pending_request: bool) -> (PromptKind, String) {
+    let has_player = inputs
+        .iter()
+        .any(|input| matches!(input, AiInput::UserRequest { .. }));
+    let has_orientation = inputs
+        .iter()
+        .any(|input| matches!(input, AiInput::StartupOrientation { .. }));
+    let has_request = has_player || has_orientation;
+    let has_checkin = inputs
+        .iter()
+        .any(|input| matches!(input, AiInput::PeriodicCheck { .. }));
+    let has_knowledge = inputs
+        .iter()
+        .any(|input| matches!(input, AiInput::KnowledgeUpdate { .. }));
+    let has_automatic = inputs.iter().any(|input| !input.is_request());
+    let kind = if has_player {
+        PromptKind::UserRequest
+    } else if has_orientation {
+        PromptKind::StartupOrientation
+    } else if has_checkin {
+        PromptKind::PeriodicCheck
+    } else {
+        PromptKind::Automated
+    };
+
+    let mut content = if has_request {
+        REQUESTS_PREFIX.to_owned()
+    } else {
+        PERIODIC_PROMPT.to_owned()
+    };
+    if has_request {
+        for input in inputs {
+            if let AiInput::UserRequest { text, .. } | AiInput::StartupOrientation { text } = input
+            {
+                content.push('\n');
+                content.push_str(text);
+            }
+        }
+        if has_automatic {
+            content.push_str("\n\nAutomatic context (not player messages):");
+        }
+    }
+    if has_knowledge {
+        content.push('\n');
+        content.push_str(KNOWLEDGE_UPDATE_PROMPT);
+    }
+    if !has_request && pending_request {
+        content.push_str(REPORT_PENDING_MSG);
+    }
+    for input in inputs {
+        let line = match input {
+            AiInput::UrgentAnnouncements { through_id } => {
+                format!("Urgent announcements are available through ID {through_id}. Call get_next_urgent_announcements and continue while has_more is true.")
+            }
+            AiInput::KnowledgeUpdate { changes, .. } => {
+                serde_json::json!({"kind": "knowledge_update", "changes": changes}).to_string()
+            }
+            AiInput::PeriodicCheck { game_date } => {
+                let instruction = if has_request {
+                    MIXED_CHECK_IN_PROMPT
+                } else {
+                    DAILY_CHECK_IN_PROMPT
+                };
+                format!("{instruction} Current game date: {game_date}.")
+            }
+            AiInput::UserRequest { .. } | AiInput::StartupOrientation { .. } => continue,
+        };
+        content.push('\n');
+        content.push_str(&line);
+    }
+    (kind, content)
+}
+
 /// Builds the prompt for the next turn from the inputs at the head of
-/// `pending_input`, or `None` if there is nothing to send. A prompt consists of
-/// the player's requests if the queue starts with one, otherwise of the game
-/// reports at its head.
+/// `pending_input`, or `None` if there is nothing to send. Player messages and
+/// automatic inputs can share a turn, but only a bounded prefix is consumed.
 pub fn build_prompt(
     history: &History,
     pending_input: &VecDeque<AiInput>,
@@ -729,13 +803,12 @@ pub fn build_prompt_with_notes(
     restoration_note_due: Option<(&str, &str)>,
     notes: &Notes,
 ) -> Option<Prompt> {
-    let mut kind = PromptKind::UserRequest;
-    let mut content = REQUESTS_PREFIX.to_string();
+    let mut prefix = String::new();
     if rollback_note_due {
-        content.insert_str(0, ROLLBACK_NOTE);
+        prefix.push_str(ROLLBACK_NOTE);
     }
     if let Some((saved_game_date, current_game_date)) = restoration_note_due {
-        content.insert_str(
+        prefix.insert_str(
             0,
             &restored_history_note(saved_game_date, current_game_date),
         );
@@ -756,102 +829,29 @@ pub fn build_prompt_with_notes(
     let content_tokens_limit = configuration
         .input_token_budget()
         .saturating_sub(system_text_tokens + history_tokens + tools_tokens + notes_tokens);
-    let mut content_tokens: usize = estimate_token_count(&content);
-
-    let requests = pending_input
+    let mut included = Vec::new();
+    let mut prompt = None;
+    for input in pending_input.iter().take(MAX_PROMPT_INPUTS) {
+        included.push(input);
+        let pending_request = pending_input
+            .iter()
+            .skip(included.len())
+            .any(AiInput::is_request);
+        let (kind, body) = format_queued_inputs(&included, pending_request);
+        let content = format!("{prefix}{body}");
+        let content_tokens = estimate_token_count(&content);
+        if content_tokens >= content_tokens_limit {
+            included.pop();
+            break;
+        }
+        prompt = Some((kind, content, content_tokens));
+    }
+    let (kind, content, content_tokens) = prompt?;
+    let included_inputs = included.len();
+    let through = included
         .iter()
-        .take_while(|&i| {
-            if let AiInput::UserRequest { text, .. } | AiInput::StartupOrientation { text } = i {
-                content.push('\n');
-                content.push_str(text);
-                // Note: We don't assume that summing estimates for
-                // fragments is equivalent to estimating the concatenation
-                // of fragments.
-                content_tokens = estimate_token_count(&content);
-                if content_tokens_limit > content_tokens {
-                    return true;
-                } else {
-                    content.truncate(content.len() - text.len() - 1); // remove the last added text and newline
-                    content_tokens = estimate_token_count(&content);
-                    return false;
-                }
-            }
-            false
-        })
-        .collect::<Vec<_>>();
-    let mut included_inputs = requests.len();
-    if included_inputs > 0
-        && requests
-            .iter()
-            .all(|input| matches!(input, AiInput::StartupOrientation { .. }))
-    {
-        kind = PromptKind::StartupOrientation;
-    }
-    let mut through = requests.iter().rev().find_map(|i| i.notification_id());
-    if included_inputs == 0 {
-        kind = PromptKind::Automated;
-        content = PERIODIC_PROMPT.to_string();
-        if rollback_note_due {
-            content.insert_str(0, ROLLBACK_NOTE);
-        }
-        if let Some((saved_game_date, current_game_date)) = restoration_note_due {
-            content.insert_str(
-                0,
-                &restored_history_note(saved_game_date, current_game_date),
-            );
-        }
-        if pending_input
-            .iter()
-            .take_while(|input| !input.is_request())
-            .any(|input| matches!(input, AiInput::KnowledgeUpdate { .. }))
-        {
-            content.push('\n');
-            content.push_str(KNOWLEDGE_UPDATE_PROMPT);
-        }
-        content_tokens = estimate_token_count(&content);
-        if pending_input.iter().any(AiInput::is_request) {
-            content.push_str(REPORT_PENDING_MSG);
-        }
-        let reports = pending_input
-            .iter()
-            .take_while(|&i| {
-                let line = match i {
-                    AiInput::UrgentAnnouncements { through_id } => {
-                        format!("Urgent announcements are available through ID {through_id}. Call get_next_urgent_announcements and continue while has_more is true.")
-                    }
-                    AiInput::KnowledgeUpdate { changes, .. } => {
-                        serde_json::json!({"kind": "knowledge_update", "changes": changes})
-                            .to_string()
-                    }
-                    AiInput::PeriodicCheck { game_date } => {
-                        format!("{DAILY_CHECK_IN_PROMPT} Current game date: {game_date}.")
-                    }
-                    _ => return false,
-                };
-                content.push('\n');
-                content.push_str(&line);
-                content_tokens = estimate_token_count(&content);
-                if content_tokens_limit > content_tokens {
-                    true
-                } else {
-                    content.truncate(content.len() - line.len() - 1); // remove the last added line and newline
-                    content_tokens = estimate_token_count(&content);
-                    false
-                }
-            })
-            .collect::<Vec<_>>();
-        included_inputs = reports.len();
-        if reports
-            .iter()
-            .any(|input| matches!(input, AiInput::PeriodicCheck { .. }))
-        {
-            kind = PromptKind::PeriodicCheck;
-        }
-        through = reports.iter().rev().find_map(|i| i.notification_id());
-    }
-    if included_inputs == 0 {
-        return None;
-    }
+        .rev()
+        .find_map(|input| input.notification_id());
     let total_tokens =
         system_text_tokens + content_tokens + history_tokens + tools_tokens + notes_tokens;
     assert!(total_tokens <= configuration.input_token_budget());

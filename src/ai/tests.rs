@@ -1476,6 +1476,86 @@ fn should_preserve_request_behavior_while_identifying_startup_orientation() {
 }
 
 #[test]
+fn should_include_automatic_inputs_with_player_messages_without_silencing_the_answer() {
+    let queue = VecDeque::from([
+        AiInput::UrgentAnnouncements { through_id: 42 },
+        AiInput::UserRequest {
+            text: "What happened?".into(),
+            id: Some(crate::notifications::NotificationId(1)),
+        },
+        AiInput::PeriodicCheck {
+            game_date: "250-01-02:100".into(),
+        },
+    ]);
+    let prompt = build_prompt(
+        &History::default(),
+        &queue,
+        &prompt_configuration(),
+        false,
+        None,
+    )
+    .unwrap();
+    assert_eq!(prompt.kind, PromptKind::UserRequest);
+    assert_eq!(prompt.included_inputs, 3);
+    assert_eq!(
+        prompt.through,
+        Some(crate::notifications::NotificationId(1))
+    );
+    assert!(prompt.content.contains("What happened?"));
+    assert!(prompt.content.contains("through ID 42"));
+    assert!(prompt.content.contains("250-01-02:100"));
+    assert!(prompt.content.contains("Answer the player's messages"));
+    assert!(!prompt.content.contains("No player message."));
+    assert!(!prompt.content.contains("reply with exactly NO_COMMENT"));
+}
+
+#[test]
+fn should_limit_the_number_of_inputs_in_a_prompt() {
+    let queue = (0..MAX_PROMPT_INPUTS + 1)
+        .map(|_| AiInput::UserRequest {
+            text: "x".into(),
+            id: None,
+        })
+        .collect();
+    let prompt = build_prompt(
+        &History::default(),
+        &queue,
+        &prompt_configuration(),
+        false,
+        None,
+    )
+    .unwrap();
+    assert_eq!(prompt.included_inputs, MAX_PROMPT_INPUTS);
+}
+
+#[test]
+fn should_keep_oversized_automatic_context_outside_a_player_prompt() {
+    let queue = VecDeque::from([
+        AiInput::UserRequest {
+            text: "Hello".into(),
+            id: Some(crate::notifications::NotificationId(1)),
+        },
+        AiInput::PeriodicCheck {
+            game_date: "x".repeat(1_000_000),
+        },
+    ]);
+    let prompt = build_prompt(
+        &History::default(),
+        &queue,
+        &prompt_configuration(),
+        false,
+        None,
+    )
+    .unwrap();
+    assert_eq!(prompt.included_inputs, 1);
+    assert_eq!(
+        prompt.through,
+        Some(crate::notifications::NotificationId(1))
+    );
+    assert!(prompt.content.contains("Hello"));
+}
+
+#[test]
 fn should_include_knowledge_changes_as_reference_data_in_automatic_prompt() {
     let article = crate::knowledge::Article {
         id: "reference".into(),
