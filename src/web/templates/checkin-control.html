@@ -1,0 +1,8 @@
+<form hx-put="/api/checkin" hx-trigger="change" hx-swap="none" hx-sync="this:queue last">
+  <input type="hidden" name="session_id" value="{{ session_id }}">
+  <p>
+    <input type="checkbox" id="periodic-turns" name="periodic_turns"{% if enabled %} checked{% endif %}{% if !available %} disabled{% endif %}>
+    <label for="periodic-turns">Check in regularly in game time while the game runs. Uses AI tokens.</label>
+  </p>
+  {% if !available %}<p>Check-ins are unavailable until a fortress and an updated plugin are loaded.</p>{% endif %}
+</form>

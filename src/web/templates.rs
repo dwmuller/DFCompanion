@@ -309,6 +309,25 @@ struct IndexTemplate<'a> {
     notification_history_limit: usize,
 }
 
+#[derive(Template)]
+#[template(path = "checkin-control.html")]
+struct CheckinControlTemplate<'a> {
+    session_id: &'a str,
+    enabled: bool,
+    available: bool,
+}
+
+pub(super) fn render_checkin_control(
+    settings: Option<&crate::app::ActiveCheckinSettings>,
+) -> Result<String, RenderError> {
+    Ok(CheckinControlTemplate {
+        session_id: settings.map_or("", |active| active.session_id.as_str()),
+        enabled: settings.is_some_and(|active| active.settings.interval.is_some()),
+        available: settings.is_some(),
+    }
+    .render()?)
+}
+
 struct PersonaSelectorView<'a> {
     personas: &'a [PersonaSummary],
     selected_id: &'a str,
@@ -896,6 +915,35 @@ mod test {
     use crate::notifications::DisplayMessageKind;
 
     use super::*;
+
+    #[test]
+    fn should_render_the_current_fortress_checkin_setting() {
+        let unavailable = render_checkin_control(None).unwrap();
+        assert!(unavailable.contains("id=\"periodic-turns\" name=\"periodic_turns\" disabled"));
+        let settings = crate::app::ActiveCheckinSettings {
+            session_id: "abc-123".into(),
+            settings: crate::game_state::CheckinSettings {
+                interval: Some(2400),
+                revision: 3,
+            },
+        };
+        let enabled = render_checkin_control(Some(&settings)).unwrap();
+        assert!(enabled.contains("name=\"session_id\" value=\"abc-123\""));
+        assert!(enabled.contains("name=\"periodic_turns\" checked"));
+    }
+
+    #[test]
+    fn should_render_an_available_unchecked_control_when_checkins_are_disabled() {
+        let settings = crate::app::ActiveCheckinSettings {
+            session_id: "abc-123".into(),
+            settings: crate::game_state::CheckinSettings {
+                interval: None,
+                revision: 3,
+            },
+        };
+        let html = render_checkin_control(Some(&settings)).unwrap();
+        assert!(html.contains("id=\"periodic-turns\" name=\"periodic_turns\">"));
+    }
 
     fn item(id: &str, name: &str, key_saved: bool) -> ConfigurationListItem {
         ConfigurationListItem {

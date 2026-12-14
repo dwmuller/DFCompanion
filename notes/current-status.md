@@ -2,6 +2,9 @@
 
 ## Current Focus
 
+- Playtest plugin-scheduled game-time check-ins across pause, save/load, fortress
+  switches, Companion outages, and overlapping AI turns. Verify the per-fortress
+  toggle and retry behavior with the updated Lua modules loaded.
 - Playtest full-output-allowance compaction and its single shared recovery for
   output exhaustion or oversized summaries. Compare first-attempt versus
   recovered success, summary coherence/compression and latency across models;

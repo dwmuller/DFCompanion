@@ -738,6 +738,15 @@ pub struct LifecycleSnapshot {
     pub session_id: Option<String>,
     #[serde(default)]
     pub fortress_persona_id: Option<String>,
+    #[serde(default)]
+    pub(crate) checkin: Option<CheckinSettings>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CheckinSettings {
+    pub interval: Option<u32>,
+    pub revision: u32,
 }
 
 impl LifecycleSnapshot {
@@ -758,10 +767,20 @@ impl LifecycleSnapshot {
             }) {
                 return Err("Loaded fortress lifecycle contains an invalid Persona ID.".into());
             }
+            if self.checkin.as_ref().is_some_and(|settings| {
+                settings.revision > i32::MAX as u32
+                    || settings
+                        .interval
+                        .is_some_and(|interval| interval == 0 || interval > i32::MAX as u32)
+            }) {
+                return Err("Loaded fortress lifecycle contains invalid check-in settings.".into());
+            }
         } else if self.session_id.is_some() {
             return Err("Unloaded fortress lifecycle contains a session.".into());
         } else if self.fortress_persona_id.is_some() {
             return Err("Unloaded fortress lifecycle contains a Persona ID.".into());
+        } else if self.checkin.is_some() {
+            return Err("Unloaded fortress lifecycle contains check-in settings.".into());
         }
         Ok(())
     }
@@ -775,14 +794,34 @@ pub struct GameState {
     lifecycle: watch::Receiver<LifecycleStatus>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct GameClock {
-    pub date: String,
-    pub day: (u32, u32, u32),
-    pub paused: bool,
-}
-
 impl GameState {
+    pub(crate) fn set_checkin_interval(
+        &self,
+        session_id: &str,
+        interval: Option<u32>,
+    ) -> Result<CheckinSettings, String> {
+        let reply = self
+            .with_client("Could not save check-in settings", |client| {
+                client.core().run_lua(CoreRunLuaRequest {
+                    module: LUA_MODULE.to_owned(),
+                    function: "set_checkin_interval".to_owned(),
+                    arguments: vec![
+                        session_id.to_owned(),
+                        interval.map(|value| value.to_string()).unwrap_or_default(),
+                    ],
+                })
+            })?
+            .reply
+            .value
+            .concat();
+        let settings: CheckinSettings = serde_json::from_str(&reply)
+            .map_err(|error| format!("Could not parse check-in settings: {error}"))?;
+        if settings.interval != interval || settings.revision > i32::MAX as u32 {
+            return Err("The game returned invalid check-in settings.".to_owned());
+        }
+        Ok(settings)
+    }
+
     pub fn new(notifier: Notifier, lifecycle: watch::Receiver<LifecycleStatus>) -> Self {
         Self {
             connection: Arc::default(),
@@ -1055,21 +1094,6 @@ impl GameState {
             .reply
             .value;
         Ok(reply.concat())
-    }
-
-    pub(crate) fn game_clock(&self, expected_session: &str) -> Result<GameClock, String> {
-        let paused = self.is_paused()?;
-        let date = self.game_date()?;
-        let day = parse_game_day(&date)?;
-        if !date.contains(':') {
-            return Err("The game clock did not include the time of day.".to_owned());
-        }
-        let paused = paused || self.is_paused()?;
-        let lifecycle = self.query_lifecycle()?;
-        if !lifecycle.map_loaded || lifecycle.session_id.as_deref() != Some(expected_session) {
-            return Err("The fortress changed while reading the game clock.".to_owned());
-        }
-        Ok(GameClock { date, day, paused })
     }
 
     fn z_offset(&self) -> Result<i64, String> {

@@ -226,6 +226,7 @@ async fn should_defer_live_knowledge_changes_until_a_fortress_is_loaded() {
 
     app.queue_tx
         .try_send_lifecycle(LifecycleEvent::Snapshot(LifecycleSnapshot {
+            checkin: None,
             world_loaded: true,
             map_loaded: true,
             fortress_name: "Test fortress".into(),
@@ -293,6 +294,7 @@ async fn should_requeue_pending_knowledge_after_fortress_changes() {
     let mut notifications = app.history.subscribe(None).1;
     app.queue_tx
         .try_send_lifecycle(LifecycleEvent::Snapshot(LifecycleSnapshot {
+            checkin: None,
             world_loaded: true,
             map_loaded: true,
             fortress_name: "New fortress".into(),
@@ -466,6 +468,7 @@ fn should_detect_a_new_session_when_the_same_site_is_reloaded() {
     let app = crate::app::tests::new_for_test();
     app.update_lifecycle(true, true, None, Some("a".to_owned()));
     let mut snapshot = LifecycleSnapshot {
+        checkin: None,
         world_loaded: true,
         map_loaded: true,
         fortress_name: String::new(),
@@ -500,6 +503,7 @@ fn should_block_ai_processing_when_the_fortress_persona_was_deleted() {
         .delete_persona(&deleted_persona_id)
         .unwrap();
     app.update_lifecycle_snapshot(LifecycleSnapshot {
+        checkin: None,
         world_loaded: true,
         map_loaded: true,
         fortress_name: "Bridgedmine".to_owned(),
@@ -540,6 +544,7 @@ async fn a_new_fortress_event_preempts_and_clears_the_full_normal_queue() {
     }
     app.queue_tx
         .try_send_lifecycle(LifecycleEvent::Snapshot(LifecycleSnapshot {
+            checkin: None,
             world_loaded: true,
             map_loaded: true,
             fortress_name: "Bridgedmine".to_owned(),
@@ -581,6 +586,7 @@ async fn a_new_fortress_event_preempts_and_clears_the_full_normal_queue() {
     }
     app.queue_tx
         .try_send_lifecycle(LifecycleEvent::Snapshot(LifecycleSnapshot {
+            checkin: None,
             world_loaded: true,
             map_loaded: false,
             fortress_name: String::new(),
@@ -590,6 +596,7 @@ async fn a_new_fortress_event_preempts_and_clears_the_full_normal_queue() {
         .unwrap();
     app.queue_tx
         .try_send_lifecycle(LifecycleEvent::Snapshot(LifecycleSnapshot {
+            checkin: None,
             world_loaded: true,
             map_loaded: true,
             fortress_name: "Bridgedmine".to_owned(),
@@ -808,6 +815,7 @@ async fn should_keep_inputs_queued_when_chat_restore_fails_until_retry_succeeds(
     let mut notifications = app.history.subscribe(None).1;
     app.queue_tx
         .try_send_lifecycle(LifecycleEvent::Snapshot(LifecycleSnapshot {
+            checkin: None,
             world_loaded: true,
             map_loaded: true,
             fortress_name: "Bridgedmine".to_owned(),
@@ -855,6 +863,7 @@ async fn should_preserve_queued_inputs_when_same_fortress_reloads_during_restore
     let app = crate::app::tests::new_for_test();
     let mut notifications = app.history.subscribe(None).1;
     let loaded = LifecycleSnapshot {
+        checkin: None,
         world_loaded: true,
         map_loaded: true,
         fortress_name: "Bridgedmine".to_owned(),
@@ -874,6 +883,7 @@ async fn should_preserve_queued_inputs_when_same_fortress_reloads_during_restore
         .unwrap();
     app.queue_tx
         .try_send_lifecycle(LifecycleEvent::Snapshot(LifecycleSnapshot {
+            checkin: None,
             world_loaded: false,
             map_loaded: false,
             fortress_name: String::new(),
@@ -899,6 +909,7 @@ async fn should_not_warn_about_restore_failure_when_lifecycle_recheck_finds_unlo
     let mut notifications = app.history.subscribe(None).1;
     app.queue_tx
         .try_send_lifecycle(LifecycleEvent::Snapshot(LifecycleSnapshot {
+            checkin: None,
             world_loaded: true,
             map_loaded: true,
             fortress_name: "Bridgedmine".to_owned(),
@@ -911,6 +922,7 @@ async fn should_not_warn_about_restore_failure_when_lifecycle_recheck_finds_unlo
             1,
             "a".to_owned(),
             LifecycleSnapshot {
+                checkin: None,
                 world_loaded: false,
                 map_loaded: false,
                 fortress_name: String::new(),
@@ -944,6 +956,7 @@ async fn should_ignore_lifecycle_recheck_from_an_older_fortress_restore() {
     for (name, session_id) in [("First", "a"), ("Second", "b")] {
         app.queue_tx
             .try_send_lifecycle(LifecycleEvent::Snapshot(LifecycleSnapshot {
+                checkin: None,
                 world_loaded: true,
                 map_loaded: true,
                 fortress_name: name.to_owned(),
@@ -957,6 +970,7 @@ async fn should_ignore_lifecycle_recheck_from_an_older_fortress_restore() {
             1,
             "a".to_owned(),
             LifecycleSnapshot {
+                checkin: None,
                 world_loaded: false,
                 map_loaded: false,
                 fortress_name: String::new(),
@@ -1157,6 +1171,7 @@ async fn should_isolate_note_ids_when_a_stale_turn_outlives_a_fortress() {
 
     app.handle_external_event(ExternalEvent::Lifecycle(LifecycleEvent::Snapshot(
         LifecycleSnapshot {
+            checkin: None,
             world_loaded: true,
             map_loaded: true,
             fortress_name: "New fortress".to_owned(),
@@ -1686,18 +1701,181 @@ async fn periodic_checks_stay_silent_without_an_ai_configuration() {
 }
 
 #[test]
-fn should_reject_stale_clock_observations_after_settings_or_session_changes() {
+fn should_reject_stale_check_ins_and_deduplicate_retries() {
     let app = crate::app::tests::new_for_test();
     app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
-    app.lifecycle_generation.store(1, Ordering::Relaxed);
-    app.set_automatic_turns(false, true);
-    let generation = *app.periodic_settings_generation.borrow();
-    assert!(app.game_clock_observation_is_current(1, "a", generation));
-    assert!(!app.game_clock_observation_is_current(2, "a", generation));
-    assert!(!app.game_clock_observation_is_current(1, "b", generation));
-    app.set_automatic_turns(false, false);
-    app.set_automatic_turns(false, true);
-    assert!(!app.game_clock_observation_is_current(1, "a", generation));
+    app.apply_checkin_settings(
+        "a",
+        CheckinSettings {
+            interval: Some(1200),
+            revision: 1,
+        },
+    );
+    assert!(app
+        .submit_checkin("a", 1, 100, "250-01-01:100".into())
+        .is_ok());
+    assert!(app
+        .submit_checkin("a", 1, 100, "250-01-01:100".into())
+        .is_ok());
+    let mut receiver = app.normal_event_receiver.lock().unwrap();
+    assert!(receiver.as_mut().unwrap().try_recv().is_ok());
+    assert!(receiver.as_mut().unwrap().try_recv().is_err());
+    drop(receiver);
+    app.apply_checkin_settings(
+        "a",
+        CheckinSettings {
+            interval: None,
+            revision: 2,
+        },
+    );
+    app.apply_checkin_settings(
+        "a",
+        CheckinSettings {
+            interval: Some(1200),
+            revision: 1,
+        },
+    );
+    assert!(!app.periodic_turns_enabled());
+    assert!(app
+        .submit_checkin("a", 1, 101, "250-01-01:101".into())
+        .is_err());
+    app.update_lifecycle(true, true, None, Some("b".into()));
+    assert!(app
+        .submit_checkin("a", 2, 102, "250-01-01:102".into())
+        .is_err());
+}
+
+#[test]
+fn should_keep_current_checkin_settings_when_same_session_snapshot_omits_them() {
+    let app = crate::app::tests::new_for_test();
+    app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
+    app.apply_checkin_settings(
+        "a",
+        CheckinSettings {
+            interval: Some(1200),
+            revision: 1,
+        },
+    );
+    app.update_lifecycle_snapshot(LifecycleSnapshot {
+        world_loaded: true,
+        map_loaded: true,
+        fortress_name: "Test fortress".into(),
+        session_id: Some("a".into()),
+        fortress_persona_id: None,
+        checkin: None,
+    });
+    assert!(app
+        .submit_checkin("a", 1, 100, "250-01-01:100".into())
+        .is_ok());
+}
+
+#[test]
+fn should_clear_checkin_settings_when_a_different_session_omits_them() {
+    let app = crate::app::tests::new_for_test();
+    app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
+    app.apply_checkin_settings(
+        "a",
+        CheckinSettings {
+            interval: Some(1200),
+            revision: 1,
+        },
+    );
+    app.update_lifecycle_snapshot(LifecycleSnapshot {
+        world_loaded: true,
+        map_loaded: true,
+        fortress_name: "Other fortress".into(),
+        session_id: Some("b".into()),
+        fortress_persona_id: None,
+        checkin: None,
+    });
+    assert!(app.checkin_settings.borrow().is_none());
+}
+
+#[tokio::test]
+async fn should_accept_plugin_check_ins_once_and_reject_invalid_dates() {
+    let app = crate::app::tests::new_for_test();
+    app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
+    app.apply_checkin_settings(
+        "a",
+        CheckinSettings {
+            interval: Some(1200),
+            revision: 1,
+        },
+    );
+    for (body, expected) in [
+        (
+            r#"{"date":"250-01-01:100","tick":100,"revision":1}"#,
+            StatusCode::OK,
+        ),
+        (
+            r#"{"date":"250-01-01:100","tick":100,"revision":1}"#,
+            StatusCode::OK,
+        ),
+        (
+            r#"{"date":"bad","tick":101,"revision":1}"#,
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            r#"{"date":"250-01-01:101","tick":101,"revision":2}"#,
+            StatusCode::SERVICE_UNAVAILABLE,
+        ),
+    ] {
+        let response = crate::web::router(app.clone())
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri("/api/plugin/checkin")
+                    .header(header::HOST, "127.0.0.1:3000")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .header("x-dfcompanion-session", "a")
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), expected);
+    }
+    let mut receiver = app.normal_event_receiver.lock().unwrap();
+    assert!(receiver.as_mut().unwrap().try_recv().is_ok());
+    assert!(receiver.as_mut().unwrap().try_recv().is_err());
+}
+
+#[tokio::test]
+async fn should_defer_an_accepted_check_in_while_the_game_is_unreachable() {
+    let app = crate::app::tests::new_for_test();
+    app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
+    let settings = CheckinSettings {
+        interval: Some(1200),
+        revision: 1,
+    };
+    app.apply_checkin_settings("a", settings.clone());
+    app.observe_lifecycle_unreachable().unwrap();
+    app.submit_checkin("a", 1, 100, "250-01-01:100".into())
+        .unwrap();
+    let worker = tokio::spawn(app.clone().run_companion_worker());
+    tokio::time::sleep(Duration::from_millis(20)).await;
+    assert_eq!(app.lifecycle().state, LifecycleState::Unreachable);
+    assert_eq!(app.session.lock().unwrap().pending_checkin_date(), None);
+    app.observe_lifecycle(LifecycleSnapshot {
+        world_loaded: true,
+        map_loaded: true,
+        fortress_name: "Test fortress".into(),
+        session_id: Some("a".into()),
+        fortress_persona_id: None,
+        checkin: Some(settings),
+    })
+    .unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if app.session.lock().unwrap().pending_checkin_date() == Some("250-01-01:100") {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("accepted check-in should survive reconnection");
+    worker.abort();
 }
 
 async fn post_plugin_event(app: Arc<CompanionApp>, body: &'static str) -> axum::response::Response {
@@ -1717,14 +1895,9 @@ async fn post_plugin_event(app: Arc<CompanionApp>, body: &'static str) -> axum::
 }
 
 #[tokio::test]
-async fn automatic_turn_form_sets_each_trigger_independently() {
+async fn automatic_turn_form_sets_event_trigger() {
     let app = crate::app::tests::new_for_test();
-    for (body, events, periodic) in [
-        ("event_turns=on", true, false),
-        ("periodic_turns=on", false, true),
-        ("event_turns=on&periodic_turns=on", true, true),
-        ("", false, false),
-    ] {
+    for (body, events) in [("event_turns=on", true), ("", false)] {
         let response = crate::web::router(app.clone())
             .oneshot(
                 HttpRequest::builder()
@@ -1741,7 +1914,6 @@ async fn automatic_turn_form_sets_each_trigger_independently() {
 
         assert_eq!(response.status(), StatusCode::NO_CONTENT, "{body}");
         assert_eq!(app.event_turns_enabled(), events, "{body}");
-        assert_eq!(app.periodic_turns_enabled(), periodic, "{body}");
     }
 }
 

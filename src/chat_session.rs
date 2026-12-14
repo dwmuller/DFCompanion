@@ -23,7 +23,6 @@ use crate::{
     ai_config::AiConfiguration,
     chat_commands::ClearTarget,
     events::GameEvent,
-    game_state::GameClock,
     notes::{Note, NoteSource, Notes},
     notifications::{DisplayMessage, DisplayMessageKind, InputState, NotificationId},
     telemetry::CancellationCause,
@@ -100,9 +99,9 @@ pub(crate) enum ChatEvent {
     FlushDue,
     /// The time for a periodic check arrived. See [`Session::check_deadline`].
     CheckDue,
-    /// A session-validated observation of the game clock.
-    GameClockObserved(GameClock),
-    /// The browser changed automatic-turn settings.
+    /// A session-validated game-time check-in became due.
+    PeriodicCheckDue { game_date: String },
+    /// Automatic-turn settings changed.
     AutomaticTurnsChanged,
     /// A turn started by [`ChatEffect::StartTurn`] ended.
     TurnFinished {
@@ -284,7 +283,6 @@ pub(crate) struct ChatSession {
     flush_at: Option<Instant>,
     next_check: Instant,
     periodic_enabled: bool,
-    last_game_day: Option<(u32, u32, u32)>,
     /// The last chat state sent out in an [`ChatEffect::PublishChatState`].
     published: ChatState,
     /// The last rollback floor sent out in an
@@ -324,7 +322,6 @@ impl ChatSession {
             flush_at: None,
             next_check: now + PERIODIC_CHECK_INTERVAL,
             periodic_enabled: false,
-            last_game_day: None,
             published: ChatState::Idle,
             published_floor: None,
         }
@@ -446,6 +443,14 @@ impl ChatSession {
     }
 
     #[cfg(test)]
+    pub(crate) fn pending_checkin_date(&self) -> Option<&str> {
+        self.queue.iter().find_map(|input| match input {
+            AiInput::PeriodicCheck { game_date } => Some(game_date.as_str()),
+            _ => None,
+        })
+    }
+
+    #[cfg(test)]
     pub(crate) fn pending_knowledge_changes(&self) -> crate::knowledge::KnowledgeChanges {
         let mut changes = crate::knowledge::KnowledgeChanges::default();
         for input in &self.queue {
@@ -561,28 +566,13 @@ impl ChatSession {
         }
     }
 
-    fn observe_game_clock(
+    fn periodic_check_due(
         &mut self,
         context: &Context,
-        clock: GameClock,
+        game_date: String,
         effects: &mut Vec<ChatEffect>,
     ) {
         if !context.periodic_turns {
-            return;
-        }
-        let Some(last_day) = self.last_game_day else {
-            self.last_game_day = Some(clock.day);
-            return;
-        };
-        if clock.day < last_day {
-            self.remove_queued_check_in();
-            if let Some(flight) = &mut self.in_flight {
-                flight.discard_check_in_on_failure = true;
-            }
-            self.last_game_day = Some(clock.day);
-            return;
-        }
-        if clock.paused {
             return;
         }
         let in_flight = self
@@ -597,17 +587,12 @@ impl ChatSession {
                 AiInput::PeriodicCheck { game_date } => Some(game_date),
                 _ => None,
             });
-        let already_pending = pending.is_some();
-        if let Some(game_date) = pending {
-            *game_date = clock.date.clone();
+        if let Some(pending_date) = pending {
+            *pending_date = game_date;
+        } else {
+            self.queue.push_back(AiInput::PeriodicCheck { game_date });
         }
-        if clock.day > last_day && context.has_configuration() {
-            self.last_game_day = Some(clock.day);
-            if !already_pending {
-                self.queue.push_back(AiInput::PeriodicCheck {
-                    game_date: clock.date,
-                });
-            }
+        if context.has_configuration() {
             self.try_start_turn(context, effects);
         }
     }
@@ -715,13 +700,12 @@ impl ChatSession {
                 self.trace_pending_reports(context);
                 self.next_check = context.now + PERIODIC_CHECK_INTERVAL;
             }
-            ChatEvent::GameClockObserved(clock) => {
-                self.observe_game_clock(context, clock, effects);
+            ChatEvent::PeriodicCheckDue { game_date } => {
+                self.periodic_check_due(context, game_date, effects);
             }
             ChatEvent::AutomaticTurnsChanged => {
                 if self.periodic_enabled != context.periodic_turns {
                     self.periodic_enabled = context.periodic_turns;
-                    self.last_game_day = None;
                     if !self.periodic_enabled {
                         self.remove_queued_check_in();
                         if let Some(flight) = &mut self.in_flight {
@@ -890,7 +874,6 @@ impl ChatSession {
     pub(crate) fn begin_clear(&mut self) -> Vec<ChatEffect> {
         let mut effects = Vec::new();
         self.clearing = true;
-        self.last_game_day = None;
         if let Some(in_flight) = self.in_flight.take() {
             in_flight.request_cancel(CancellationCause::Clear);
             if let Some(through) = in_flight.prompt.through {

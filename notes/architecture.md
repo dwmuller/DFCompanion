@@ -494,12 +494,23 @@ not permit the project's intended use.
 
 Currently, player messages trigger one sequential AI turn and reports accumulate
 as context; optionally, the AI also gets an automatic turn within 5 seconds of a
-game event or check in daily in game time while the game runs, and may abstain
-by replying `NO_COMMENT`. A check-in includes the observed game date and can run
-without reports. A first observation after startup, fortress activation, or
-re-enabling establishes a baseline; later observed day changes coalesce into
-one pending check-in. Automatic event turns and periodic turns are independently
-enabled and are off by default.
+game event or check in at game-time intervals, and may abstain by replying
+`NO_COMMENT`. The plugin schedules check-ins with `dfhack.timeout` against a
+fortress-specific tick interval; the browser toggle defaults to one game day.
+The first check-in is due after a full interval, and paused game time does not
+count. The stored deadline preserves cadence across saves and loads, independently
+of AI latency. Disabling clears pending periodic work; re-enabling starts a
+fresh interval.
+
+The plugin coalesces missed intervals and retries failed delivery without
+pausing the game. A session- and revision-guarded notification is acknowledged
+when the bounded Companion queue accepts it, not when AI work completes.
+Companion coalesces pending check-ins, including when no AI configuration is
+available, without losing a newer one when an older turn finishes. A check-in
+includes the game date and may run without reports. Site data is only durable
+when the game is saved, and neither transport acceptance nor an AI turn is an
+exactly-once guarantee across crashes or restored saves. Automatic event turns
+and periodic turns are independent and off by default.
 
 Each model profile configures its total context window and reserved output
 budget. Prompt construction subtracts the output reservation and accounts for

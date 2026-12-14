@@ -121,7 +121,7 @@ Treat these suggestions as perishable: the provider's current catalog and your o
   `--start-paused` to defer the initial orientation request until you resume.
   Changing the fortress Persona or model profile may prevent reuse of cached
   prompt context and increase subsequent request cost.
-- AI calls occur for player chat, a retry, and once when a configuration is selected or the service starts. Optional automatic turns can respond within 5 seconds after a game event or check in daily in game time while the game is running; the page beeps when such a comment arrives. Both options are off by default because they use your API quota. Automatic calls pause after an AI failure until you send a message or retry.
+- AI calls occur for player chat, a retry, and once when a configuration is selected or the service starts. Optional automatic turns can respond within 5 seconds after a game event or check in after each game day while the game is running; the page beeps when such a comment arrives. Check-ins are configured per fortress and their timing is saved with the game. Both options are off by default because they use your API quota. Automatic calls pause after an AI failure until you send a message or retry.
 - Input and reserved output budgets come from the selected model profile. Older
   conversation is compacted into an AI-written summary; inputs that do not fit
   remain queued. Tool results that exceed the remaining input budget are

@@ -157,6 +157,14 @@ struct PluginEventResult {
     message: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PluginCheckin {
+    date: String,
+    tick: u64,
+    revision: u32,
+}
+
 /// A game loading-state push from the DFHack plugin.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -167,6 +175,8 @@ struct PluginLifecycle {
     session_id: Option<String>,
     #[serde(default)]
     fortress_persona_id: Option<String>,
+    #[serde(default)]
+    checkin: Option<crate::game_state::CheckinSettings>,
 }
 
 /// Emits INFO tracing for HTTP requests and responses when enabled by `--trace-http`.
@@ -293,6 +303,15 @@ pub fn router(app: Arc<CompanionApp>) -> Router {
                 )),
         )
         .route(
+            "/api/plugin/checkin",
+            post(plugin_checkin)
+                .layer(DefaultBodyLimit::max(2_048))
+                .layer(middleware::from_fn_with_state(
+                    app.clone(),
+                    validate_plugin_session,
+                )),
+        )
+        .route(
             "/api/plugin/lifecycle",
             post(plugin_lifecycle)
                 .layer(DefaultBodyLimit::max(4_096))
@@ -303,6 +322,8 @@ pub fn router(app: Arc<CompanionApp>) -> Router {
         )
         .route("/events", get(events))
         .route("/api/automatic-turns", put(set_automatic_turns))
+        .route("/api/checkin", put(set_checkin))
+        .route("/checkin-state", get(checkin_state_events))
         .route("/assets/app.js", get(app_script))
         .route("/assets/hx-sse.min.js", get(htmx_sse_script))
         .route("/assets/htmx.min.js", get(htmx_script))
@@ -310,6 +331,37 @@ pub fn router(app: Arc<CompanionApp>) -> Router {
         .route("/assets/style.css", get(stylesheet))
         .layer(middleware::from_fn(validate_local_request))
         .with_state(app)
+}
+
+async fn plugin_checkin(
+    State(app): State<Arc<CompanionApp>>,
+    headers: HeaderMap,
+    axum::Json(checkin): axum::Json<PluginCheckin>,
+) -> Response {
+    if let Some(error) = reject_browser_requests(&headers) {
+        return error;
+    }
+    let Some(session_id) = plugin_session(&headers).filter(|id| *id != NO_PLUGIN_SESSION) else {
+        return plugin_event_response(
+            StatusCode::BAD_REQUEST,
+            "rejected",
+            "A fortress session is required.",
+        );
+    };
+    if checkin.date.len() > 32
+        || !checkin.date.contains(':')
+        || crate::game_state::validate_game_date(&checkin.date).is_err()
+    {
+        return plugin_event_response(
+            StatusCode::BAD_REQUEST,
+            "rejected",
+            "Invalid check-in date.",
+        );
+    }
+    match app.submit_checkin(session_id, checkin.revision, checkin.tick, checkin.date) {
+        Ok(()) => plugin_event_response(StatusCode::OK, "accepted", "Check-in accepted."),
+        Err(error) => plugin_event_response(StatusCode::SERVICE_UNAVAILABLE, "unavailable", &error),
+    }
 }
 
 fn plugin_session(headers: &HeaderMap) -> Option<&str> {
@@ -477,6 +529,7 @@ async fn plugin_lifecycle(
         fortress_name: payload.fortress_name,
         session_id: session_id.clone(),
         fortress_persona_id: payload.fortress_persona_id,
+        checkin: payload.checkin,
     };
     if payload.map_loaded != session_id.is_some()
         || payload.session_id != session_id
@@ -1562,7 +1615,6 @@ fn parse_cursor(value: &str) -> Option<(u64, u64)> {
 #[derive(Deserialize)]
 struct AutomaticTurnsForm {
     event_turns: Option<String>,
-    periodic_turns: Option<String>,
 }
 
 /// Handles POST requests to configure automatic turns.
@@ -1574,8 +1626,59 @@ async fn set_automatic_turns(
     if let Err(status) = validate_local_origin(&headers) {
         return (status, "Request origin not allowed.").into_response();
     }
-    app.set_automatic_turns(form.event_turns.is_some(), form.periodic_turns.is_some());
+    app.set_event_turns(form.event_turns.is_some());
     StatusCode::NO_CONTENT.into_response()
+}
+
+#[derive(Deserialize)]
+struct CheckinForm {
+    session_id: String,
+    periodic_turns: Option<String>,
+}
+
+async fn set_checkin(
+    State(app): State<Arc<CompanionApp>>,
+    headers: HeaderMap,
+    Form(form): Form<CheckinForm>,
+) -> Response {
+    if let Err(status) = validate_local_origin(&headers) {
+        return (status, "Request origin not allowed.").into_response();
+    }
+    let interval = form.periodic_turns.is_some().then_some(1200);
+    match app.set_checkin_interval(&form.session_id, interval).await {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => {
+            app.refresh_checkin_settings();
+            app.notifier().notify(DisplayMessage::new(
+                DisplayMessageKind::Warning,
+                format!("Could not update check-ins: {error}"),
+            ));
+            (StatusCode::CONFLICT, error).into_response()
+        }
+    }
+}
+
+async fn checkin_state_events(
+    State(app): State<Arc<CompanionApp>>,
+) -> Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>> {
+    let stream = futures_util::stream::unfold(
+        (app.subscribe_checkin_settings(), true),
+        |(mut receiver, initial)| async move {
+            if !initial && receiver.changed().await.is_err() {
+                return None;
+            }
+            let settings = receiver.borrow_and_update().clone();
+            let event = match templates::render_checkin_control(settings.as_ref()) {
+                Ok(html) => Event::default().data(html),
+                Err(error) => {
+                    tracing::error!(%error, "Could not render check-in settings");
+                    Event::default().data("Check-in settings are unavailable. Refresh the page.")
+                }
+            };
+            Some((Ok(event), (receiver, false)))
+        },
+    );
+    Sse::new(stream).keep_alive(KeepAlive::default())
 }
 
 /// Handles GET requests for the server-sent events stream.

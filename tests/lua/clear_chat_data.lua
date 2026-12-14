@@ -7,7 +7,7 @@ local plugin_path = installed_root
     and installed_root .. '\\hack\\scripts\\dfcompanion.lua'
     or root .. '\\lua\\plugin\\dfcompanion.lua'
 local json = require('json')
-local raw, persona_raw
+local raw, persona_raw, checkin_raw
 local session = 'first'
 local writes = 0
 local messages = {}
@@ -24,12 +24,15 @@ local fake_dfhack = {
     persistent = {
         getSiteDataString = function(key)
             if key == 'dfcompanion/persona' then return persona_raw end
+            if key == 'dfcompanion/checkin' then return checkin_raw end
             return raw
         end,
         saveSiteData = function(key, state)
             local encoded = json.encode(state, {pretty = false})
             if key == 'dfcompanion/persona' then
                 persona_raw = encoded
+            elseif key == 'dfcompanion/checkin' then
+                checkin_raw = encoded
             else
                 raw = encoded
             end
@@ -38,6 +41,8 @@ local fake_dfhack = {
         deleteSiteData = function(key)
             if key == 'dfcompanion/persona' then
                 persona_raw = nil
+            elseif key == 'dfcompanion/checkin' then
+                checkin_raw = nil
             else
                 raw = nil
             end

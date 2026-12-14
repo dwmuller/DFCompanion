@@ -12,7 +12,9 @@ use crate::ai::PersistedChatState;
 use crate::chat_commands::ClearTarget;
 use crate::chat_session::{self, ChatEffect, ChatSession, Context};
 use crate::events::GameEvent;
-use crate::game_state::{GameClock, GameState, LifecycleSnapshot, LifecycleState, LifecycleStatus};
+use crate::game_state::{
+    CheckinSettings, GameState, LifecycleSnapshot, LifecycleState, LifecycleStatus,
+};
 use crate::notifications::{
     DisplayMessage, DisplayMessageKind, InputState, NotificationHistory, NotificationId, Notifier,
 };
@@ -25,7 +27,6 @@ const EVENT_QUEUE_CAPACITY: usize = 50;
 /// arrives, so the state stays current even if the companion starts mid-game.
 const LIFECYCLE_POLL_INTERVAL: Duration = Duration::from_secs(20);
 const CHAT_RESTORE_RETRY_INTERVAL: Duration = Duration::from_secs(5);
-const GAME_CLOCK_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const KNOWLEDGE_REPORT_ARTICLES: usize = 2;
 
 const ORIENT_MESSAGE: &str = "[Automatic session start] You are now connected to the player's Dwarf Fortress game. Use the read-only game-state tools to get your bearings on the fortress, then give the player a brief greeting and summary of its situation.";
@@ -59,11 +60,10 @@ enum ExternalEvent {
         session_id: String,
         snapshot: LifecycleSnapshot,
     },
-    GameClockObserved {
-        generation: u64,
+    PeriodicCheckDue {
         session_id: String,
-        settings_generation: u64,
-        result: Result<GameClock, String>,
+        revision: u32,
+        game_date: String,
     },
     ChatStateSaveRequested(ChatSaveRequest),
     ChatStateSaved {
@@ -93,6 +93,12 @@ struct ChatSaveRequest {
     pub generation: u64,
     pub session_id: String,
     pub state: PersistedChatState,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct ActiveCheckinSettings {
+    pub(crate) session_id: String,
+    pub(crate) settings: CheckinSettings,
 }
 
 #[derive(Clone)]
@@ -133,7 +139,6 @@ impl EventQueue {
             | ExternalEvent::ClearChatData { .. }
             | ExternalEvent::ChatDataCleared { .. }
             | ExternalEvent::ChatRestoreLifecycle { .. }
-            | ExternalEvent::GameClockObserved { .. }
             | ExternalEvent::ChatStateSaveRequested(_)
             | ExternalEvent::ChatStateSaved { .. }) => self.try_send_priority(item),
             item => self.try_send_normal(item),
@@ -249,9 +254,10 @@ pub struct CompanionApp {
     /// Whether the AI gets a turn shortly after game events arrive. Off by
     /// default because automatic turns spend tokens without the player asking.
     event_turns: std::sync::atomic::AtomicBool,
-    /// Whether the AI gets a daily game-time check-in. Off by default.
+    /// Whether the AI gets game-time check-ins. Off by default.
     periodic_turns: std::sync::atomic::AtomicBool,
-    periodic_settings_generation: watch::Sender<u64>,
+    checkin_settings: watch::Sender<Option<ActiveCheckinSettings>>,
+    last_checkin_received: Mutex<Option<(String, u32, u64)>>,
     game_state: GameState,
     chat_state: watch::Sender<ChatState>,
     rollback_floor: watch::Sender<Option<NotificationId>>,
@@ -303,7 +309,8 @@ impl CompanionApp {
             lifecycle_resync_in_flight: AtomicBool::new(false),
             event_turns: Default::default(),
             periodic_turns: Default::default(),
-            periodic_settings_generation: watch::channel(0).0,
+            checkin_settings: watch::channel(None).0,
+            last_checkin_received: Mutex::new(None),
             game_state,
             chat_state: watch::channel(ChatState::Idle).0,
             rollback_floor: watch::channel(None).0,
@@ -464,6 +471,45 @@ impl CompanionApp {
             })
     }
 
+    pub(crate) fn submit_checkin(
+        &self,
+        session_id: &str,
+        revision: u32,
+        tick: u64,
+        game_date: String,
+    ) -> Result<(), String> {
+        let _session = self.session.lock().unwrap();
+        let lifecycle = self.lifecycle.borrow();
+        let settings = self.checkin_settings.borrow();
+        if lifecycle.state != LifecycleState::MapLoaded
+            || lifecycle.session_id.as_deref() != Some(session_id)
+            || !settings.as_ref().is_some_and(|active| {
+                active.session_id == session_id
+                    && active.settings.revision == revision
+                    && active.settings.interval.is_some()
+            })
+        {
+            return Err("The check-in settings or fortress session changed; retry.".into());
+        }
+        let mut last = self.last_checkin_received.lock().unwrap();
+        if last
+            .as_ref()
+            .is_some_and(|(session, previous_revision, previous_tick)| {
+                session == session_id && *previous_revision == revision && *previous_tick >= tick
+            })
+        {
+            return Ok(());
+        }
+        self.queue_tx
+            .try_send_normal(ExternalEvent::PeriodicCheckDue {
+                session_id: session_id.to_owned(),
+                revision,
+                game_date,
+            })?;
+        *last = Some((session_id.to_owned(), revision, tick));
+        Ok(())
+    }
+
     pub(crate) fn chat_state(&self) -> ChatState {
         *self.chat_state.borrow()
     }
@@ -521,22 +567,6 @@ impl CompanionApp {
                 generation,
                 session_id,
                 snapshot,
-            })
-    }
-
-    fn report_game_clock_observed(
-        &self,
-        generation: u64,
-        session_id: String,
-        settings_generation: u64,
-        result: Result<GameClock, String>,
-    ) -> Result<(), String> {
-        self.queue_tx
-            .try_send_priority(ExternalEvent::GameClockObserved {
-                generation,
-                session_id,
-                settings_generation,
-                result,
             })
     }
 
@@ -602,7 +632,7 @@ impl CompanionApp {
         self.set_lifecycle(state, fortress_name, session_id, None);
     }
 
-    fn update_lifecycle_snapshot(&self, snapshot: LifecycleSnapshot) {
+    fn update_lifecycle_snapshot(self: &Arc<Self>, snapshot: LifecycleSnapshot) {
         let state = if snapshot.map_loaded {
             LifecycleState::MapLoaded
         } else if snapshot.world_loaded {
@@ -610,12 +640,42 @@ impl CompanionApp {
         } else {
             LifecycleState::Initialized
         };
+        let session_id = snapshot.session_id.clone();
+        let checkin = snapshot.checkin.clone();
         self.set_lifecycle(
             state,
             Some(snapshot.fortress_name),
             snapshot.session_id,
             snapshot.fortress_persona_id,
         );
+        if let (Some(session_id), Some(settings)) = (session_id.as_deref(), checkin) {
+            self.apply_checkin_settings(session_id, settings);
+        } else {
+            let mut session = self.session.lock().unwrap();
+            let lifecycle = self.lifecycle.borrow();
+            if lifecycle.state == LifecycleState::MapLoaded {
+                tracing::warn!("Loaded fortress snapshot omitted check-in settings.");
+                if session_id.as_deref().is_some_and(|id| {
+                    lifecycle.session_id.as_deref() == Some(id)
+                        && self
+                            .checkin_settings
+                            .borrow()
+                            .as_ref()
+                            .is_some_and(|active| active.session_id == id)
+                }) {
+                    return;
+                }
+            }
+            drop(lifecycle);
+            self.periodic_turns.store(false, Ordering::Relaxed);
+            self.checkin_settings.send_replace(None);
+            for effect in session.handle(
+                &self.session_context(),
+                chat_session::ChatEvent::AutomaticTurnsChanged,
+            ) {
+                self.perform(effect);
+            }
+        }
     }
 
     pub(crate) async fn set_fortress_persona(
@@ -1036,20 +1096,87 @@ impl CompanionApp {
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    /// Updates automatic-turn settings and invalidates outstanding clock reads.
-    pub(crate) fn set_automatic_turns(self: &Arc<Self>, event_turns: bool, periodic_turns: bool) {
+    pub(crate) fn set_event_turns(&self, enabled: bool) {
+        self.event_turns.store(enabled, Ordering::Relaxed);
+    }
+
+    fn apply_checkin_settings(
+        self: &Arc<Self>,
+        session_id: &str,
+        settings: CheckinSettings,
+    ) -> bool {
         let mut session = self.session.lock().unwrap();
-        self.event_turns.store(event_turns, Ordering::Relaxed);
-        if self.periodic_turns.swap(periodic_turns, Ordering::Relaxed) != periodic_turns {
-            self.periodic_settings_generation
-                .send_modify(|generation| *generation += 1);
-            let effects = session.handle(
-                &self.session_context(),
-                chat_session::ChatEvent::AutomaticTurnsChanged,
+        let lifecycle = self.lifecycle.borrow();
+        if lifecycle.state != LifecycleState::MapLoaded
+            || lifecycle.session_id.as_deref() != Some(session_id)
+        {
+            return false;
+        }
+        drop(lifecycle);
+        let previous = self.checkin_settings.borrow().clone();
+        if previous.as_ref().is_some_and(|active| {
+            active.session_id == session_id && active.settings.revision > settings.revision
+        }) {
+            return false;
+        }
+        let enabled = settings.interval.is_some();
+        let active = Some(ActiveCheckinSettings {
+            session_id: session_id.to_owned(),
+            settings,
+        });
+        if previous != active {
+            self.checkin_settings.send_replace(active);
+        }
+        self.periodic_turns.store(enabled, Ordering::Relaxed);
+        let effects = session.handle(
+            &self.session_context(),
+            chat_session::ChatEvent::AutomaticTurnsChanged,
+        );
+        for effect in effects {
+            self.perform(effect);
+        }
+        true
+    }
+
+    pub(crate) fn refresh_checkin_settings(&self) {
+        self.checkin_settings.send_modify(|_| {});
+    }
+
+    pub(crate) fn subscribe_checkin_settings(
+        &self,
+    ) -> watch::Receiver<Option<ActiveCheckinSettings>> {
+        self.checkin_settings.subscribe()
+    }
+
+    pub(crate) async fn set_checkin_interval(
+        self: &Arc<Self>,
+        expected_session: &str,
+        interval: Option<u32>,
+    ) -> Result<(), String> {
+        let lifecycle = self.lifecycle.borrow().clone();
+        let session_id = lifecycle
+            .session_id
+            .filter(|_| lifecycle.state == LifecycleState::MapLoaded)
+            .ok_or_else(|| "A fortress must be loaded to configure check-ins.".to_owned())?;
+        if session_id != expected_session {
+            return Err(
+                "The fortress changed; refresh the check-in setting and try again.".to_owned(),
             );
-            for effect in effects {
-                self.perform(effect);
-            }
+        }
+        let query_session = session_id.clone();
+        let settings = self
+            .game_state
+            .run(move |game| game.set_checkin_interval(&query_session, interval))
+            .await?;
+        if self.lifecycle.borrow().state != LifecycleState::MapLoaded
+            || self.lifecycle.borrow().session_id.as_deref() != Some(&session_id)
+        {
+            return Err("The fortress changed while saving check-in settings.".to_owned());
+        }
+        if self.apply_checkin_settings(&session_id, settings) {
+            Ok(())
+        } else {
+            Err("The fortress or check-in settings changed while saving. Try again.".to_owned())
         }
     }
 
@@ -1081,16 +1208,22 @@ impl CompanionApp {
             }
         };
         let mut knowledge_changed = self.knowledge_changed.subscribe();
-        let mut periodic_settings = self.periodic_settings_generation.subscribe();
-        let mut clock_poll_in_flight = false;
-        let mut clock_poll_at = Instant::now();
-        let mut clock_poll_warned = false;
         let mut restoring_chat: Option<PendingChatRestore> = None;
         let mut next_save_id = 0;
         let mut save_in_flight: Option<u64> = None;
         let mut pending_save: Option<ChatSaveRequest> = None;
         let mut clearing: Option<PendingChatClear> = None;
+        let mut deferred_checkin: Option<ExternalEvent> = None;
         loop {
+            if restoring_chat.is_none()
+                && clearing.is_none()
+                && self.lifecycle.borrow().state == LifecycleState::MapLoaded
+            {
+                if let Some(item) = deferred_checkin.take() {
+                    self.handle_external_event(item).await;
+                    continue;
+                }
+            }
             if restoring_chat.is_none()
                 && clearing.is_none()
                 && self.lifecycle.borrow().state == LifecycleState::MapLoaded
@@ -1135,6 +1268,7 @@ impl CompanionApp {
                                 warned: false,
                             });
                             pending_save = None;
+                            deferred_checkin = None;
                         }
                         match item {
                             ExternalEvent::ClearChatData { session_id, target } => {
@@ -1313,36 +1447,16 @@ impl CompanionApp {
                                     self.start_chat_save(save_id, request);
                                 }
                             }
-                            ExternalEvent::GameClockObserved { generation, session_id, settings_generation, result } => {
-                                clock_poll_in_flight = false;
-                                clock_poll_at = Instant::now() + GAME_CLOCK_POLL_INTERVAL;
-                                let mut session = self.session.lock().unwrap();
-                                let current = restoring_chat.is_none()
-                                    && clearing.is_none()
-                                    && self.game_clock_observation_is_current(generation, &session_id, settings_generation);
-                                if current {
-                                    match result {
-                                        Ok(clock) => {
-                                            clock_poll_warned = false;
-                                            for effect in session.handle(&self.session_context(), chat_session::ChatEvent::GameClockObserved(clock)) {
-                                                self.perform(effect);
-                                            }
-                                        }
-                                        Err(error) => {
-                                            if !clock_poll_warned {
-                                                tracing::warn!(%error, "Could not observe game clock for daily check-ins");
-                                                clock_poll_warned = true;
-                                            }
-                                        }
-                                    }
-                                }
-                            }
                             item => self.handle_external_event(item).await,
                         }
                     },
                     None => break,
                 },
                 item = normal_rx.recv(), if restoring_chat.is_none() && clearing.is_none() => match item {
+                    Some(item @ ExternalEvent::PeriodicCheckDue { .. })
+                        if self.lifecycle.borrow().state == LifecycleState::Unreachable => {
+                            deferred_checkin = Some(item);
+                        }
                     Some(item) => self.handle_external_event(item).await,
                     None => break,
                 },
@@ -1352,37 +1466,6 @@ impl CompanionApp {
                         tracing::error!("Knowledge update channel closed.");
                         break;
                     }
-                },
-                changed = periodic_settings.changed() => {
-                    if changed.is_err() {
-                        tracing::error!("Periodic settings channel closed.");
-                        break;
-                    }
-                    clock_poll_at = Instant::now();
-                    clock_poll_warned = false;
-                },
-                _ = sleep_until(clock_poll_at), if !clock_poll_in_flight
-                    && restoring_chat.is_none() && clearing.is_none()
-                    && self.periodic_turns_enabled()
-                    && self.lifecycle.borrow().state == LifecycleState::MapLoaded => {
-                    let Some(session_id) = self.lifecycle.borrow().session_id.clone() else {
-                        tracing::warn!("Cannot observe the game clock without a fortress session ID");
-                        clock_poll_at = Instant::now() + GAME_CLOCK_POLL_INTERVAL;
-                        continue;
-                    };
-                    let generation = self.lifecycle_generation.load(Ordering::Relaxed);
-                    let settings_generation = *self.periodic_settings_generation.borrow();
-                    clock_poll_in_flight = true;
-                    let this = self.clone();
-                    tokio::spawn(async move {
-                        let expected_session = session_id.clone();
-                        let result = this.game_state.run(move |game| game.game_clock(&expected_session)).await;
-                        if let Err(error) = this.report_game_clock_observed(
-                            generation, session_id, settings_generation, result,
-                        ) {
-                            tracing::error!(%error, "Could not report game clock observation");
-                        }
-                    });
                 },
                 _ = sleep_until(flush_at.unwrap_or(check_at)), if restoring_chat.is_none() && clearing.is_none() && flush_at.is_some() => {
                     self.dispatch(chat_session::ChatEvent::FlushDue);
@@ -1429,20 +1512,6 @@ impl CompanionApp {
         self.lifecycle_generation.load(Ordering::Relaxed) == request.generation
             && self.lifecycle.borrow().state == LifecycleState::MapLoaded
             && self.lifecycle.borrow().session_id.as_deref() == Some(&request.session_id)
-    }
-
-    fn game_clock_observation_is_current(
-        &self,
-        generation: u64,
-        session_id: &str,
-        settings_generation: u64,
-    ) -> bool {
-        let lifecycle = self.lifecycle.borrow();
-        self.lifecycle_generation.load(Ordering::Relaxed) == generation
-            && lifecycle.state == LifecycleState::MapLoaded
-            && lifecycle.session_id.as_deref() == Some(session_id)
-            && self.periodic_turns_enabled()
-            && *self.periodic_settings_generation.borrow() == settings_generation
     }
 
     async fn handle_external_event(self: &Arc<Self>, item: ExternalEvent) {
@@ -1504,11 +1573,39 @@ impl CompanionApp {
                     tracing::warn!("Discarded a game report from an obsolete fortress session.");
                 }
             }
+            ExternalEvent::PeriodicCheckDue {
+                session_id,
+                revision,
+                game_date,
+            } => {
+                self.update_session(|session, context| {
+                    let lifecycle = self.lifecycle.borrow();
+                    let settings = self.checkin_settings.borrow();
+                    let current = lifecycle.state == LifecycleState::MapLoaded
+                        && lifecycle.session_id.as_deref() == Some(&session_id)
+                        && settings.as_ref().is_some_and(|active| {
+                            active.session_id == session_id
+                                && active.settings.revision == revision
+                                && active.settings.interval.is_some()
+                        });
+                    if current {
+                        (
+                            (),
+                            session.handle(
+                                context,
+                                chat_session::ChatEvent::PeriodicCheckDue { game_date },
+                            ),
+                        )
+                    } else {
+                        tracing::debug!("Discarded an obsolete periodic check-in.");
+                        ((), Vec::new())
+                    }
+                });
+            }
             ExternalEvent::ChatStateSaveRequested(_)
             | ExternalEvent::ChatStateSaved { .. }
             | ExternalEvent::ClearChatData { .. }
-            | ExternalEvent::ChatDataCleared { .. }
-            | ExternalEvent::GameClockObserved { .. } => {
+            | ExternalEvent::ChatDataCleared { .. } => {
                 unreachable!("chat save events are coordinated by the worker loop")
             }
         }

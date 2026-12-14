@@ -9,6 +9,7 @@ dfhack.dfcompanion_session_state = dfhack.dfcompanion_session_state
 local session_state = dfhack.dfcompanion_session_state
 local CHAT_STATE_KEY = 'dfcompanion/chat'
 local FORTRESS_PERSONA_KEY = 'dfcompanion/persona'
+local CHECKIN_STATE_KEY = 'dfcompanion/checkin'
 local INVALID_PERSONA_ID = 'invalid-persona-selection'
 -- Version 4 adds an uncompressed knowledge_versions entry. Version 3 split
 -- history and notes; versions 1 and 2 stored them together.
@@ -133,6 +134,44 @@ local function save_fortress_persona(expected_session, persona_id)
     return 'true'
 end
 
+local function validate_checkin_state(state)
+    if type(state) ~= 'table' or state.version ~= 1
+        or type(state.revision) ~= 'number' or state.revision < 0
+        or state.revision % 1 ~= 0 or state.revision > 2147483647 then
+        error('Saved check-in settings are invalid.')
+    end
+    if state.interval == nil then
+        if state.next_due ~= nil or state.pending_date ~= nil or state.pending_tick ~= nil then
+            error('Disabled check-in settings contain pending work.')
+        end
+    elseif type(state.interval) ~= 'number' or state.interval < 1
+        or state.interval % 1 ~= 0 or state.interval > 2147483647
+        or type(state.next_due) ~= 'number' or state.next_due < 0
+        or state.next_due % 1 ~= 0
+        or (state.pending_date ~= nil and
+            (type(state.pending_date) ~= 'string' or state.pending_date == ''))
+        or (state.pending_date == nil) ~= (state.pending_tick == nil)
+        or (state.pending_tick ~= nil and
+            (type(state.pending_tick) ~= 'number' or state.pending_tick < 0
+                or state.pending_tick % 1 ~= 0)) then
+        error('Saved check-in settings are invalid.')
+    end
+end
+
+local function load_checkin_state()
+    require_chat_site()
+    local raw = dfhack.persistent.getSiteDataString(CHECKIN_STATE_KEY)
+    if not raw then return {version = 1, revision = 0} end
+    local state = json.decode(raw)
+    validate_checkin_state(state)
+    return state
+end
+
+local function save_checkin_state(state)
+    require_chat_site()
+    validate_checkin_state(state)
+    dfhack.persistent.saveSiteData(CHECKIN_STATE_KEY, state)
+end
 -- Probe for the session guard in rpc.dfcompanion: once the facade has verified
 -- the caller's session, this just succeeds. AI tools call it first so that
 -- every tool is session-checked, including those that use only DFHack's native
@@ -367,12 +406,14 @@ local function lifecycle_state()
     if map_loaded then
         name = fortress_name()
     end
+    local checkin = map_loaded and load_checkin_state() or nil
     return json.encode({
         world_loaded = dfhack.isWorldLoaded(),
         map_loaded = map_loaded,
         fortress_name = name,
         session_id = map_loaded and current_session() or nil,
         fortress_persona_id = map_loaded and fortress_persona_id() or nil,
+        checkin = checkin and {interval = checkin.interval, revision = checkin.revision} or nil,
     })
 end
 
@@ -396,6 +437,8 @@ return {
     load_chat_state = load_chat_state,
     save_chat_state = save_chat_state,
     save_fortress_persona = save_fortress_persona,
+    load_checkin_state = load_checkin_state,
+    save_checkin_state = save_checkin_state,
     chat_data_summary = chat_data_summary,
     clear_chat_data = clear_chat_data,
     load_enabled_state = load_enabled_state,

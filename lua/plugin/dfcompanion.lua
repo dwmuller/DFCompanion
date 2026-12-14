@@ -61,6 +61,10 @@ local SESSION_MISMATCH = 'session_mismatch'
 local SESSION_RETRY_FRAMES = 30
 local MAX_SESSION_RETRIES = 10
 local STATE_KEY = 'dfcompanion'
+local CHECKIN_NAME = 'periodic-checkin'
+local TICKS_PER_DAY = 1200
+local TICKS_PER_YEAR = 403200
+local CHECKIN_RETRY_FRAMES = 300
 -- Prefix of this script's own announcements, so they are never forwarded.
 local MESSAGE_PREFIX = 'DFCompanion:'
 
@@ -183,6 +187,144 @@ local function submit_lifecycle(payload)
     end
 end
 
+-- Named game-time timers are invalidated on script reload and fortress unload.
+dfhack.dfcompanion_scheduled_events = dfhack.dfcompanion_scheduled_events or {}
+local scheduler = dfhack.dfcompanion_scheduled_events
+scheduler.generation = (scheduler.generation or 0) + 1
+scheduler.events = {}
+scheduler.retry = nil
+
+local function game_tick()
+    return df.global.cur_year * TICKS_PER_YEAR + df.global.cur_year_tick
+end
+
+local function cancel_game_event(name)
+    local event = scheduler.events[name]
+    scheduler.events[name] = nil
+    if event and event.timer then dfhack.timeout_active(event.timer, nil) end
+end
+
+-- The deadline is measured in calendar ticks; chunking keeps DFHack's native
+-- timer arithmetic bounded and also accommodates deadlines restored from saves.
+local function schedule_game_event(name, deadline, interval, callback)
+    cancel_game_event(name)
+    local event = {deadline = deadline, interval = interval, callback = callback}
+    scheduler.events[name] = event
+    local function arm()
+        local delay = math.max(1, math.min(TICKS_PER_DAY, event.deadline - game_tick()))
+        event.timer = dfhack.timeout(delay, 'ticks', function()
+            if scheduler.events[name] ~= event then return end
+            event.timer = nil
+            local now = game_tick()
+            if now < event.deadline then
+                arm()
+                return
+            end
+            if event.interval then
+                event.deadline = event.deadline
+                    + (math.floor((now - event.deadline) / event.interval) + 1) * event.interval
+                arm()
+            else
+                scheduler.events[name] = nil
+            end
+            event.callback(now, event.deadline)
+        end)
+        if not event.timer then
+            scheduler.events[name] = nil
+            error('Could not schedule game-time event ' .. name .. '.')
+        end
+    end
+    arm()
+end
+
+local retry_checkin
+local function schedule_checkin_retry(session, revision)
+    if scheduler.retry then return end
+    local generation = scheduler.generation
+    local timer
+    timer = dfhack.timeout(CHECKIN_RETRY_FRAMES, 'frames', function()
+        if scheduler.generation ~= generation or scheduler.retry ~= timer then return end
+        scheduler.retry = nil
+        if lifecycle.current_session() == session then retry_checkin(session, revision) end
+    end)
+    if not timer then error('Could not schedule check-in delivery retry.') end
+    scheduler.retry = timer
+end
+
+retry_checkin = function(session, revision)
+    local state = lifecycle.load_checkin_state()
+    if lifecycle.current_session() ~= session or state.revision ~= revision
+        or not state.interval or not state.pending_date then return end
+    local ok, status, result = pcall(http_post, '/api/plugin/checkin', json.encode({
+        date = state.pending_date,
+        tick = state.pending_tick,
+        revision = state.revision,
+    }, {pretty = false}))
+    if ok and result and result.status == 'accepted' then
+        state.pending_date = nil
+        state.pending_tick = nil
+        lifecycle.save_checkin_state(state)
+        return
+    end
+    dfhack.printerr(MESSAGE_PREFIX .. ' could not deliver a check-in; retrying: '
+        .. tostring(ok and (result and result.message or status) or status))
+    schedule_checkin_retry(session, revision)
+end
+
+local function restore_checkin_schedule()
+    cancel_game_event(CHECKIN_NAME)
+    scheduler.retry = nil
+    local session = lifecycle.current_session()
+    local state = lifecycle.load_checkin_state()
+    if not state.interval then return end
+    local revision = state.revision
+    schedule_game_event(CHECKIN_NAME, state.next_due, state.interval, function(now, next_due)
+        local current = lifecycle.load_checkin_state()
+        if lifecycle.current_session() ~= session or current.revision ~= revision
+            or not current.interval then return end
+        current.next_due = next_due
+        current.pending_date = rpc.game_date()
+        current.pending_tick = now
+        lifecycle.save_checkin_state(current)
+        retry_checkin(session, revision)
+    end)
+    if state.pending_date then retry_checkin(session, revision) end
+end
+
+function setCheckinInterval(expected_session, interval)
+    lifecycle.require_session(expected_session)
+    if interval == '' then
+        interval = nil
+    else
+        interval = tonumber(interval)
+        if not interval or interval < 1 or interval % 1 ~= 0 or interval > 2147483647 then
+            error('Check-in interval must be a positive number of game ticks.')
+        end
+    end
+    local state = lifecycle.load_checkin_state()
+    if state.interval ~= interval then
+        if state.revision >= 2147483647 then error('Check-in revision exhausted.') end
+        local previous = state
+        state = {
+            version = 1,
+            revision = state.revision + 1,
+            interval = interval,
+            next_due = interval and (game_tick() + interval) or nil,
+        }
+        lifecycle.save_checkin_state(state)
+        local ok, err = pcall(restore_checkin_schedule)
+        if not ok then
+            lifecycle.save_checkin_state(previous)
+            local restored, restore_error = pcall(restore_checkin_schedule)
+            if not restored then
+                error('Could not restore the previous check-in schedule: ' .. tostring(restore_error)
+                    .. '; original error: ' .. tostring(err))
+            end
+            error(err)
+        end
+    end
+    return json.encode({interval = state.interval, revision = state.revision}, {pretty = false})
+end
 local function is_session_mismatch(err)
     return tostring(err):find(SESSION_MISMATCH, 1, true) ~= nil
 end
@@ -437,6 +579,8 @@ end
 
 local function on_lifecycle_change(state)
     if state == SC_MAP_UNLOADED then
+        cancel_game_event(CHECKIN_NAME)
+        scheduler.retry = nil
         lifecycle.clear_session()
         event_retry_timer = nil
         lifecycle_retry_timer = nil
@@ -457,6 +601,10 @@ local function on_lifecycle_change(state)
         event_retry_count = 0
         lifecycle_retry_count = 0
         restore_enabled_state()
+        local ok, err = pcall(restore_checkin_schedule)
+        if not ok then
+            dfhack.printerr(MESSAGE_PREFIX .. ' could not restore check-in schedule: ' .. tostring(err))
+        end
     end
     if state == SC_WORLD_LOADED or state == SC_WORLD_UNLOADED
         or state == SC_MAP_LOADED or state == SC_MAP_UNLOADED then
@@ -505,6 +653,10 @@ if dfhack.world.isFortressMode() and dfhack.isSiteLoaded() then
             dfhack.onStateChange[STATE_KEY] = nil
             eventful.onReport[STATE_KEY] = nil
         end
+    end
+    local ok, err = pcall(restore_checkin_schedule)
+    if not ok then
+        dfhack.printerr(MESSAGE_PREFIX .. ' could not restore check-in schedule: ' .. tostring(err))
     end
 else
     enabled = nil

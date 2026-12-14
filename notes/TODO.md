@@ -9,6 +9,9 @@ improving maintainability or comprehension of the code. As other items get
 accepted and thought through, they may get broken down into items here to
 prepare underlying infrastructure.
 
+- Investigate non-blocking plugin-to-Companion delivery. DFHack's Lua socket
+  connection is synchronous and cannot be given a timeout before connecting,
+  so an unresponsive local service can delay the game.
 - ? Investigate storing global DFCompanion configuration in DFHack's
   `dfhack-config` via its Lua API. Consider startup and editing without a
   running game, multiple DF installations, portability, and failure handling.

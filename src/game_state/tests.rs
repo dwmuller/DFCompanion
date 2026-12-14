@@ -339,6 +339,7 @@ fn should_parse_lifecycle_snapshot_when_no_fortress_site_is_loaded() {
 #[test]
 fn should_reject_loaded_lifecycle_when_session_is_missing() {
     let snapshot = LifecycleSnapshot {
+        checkin: None,
         world_loaded: true,
         map_loaded: true,
         fortress_name: "Bridgedmine".to_owned(),
