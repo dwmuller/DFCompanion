@@ -22,6 +22,7 @@ use crate::{ai, ai_config, ai_tools, chat_commands};
 pub(crate) use crate::chat_session::ChatState;
 
 const EVENT_QUEUE_CAPACITY: usize = 50;
+const INTERACTIVE_BURST_LIMIT: usize = 8;
 /// How often to re-check the game's loading state when no state-change push
 /// arrives, so the state stays current even if the companion starts mid-game.
 const LIFECYCLE_POLL_INTERVAL: Duration = Duration::from_secs(20);
@@ -103,18 +104,34 @@ pub(crate) struct ActiveCheckinSettings {
 
 #[derive(Clone)]
 struct EventQueue {
+    interactive_tx: mpsc::Sender<ExternalEvent>,
     queue_tx: mpsc::Sender<ExternalEvent>,
     lifecycle_tx: mpsc::UnboundedSender<ExternalEvent>,
 }
 
 impl EventQueue {
     fn new(
+        interactive_tx: mpsc::Sender<ExternalEvent>,
         queue_tx: mpsc::Sender<ExternalEvent>,
         lifecycle_tx: mpsc::UnboundedSender<ExternalEvent>,
     ) -> Self {
         Self {
+            interactive_tx,
             queue_tx,
             lifecycle_tx,
+        }
+    }
+
+    fn try_send_interactive(&self, item: ExternalEvent) -> Result<(), String> {
+        match self.interactive_tx.try_send(item) {
+            Ok(()) => Ok(()),
+            Err(mpsc::error::TrySendError::Full(_)) => Err(format!(
+                "The interactive event queue is full (capacity {}), failed to send.",
+                self.interactive_tx.max_capacity()
+            )),
+            Err(mpsc::error::TrySendError::Closed(_)) => {
+                Err("The interactive event queue is closed, failed to send.".to_owned())
+            }
         }
     }
 
@@ -135,6 +152,7 @@ impl EventQueue {
     fn try_send(&self, item: ExternalEvent) -> Result<(), String> {
         match item {
             ExternalEvent::Lifecycle(event) => self.try_send_lifecycle(event),
+            item @ ExternalEvent::UserInput(_) => self.try_send_interactive(item),
             item @ (ExternalEvent::ChatStateLoaded { .. }
             | ExternalEvent::ClearChatData { .. }
             | ExternalEvent::ChatDataCleared { .. }
@@ -239,6 +257,7 @@ fn prepare_knowledge_baseline(
 /// queue.
 pub struct CompanionApp {
     queue_tx: EventQueue,
+    interactive_event_receiver: Mutex<Option<mpsc::Receiver<ExternalEvent>>>,
     normal_event_receiver: Mutex<Option<mpsc::Receiver<ExternalEvent>>>,
     lifecycle_event_receiver: Mutex<Option<mpsc::UnboundedReceiver<ExternalEvent>>>,
     notifier: Notifier,
@@ -288,9 +307,10 @@ impl CompanionApp {
         history: NotificationHistory,
         knowledge: Arc<crate::knowledge::KnowledgeBase>,
     ) -> Arc<Self> {
+        let (interactive_tx, interactive_rx) = mpsc::channel(EVENT_QUEUE_CAPACITY);
         let (queue_tx, queue_rx) = mpsc::channel(EVENT_QUEUE_CAPACITY);
         let (lifecycle_tx, lifecycle_rx) = mpsc::unbounded_channel();
-        let event_queue = EventQueue::new(queue_tx, lifecycle_tx);
+        let event_queue = EventQueue::new(interactive_tx, queue_tx, lifecycle_tx);
         // `history` is passed in directly.
         let notifier = Notifier::new(history.clone());
         let lifecycle = watch::channel(LifecycleStatus::default()).0;
@@ -298,6 +318,7 @@ impl CompanionApp {
         let ai = ai::AiRuntime::with_knowledge(configurations, game_state.clone(), knowledge);
         Arc::new(Self {
             queue_tx: event_queue.clone(),
+            interactive_event_receiver: Mutex::new(Some(interactive_rx)),
             normal_event_receiver: Mutex::new(Some(queue_rx)),
             lifecycle_event_receiver: Mutex::new(Some(lifecycle_rx)),
             notifier,
@@ -434,7 +455,7 @@ impl CompanionApp {
 
     pub(crate) fn submit_user_input(&self, text: String) -> Result<(), String> {
         self.queue_tx
-            .try_send_normal(ExternalEvent::UserInput(text))
+            .try_send_interactive(ExternalEvent::UserInput(text))
     }
 
     pub(crate) fn clear_chat_data(
@@ -1200,6 +1221,15 @@ impl CompanionApp {
     /// message, so a broken configuration cannot flood the chat or burn
     /// requests.
     pub async fn run_companion_worker(self: Arc<CompanionApp>) {
+        let mut interactive_rx = match self.interactive_event_receiver.lock().unwrap().take() {
+            Some(receiver) => receiver,
+            None => {
+                tracing::error!(
+                    "Could not start companion worker because no interactive event receiver is available"
+                );
+                return;
+            }
+        };
         let mut normal_rx = match self.normal_event_receiver.lock().unwrap().take() {
             Some(receiver) => receiver,
             None => {
@@ -1226,6 +1256,7 @@ impl CompanionApp {
         let mut clearing: Option<PendingChatClear> = None;
         let mut deferred_checkin: Option<ExternalEvent> = None;
         let mut deferred_urgent: Option<ExternalEvent> = None;
+        let mut interactive_burst = 0;
         loop {
             if restoring_chat.is_none()
                 && clearing.is_none()
@@ -1270,6 +1301,9 @@ impl CompanionApp {
                             if !restoring_chat.as_ref().is_some_and(|restore| restore.session_id == session_id) {
                                 let mut dropped = 0;
                                 while normal_rx.try_recv().is_ok() {
+                                    dropped += 1;
+                                }
+                                while interactive_rx.try_recv().is_ok() {
                                     dropped += 1;
                                 }
                                 debug!(dropped, "Dropped queued external events for a new fortress");
@@ -1466,20 +1500,37 @@ impl CompanionApp {
                     },
                     None => break,
                 },
+                item = interactive_rx.recv(), if restoring_chat.is_none() && clearing.is_none()
+                    && (interactive_burst < INTERACTIVE_BURST_LIMIT || normal_rx.is_empty()) => match item {
+                    Some(item) => {
+                        interactive_burst = if normal_rx.is_empty() {
+                            0
+                        } else {
+                            interactive_burst + 1
+                        };
+                        self.handle_external_event(item).await;
+                    }
+                    None => break,
+                },
                 item = normal_rx.recv(), if restoring_chat.is_none() && clearing.is_none() => match item {
                     Some(item @ ExternalEvent::PeriodicCheckDue { .. })
                         if self.lifecycle.borrow().state == LifecycleState::Unreachable => {
+                            interactive_burst = 0;
                             deferred_checkin = Some(item);
                         }
                     Some(ExternalEvent::UrgentAnnouncement { session_id, id })
                         if self.lifecycle.borrow().state == LifecycleState::Unreachable => {
+                            interactive_burst = 0;
                             match &mut deferred_urgent {
                                 Some(ExternalEvent::UrgentAnnouncement { session_id: previous_session, id: previous_id })
                                     if previous_session == &session_id => *previous_id = (*previous_id).max(id),
                                 _ => deferred_urgent = Some(ExternalEvent::UrgentAnnouncement { session_id, id }),
                             }
                         }
-                    Some(item) => self.handle_external_event(item).await,
+                    Some(item) => {
+                        interactive_burst = 0;
+                        self.handle_external_event(item).await;
+                    }
                     None => break,
                 },
                 changed = knowledge_changed.changed(), if restoring_chat.is_none() && clearing.is_none()

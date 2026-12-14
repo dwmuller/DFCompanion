@@ -11,6 +11,7 @@ pub(crate) fn new_for_test() -> Arc<CompanionApp> {
 }
 
 async fn test_recv_event(app: &CompanionApp) -> Option<ExternalEvent> {
+    let mut interactive = app.interactive_event_receiver.lock().unwrap().take()?;
     let mut normal = app.normal_event_receiver.lock().unwrap().take()?;
     let mut lifecycle = app.lifecycle_event_receiver.lock().unwrap().take()?;
     let lifecycle_open = !lifecycle.is_closed();
@@ -23,14 +24,22 @@ async fn test_recv_event(app: &CompanionApp) -> Option<ExternalEvent> {
                 normal.recv().await
             }
         },
+        item = interactive.recv() => item,
         item = normal.recv() => item,
     };
+    *app.interactive_event_receiver.lock().unwrap() = Some(interactive);
     *app.normal_event_receiver.lock().unwrap() = Some(normal);
     *app.lifecycle_event_receiver.lock().unwrap() = Some(lifecycle);
     event
 }
 
 fn test_try_recv_event(app: &CompanionApp) -> Result<ExternalEvent, mpsc::error::TryRecvError> {
+    let mut interactive = app
+        .interactive_event_receiver
+        .lock()
+        .unwrap()
+        .take()
+        .ok_or(mpsc::error::TryRecvError::Empty)?;
     let mut normal = app
         .normal_event_receiver
         .lock()
@@ -45,18 +54,24 @@ fn test_try_recv_event(app: &CompanionApp) -> Result<ExternalEvent, mpsc::error:
         .ok_or(mpsc::error::TryRecvError::Empty)?;
     let event = match lifecycle.try_recv() {
         Ok(event) => Ok(event),
-        Err(mpsc::error::TryRecvError::Empty) => normal.try_recv(),
+        Err(mpsc::error::TryRecvError::Empty) => match interactive.try_recv() {
+            Err(mpsc::error::TryRecvError::Empty) => normal.try_recv(),
+            result => result,
+        },
         Err(error) => Err(error),
     };
+    *app.interactive_event_receiver.lock().unwrap() = Some(interactive);
     *app.normal_event_receiver.lock().unwrap() = Some(normal);
     *app.lifecycle_event_receiver.lock().unwrap() = Some(lifecycle);
     event
 }
 
 pub(crate) fn test_pending_event_count(app: &CompanionApp) -> usize {
+    let interactive = app.interactive_event_receiver.lock().unwrap();
     let normal = app.normal_event_receiver.lock().unwrap();
     let lifecycle = app.lifecycle_event_receiver.lock().unwrap();
-    normal.as_ref().map_or(0, mpsc::Receiver::len)
+    interactive.as_ref().map_or(0, mpsc::Receiver::len)
+        + normal.as_ref().map_or(0, mpsc::Receiver::len)
         + lifecycle.as_ref().map_or(0, mpsc::UnboundedReceiver::len)
 }
 
@@ -560,10 +575,11 @@ async fn should_discard_a_queued_urgent_announcement_when_its_session_is_obsolet
 }
 
 #[tokio::test]
-async fn a_new_fortress_event_preempts_and_clears_the_full_normal_queue() {
+async fn a_new_fortress_event_preempts_and_clears_both_full_input_queues() {
     let app = crate::app::tests::new_for_test();
     for i in 0..EVENT_QUEUE_CAPACITY {
         app.submit_user_input(format!("stale {i}")).unwrap();
+        app.queue_tx.try_send_normal(sample_event()).unwrap();
     }
     app.queue_tx
         .try_send_lifecycle(LifecycleEvent::Snapshot(LifecycleSnapshot {
@@ -605,6 +621,7 @@ async fn a_new_fortress_event_preempts_and_clears_the_full_normal_queue() {
         if app.pending_user_message_count() == 1 {
             break;
         }
+        assert_eq!(app.pending_report_count(), 0);
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
     app.queue_tx
@@ -1858,6 +1875,71 @@ fn should_clear_checkin_settings_when_a_different_session_omits_them() {
 }
 
 #[tokio::test]
+async fn should_prioritize_player_input_without_starving_queued_announcements() {
+    use tracing_subscriber::prelude::*;
+
+    let app = new_for_test();
+    let config = app
+        .ai
+        .configurations
+        .create(
+            "test config",
+            genai::adapter::AdapterKind::OpenAI,
+            "test-model",
+            "http://localhost/",
+            "Test persona.",
+        )
+        .unwrap();
+    app.ai.configurations.set_active(Some(&config.id)).unwrap();
+    app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
+    app.set_event_turns(true);
+    app.set_paused(true);
+    app.submit_urgent_announcement("a", 42).unwrap();
+    for i in 0..INTERACTIVE_BURST_LIMIT + 2 {
+        app.submit_user_input(format!("message {i}")).unwrap();
+    }
+
+    let layer = crate::user_events::UserEventLayer::new(Notifier::new(app.history.clone()))
+        .with_filter(tracing_subscriber::filter::LevelFilter::DEBUG);
+    let subscriber = tracing_subscriber::registry().with(layer);
+    let _guard = tracing::subscriber::set_default(subscriber);
+    let worker = tokio::spawn(app.clone().run_companion_worker());
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if app.pending_user_message_count() == INTERACTIVE_BURST_LIMIT + 2
+                && app.pending_report_count() == 1
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("queued work should be processed");
+    worker.abort();
+
+    let messages = app.history.subscribe_from(None).backlog;
+    let urgent = messages
+        .iter()
+        .position(|(_, message)| message.text.contains("after urgent announcement"))
+        .expect("urgent announcement should be processed");
+    let preceding_users = messages[..urgent]
+        .iter()
+        .filter(|(_, message)| message.kind == DisplayMessageKind::User)
+        .count();
+    assert_eq!(preceding_users, INTERACTIVE_BURST_LIMIT);
+}
+
+#[test]
+fn should_accept_player_input_when_the_game_signal_queue_is_full() {
+    let app = new_for_test();
+    for _ in 0..EVENT_QUEUE_CAPACITY {
+        app.queue_tx.try_send_normal(sample_event()).unwrap();
+    }
+    assert!(app.submit_user_input("question".into()).is_ok());
+}
+
+#[tokio::test]
 async fn should_validate_and_enqueue_urgent_announcement_signals() {
     let app = crate::app::tests::new_for_test();
     app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
@@ -1916,8 +1998,8 @@ async fn should_reject_urgent_announcement_from_an_obsolete_session() {
 async fn should_reject_urgent_announcement_when_the_queue_is_full() {
     let app = new_for_test();
     app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
-    for i in 0..EVENT_QUEUE_CAPACITY {
-        app.submit_user_input(format!("filler {i}")).unwrap();
+    for _ in 0..EVENT_QUEUE_CAPACITY {
+        app.queue_tx.try_send_normal(sample_event()).unwrap();
     }
     let response = crate::web::router(app.clone())
         .oneshot(

@@ -46,11 +46,12 @@ a companion worker, and a lifecycle poller. The service binds to
 separate endpoints for the DFHack `dfcompanion` plugin's reports and lifecycle
 updates.
 
-`CompanionApp` owns the shared application state and event ingress. User
-messages and game reports use a bounded FIFO queue (capacity 50), while
-lifecycle and persistence control events use a priority channel. The worker
-handles all of these in one loop. A newly loaded fortress preempts and clears
-older normal input, resets fortress-scoped state, and pauses normal consumption
+`CompanionApp` owns the shared application state and event ingress. Player
+messages and game signals use separate bounded FIFO queues (capacity 50 each),
+while lifecycle and persistence control events use a priority channel. The
+worker prefers player input but handles a waiting game signal after at most eight
+player inputs. A newly loaded fortress preempts and clears both input queues,
+resets fortress-scoped state, and pauses input consumption
 until saved chat state has been loaded. The DFHack plugin pauses the game and
 alerts the player if a report cannot be delivered, rather than silently losing
 it.
