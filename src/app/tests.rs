@@ -650,6 +650,13 @@ async fn should_discard_a_queued_urgent_announcement_when_its_session_is_obsolet
 #[tokio::test]
 async fn a_new_fortress_event_preempts_and_clears_both_full_input_queues() {
     let app = crate::app::tests::new_for_test();
+    let mut notifications = app.history.subscribe(None).1;
+    app.update_lifecycle(
+        true,
+        true,
+        Some("Old fortress".to_owned()),
+        Some("old-session".to_owned()),
+    );
     for i in 0..EVENT_QUEUE_CAPACITY {
         app.submit_user_input(format!("stale {i}")).unwrap();
         app.queue_tx.try_send_normal(sample_event()).unwrap();
@@ -659,15 +666,15 @@ async fn a_new_fortress_event_preempts_and_clears_both_full_input_queues() {
             checkin: None,
             world_loaded: true,
             map_loaded: true,
-            fortress_name: "Bridgedmine".to_owned(),
-            session_id: Some("a".to_owned()),
+            fortress_name: "New fortress".to_owned(),
+            session_id: Some("new-session".to_owned()),
             fortress_persona_id: None,
         }))
         .unwrap();
     let worker = tokio::spawn(app.clone().run_companion_worker());
 
     for _ in 0..100 {
-        if app.lifecycle().state == LifecycleState::MapLoaded {
+        if app.lifecycle().session_id.as_deref() == Some("new-session") {
             break;
         }
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
@@ -679,16 +686,20 @@ async fn a_new_fortress_event_preempts_and_clears_both_full_input_queues() {
             app.pending_user_message_count(),
             app.pending_report_count(),
         ),
-        (Some("a".to_owned()), 0, 0)
+        (Some("new-session".to_owned()), 0, 0)
     );
+    let warning = recv_kind(&mut notifications, DisplayMessageKind::Warning).await;
+    assert!(warning.text.contains("stale 0"));
+    assert!(warning.text.contains("was not processed"));
 
     app.queue_tx
-        .try_send_chat_state_loaded(1, "a".to_owned(), Ok(None))
+        .try_send_chat_state_loaded(1, "new-session".to_owned(), Ok(None))
         .unwrap();
     app.queue_tx
-        .try_send(ExternalEvent::UserInput(
-            "pending in first session".to_owned(),
-        ))
+        .try_send(ExternalEvent::UserInput {
+            text: "pending in first session".to_owned(),
+            session_id: Some("new-session".to_owned()),
+        })
         .unwrap();
     for _ in 0..100 {
         if app.pending_user_message_count() == 1 {
@@ -712,14 +723,17 @@ async fn a_new_fortress_event_preempts_and_clears_both_full_input_queues() {
             checkin: None,
             world_loaded: true,
             map_loaded: true,
-            fortress_name: "Bridgedmine".to_owned(),
-            session_id: Some("a".to_owned()),
+            fortress_name: "New fortress".to_owned(),
+            session_id: Some("new-session".to_owned()),
             fortress_persona_id: None,
         }))
         .unwrap();
+    app.queue_tx
+        .try_send_chat_state_loaded(2, "new-session".to_owned(), Ok(None))
+        .unwrap();
     for _ in 0..100 {
         if app.lifecycle().state == LifecycleState::MapLoaded
-            && app.pending_user_message_count() == 0
+            && app.pending_user_message_count() == 1
         {
             break;
         }
@@ -727,8 +741,57 @@ async fn a_new_fortress_event_preempts_and_clears_both_full_input_queues() {
     }
     assert_eq!(
         (app.lifecycle().state, app.pending_user_message_count()),
-        (LifecycleState::MapLoaded, 0)
+        (LifecycleState::MapLoaded, 1)
     );
+    worker.abort();
+}
+
+#[tokio::test]
+async fn should_report_and_discard_queued_input_when_its_fortress_changes() {
+    let app = crate::app::tests::new_for_test();
+    app.update_lifecycle(
+        true,
+        true,
+        Some("Old fortress".to_owned()),
+        Some("old-session".to_owned()),
+    );
+    app.set_paused(true);
+    app.handle_external_event(ExternalEvent::UserInput {
+        text: "What happened before the transition?".to_owned(),
+        session_id: Some("old-session".to_owned()),
+    })
+    .await;
+    app.submit_user_input("What happened to the old fortress?".to_owned())
+        .unwrap();
+    app.observe_lifecycle(LifecycleSnapshot {
+        checkin: None,
+        world_loaded: true,
+        map_loaded: true,
+        fortress_name: "New fortress".to_owned(),
+        session_id: Some("new-session".to_owned()),
+        fortress_persona_id: None,
+    })
+    .unwrap();
+    app.report_chat_state_loaded(1, "new-session".to_owned(), Ok(None))
+        .unwrap();
+
+    let mut notifications = app.history.subscribe(None).1;
+    let worker = tokio::spawn(app.clone().run_companion_worker());
+    let first_warning = recv_kind(&mut notifications, DisplayMessageKind::Warning).await;
+    let second_warning = recv_kind(&mut notifications, DisplayMessageKind::Warning).await;
+
+    let warnings = [first_warning.text, second_warning.text].join("\n");
+    assert!(
+        warnings.contains("What happened before the transition?"),
+        "{warnings}"
+    );
+    assert!(
+        warnings.contains("What happened to the old fortress?"),
+        "{warnings}"
+    );
+    assert!(warnings.contains("was not processed"));
+    assert_eq!(app.lifecycle().session_id.as_deref(), Some("new-session"));
+    assert_eq!(app.pending_user_message_count(), 0);
     worker.abort();
 }
 
@@ -834,12 +897,13 @@ async fn should_send_restored_orientation_when_resuming_a_paused_companion() {
     );
 
     app.set_paused(false);
+    // Note that body is a JSON string representation of the message received.
     let body = tokio::time::timeout(std::time::Duration::from_secs(5), received.recv())
         .await
         .expect("orientation should be sent after resuming")
         .unwrap()
         .to_string();
-    assert!(body.contains(ORIENT_MESSAGE));
+    assert!(body.contains(&ORIENT_MESSAGE.to_string().replace("\n", "\\n")));
     assert!(body.contains("Preserved history."));
     assert!(body.contains("250-01-01:600"));
     assert!(body.contains("250-02-03:400"));
@@ -946,7 +1010,10 @@ async fn should_keep_inputs_queued_when_chat_restore_fails_until_retry_succeeds(
     let warning = recv_kind(&mut notifications, DisplayMessageKind::Warning).await;
     assert!(warning.text.contains("retry automatically"));
     app.queue_tx
-        .try_send(ExternalEvent::UserInput("Keep this message".to_owned()))
+        .try_send(ExternalEvent::UserInput {
+            text: "Keep this message".to_owned(),
+            session_id: Some("a".to_owned()),
+        })
         .unwrap();
     tokio::task::yield_now().await;
     assert_eq!(app.pending_user_message_count(), 0);
@@ -996,7 +1063,10 @@ async fn should_preserve_queued_inputs_when_same_fortress_reloads_during_restore
     let worker = tokio::spawn(app.clone().run_companion_worker());
     let _ = recv_kind(&mut notifications, DisplayMessageKind::Warning).await;
     app.queue_tx
-        .try_send(ExternalEvent::UserInput("Keep this message".to_owned()))
+        .try_send(ExternalEvent::UserInput {
+            text: "Keep this message".to_owned(),
+            session_id: Some("a".to_owned()),
+        })
         .unwrap();
     app.queue_tx
         .try_send_lifecycle(LifecycleEvent::Snapshot(LifecycleSnapshot {
@@ -1207,7 +1277,10 @@ async fn web_chat_input_is_enqueued_as_user_input() {
     assert!(String::from_utf8_lossy(&body).contains("hx-swap-oob"));
     assert_eq!(
         test_recv_event(&app).await.unwrap(),
-        ExternalEvent::UserInput("hello Companion".to_owned())
+        ExternalEvent::UserInput {
+            text: "hello Companion".to_owned(),
+            session_id: None,
+        }
     );
 }
 
@@ -1219,7 +1292,10 @@ async fn worker_runs_chat_commands_without_involving_the_ai() {
     let worker = tokio::spawn(app.clone().run_companion_worker());
     for text in ["/call no_such_tool a=1", "/bogus"] {
         queue_tx
-            .try_send(ExternalEvent::UserInput(text.to_owned()))
+            .try_send(ExternalEvent::UserInput {
+                text: text.to_owned(),
+                session_id: None,
+            })
             .unwrap();
     }
 
@@ -1255,9 +1331,10 @@ async fn player_note_commands_enqueue_the_combined_state_without_reusing_deleted
         Some("test-session".to_owned()),
     );
 
-    app.handle_external_event(ExternalEvent::UserInput(
-        "/remember Finish the west wall.".to_owned(),
-    ))
+    app.handle_external_event(ExternalEvent::UserInput {
+        text: "/remember Finish the west wall.".to_owned(),
+        session_id: Some("test-session".to_owned()),
+    })
     .await;
     let ExternalEvent::ChatStateSaveRequested(first_save) = test_try_recv_event(&app).unwrap()
     else {
@@ -1269,8 +1346,11 @@ async fn player_note_commands_enqueue_the_combined_state_without_reusing_deleted
         Some("Finish the west wall.")
     );
 
-    app.handle_external_event(ExternalEvent::UserInput("/forget n1".to_owned()))
-        .await;
+    app.handle_external_event(ExternalEvent::UserInput {
+        text: "/forget n1".to_owned(),
+        session_id: Some("test-session".to_owned()),
+    })
+    .await;
     let ExternalEvent::ChatStateSaveRequested(second_save) = test_try_recv_event(&app).unwrap()
     else {
         panic!("forget should request a save");
@@ -1317,7 +1397,10 @@ async fn pending_ai_inputs_carry_the_ids_of_their_notifications() {
         })
         .unwrap();
     queue_tx
-        .try_send(ExternalEvent::UserInput("hello".to_owned()))
+        .try_send(ExternalEvent::UserInput {
+            text: "hello".to_owned(),
+            session_id: Some("a".to_owned()),
+        })
         .unwrap();
     let (user_id, user) = recv_added(&mut notifications).await;
     assert_eq!(user.kind, DisplayMessageKind::User);
@@ -1343,7 +1426,10 @@ async fn inputs_are_pending_until_an_ai_turn_takes_them() {
     let queue_tx = app.queue_tx.clone();
     let worker = tokio::spawn(app.clone().run_companion_worker());
     queue_tx
-        .try_send(ExternalEvent::UserInput("hello".to_owned()))
+        .try_send(ExternalEvent::UserInput {
+            text: "hello".to_owned(),
+            session_id: None,
+        })
         .unwrap();
     let (user_id, _) = recv_added(&mut notifications).await;
 
@@ -1383,7 +1469,10 @@ async fn a_failed_turn_returns_its_inputs_to_pending() {
     let worker = tokio::spawn(app.clone().run_companion_worker());
     let mut chat_state = app.subscribe_chat_state();
     queue_tx
-        .try_send(ExternalEvent::UserInput("hello".to_owned()))
+        .try_send(ExternalEvent::UserInput {
+            text: "hello".to_owned(),
+            session_id: None,
+        })
         .unwrap();
 
     chat_state
@@ -1471,7 +1560,10 @@ async fn rollback_recovers_a_queued_request_then_rejects_the_same_target() {
     let mut notifications = app.history.subscribe(None).1;
     let worker = tokio::spawn(app.clone().run_companion_worker());
     app.queue_tx
-        .try_send(ExternalEvent::UserInput("hello".to_owned()))
+        .try_send(ExternalEvent::UserInput {
+            text: "hello".to_owned(),
+            session_id: None,
+        })
         .unwrap();
 
     let (id, _) = recv_added(&mut notifications).await;
@@ -1662,7 +1754,10 @@ async fn chat_without_api_key_retains_pending_context_after_failure() {
     let (_, mut notifications_rx) = app.history.subscribe(None);
     app.submit_urgent_announcement("a", 42).unwrap();
     app.queue_tx
-        .try_send(ExternalEvent::UserInput("What happened?".to_owned()))
+        .try_send(ExternalEvent::UserInput {
+            text: "What happened?".to_owned(),
+            session_id: Some("a".to_owned()),
+        })
         .unwrap();
     let worker = tokio::spawn(app.clone().run_companion_worker());
 

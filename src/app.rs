@@ -3,6 +3,7 @@ use std::sync::{
     Arc, Mutex,
 };
 use std::time::Duration;
+use std::{collections::VecDeque, iter};
 
 use tokio::sync::{mpsc, watch};
 use tokio::time::{sleep_until, Instant};
@@ -36,7 +37,10 @@ fortress, then give the player a brief greeting and summary of its situation.
 
 #[derive(Clone, Debug, PartialEq)]
 enum ExternalEvent {
-    UserInput(String),
+    UserInput {
+        text: String,
+        session_id: Option<String>,
+    },
     Orient,
     UrgentAnnouncement {
         session_id: String,
@@ -145,7 +149,7 @@ impl EventQueue {
     fn try_send(&self, item: ExternalEvent) -> Result<(), String> {
         match item {
             ExternalEvent::Lifecycle(event) => self.try_send_lifecycle(event),
-            item @ ExternalEvent::UserInput(_) => self.try_send_interactive(item),
+            item @ ExternalEvent::UserInput { .. } => self.try_send_interactive(item),
             item @ (ExternalEvent::ChatStateLoaded { .. }
             | ExternalEvent::ChatRestoreLifecycle { .. }
             | ExternalEvent::ChatStateSaveRequested(_)
@@ -439,8 +443,9 @@ impl CompanionApp {
     }
 
     pub(crate) fn submit_user_input(&self, text: String) -> Result<(), String> {
+        let session_id = self.lifecycle.borrow().session_id.clone();
         self.queue_tx
-            .try_send_interactive(ExternalEvent::UserInput(text))
+            .try_send_interactive(ExternalEvent::UserInput { text, session_id })
     }
 
     pub(crate) fn orient(&self) -> Result<(), String> {
@@ -1217,6 +1222,7 @@ impl CompanionApp {
         let mut deferred_urgent: Option<ExternalEvent> = None;
         // Retain the first non-signal encountered while collecting a batch.
         let mut pending_normal: Option<ExternalEvent> = None;
+        let mut pending_interactive = VecDeque::new();
         let mut interactive_burst = 0;
         loop {
             if restoring_chat.is_none()
@@ -1241,24 +1247,64 @@ impl CompanionApp {
                             }
                             item => item,
                         };
+                        let mut discarded_user_inputs = Vec::new();
                         if self.is_new_fortress_event(&item) {
                             let ExternalEvent::Lifecycle(LifecycleEvent::Snapshot(snapshot)) = &item else {
                                 unreachable!()
                             };
-                            let session_id = snapshot.session_id.clone().expect("new fortress has a session ID");
-                            if !restoring_chat.as_ref().is_some_and(|restore| restore.session_id == session_id) {
+                            let target_session_id = snapshot.session_id.clone().expect("new fortress has a session ID");
+                            let previous_session_id = self.lifecycle.borrow().session_id.clone();
+                            let pending_requests =
+                                self.session.lock().unwrap().pending_user_requests();
+                            if previous_session_id.as_deref()
+                                != Some(target_session_id.as_str())
+                            {
+                                discarded_user_inputs.extend(pending_requests);
+                            } else {
+                                for text in pending_requests.into_iter().rev() {
+                                    pending_interactive.push_front(ExternalEvent::UserInput {
+                                        text,
+                                        session_id: Some(target_session_id.clone()),
+                                    });
+                                }
+                            }
+                            if !restoring_chat.as_ref().is_some_and(|restore| restore.session_id == target_session_id) {
                                 let mut dropped = usize::from(pending_normal.take().is_some());
                                 while normal_rx.try_recv().is_ok() {
                                     dropped += 1;
                                 }
-                                while interactive_rx.try_recv().is_ok() {
-                                    dropped += 1;
+                                let mut queued_interactive: Vec<_> =
+                                    pending_interactive.drain(..).collect();
+                                queued_interactive.extend(iter::from_fn(|| {
+                                    interactive_rx.try_recv().ok()
+                                }));
+                                for queued in queued_interactive {
+                                    match queued {
+                                        ExternalEvent::UserInput { text, session_id }
+                                            if session_id.as_deref()
+                                                == Some(target_session_id.as_str()) =>
+                                        {
+                                            pending_interactive.push_back(ExternalEvent::UserInput {
+                                                text,
+                                                session_id,
+                                            });
+                                        }
+                                        ExternalEvent::UserInput { text, .. } => {
+                                            dropped += 1;
+                                            discarded_user_inputs.push(text);
+                                        }
+                                        _ => dropped += 1,
+                                    }
                                 }
-                                debug!(dropped, "Dropped queued external events for a new fortress");
+                                debug!(
+                                    dropped,
+                                        discarded_user_inputs = discarded_user_inputs.len(),
+                                    "Dropped queued external events for a new fortress"
+                                );
                             }
                             restoring_chat = Some(PendingChatRestore {
                                 generation: self.lifecycle_generation.load(Ordering::Relaxed) + 1,
-                                session_id,
+                                session_id: target_session_id,
                                 retry_at: None,
                                 warned: false,
                             });
@@ -1350,7 +1396,12 @@ impl CompanionApp {
                                     self.start_chat_save(save_id, request);
                                 }
                             }
-                            item => self.handle_external_event(item).await,
+                            item => {
+                                self.handle_external_event(item).await;
+                                for text in discarded_user_inputs {
+                                    self.notify_discarded_user_input(text);
+                                }
+                            }
                         }
                     },
                     None => break,
@@ -1362,7 +1413,12 @@ impl CompanionApp {
                         self.handle_external_event(item).await;
                     }
                 },
-                item = interactive_rx.recv(), if restoring_chat.is_none()
+                item = async {
+                    match pending_interactive.pop_front() {
+                        Some(item) => Some(item),
+                        None => interactive_rx.recv().await,
+                    }
+                }, if restoring_chat.is_none()
                     && (interactive_burst < INTERACTIVE_BURST_LIMIT || !normal_waiting) => match item {
                     Some(item) => {
                         interactive_burst = if !normal_waiting {
@@ -1371,8 +1427,9 @@ impl CompanionApp {
                             interactive_burst + 1
                         };
                         match item {
-                            ExternalEvent::UserInput(text)
+                            ExternalEvent::UserInput { text, session_id }
                                 if chat_commands::ChatCommand::parse(&text).is_none()
+                                    && self.user_input_is_current(&session_id)
                                     && self.lifecycle.borrow().state == LifecycleState::MapLoaded
                                     && pending_normal.is_none() => {
                                 let mut signals = Vec::new();
@@ -1470,6 +1527,19 @@ impl CompanionApp {
         self.lifecycle_generation.load(Ordering::Relaxed) == request.generation
             && self.lifecycle.borrow().state == LifecycleState::MapLoaded
             && self.lifecycle.borrow().session_id.as_deref() == Some(&request.session_id)
+    }
+
+    fn user_input_is_current(&self, session_id: &Option<String>) -> bool {
+        self.lifecycle.borrow().session_id.as_ref() == session_id.as_ref()
+    }
+
+    fn notify_discarded_user_input(&self, text: String) {
+        self.notifier.notify(DisplayMessage::new(
+            DisplayMessageKind::Warning,
+            format!(
+                "Your message was not processed because the fortress changed. Resend it if it is still relevant:\n\n{text}"
+            ),
+        ));
     }
 
     fn urgent_announcement_is_current(&self, session_id: &str, id: i64) -> bool {
@@ -1575,7 +1645,11 @@ impl CompanionApp {
             ExternalEvent::Orient => {
                 self.perform_orient();
             }
-            ExternalEvent::UserInput(text) => {
+            ExternalEvent::UserInput { text, session_id } => {
+                if !self.user_input_is_current(&session_id) {
+                    self.notify_discarded_user_input(text);
+                    return;
+                }
                 if let Some(command) = chat_commands::ChatCommand::parse(&text) {
                     self.notifier
                         .notify(DisplayMessage::new(DisplayMessageKind::Diagnostic, &text));

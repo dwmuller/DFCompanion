@@ -453,6 +453,16 @@ impl ChatSession {
         self.queue.iter().filter(|i| i.is_request()).count()
     }
 
+    pub(crate) fn pending_user_requests(&self) -> Vec<String> {
+        self.queue
+            .iter()
+            .filter_map(|input| match input {
+                AiInput::UserRequest { text, .. } => Some(text.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
     fn remove_queued_check_in(&mut self) {
         let in_flight = self
             .in_flight
