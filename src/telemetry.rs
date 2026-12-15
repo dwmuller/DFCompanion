@@ -37,7 +37,6 @@ pub(crate) enum CancellationCause {
     PlayerCancel,
     HiddenInputRemoved,
     Paused,
-    Clear,
     Rollback,
     FortressChanged,
 }

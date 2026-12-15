@@ -73,7 +73,7 @@ machinery rather than implementing a separate fortress-history store.
   protected history when one is absent. Existing history is not overwritten,
   and existing diary notes are not migrated automatically.
 - Player `/forget fort-history` empties it without removing its protected
-  identity; `/clear-notes` and `/clear-all` recreate an empty history.
+  identity; the plugin's `clear-all` resets saved notes.
 - Mandatory AI guidance discourages omnibus working notes and directs diary
   entries to `fort-history`.
 

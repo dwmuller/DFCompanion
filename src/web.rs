@@ -42,12 +42,6 @@ struct ChatForm {
 }
 
 #[derive(Deserialize)]
-struct ClearChatForm {
-    target: String,
-    session_id: String,
-}
-
-#[derive(Deserialize)]
 struct RollbackForm {
     /// The current contents of the chat editor, from `hx-include`.
     message: String,
@@ -237,8 +231,6 @@ pub fn router(app: Arc<CompanionApp>) -> Router {
             put(save_account_discovery_fragment).layer(DefaultBodyLimit::max(8_192)),
         )
         .route("/chat", post(chat))
-        .route("/chat/clear", post(clear_chat))
-        .route("/chat/clear/cancel", get(|| async { "Clear cancelled." }))
         .route("/chat/resume", post(resume_chat))
         .route("/chat-state", get(chat_state_events))
         .route("/api/companion-pause", put(set_companion_pause))
@@ -1813,26 +1805,6 @@ async fn chat(
             "chat help",
         );
     }
-    if let Some(Ok(crate::chat_commands::ChatCommand::Clear(target))) = command {
-        let lifecycle = app.lifecycle();
-        let Some(session_id) = lifecycle
-            .session_id
-            .as_deref()
-            .filter(|_| lifecycle.state == crate::game_state::LifecycleState::MapLoaded)
-        else {
-            return (
-                StatusCode::BAD_REQUEST,
-                "A fortress must be loaded to clear chat data.",
-            )
-                .into_response();
-        };
-        return fragment_response(
-            StatusCode::OK,
-            templates::render_chat_clear_confirmation(target, session_id),
-            "chat clear confirmation",
-        );
-    }
-
     match app.submit_user_input(message.to_owned()) {
         Ok(()) => fragment_response(StatusCode::OK, templates::render_chat_sent(), "chat status"),
         Err(error) => {
@@ -1842,26 +1814,6 @@ async fn chat(
             ));
             (StatusCode::SERVICE_UNAVAILABLE, error).into_response()
         }
-    }
-}
-
-async fn clear_chat(
-    State(app): State<Arc<CompanionApp>>,
-    headers: HeaderMap,
-    Form(form): Form<ClearChatForm>,
-) -> Response {
-    if let Err(status) = validate_local_origin(&headers) {
-        return (status, "Request origin not allowed.").into_response();
-    }
-    let target = match form.target.as_str() {
-        "history" => crate::chat_commands::ClearTarget::History,
-        "notes" => crate::chat_commands::ClearTarget::Notes,
-        "all" => crate::chat_commands::ClearTarget::All,
-        _ => return (StatusCode::BAD_REQUEST, "Unknown chat data target.").into_response(),
-    };
-    match app.clear_chat_data(form.session_id, target) {
-        Ok(()) => fragment_response(StatusCode::OK, templates::render_chat_sent(), "chat status"),
-        Err(error) => (StatusCode::SERVICE_UNAVAILABLE, error).into_response(),
     }
 }
 

@@ -366,7 +366,7 @@ fn should_record_known_session_cancellation_causes_without_input_payloads() {
             session.handle(&context, input);
             session.handle(&context, event);
         }
-        for clear in [true, false] {
+        {
             let mut session = ChatSession::new();
             session.handle(
                 &context,
@@ -375,14 +375,10 @@ fn should_record_known_session_cancellation_causes_without_input_payloads() {
                     id: Some(NotificationId(1)),
                 },
             );
-            if clear {
-                session.begin_clear();
-            } else {
-                session
-                    .rollback(&context, NotificationId(1), String::new())
-                    .0
-                    .unwrap();
-            }
+            session
+                .rollback(&context, NotificationId(1), String::new())
+                .0
+                .unwrap();
         }
         let mut session = ChatSession::new();
         session.handle(
@@ -408,7 +404,6 @@ fn should_record_known_session_cancellation_causes_without_input_payloads() {
             "player_cancel",
             "paused",
             "hidden_input_removed",
-            "clear",
             "rollback",
             "fortress_changed"
         ]

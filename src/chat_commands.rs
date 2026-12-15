@@ -8,8 +8,6 @@ use serde_json::Value;
 pub enum ChatCommand {
     /// Lists the available chat commands.
     Help,
-    /// Requests confirmation before clearing saved and in-memory data.
-    Clear(ClearTarget),
     /// Runs an AI tool directly, for manual testing.
     CallTool { name: String, arguments: Value },
     /// Lists the AI tools and their arguments.
@@ -26,31 +24,6 @@ pub enum ChatCommand {
     Forget { id: String },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ClearTarget {
-    History,
-    Notes,
-    All,
-}
-
-impl ClearTarget {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::History => "history",
-            Self::Notes => "notes",
-            Self::All => "all",
-        }
-    }
-
-    pub fn description(self) -> &'static str {
-        match self {
-            Self::History => "chat history",
-            Self::Notes => "chat notes",
-            Self::All => "all DFCompanion chat data, including history, notes, and the plugin's enabled setting",
-        }
-    }
-}
-
 pub const HELP: &str = "\
 /help, /? - list chat commands
 /tools - list AI tools
@@ -59,10 +32,7 @@ pub const HELP: &str = "\
 /notes - list notes
 /note <id> - show a note
 /remember <text> - add a note
-/forget <id> - delete a note (fort-history is emptied)
-/clear-history - permanently clear chat history
-/clear-notes - permanently clear chat notes
-/clear-all - permanently clear all DFCompanion chat data";
+/forget <id> - delete a note (fort-history is emptied)";
 
 impl ChatCommand {
     /// Returns `None` when the text is not a command, so it is an ordinary
@@ -82,14 +52,6 @@ impl ChatCommand {
         Some(match command {
             "help" | "?" if rest.is_empty() => Ok(ChatCommand::Help),
             "help" | "?" => Err("Usage: /help or /?".to_owned()),
-            "clear-history" | "clear-notes" | "clear-all" if rest.is_empty() => {
-                Ok(ChatCommand::Clear(match command {
-                    "clear-history" => ClearTarget::History,
-                    "clear-notes" => ClearTarget::Notes,
-                    _ => ClearTarget::All,
-                }))
-            }
-            "clear-history" | "clear-notes" | "clear-all" => Err(format!("Usage: /{command}")),
             "call" => parse_call(rest),
             "tools" if rest.is_empty() => Ok(ChatCommand::ListTools),
             "tools" => Err("Usage: /tools".to_owned()),
@@ -215,21 +177,18 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn should_parse_help_and_recovery_commands_when_arguments_are_valid() {
+    fn should_parse_help_aliases() {
         assert_eq!(ChatCommand::parse("/?"), Some(Ok(ChatCommand::Help)));
         assert_eq!(ChatCommand::parse("/help"), Some(Ok(ChatCommand::Help)));
-        for (text, target) in [
-            ("/clear-history", ClearTarget::History),
-            ("/clear-notes", ClearTarget::Notes),
-            ("/clear-all", ClearTarget::All),
-        ] {
+    }
+
+    #[test]
+    fn should_reject_removed_clear_commands() {
+        for text in ["/clear-history", "/clear-notes", "/clear-all"] {
             assert_eq!(
                 ChatCommand::parse(text),
-                Some(Ok(ChatCommand::Clear(target)))
+                Some(Err(format!("Unknown chat command: {text}")))
             );
-            assert!(ChatCommand::parse(&format!("{text} extra"))
-                .unwrap()
-                .is_err());
         }
     }
 

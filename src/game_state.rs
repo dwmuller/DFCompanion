@@ -987,28 +987,6 @@ impl GameState {
         })
     }
 
-    pub fn clear_chat_data(
-        &self,
-        session_id: &str,
-        target: crate::chat_commands::ClearTarget,
-    ) -> Result<String, String> {
-        let reply = self
-            .with_client("Could not clear saved chat data", |client| {
-                client.core().run_lua(CoreRunLuaRequest {
-                    module: LUA_MODULE.to_owned(),
-                    function: "clear_chat_data".to_owned(),
-                    arguments: vec![session_id.to_owned(), target.name().to_owned()],
-                })
-            })?
-            .reply
-            .value
-            .concat();
-        if reply.is_empty() {
-            return Err("DFHack did not report the outcome of clearing chat data.".to_owned());
-        }
-        Ok(reply)
-    }
-
     /// Prepends the cached fortress session to the arguments of a
     /// session-guarded Lua function. Without a loaded fortress it sends an
     /// empty session, which Lua rejects, so a stale view of the game fails the

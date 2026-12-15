@@ -737,45 +737,23 @@ async fn should_update_persona_selector_when_fortress_loads() {
 }
 
 #[tokio::test]
-async fn should_require_confirmation_before_queueing_clear() {
+async fn should_not_expose_the_removed_chat_clear_endpoint() {
     let app = crate::app::tests::new_for_test();
-    app.update_lifecycle(true, true, None, Some("session-1".to_owned()));
-    let service = router(app.clone());
-    let request = |uri: &str, body: &str| {
-        Request::builder()
-            .method("POST")
-            .uri(uri)
-            .header(header::HOST, HTTP_HOST)
-            .header(header::ORIGIN, HTTP_ORIGIN)
-            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-            .body(Body::from(body.to_owned()))
-            .unwrap()
-    };
-    let response = service
-        .clone()
-        .oneshot(request("/chat", "message=%2Fclear-history"))
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/chat/clear")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("target=all&session_id=session-1"))
+                .unwrap(),
+        )
         .await
         .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let html = String::from_utf8(
-        to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap()
-            .to_vec(),
-    )
-    .unwrap();
-    assert!(html.contains("cannot be undone"));
-    assert!(html.contains("session-1"));
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
     assert_eq!(crate::app::tests::test_pending_event_count(&app), 0);
-    let response = service
-        .oneshot(request(
-            "/chat/clear",
-            "target=history&session_id=session-1",
-        ))
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(crate::app::tests::test_pending_event_count(&app), 1);
 }
 
 #[tokio::test]
@@ -804,9 +782,8 @@ async fn should_show_help_in_chat_when_using_either_alias() {
                 .to_vec(),
         )
         .unwrap();
-        assert!(html.contains("/clear-history"));
-        assert!(html.contains("/clear-notes"));
-        assert!(html.contains("/clear-all"));
+        assert!(html.contains("/remember"));
+        assert!(!html.contains("/clear-"));
     }
     assert_eq!(crate::app::tests::test_pending_event_count(&app), 0);
 }

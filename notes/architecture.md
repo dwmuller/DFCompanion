@@ -63,7 +63,7 @@ delivered, rather than silently losing it.
 `ChatSession` is the conversation state machine. It contains pending inputs,
 conversation history, the in-flight turn or compaction, automatic-turn settings,
 and rollback checkpoints. It consumes `ChatEvent` for asynchronous inputs;
-rollback and clear use direct session methods. Session operations return
+rollback uses a direct session method. Session operations return
 ordered `ChatEffect` values, which `CompanionApp` performs,
 including publishing UI state, starting asynchronous AI work, pausing a blocked
 game, and updating the notification history. Slow operations therefore do not
@@ -247,8 +247,8 @@ fortress or conversation rollback can cause a report to be retried; they do not
 silently acknowledge undelivered changes. Game saves retain the baseline with
 the fortress, so a game rollback restores its earlier awareness. The baseline
 is an uncompressed entry in the site-data table, separate from the compressed
-history and notes; clearing either or both preserves it, while clearing all
-chat data removes it. Older split snapshots remain readable and migrate on save.
+history and notes; clearing all chat data removes it. Older split snapshots
+remain readable and migrate on save.
 Existing chat snapshots without a baseline establish one on first use.
 Fingerprints identify effective content, not edit times or proof that the AI
 updated a stale note. Article content remains untrusted reference material.
@@ -672,22 +672,16 @@ entries, `chat_history` and `chat_notes`, and an uncompressed JSON string,
 `knowledge_versions`. The compressed entries use Zstandard and base64 for the
 string-only RPC. Rust splits the snapshot (history: version, game date, summary,
 messages; notes: the notebook and its next note ID; knowledge: article
-fingerprints) on save and merges the parts on load, so history and notes can be deleted
-independently: the plugin's `clear-history`, `clear-notes` and `clear-all`
-commands are recovery paths for data that cannot be restored, and `status`
+fingerprints) on save and merges the parts on load. The plugin's `clear-all`
+command is a recovery path for data that cannot be restored, and `status`
 reports each entry's stored size. Version 2 stored the whole snapshot in one
 `chat_history` entry (and version 1 as uncompressed JSON); those are still read
 and are rewritten as version 4 on the next save. Version 3 stored history and
-notes separately without a knowledge baseline. A legacy combined entry cannot
-be split by Lua, so both selective clear commands are refused; `clear-all`
-remains available. Clear commands require confirmation and cannot be undone.
-The chat commands `/clear-history`, `/clear-notes`, and `/clear-all` also
-require confirmation and clear both saved and in-memory state. They cancel
-in-flight AI work while retaining pending inputs, invalidate rollback
-checkpoints, and reject a busy save or a changed fortress session. `/help` and
-`/?` list chat commands.
-The fortress Persona override is stored under a separate site-data key and is
-not removed by `/clear-all`.
+notes separately without a knowledge baseline. `clear-all` requires confirmation
+and cannot be undone; stop Companion first so it cannot overwrite the cleared
+data with its in-memory state, then restart it. The fortress Persona override is
+stored under a separate site-data key and is not removed by `clear-all`.
+`/help` and `/?` list chat commands.
 The snapshot JSON itself is version 2, which contains the save-time game date, rolling
 summary, retained recent user/assistant messages, the player notebook, and its
 next note ID. Version-1 history snapshots migrate to version 2 with an empty

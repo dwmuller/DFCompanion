@@ -365,37 +365,11 @@ local function chat_data_summary()
         .. 'separately on the next save).'):format(describe_size(combined))
 end
 
--- Deletes saved chat data. `what` is 'history', 'notes' or 'all' (chat state
--- and the plugin's enabled flag, but not the fortress Persona selection).
--- Returns a message. State
--- saved together by older versions cannot be cleared selectively.
-local function clear_chat_data(what)
+-- Deletes chat state and the plugin's enabled flag, but not the Persona.
+local function clear_chat_data()
     require_chat_site()
-    if what == 'all' then
-        dfhack.persistent.deleteSiteData(CHAT_STATE_KEY)
-        return 'Deleted all DFCompanion chat data.'
-    end
-    if what ~= 'history' and what ~= 'notes' then
-        error('Unknown chat data: ' .. tostring(what))
-    end
-    local state = read_saved_state_leniently()
-    if not state then
-        if dfhack.persistent.getSiteDataString(CHAT_STATE_KEY) then
-            error('Saved data is unreadable; use "dfcompanion clear-all".')
-        end
-        return 'Nothing to clear.'
-    end
-    if state.version ~= SAVED_STATE_VERSION and state.version ~= 3 then
-        error('Chat history and notes are stored together or use an unsupported format ' ..
-            'and cannot be cleared separately. Let DFCompanion save once to separate them, ' ..
-            'or use "dfcompanion clear-all" to delete all saved chat data.')
-    end
-    if what == 'history' then state.chat_history = nil else state.chat_notes = nil end
-    if not state.chat_history and not state.chat_notes and not state.knowledge_versions then
-        state.game_date = nil
-    end
-    dfhack.persistent.saveSiteData(CHAT_STATE_KEY, state)
-    return 'Cleared chat ' .. what .. '.'
+    dfhack.persistent.deleteSiteData(CHAT_STATE_KEY)
+    return 'Deleted all DFCompanion chat data.'
 end
 
 local function lifecycle_state()

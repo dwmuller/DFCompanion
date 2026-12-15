@@ -97,11 +97,6 @@ function lifecycle_state()
     return state
 end
 
-function clear_chat_data(expected_session, what)
-    modules.lifecycle.require_session(expected_session)
-    return reqscript('dfcompanion').clearCompanionData(what)
-end
-
 function latest_urgent_announcement_id(expected_session)
     modules.lifecycle.require_session(expected_session)
     if not reqscript('dfcompanion').isEnabled() then return '' end

@@ -260,67 +260,6 @@ fn should_retry_urgent_announcements_after_progress_cannot_be_saved() {
         .any(|input| matches!(input, AiInput::UrgentAnnouncements { through_id: 20 })));
 }
 
-#[test]
-fn should_preserve_pending_inputs_and_other_data_when_clearing_history() {
-    let now = Instant::now();
-    let mut session = ChatSession::new();
-    let ctx = context(now);
-    session
-        .notes
-        .add(Note::new("n1".to_owned(), "keep".to_owned(), NoteSource::Player).unwrap())
-        .unwrap();
-    let turn = started_turn(&session.handle(&ctx, user("pending", 1))).unwrap();
-    let effects = session.begin_clear();
-    assert!(turn.3.is_cancelled());
-    assert_eq!(
-        transitions(&effects),
-        vec![(1, InputState::Processing, InputState::Pending)]
-    );
-    session.finish_clear(Some(ClearTarget::History));
-    assert_eq!(session.pending_user_message_count(), 1);
-    assert_eq!(session.notes.find("n1").unwrap().text(), "keep");
-    assert!(session.history.is_empty());
-    assert!(started_turn(&session.restart_pending(&ctx)).is_some());
-}
-
-#[test]
-fn should_keep_memory_unchanged_when_clear_fails() {
-    let mut session = ChatSession::new();
-    session
-        .notes
-        .add(Note::new("n1".to_owned(), "keep".to_owned(), NoteSource::Player).unwrap())
-        .unwrap();
-    session.begin_clear();
-    session.finish_clear(None);
-    assert_eq!(session.notes.find("n1").unwrap().text(), "keep");
-    assert_eq!(session.chat_state(), ChatState::Blocked);
-}
-
-#[test]
-fn should_preserve_history_and_ignore_cancelled_turn_when_clearing_notes() {
-    let now = Instant::now();
-    let ctx = context(now);
-    let mut session = ChatSession::new();
-    session.history = History::with_test_summary("preserved", &History::default());
-    session
-        .notes
-        .add(Note::new("n1".to_owned(), "delete".to_owned(), NoteSource::Player).unwrap())
-        .unwrap();
-    let (id, prompt, history, _) = started_turn(&session.handle(&ctx, user("pending", 1))).unwrap();
-    session.begin_clear();
-    session.finish_clear(Some(ClearTarget::Notes));
-    session.handle(&ctx, finished(id, answer(&history, &prompt, "stale")));
-    assert_eq!(session.history.summary(), "preserved");
-    assert!(session
-        .notes
-        .find(crate::notes::FORT_HISTORY_ID)
-        .unwrap()
-        .text()
-        .is_empty());
-    assert!(session.notes.find("n1").is_none());
-    assert_eq!(session.pending_user_message_count(), 1);
-}
-
 fn context_with_large_input_budget(_now: Instant) -> Context {
     let mut configuration = configuration();
     configuration.context_window_tokens = 2_000_000;

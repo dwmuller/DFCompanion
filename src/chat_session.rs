@@ -20,7 +20,6 @@ use crate::{
         TurnError, TurnOutput,
     },
     ai_config::AiConfiguration,
-    chat_commands::ClearTarget,
     notes::{Note, NoteSource, Notes},
     notifications::{DisplayMessage, DisplayMessageKind, InputState, NotificationId},
     telemetry::CancellationCause,
@@ -256,7 +255,6 @@ pub(crate) struct ChatSession {
     compaction_cooldown_turns: usize,
     blocked: bool,
     paused: bool,
-    clearing: bool,
     /// Whether the next turn should carry the "the conversation was rolled
     /// back" note. Cleared once a turn that included it succeeds.
     rolled_back_note_due: bool,
@@ -298,7 +296,6 @@ impl ChatSession {
             compaction_cooldown_turns: 0,
             blocked: false,
             paused: false,
-            clearing: false,
             rolled_back_note_due: false,
             restoration_note_dates: None,
             next_turn_id: 0,
@@ -789,9 +786,7 @@ impl ChatSession {
                 }
             }
             ChatEvent::Resume => {
-                if !self.clearing {
-                    self.blocked = false;
-                }
+                self.blocked = false;
             }
             ChatEvent::RememberNote { id, text } => {
                 tracing::debug!(note_id = %id, note_bytes = text.len(), "Processing player note creation");
@@ -872,54 +867,6 @@ impl ChatSession {
 }
 
 impl ChatSession {
-    pub(crate) fn begin_clear(&mut self) -> Vec<ChatEffect> {
-        let mut effects = Vec::new();
-        self.clearing = true;
-        if let Some(in_flight) = self.in_flight.take() {
-            in_flight.request_cancel(CancellationCause::Clear);
-            if let Some(through) = in_flight.prompt.through {
-                effects.push(ChatEffect::TransitionInputs {
-                    through,
-                    from: InputState::Processing,
-                    to: InputState::Pending,
-                });
-            }
-        }
-        self.remove_queued_check_in();
-        if let Some(compaction) = self.in_flight_compaction.take() {
-            compaction.request_cancel(CancellationCause::Clear);
-        }
-        self.finish_effects(effects)
-    }
-
-    pub(crate) fn finish_clear(&mut self, target: Option<ClearTarget>) -> Vec<ChatEffect> {
-        self.clearing = false;
-        if let Some(target) = target {
-            if matches!(target, ClearTarget::History | ClearTarget::All) {
-                self.history = History::default();
-                self.restoration_note_dates = None;
-                self.compaction_cooldown_turns = 0;
-            }
-            if matches!(target, ClearTarget::Notes | ClearTarget::All) {
-                self.notes = Notes::with_fort_history();
-            }
-            self.records.clear();
-            self.rolled_back_note_due = false;
-            self.blocked = false;
-        } else {
-            self.blocked = true;
-        }
-        self.finish_effects(Vec::new())
-    }
-
-    pub(crate) fn restart_pending(&mut self, context: &Context) -> Vec<ChatEffect> {
-        let mut effects = Vec::new();
-        if self.pending_user_message_count() > 0 {
-            self.try_start_turn(context, &mut effects, "pending player message");
-        }
-        self.finish_effects(effects)
-    }
-
     /// Stops processing until the player resumes it, and says why.
     fn block(&mut self, reason: String, effects: &mut Vec<ChatEffect>) {
         if !self.blocked {
@@ -936,16 +883,13 @@ impl ChatSession {
         effects: &mut Vec<ChatEffect>,
         trigger: &'static str,
     ) {
-        if self.clearing
-            || self.paused
+        if self.paused
             || self.blocked
             || self.in_flight.is_some()
             || self.in_flight_compaction.is_some()
         {
             if tracing::enabled!(tracing::Level::DEBUG) && self.pending_report_count() > 0 {
-                let reason = if self.clearing {
-                    "conversation is being cleared"
-                } else if self.paused {
+                let reason = if self.paused {
                     "Companion is paused"
                 } else if self.blocked {
                     "Companion is blocked"
@@ -959,7 +903,6 @@ impl ChatSession {
                     pending_reports = self.pending_report_count(),
                     paused = self.paused,
                     blocked = self.blocked,
-                    clearing = self.clearing,
                     turn_in_flight = self.in_flight.is_some(),
                     compaction_in_flight = self.in_flight_compaction.is_some(),
                     "AI turn deferred after {trigger}: {reason}"
@@ -1436,9 +1379,6 @@ impl ChatSession {
         editor_text: String,
         effects: &mut Vec<ChatEffect>,
     ) -> Result<String, String> {
-        if self.clearing {
-            return Err("Cannot roll back while chat data is being cleared.".to_owned());
-        }
         tracing::trace!(?target, "Handling rollback");
         // A compaction in flight captured the pre-rollback history. Cancel it
         // so a late result cannot overwrite the history being restored.

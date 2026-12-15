@@ -82,17 +82,9 @@ local ok = pcall(function()
 end)
 assert(not ok and writes == persona_writes and persona_raw == saved_persona)
 
-for _, version in ipairs{1, 2, 5} do
-    for _, what in ipairs{'history', 'notes'} do
-        raw = json.encode({version = version, chat_history = 'combined'})
-        local before, count = raw, writes
-        local ok, err = pcall(lifecycle.clear_chat_data, what)
-        assert(not ok and tostring(err):find('cannot be cleared separately', 1, true))
-        assert(raw == before and writes == count)
-    end
-end
-
 local current_session = lifecycle.current_session()
+checkin_raw = '{"version":1,"interval":1200,"revision":3}'
+local saved_checkin = checkin_raw
 local knowledge = '{"reference":{"fingerprint":"sha256-v1:test"}}'
 raw = json.encode({version = 3, enabled = false, game_date = '250-01-01:0',
     chat_history = 'old-history', chat_notes = 'old-notes'})
@@ -102,29 +94,10 @@ assert(saved.version == 4 and saved.enabled == false)
 assert(saved.knowledge_versions == knowledge)
 local loaded = json.decode(lifecycle.load_chat_state(current_session):sub(7))
 assert(loaded.knowledge_versions == knowledge and loaded.chat_history == 'history')
-for _, what in ipairs{'history', 'notes'} do
-    lifecycle.clear_chat_data(what)
-    saved = json.decode(raw)
-    assert(saved.knowledge_versions == knowledge and saved.game_date == '250-01-02:0')
-end
-loaded = json.decode(lifecycle.load_chat_state(current_session):sub(7))
-assert(loaded.knowledge_versions == knowledge)
-assert(loaded.chat_history == nil and loaded.chat_notes == nil)
-
 local before_invalid = raw
 assert(not pcall(lifecycle.save_chat_state, current_session, '250-01-02:0', 'history', 'notes'))
 assert(not pcall(lifecycle.save_chat_state, current_session, '250-01-02:0', nil, 'notes', knowledge))
 assert(raw == before_invalid)
-
-for _, what in ipairs{'history', 'notes'} do
-    raw = json.encode({version = 3, enabled = false, game_date = '250-01-01:0',
-        chat_history = 'history', chat_notes = 'notes'})
-    lifecycle.clear_chat_data(what)
-    local state = json.decode(raw)
-    assert(state.enabled == false)
-    assert(state[what == 'history' and 'chat_history' or 'chat_notes'] == nil)
-    assert(state[what == 'history' and 'chat_notes' or 'chat_history'] ~= nil)
-end
 
 local prompt
 local plugin_lifecycle = setmetatable({
@@ -140,6 +113,7 @@ local env = {
     dfhack_flags = {},
     enabled = false,
     COLOR_LIGHTRED = 12,
+    qerror = error,
     require = function(name)
         if name == 'json' then return json end
         if name == 'plugins.luasocket' then return {} end
@@ -162,26 +136,28 @@ local function run_command(command)
     assert(prompt and prompt.text:find('cannot be undone', 1, true))
 end
 
-for _, command in ipairs{'clear-history', 'clear-notes', 'clear-all'} do
-    raw = json.encode({version = 3, game_date = '250-01-01:0',
-        chat_history = 'history', chat_notes = 'notes'})
+for _, stored in ipairs{
+    json.encode({version = 3, enabled = false, chat_history = 'history', chat_notes = 'notes'}),
+    json.encode({version = 2, chat_history = 'combined'}),
+    'unreadable saved data',
+} do
+    raw = stored
     local before, count = raw, writes
-    run_command(command)
+    run_command('clear-all')
     assert(raw == before and writes == count) -- cancelling does not call accept
     prompt.accept()
     assert(writes == count + 1)
-    if command == 'clear-all' then
-        assert(raw == nil)
-        assert(persona_raw == saved_persona)
-    end
+    assert(raw == nil)
+    assert(persona_raw == saved_persona)
+    assert(checkin_raw == saved_checkin)
 end
 
-raw = json.encode({version = 2, chat_history = 'combined'})
-local legacy, legacy_writes = raw, writes
-run_command('clear-history')
-prompt.accept()
-assert(raw == legacy and writes == legacy_writes)
-assert(messages[#messages]:find('cannot be cleared separately', 1, true))
+for _, command in ipairs{'clear-history', 'clear-notes'} do
+    raw = json.encode({version = 3, chat_history = 'history', chat_notes = 'notes'})
+    local before, count = raw, writes
+    local ok = pcall(load_with_env, plugin_path, env, command)
+    assert(not ok and raw == before and writes == count)
+end
 
 raw = json.encode({version = 3, chat_history = 'history'})
 local before, count = raw, writes
@@ -190,5 +166,10 @@ session = 'second'
 prompt.accept()
 assert(raw == before and writes == count)
 assert(messages[#messages]:find('session mismatch', 1, true))
+
+fake_dfhack.isSiteLoaded = function() return false end
+local no_site_raw, no_site_writes = raw, writes
+local no_site_ok = pcall(load_with_env, plugin_path, env, 'clear-all')
+assert(not no_site_ok and raw == no_site_raw and writes == no_site_writes)
 
 print('Chat-data recovery tests passed.')

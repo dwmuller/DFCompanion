@@ -249,14 +249,6 @@ struct ChatSentTemplate<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "chat-clear-confirmation.html")]
-struct ChatClearConfirmationTemplate<'a> {
-    description: &'a str,
-    target: &'a str,
-    session_id: &'a str,
-}
-
-#[derive(Template)]
 #[template(path = "chat-help.html")]
 struct ChatHelpTemplate<'a> {
     help: &'a str,
@@ -270,18 +262,6 @@ pub fn render_chat_help(help: &str) -> Result<String, RenderError> {
         help,
         oob: true,
         value: "",
-    }
-    .render()?)
-}
-
-pub fn render_chat_clear_confirmation(
-    target: crate::chat_commands::ClearTarget,
-    session_id: &str,
-) -> Result<String, RenderError> {
-    Ok(ChatClearConfirmationTemplate {
-        description: target.description(),
-        target: target.name(),
-        session_id,
     }
     .render()?)
 }

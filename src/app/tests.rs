@@ -1415,36 +1415,6 @@ async fn rollback_recovers_a_queued_request_then_rejects_the_same_target() {
 }
 
 #[tokio::test]
-async fn should_preserve_pending_input_when_rollback_is_requested_during_clear() {
-    let app = crate::app::tests::new_for_test();
-    app.handle_external_event(ExternalEvent::UserInput("hello".to_owned()))
-        .await;
-    let target = app.rollback_floor().unwrap();
-    app.update_session(|session, _| ((), session.begin_clear()));
-
-    let error = app.rollback(target, "typed".to_owned()).unwrap_err();
-
-    assert_eq!(error, "Cannot roll back while chat data is being cleared.");
-    assert_eq!(app.pending_user_message_count(), 1);
-    assert_eq!(app.rollback_floor(), Some(target));
-}
-
-#[tokio::test]
-async fn should_publish_blocked_state_and_keep_pending_input_when_clear_fails() {
-    let app = crate::app::tests::new_for_test();
-    app.set_paused(true);
-    app.handle_external_event(ExternalEvent::UserInput("hello".to_owned()))
-        .await;
-    app.update_session(|session, _| ((), session.begin_clear()));
-    app.set_paused(false);
-
-    app.update_session(|session, _| ((), session.finish_clear(None)));
-
-    assert_eq!(app.chat_state(), ChatState::Blocked);
-    assert_eq!(app.pending_user_message_count(), 1);
-}
-
-#[tokio::test]
 async fn configuration_api_supports_rename_and_delete() {
     let app = crate::app::tests::new_for_test();
     let router = crate::web::router(app.clone());
