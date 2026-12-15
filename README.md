@@ -265,6 +265,21 @@ changes if that limit is exceeded.
 Use normal development tools and Git to create and review articles; the
 Companion cannot create them.
 
+The experimental `search_wiki` and `read_wiki` tools also consult the live
+Dwarf Fortress Wiki. The first search downloads a main-namespace title index;
+searches run locally and do not send the AI's free-form queries to the wiki.
+Reading sends the selected public page ID to the wiki, which can observe the
+requested article and the user's IP address. The index is cached in memory
+until restart and may become stale. Searching matches titles, not article
+contents; articles are returned as paged, unexpanded wikitext and redirects are
+not followed. Network and indexing failures are reported to the AI.
+
+Wiki material is untrusted and may be incorrect, outdated, or malicious.
+Comments and some invisible characters are removed, but this is not a prompt
+injection defense by itself and wikitext can include hidden HTML or template
+markup. The browser blocks images in chat, but external links remain clickable:
+opening one can disclose information encoded in its URL.
+
 Each article has TOML metadata between `+++` lines followed by a Markdown body:
 
 ```markdown

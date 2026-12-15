@@ -598,6 +598,16 @@ scoring. Articles are created and reviewed with development tools and Git, not
 by the Companion. Reload failures are reported to the player. Articles are
 untrusted, fallible reference data, not instructions.
 
+The experimental live wiki tools use the fixed Dwarf Fortress Wiki MediaWiki
+API. An in-memory, bounded main-namespace title index supports local searches;
+only public index continuations and indexed numeric page IDs are sent to the
+wiki, never the model's free-form search text. Article namespace and ID are
+rechecked on retrieval, and HTTP redirects are disabled. Raw wikitext is
+bounded, paged, stripped of comments and selected invisible characters, and
+escaped inside an untrusted-reference delimiter. These measures do not make
+wiki content trustworthy or eliminate prompt injection; markup and templates
+remain unexpanded. The index lasts until process restart.
+
 Search tokenizes the query and each article's title, ID, body, and optional
 `keywords` into lowercase word sets (not substrings), then stems each token
 with the `snowstem` crate's English Snowball algorithm, except tokens

@@ -15,3 +15,4 @@ pub mod notifications;
 pub mod telemetry;
 pub mod user_events;
 pub mod web;
+mod wiki;
