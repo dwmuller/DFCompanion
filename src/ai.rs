@@ -181,16 +181,16 @@ tools to maintain companion notes when appropriate. Not every announcement
 needs investigation. Speak to the player only about something important and
 new; otherwise reply with exactly NO_COMMENT and nothing else.
 ";
-const DAILY_CHECK_IN_PROMPT: &str = "
-This is a daily game-time check-in. Review the fortress for significant
+const PERIODIC_CHECK_IN_PROMPT: &str = "
+This is a periodic game-time check-in. Review the fortress for significant
 changes, investigate when useful, and maintain notes as appropriate. Speak
 only about something important and new; otherwise reply with exactly
 NO_COMMENT and nothing else.
 ";
 const MIXED_CHECK_IN_PROMPT: &str = "
-A daily game-time check-in is due. Review the fortress for significant
-changes, investigate when useful, and maintain notes as appropriate. Answer
-the player's messages; mention check-in findings when important and new.
+A periodic game-time check-in is due. Review the fortress for significant
+changes, investigate when useful, and maintain notes as appropriate.
+Answer the player's messages; mention check-in findings when important and new.
 ";
 const KNOWLEDGE_UPDATE_PROMPT: &str = "
 Knowledge updates identify changed reference articles, not game events or
@@ -818,7 +818,7 @@ fn format_queued_inputs(inputs: &[&AiInput], pending_request: bool) -> (PromptKi
                 let instruction = if has_request {
                     MIXED_CHECK_IN_PROMPT
                 } else {
-                    DAILY_CHECK_IN_PROMPT
+                    PERIODIC_CHECK_IN_PROMPT
                 };
                 format!("{instruction} Current game date: {game_date}.")
             }

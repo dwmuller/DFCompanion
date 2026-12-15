@@ -701,7 +701,8 @@ fn should_include_game_time_and_check_in_instructions_without_reports() {
     .unwrap();
     assert_eq!(prompt.kind, PromptKind::PeriodicCheck);
     assert!(prompt.content.contains("250-01-02:100"));
-    assert!(prompt.content.contains(DAILY_CHECK_IN_PROMPT));
+    assert!(prompt.content.contains("periodic game-time check-in"));
+    assert!(!prompt.content.contains("daily"));
     assert_eq!(prompt.through, None);
 }
 
@@ -1504,6 +1505,8 @@ fn should_include_automatic_inputs_with_player_messages_without_silencing_the_an
     assert!(prompt.content.contains("What happened?"));
     assert!(prompt.content.contains("through ID 42"));
     assert!(prompt.content.contains("250-01-02:100"));
+    assert!(prompt.content.contains("periodic game-time check-in"));
+    assert!(!prompt.content.contains("daily"));
     assert!(prompt.content.contains("Answer the player's messages"));
     assert!(!prompt.content.contains("No player message."));
     assert!(!prompt.content.contains("reply with exactly NO_COMMENT"));
