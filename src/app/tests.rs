@@ -170,6 +170,79 @@ fn should_not_queue_an_urgent_announcement_already_processed_before_restore() {
     assert_eq!(app.pending_report_count(), 0);
 }
 
+#[tokio::test]
+async fn should_ignore_a_save_completion_from_the_previous_fortress() {
+    use std::future::Future;
+    use std::task::{Context, Waker};
+
+    for session_id in ["a", "b"] {
+        let app = new_for_test();
+        app.update_lifecycle(true, true, Some("Old fortress".into()), Some("a".into()));
+        app.lifecycle_generation.store(1, Ordering::Relaxed);
+
+        let old_state = PersistedChatState {
+            newest_processed_urgent_announcement_id: Some(90),
+            ..PersistedChatState::default()
+        };
+        app.report_chat_state_save_requested(ChatSaveRequest {
+            generation: 1,
+            session_id: "a".into(),
+            state: old_state.clone(),
+        })
+        .unwrap();
+        if session_id == "a" {
+            app.observe_lifecycle(LifecycleSnapshot {
+                world_loaded: false,
+                map_loaded: false,
+                fortress_name: String::new(),
+                session_id: None,
+                fortress_persona_id: None,
+                checkin: None,
+            })
+            .unwrap();
+        }
+        app.observe_lifecycle(LifecycleSnapshot {
+            world_loaded: true,
+            map_loaded: true,
+            fortress_name: "New fortress".into(),
+            session_id: Some(session_id.into()),
+            fortress_persona_id: None,
+            checkin: None,
+        })
+        .unwrap();
+        let new_state = PersistedChatState {
+            newest_processed_urgent_announcement_id: Some(10),
+            ..PersistedChatState::default()
+        };
+        let (loaded, _) = prepare_knowledge_baseline(
+            Some(new_state.to_snapshot_json("250-01-01:0").unwrap()),
+            "250-01-01:0",
+            &app.ai.knowledge,
+        )
+        .unwrap();
+        app.report_chat_state_loaded(2, session_id.into(), Ok(Some(loaded)))
+            .unwrap();
+        app.report_chat_state_saved(0, 1, "a".into(), old_state, Ok(()))
+            .unwrap();
+
+        // Poll the worker without running its spawned DFHack tasks.
+        let mut worker = Box::pin(app.clone().run_companion_worker());
+        let mut context = Context::from_waker(Waker::noop());
+        assert!(worker.as_mut().poll(&mut context).is_pending());
+
+        app.dispatch(chat_session::ChatEvent::ChatStateSaved {
+            state: new_state,
+            success: false,
+        });
+        app.dispatch(chat_session::ChatEvent::UrgentAnnouncement { id: 20 });
+        assert_eq!(
+            app.session.lock().unwrap().pending_urgent_announcement_id(),
+            Some(20),
+            "stale save affected session {session_id}"
+        );
+    }
+}
+
 #[test]
 fn should_detect_offline_changes_when_restoring_a_fortress_baseline() {
     let root =

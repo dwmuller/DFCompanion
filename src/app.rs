@@ -1324,14 +1324,14 @@ impl CompanionApp {
                                     pending_save = pending_save.is_some(),
                                     "Chat state save completed"
                                 );
-                                self.dispatch(chat_session::ChatEvent::ChatStateSaved {
-                                    state,
-                                    success: save_success,
-                                });
                                 if generation
                                     == self.lifecycle_generation.load(Ordering::Relaxed)
                                     && self.lifecycle.borrow().session_id.as_deref() == Some(&session_id)
                                 {
+                                    self.dispatch(chat_session::ChatEvent::ChatStateSaved {
+                                        state,
+                                        success: save_success,
+                                    });
                                     if let Err(error) = result {
                                         self.notifier.notify(DisplayMessage::new(
                                             DisplayMessageKind::Warning,
