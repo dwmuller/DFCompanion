@@ -4,7 +4,7 @@
 
 - Playtest deferred-signal replay after reconnection. Review starvation and
   memory growth under sustained priority traffic before changing lifecycle/control
-  fairness, then reassess the `ChatEvent`/`ChatEffect` boundary.
+  fairness. Consider whether individual `ChatEffect` uses can be simplified.
 - Playtest urgent-announcement signals, including catch-up after restart,
   outage retry, save/load, fortress switches, and AI turns that do not retrieve
   all pending announcements. Verify plugin status announcements and review

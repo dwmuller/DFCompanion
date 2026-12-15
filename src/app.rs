@@ -10,7 +10,7 @@ use tokio::time::{sleep_until, Instant};
 use tracing::debug;
 
 use crate::ai::PersistedChatState;
-use crate::chat_session::{self, ChatEffect, ChatSession, Context};
+use crate::chat_session::{ChatEffect, ChatSession, Context};
 use crate::game_state::{
     CheckinSettings, GameState, LifecycleSnapshot, LifecycleState, LifecycleStatus,
 };
@@ -435,10 +435,7 @@ impl CompanionApp {
                 DisplayMessage::new(DisplayMessageKind::Status, text)
                     .with_input_state(InputState::Pending),
             );
-            self.dispatch(chat_session::ChatEvent::KnowledgeUpdate {
-                changes: batch,
-                id: Some(id),
-            });
+            self.dispatch(|session, context| session.knowledge_update(context, batch, Some(id)));
         }
     }
 
@@ -529,7 +526,7 @@ impl CompanionApp {
     }
 
     pub fn set_paused(self: &Arc<Self>, paused: bool) {
-        self.dispatch(chat_session::ChatEvent::SetPaused(paused));
+        self.dispatch(|session, context| session.set_paused(context, paused));
     }
 
     pub(crate) fn is_paused(&self) -> bool {
@@ -664,10 +661,7 @@ impl CompanionApp {
             let changed = self.periodic_turns.swap(false, Ordering::Relaxed);
             self.checkin_settings.send_replace(None);
             if changed {
-                for effect in session.handle(
-                    &self.session_context(),
-                    chat_session::ChatEvent::AutomaticTurnsChanged,
-                ) {
+                for effect in session.automatic_turns_changed(&self.session_context()) {
                     self.perform(effect);
                 }
             }
@@ -861,26 +855,16 @@ impl CompanionApp {
         }
     }
 
-    /// Gives an event to the session and carries out the effects it returns.
+    /// Updates the session and carries out the effects it returns.
     ///
     /// Effects are carried out while the session is locked, so that those of
     /// concurrent events keep their order. They never wait: slow work is
     /// spawned and reports back with another event.
-    fn dispatch(self: &Arc<Self>, event: chat_session::ChatEvent) {
-        self.dispatch_with(event, |_| ());
-    }
-
-    /// Like [`Self::dispatch`], and also returns what `inspect` makes of the
-    /// session just before the event is handled.
-    fn dispatch_with<T>(
+    fn dispatch(
         self: &Arc<Self>,
-        event: chat_session::ChatEvent,
-        inspect: impl FnOnce(&ChatSession) -> T,
-    ) -> T {
-        self.update_session(|session, context| {
-            let inspected = inspect(session);
-            (inspected, session.handle(context, event))
-        })
+        update: impl FnOnce(&mut ChatSession, &Context) -> Vec<ChatEffect>,
+    ) {
+        self.update_session(|session, context| ((), update(session, context)));
     }
 
     fn update_session<T>(
@@ -1002,7 +986,7 @@ impl CompanionApp {
                                 ai::TurnError::Failed(message.clone())
                             }
                         });
-                        this.dispatch(chat_session::ChatEvent::TurnFinished { turn_id, result });
+                        this.dispatch(|session, context| session.turn_finished(context, turn_id, result));
                         outcome
                     }))
                     .await;
@@ -1039,9 +1023,8 @@ impl CompanionApp {
                                             ai::TurnError::Failed(message.clone())
                                         }
                                     });
-                                this.dispatch(chat_session::ChatEvent::CompactionFinished {
-                                    compaction_id,
-                                    result,
+                                this.dispatch(|session, context| {
+                                    session.compaction_finished(context, compaction_id, result)
                                 });
                                 outcome
                             },
@@ -1093,7 +1076,7 @@ impl CompanionApp {
 
     pub(crate) fn set_event_turns(self: &Arc<Self>, enabled: bool) {
         if self.event_turns.swap(enabled, Ordering::Relaxed) != enabled {
-            self.dispatch(chat_session::ChatEvent::AutomaticTurnsChanged);
+            self.dispatch(|session, context| session.automatic_turns_changed(context));
         }
     }
 
@@ -1125,10 +1108,7 @@ impl CompanionApp {
             self.checkin_settings.send_replace(active);
         }
         if self.periodic_turns.swap(enabled, Ordering::Relaxed) != enabled {
-            let effects = session.handle(
-                &self.session_context(),
-                chat_session::ChatEvent::AutomaticTurnsChanged,
-            );
+            let effects = session.automatic_turns_changed(&self.session_context());
             for effect in effects {
                 self.perform(effect);
             }
@@ -1374,10 +1354,7 @@ impl CompanionApp {
                                     == self.lifecycle_generation.load(Ordering::Relaxed)
                                     && self.lifecycle.borrow().session_id.as_deref() == Some(&session_id)
                                 {
-                                    self.dispatch(chat_session::ChatEvent::ChatStateSaved {
-                                        state,
-                                        success: save_success,
-                                    });
+                                    self.dispatch(|session, _| session.chat_state_saved(state, save_success));
                                     if let Err(error) = result {
                                         self.notifier.notify(DisplayMessage::new(
                                             DisplayMessageKind::Warning,
@@ -1612,7 +1589,7 @@ impl CompanionApp {
     async fn handle_external_event(self: &Arc<Self>, item: ExternalEvent) {
         match item {
             ExternalEvent::Lifecycle(LifecycleEvent::Unreachable) => {
-                self.dispatch(chat_session::ChatEvent::CancelUnnotifiedTurn);
+                self.dispatch(|session, _| session.cancel_unnotified_turn());
                 self.mark_lifecycle_unreachable();
             }
             ExternalEvent::Lifecycle(LifecycleEvent::Snapshot(snapshot)) => {
@@ -1620,7 +1597,7 @@ impl CompanionApp {
                 if !snapshot.map_loaded
                     && self.lifecycle.borrow().state == LifecycleState::MapLoaded
                 {
-                    self.dispatch(chat_session::ChatEvent::CancelUnnotifiedTurn);
+                    self.dispatch(|session, _| session.cancel_unnotified_turn());
                 }
                 if is_new_fortress {
                     {
@@ -1660,11 +1637,11 @@ impl CompanionApp {
                     DisplayMessage::new(DisplayMessageKind::User, &text)
                         .with_input_state(InputState::Pending),
                 );
-                self.dispatch(chat_session::ChatEvent::UserRequest { text, id: Some(id) });
+                self.dispatch(|session, context| session.user_request(context, text, Some(id)));
             }
             ExternalEvent::UrgentAnnouncement { session_id, id } => {
                 if self.urgent_announcement_is_current(&session_id, id) {
-                    self.dispatch(chat_session::ChatEvent::UrgentAnnouncement { id });
+                    self.dispatch(|session, context| session.urgent_announcement(context, id));
                 }
             }
             ExternalEvent::PeriodicCheckDue {
@@ -1674,13 +1651,7 @@ impl CompanionApp {
             } => {
                 self.update_session(|session, context| {
                     if self.checkin_is_current(&session_id, revision) {
-                        (
-                            (),
-                            session.handle(
-                                context,
-                                chat_session::ChatEvent::PeriodicCheckDue { game_date },
-                            ),
-                        )
+                        ((), session.periodic_check_due(context, game_date))
                     } else {
                         ((), Vec::new())
                     }
@@ -1891,7 +1862,7 @@ impl CompanionApp {
         self.deliver_pending_knowledge();
         self.perform_orient();
         if let Some(id) = latest_urgent_announcement_id {
-            self.dispatch(chat_session::ChatEvent::UrgentAnnouncement { id });
+            self.dispatch(|session, context| session.urgent_announcement(context, id));
         }
         true
     }
@@ -1903,8 +1874,8 @@ impl CompanionApp {
             debug!("Queuing automatic fortress orientation after chat restore");
             // The orientation prompt is not shown to the player, so it has no
             // notification.
-            self.dispatch(chat_session::ChatEvent::StartupOrientation {
-                text: ORIENT_MESSAGE.to_owned(),
+            self.dispatch(|session, context| {
+                session.startup_orientation(context, ORIENT_MESSAGE.to_owned())
             });
         }
     }
@@ -1923,8 +1894,9 @@ impl CompanionApp {
 
     /// Clears the blocked state. Returns whether chat was blocked.
     pub(crate) fn resume_if_blocked(self: &Arc<Self>) -> bool {
-        self.dispatch_with(chat_session::ChatEvent::Resume, |session| {
-            session.chat_state() == ChatState::Blocked
+        self.update_session(|session, _| {
+            let blocked = session.chat_state() == ChatState::Blocked;
+            (blocked, session.resume())
         })
     }
 
@@ -2054,7 +2026,9 @@ async fn run_chat_command(
                 ));
             } else {
                 match state.allocate_note_id() {
-                    Ok(id) => state.dispatch(chat_session::ChatEvent::RememberNote { id, text }),
+                    Ok(id) => {
+                        state.dispatch(|session, context| session.remember_note(context, id, text))
+                    }
                     Err(error) => {
                         state
                             .notifier
@@ -2070,7 +2044,7 @@ async fn run_chat_command(
                     "Notes can only be changed while a fortress is loaded.",
                 ));
             } else {
-                state.dispatch(chat_session::ChatEvent::ForgetNote { id });
+                state.dispatch(|session, context| session.forget_note(context, id));
             }
         }
         Err(error) => {

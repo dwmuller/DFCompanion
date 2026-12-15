@@ -230,11 +230,8 @@ async fn should_ignore_a_save_completion_from_the_previous_fortress() {
         let mut context = Context::from_waker(Waker::noop());
         assert!(worker.as_mut().poll(&mut context).is_pending());
 
-        app.dispatch(chat_session::ChatEvent::ChatStateSaved {
-            state: new_state,
-            success: false,
-        });
-        app.dispatch(chat_session::ChatEvent::UrgentAnnouncement { id: 20 });
+        app.dispatch(|session, _| session.chat_state_saved(new_state, false));
+        app.dispatch(|session, context| session.urgent_announcement(context, 20));
         assert_eq!(
             app.session.lock().unwrap().pending_urgent_announcement_id(),
             Some(20),
@@ -1903,7 +1900,7 @@ fn should_not_retry_paused_announcements_when_checkin_settings_are_unchanged() {
     let history = NotificationHistory::new();
     let layer = crate::user_events::UserEventLayer::new(Notifier::new(history.clone()));
     tracing::subscriber::with_default(tracing_subscriber::registry().with(layer), || {
-        app.dispatch(chat_session::ChatEvent::UrgentAnnouncement { id: 42 });
+        app.dispatch(|session, context| session.urgent_announcement(context, 42));
         let settings = CheckinSettings {
             interval: None,
             revision: 1,

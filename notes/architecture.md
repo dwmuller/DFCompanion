@@ -62,9 +62,8 @@ delivered, rather than silently losing it.
 
 `ChatSession` is the conversation state machine. It contains pending inputs,
 conversation history, the in-flight turn or compaction, automatic-turn settings,
-and rollback checkpoints. It consumes `ChatEvent` for asynchronous inputs;
-rollback uses a direct session method. Session operations return
-ordered `ChatEffect` values, which `CompanionApp` performs,
+and rollback checkpoints. Named session operations handle inputs and asynchronous
+completions, returning ordered `ChatEffect` values which `CompanionApp` performs,
 including publishing UI state, starting asynchronous AI work, pausing a blocked
 game, and updating the notification history. Slow operations therefore do not
 hold the worker loop or Dwarf Fortress.

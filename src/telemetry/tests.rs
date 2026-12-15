@@ -324,7 +324,7 @@ async fn should_correlate_concurrent_operations_and_record_failed_attempts_witho
 #[test]
 fn should_record_known_session_cancellation_causes_without_input_payloads() {
     use crate::{
-        chat_session::{ChatEvent, ChatSession, Context},
+        chat_session::{ChatSession, Context},
         notifications::NotificationId,
     };
     let directory = Directory::new();
@@ -347,33 +347,30 @@ fn should_record_known_session_cancellation_causes_without_input_payloads() {
         next_note_id: 1,
     };
     tracing::subscriber::with_default(tracing_subscriber::registry().with(layer), || {
-        for event in [
-            ChatEvent::CancelTurn,
-            ChatEvent::SetPaused(true),
-            ChatEvent::CancelUnnotifiedTurn,
-        ] {
+        for cause in ["cancel", "pause", "hidden"] {
             let mut session = ChatSession::new();
-            let input = if matches!(event, ChatEvent::CancelUnnotifiedTurn) {
-                ChatEvent::StartupOrientation {
-                    text: "private orientation".to_owned(),
-                }
+            if cause == "hidden" {
+                session.startup_orientation(&context, "private orientation".to_owned());
             } else {
-                ChatEvent::UserRequest {
-                    text: "private request".to_owned(),
-                    id: Some(NotificationId(1)),
-                }
+                session.user_request(
+                    &context,
+                    "private request".to_owned(),
+                    Some(NotificationId(1)),
+                );
+            }
+            match cause {
+                "cancel" => session.cancel_turn(),
+                "pause" => session.set_paused(&context, true),
+                "hidden" => session.cancel_unnotified_turn(),
+                _ => unreachable!(),
             };
-            session.handle(&context, input);
-            session.handle(&context, event);
         }
         {
             let mut session = ChatSession::new();
-            session.handle(
+            session.user_request(
                 &context,
-                ChatEvent::UserRequest {
-                    text: "private request".to_owned(),
-                    id: Some(NotificationId(1)),
-                },
+                "private request".to_owned(),
+                Some(NotificationId(1)),
             );
             session
                 .rollback(&context, NotificationId(1), String::new())
@@ -381,12 +378,7 @@ fn should_record_known_session_cancellation_causes_without_input_payloads() {
                 .unwrap();
         }
         let mut session = ChatSession::new();
-        session.handle(
-            &context,
-            ChatEvent::StartupOrientation {
-                text: "private orientation".to_owned(),
-            },
-        );
+        session.startup_orientation(&context, "private orientation".to_owned());
         session.reset_for_fortress();
     });
     drop(guard);

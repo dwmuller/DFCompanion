@@ -8,9 +8,7 @@
 
 use std::{collections::VecDeque, sync::Arc};
 
-use name_variant::NamedVariant;
 use tokio_util::sync::CancellationToken;
-use tracing::instrument;
 
 use crate::{
     ai::{
@@ -39,7 +37,7 @@ pub(crate) enum ChatState {
     Paused,
 }
 
-/// What the session needs to know about the world to handle an event.
+/// What the session needs to know about the world for a transition.
 #[derive(Clone, Debug)]
 pub(crate) struct Context {
     /// The active AI configuration, if there is one.
@@ -48,7 +46,7 @@ pub(crate) struct Context {
     pub event_turns: bool,
     /// Whether the AI gets a turn at regular intervals while the game runs.
     pub periodic_turns: bool,
-    /// The next fortress-scoped note ID, captured when this event is handled.
+    /// The next fortress-scoped note ID, captured when the transition is handled.
     pub next_note_id: u64,
 }
 
@@ -56,62 +54,6 @@ impl Context {
     fn has_configuration(&self) -> bool {
         matches!(self.configuration, Ok(Some(_)))
     }
-}
-
-/// Inputs to the chat session, representing events that the session needs to
-/// handle.
-#[derive(Debug, NamedVariant)]
-pub(crate) enum ChatEvent {
-    /// Something to ask the AI, which gets a turn right away. `id` is the id of
-    /// the notification that displays it, if any.
-    UserRequest {
-        text: String,
-        id: Option<NotificationId>,
-    },
-    /// Hidden orientation after restoring a fortress's saved chat state.
-    StartupOrientation { text: String },
-    /// An urgent announcement has been observed in the current fortress.
-    UrgentAnnouncement { id: i64 },
-    /// An effective knowledge-library change.
-    KnowledgeUpdate {
-        changes: crate::knowledge::KnowledgeChanges,
-        id: Option<NotificationId>,
-    },
-    /// A chat snapshot finished saving in the current fortress.
-    ChatStateSaved {
-        state: PersistedChatState,
-        success: bool,
-    },
-    /// A session-validated game-time check-in became due.
-    PeriodicCheckDue { game_date: String },
-    /// Automatic-turn settings changed.
-    AutomaticTurnsChanged,
-    /// A turn started by [`ChatEffect::StartTurn`] ended.
-    TurnFinished {
-        turn_id: u64,
-        result: Result<TurnOutput, TurnError>,
-    },
-    /// A compaction started by [`ChatEffect::StartCompaction`] ended.
-    /// `compaction_id` must match the one the effect carried, or this is a
-    /// stale result and is ignored.
-    CompactionFinished {
-        compaction_id: u64,
-        result: Result<CompactionOutput, TurnError>,
-    },
-    /// Cancel the turn in flight, if there is one. Its inputs go back to pending.
-    #[allow(dead_code, reason = "Used in tests.")] // TODO: Verify need.
-    CancelTurn,
-    /// Cancel hidden inputs, such as the fortress orientation prompt, which
-    /// have not started or are in an entirely hidden in-flight turn.
-    CancelUnnotifiedTurn,
-    /// Pause or resume Companion AI work without discarding pending inputs.
-    SetPaused(bool),
-    /// The player asked to resume after processing was blocked.
-    Resume,
-    /// The player is adding a note through `/remember`.
-    RememberNote { id: String, text: String },
-    /// The player is deleting a note through `/forget`.
-    ForgetNote { id: String },
 }
 
 #[derive(Debug)]
@@ -123,7 +65,7 @@ pub(crate) enum ChatEffect {
         from: InputState,
         to: InputState,
     },
-    /// Run a turn. Report its end with [`Event::TurnFinished`] and the same
+    /// Run a turn. Report its end with [`ChatSession::turn_finished`] and the same
     /// `turn_id`. The turn is cancelled through `cancel`.
     StartTurn {
         turn_id: u64,
@@ -135,7 +77,7 @@ pub(crate) enum ChatEffect {
         announcement_cursors: crate::ai::AnnouncementCursors,
     },
     /// Replace older history with an AI-written summary. Report its end with
-    /// [`Event::CompactionFinished`] and the same `compaction_id`. Cancelled
+    /// [`ChatSession::compaction_finished`] and the same `compaction_id`. Cancelled
     /// through `cancel`.
     StartCompaction {
         compaction_id: u64,
@@ -230,8 +172,8 @@ impl TurnRecord {
 /// The session state for a conversation, including the input queue, history,
 /// completed turns, and in-flight operations.
 ///
-/// Decides when when AI runs, tracks turns for rollback, and manages history
-/// compaction. Uses a turn-dispatch pattern to facilitate testing.
+/// Decides when AI runs, tracks turns for rollback, and manages history
+/// compaction. Its operations return ordered effects for the app to perform.
 pub(crate) struct ChatSession {
     /// Inputs for the AI, oldest first.
     queue: VecDeque<AiInput>,
@@ -601,13 +543,6 @@ impl ChatSession {
             .or_else(|| self.queue.iter().find_map(AiInput::notification_id))
     }
 
-    /// Handles an event and returns what the caller has to do about it, in order.
-    pub(crate) fn handle(&mut self, context: &Context, event: ChatEvent) -> Vec<ChatEffect> {
-        let mut effects = Vec::new();
-        self.step(context, event, &mut effects);
-        self.finish_effects(effects)
-    }
-
     /// Admits a player request together with already-validated game signals.
     pub(crate) fn handle_player_with_signals(
         &mut self,
@@ -623,7 +558,7 @@ impl ChatSession {
         if let Some(checkin_date) = checkin_date {
             self.queue_periodic_check(context, checkin_date);
         }
-        self.handle(context, ChatEvent::UserRequest { text, id: Some(id) })
+        self.user_request(context, text, Some(id))
     }
 
     fn finish_effects(&mut self, mut effects: Vec<ChatEffect>) -> Vec<ChatEffect> {
@@ -640,239 +575,340 @@ impl ChatSession {
         effects
     }
 
-    #[instrument(level = "trace", skip_all, fields(event = event.variant_name()))]
-    fn step(&mut self, context: &Context, event: ChatEvent, effects: &mut Vec<ChatEffect>) {
-        match event {
-            ChatEvent::UserRequest { .. } | ChatEvent::StartupOrientation { .. } => {
-                let input = match event {
-                    ChatEvent::UserRequest { text, id } => AiInput::UserRequest { text, id },
-                    ChatEvent::StartupOrientation { text } => AiInput::StartupOrientation { text },
-                    _ => unreachable!(),
-                };
-                tracing::trace!(
-                    user_request_id = ?input.notification_id(),
-                    "Handling user request"
-                );
-                self.queue.push_back(input);
-                self.queue_unprocessed_urgent_announcement();
-                self.try_start_turn(context, effects, "player message or orientation");
+    /// Applies a transition and appends any changed published state.
+    fn transition(
+        &mut self,
+        event: &'static str,
+        apply: impl FnOnce(&mut Self, &mut Vec<ChatEffect>),
+    ) -> Vec<ChatEffect> {
+        let mut effects = Vec::new();
+        tracing::trace_span!("step", event).in_scope(|| apply(self, &mut effects));
+        self.finish_effects(effects)
+    }
+
+    fn queue_request(
+        &mut self,
+        context: &Context,
+        input: AiInput,
+        event: &'static str,
+    ) -> Vec<ChatEffect> {
+        self.transition(event, |session, effects| {
+            tracing::trace!(
+                user_request_id = ?input.notification_id(),
+                "Handling user request"
+            );
+            session.queue.push_back(input);
+            session.queue_unprocessed_urgent_announcement();
+            session.try_start_turn(context, effects, "player message or orientation");
+        })
+    }
+
+    pub(crate) fn user_request(
+        &mut self,
+        context: &Context,
+        text: String,
+        id: Option<NotificationId>,
+    ) -> Vec<ChatEffect> {
+        self.queue_request(context, AiInput::UserRequest { text, id }, "UserRequest")
+    }
+
+    pub(crate) fn startup_orientation(
+        &mut self,
+        context: &Context,
+        text: String,
+    ) -> Vec<ChatEffect> {
+        self.queue_request(
+            context,
+            AiInput::StartupOrientation { text },
+            "StartupOrientation",
+        )
+    }
+
+    pub(crate) fn urgent_announcement(&mut self, context: &Context, id: i64) -> Vec<ChatEffect> {
+        self.transition("UrgentAnnouncement", |session, effects| {
+            if session.observe_urgent_announcement(id)
+                && context.event_turns
+                && context.has_configuration()
+            {
+                session.try_start_turn(context, effects, "urgent announcement");
             }
-            ChatEvent::UrgentAnnouncement { id } => {
-                if self.observe_urgent_announcement(id)
-                    && context.event_turns
-                    && context.has_configuration()
-                {
-                    self.try_start_turn(context, effects, "urgent announcement");
-                }
+        })
+    }
+
+    pub(crate) fn knowledge_update(
+        &mut self,
+        context: &Context,
+        changes: crate::knowledge::KnowledgeChanges,
+        id: Option<NotificationId>,
+    ) -> Vec<ChatEffect> {
+        self.transition("KnowledgeUpdate", |session, effects| {
+            session
+                .queue
+                .push_back(AiInput::KnowledgeUpdate { changes, id });
+            if context.event_turns && context.has_configuration() {
+                session.try_start_turn(context, effects, "knowledge update");
             }
-            ChatEvent::KnowledgeUpdate { changes, id } => {
-                self.queue
-                    .push_back(AiInput::KnowledgeUpdate { changes, id });
-                if context.event_turns && context.has_configuration() {
-                    self.try_start_turn(context, effects, "knowledge update");
-                }
+        })
+    }
+
+    /// Updates announcement progress after a save in the current fortress.
+    pub(crate) fn chat_state_saved(
+        &mut self,
+        state: PersistedChatState,
+        success: bool,
+    ) -> Vec<ChatEffect> {
+        self.transition("ChatStateSaved", |session, _effects| {
+            let save_is_current = state.history == session.history
+                && state.newest_processed_urgent_announcement_id
+                    == session.newest_processed_urgent_announcement_id
+                && state.newest_processed_mundane_announcement_id
+                    == session.newest_processed_mundane_announcement_id;
+            if success {
+                session.saved_newest_processed_urgent_announcement_id =
+                    state.newest_processed_urgent_announcement_id;
+                session.saved_newest_processed_mundane_announcement_id =
+                    state.newest_processed_mundane_announcement_id;
+                session.announcement_progress_unpersisted = session
+                    .newest_processed_urgent_announcement_id
+                    != session.saved_newest_processed_urgent_announcement_id
+                    || session.newest_processed_mundane_announcement_id
+                        != session.saved_newest_processed_mundane_announcement_id;
+            } else if save_is_current && session.announcement_progress_unpersisted {
+                session.newest_processed_urgent_announcement_id =
+                    session.saved_newest_processed_urgent_announcement_id;
+                session.newest_processed_mundane_announcement_id =
+                    session.saved_newest_processed_mundane_announcement_id;
+                session.announcement_progress_unpersisted = false;
             }
-            ChatEvent::ChatStateSaved { state, success } => {
-                let save_is_current = state.history == self.history
-                    && state.newest_processed_urgent_announcement_id
-                        == self.newest_processed_urgent_announcement_id
-                    && state.newest_processed_mundane_announcement_id
-                        == self.newest_processed_mundane_announcement_id;
-                if success {
-                    self.saved_newest_processed_urgent_announcement_id =
-                        state.newest_processed_urgent_announcement_id;
-                    self.saved_newest_processed_mundane_announcement_id =
-                        state.newest_processed_mundane_announcement_id;
-                    self.announcement_progress_unpersisted = self
-                        .newest_processed_urgent_announcement_id
-                        != self.saved_newest_processed_urgent_announcement_id
-                        || self.newest_processed_mundane_announcement_id
-                            != self.saved_newest_processed_mundane_announcement_id;
-                } else if save_is_current && self.announcement_progress_unpersisted {
-                    self.newest_processed_urgent_announcement_id =
-                        self.saved_newest_processed_urgent_announcement_id;
-                    self.newest_processed_mundane_announcement_id =
-                        self.saved_newest_processed_mundane_announcement_id;
-                    self.announcement_progress_unpersisted = false;
-                }
+        })
+    }
+
+    pub(crate) fn periodic_check_due(
+        &mut self,
+        context: &Context,
+        game_date: String,
+    ) -> Vec<ChatEffect> {
+        self.transition("PeriodicCheckDue", |session, effects| {
+            if session.queue_periodic_check(context, game_date) && context.has_configuration() {
+                session.try_start_turn(context, effects, "periodic check-in");
             }
-            ChatEvent::PeriodicCheckDue { game_date } => {
-                if self.queue_periodic_check(context, game_date) && context.has_configuration() {
-                    self.try_start_turn(context, effects, "periodic check-in");
-                }
-            }
-            ChatEvent::AutomaticTurnsChanged => {
-                if self.periodic_enabled != context.periodic_turns {
-                    self.periodic_enabled = context.periodic_turns;
-                    if !self.periodic_enabled {
-                        self.remove_queued_check_in();
-                        if let Some(flight) = &mut self.in_flight {
-                            flight.discard_check_in_on_failure = true;
-                        }
+        })
+    }
+
+    pub(crate) fn automatic_turns_changed(&mut self, context: &Context) -> Vec<ChatEffect> {
+        self.transition("AutomaticTurnsChanged", |session, effects| {
+            if session.periodic_enabled != context.periodic_turns {
+                session.periodic_enabled = context.periodic_turns;
+                if !session.periodic_enabled {
+                    session.remove_queued_check_in();
+                    if let Some(flight) = &mut session.in_flight {
+                        flight.discard_check_in_on_failure = true;
                     }
                 }
-                if context.event_turns
-                    && context.has_configuration()
-                    && self.queue.iter().any(|input| {
-                        matches!(
-                            input,
-                            AiInput::UrgentAnnouncements { .. } | AiInput::KnowledgeUpdate { .. }
-                        )
-                    })
-                {
-                    self.try_start_turn(context, effects, "automatic-turn settings changed");
+            }
+            if context.event_turns
+                && context.has_configuration()
+                && session.queue.iter().any(|input| {
+                    matches!(
+                        input,
+                        AiInput::UrgentAnnouncements { .. } | AiInput::KnowledgeUpdate { .. }
+                    )
+                })
+            {
+                session.try_start_turn(context, effects, "automatic-turn settings changed");
+            }
+        })
+    }
+
+    /// Applies a turn result if its ID still identifies the in-flight turn.
+    pub(crate) fn turn_finished(
+        &mut self,
+        context: &Context,
+        turn_id: u64,
+        result: Result<TurnOutput, TurnError>,
+    ) -> Vec<ChatEffect> {
+        self.transition("TurnFinished", |session, effects| {
+            tracing::trace!(
+                turn_id,
+                successful = result.is_ok(),
+                "Handling turn finished event"
+            );
+            session.finish_turn(context, turn_id, result, effects)
+        })
+    }
+
+    /// Applies a compaction result if its ID still identifies the in-flight job.
+    pub(crate) fn compaction_finished(
+        &mut self,
+        context: &Context,
+        compaction_id: u64,
+        result: Result<CompactionOutput, TurnError>,
+    ) -> Vec<ChatEffect> {
+        self.transition("CompactionFinished", |session, effects| {
+            tracing::trace!(compaction_id, "Handling compaction finished event");
+            session.finish_compaction(context, compaction_id, result, effects)
+        })
+    }
+
+    /// Cancels the current turn, returning its inputs to pending.
+    #[allow(dead_code, reason = "Used in tests.")]
+    pub(crate) fn cancel_turn(&mut self) -> Vec<ChatEffect> {
+        self.transition("CancelTurn", |session, _effects| {
+            if let Some(in_flight) = &session.in_flight {
+                in_flight.request_cancel(CancellationCause::PlayerCancel);
+            }
+        })
+    }
+
+    /// Removes pending hidden inputs and cancels an entirely hidden turn.
+    pub(crate) fn cancel_unnotified_turn(&mut self) -> Vec<ChatEffect> {
+        self.transition("CancelUnnotifiedTurn", |session, _effects| {
+            let in_flight_inputs = session
+                .in_flight
+                .as_ref()
+                .map_or(0, |in_flight| in_flight.prompt.included_inputs);
+            let mut index = 0;
+            session.queue.retain(|input| {
+                let keep = index < in_flight_inputs
+                    || !(matches!(input, AiInput::PeriodicCheck { .. })
+                        || input.is_request() && input.notification_id().is_none());
+                index += 1;
+                keep
+            });
+            if let Some(in_flight) = &mut session.in_flight {
+                let all_unnotified = session
+                    .queue
+                    .iter()
+                    .take(in_flight.prompt.included_inputs)
+                    .all(|input| input.notification_id().is_none());
+                if all_unnotified {
+                    in_flight.discard_on_cancel = true;
+                    in_flight.request_cancel(CancellationCause::HiddenInputRemoved);
                 }
             }
-            ChatEvent::TurnFinished { turn_id, result } => {
-                tracing::trace!(
-                    turn_id,
-                    successful = result.is_ok(),
-                    "Handling turn finished event"
-                );
-                self.finish_turn(context, turn_id, result, effects)
+        })
+    }
+
+    pub(crate) fn set_paused(&mut self, context: &Context, paused: bool) -> Vec<ChatEffect> {
+        self.transition("SetPaused", |session, effects| {
+            if session.paused == paused {
+                return;
             }
-            ChatEvent::CompactionFinished {
-                compaction_id,
-                result,
-            } => {
-                tracing::trace!(compaction_id, "Handling compaction finished event");
-                self.finish_compaction(context, compaction_id, result, effects)
-            }
-            ChatEvent::CancelTurn => {
-                if let Some(in_flight) = &self.in_flight {
-                    in_flight.request_cancel(CancellationCause::PlayerCancel);
-                }
-            }
-            ChatEvent::CancelUnnotifiedTurn => {
-                let in_flight_inputs = self
-                    .in_flight
-                    .as_ref()
-                    .map_or(0, |in_flight| in_flight.prompt.included_inputs);
-                let mut index = 0;
-                self.queue.retain(|input| {
-                    let keep = index < in_flight_inputs
-                        || !(matches!(input, AiInput::PeriodicCheck { .. })
-                            || input.is_request() && input.notification_id().is_none());
-                    index += 1;
-                    keep
-                });
-                if let Some(in_flight) = &mut self.in_flight {
-                    let all_unnotified = self
-                        .queue
-                        .iter()
-                        .take(in_flight.prompt.included_inputs)
-                        .all(|input| input.notification_id().is_none());
-                    if all_unnotified {
-                        in_flight.discard_on_cancel = true;
-                        in_flight.request_cancel(CancellationCause::HiddenInputRemoved);
+            session.paused = paused;
+            if paused {
+                if let Some(in_flight) = session.in_flight.take() {
+                    in_flight.request_cancel(CancellationCause::Paused);
+                    if let Some(through) = in_flight.prompt.through {
+                        effects.push(ChatEffect::TransitionInputs {
+                            through,
+                            from: InputState::Processing,
+                            to: InputState::Pending,
+                        });
                     }
-                }
-            }
-            ChatEvent::SetPaused(paused) => {
-                if self.paused == paused {
-                    return;
-                }
-                self.paused = paused;
-                if paused {
-                    if let Some(in_flight) = self.in_flight.take() {
-                        in_flight.request_cancel(CancellationCause::Paused);
-                        if let Some(through) = in_flight.prompt.through {
-                            effects.push(ChatEffect::TransitionInputs {
-                                through,
-                                from: InputState::Processing,
-                                to: InputState::Pending,
-                            });
-                        }
-                        if in_flight.discard_check_in_on_failure {
-                            self.remove_check_in_prefix(in_flight.prompt.included_inputs);
-                        }
-                        self.coalesce_check_ins();
+                    if in_flight.discard_check_in_on_failure {
+                        session.remove_check_in_prefix(in_flight.prompt.included_inputs);
                     }
-                    if let Some(compaction) = self.in_flight_compaction.take() {
-                        compaction.request_cancel(CancellationCause::Paused);
-                    }
-                } else if !self.queue.is_empty() && !matches!(context.configuration, Ok(None)) {
-                    self.try_start_turn(context, effects, "Companion resumed");
+                    session.coalesce_check_ins();
                 }
+                if let Some(compaction) = session.in_flight_compaction.take() {
+                    compaction.request_cancel(CancellationCause::Paused);
+                }
+            } else if !session.queue.is_empty() && !matches!(context.configuration, Ok(None)) {
+                session.try_start_turn(context, effects, "Companion resumed");
             }
-            ChatEvent::Resume => {
-                self.blocked = false;
-            }
-            ChatEvent::RememberNote { id, text } => {
-                tracing::debug!(note_id = %id, note_bytes = text.len(), "Processing player note creation");
-                let result = Note::new(id.clone(), text, NoteSource::Player)
-                    .and_then(|note| self.notes.add(note));
-                match result {
-                    Ok(()) => {
-                        let invalid_high_water_mark = self
-                            .notes
-                            .next_id_floor()
-                            .map_or(true, |minimum| context.next_note_id < minimum);
-                        let snapshot_too_large = self
-                            .persisted_state(context.next_note_id)
-                            .exceeds_snapshot_limit();
-                        if invalid_high_water_mark || snapshot_too_large {
-                            self.notes.remove(&id);
-                            effects.push(ChatEffect::Notify(DisplayMessage::new(
-                                DisplayMessageKind::Warning,
-                                if invalid_high_water_mark {
-                                    "The note was not saved because its ID exceeds the persisted high-water mark."
-                                } else {
-                                    "The note was not saved because the combined chat snapshot would exceed its size limit."
-                                },
-                            )));
-                        } else {
-                            tracing::debug!(
-                                note_id = %id,
-                                note_count = self.notes.iter().count(),
-                                next_note_id = context.next_note_id,
-                                "Player note committed in memory; requesting persistence"
-                            );
-                            effects.push(ChatEffect::Notify(DisplayMessage::new(
-                                DisplayMessageKind::Status,
-                                format!("Saved note {id}."),
-                            )));
-                            effects.push(ChatEffect::PersistChatState(
-                                self.persisted_state(context.next_note_id),
-                            ));
-                        }
-                    }
-                    Err(error) => {
-                        tracing::debug!(note_id = %id, "Player note creation rejected");
+        })
+    }
+
+    /// Clears the blocked state; the next request can start processing.
+    pub(crate) fn resume(&mut self) -> Vec<ChatEffect> {
+        self.transition("Resume", |session, _effects| {
+            session.blocked = false;
+        })
+    }
+
+    pub(crate) fn remember_note(
+        &mut self,
+        context: &Context,
+        id: String,
+        text: String,
+    ) -> Vec<ChatEffect> {
+        self.transition("RememberNote", |session, effects| {
+            tracing::debug!(note_id = %id, note_bytes = text.len(), "Processing player note creation");
+            let result = Note::new(id.clone(), text, NoteSource::Player)
+                .and_then(|note| session.notes.add(note));
+            match result {
+                Ok(()) => {
+                    let invalid_high_water_mark = session
+                        .notes
+                        .next_id_floor()
+                        .map_or(true, |minimum| context.next_note_id < minimum);
+                    let snapshot_too_large = session
+                        .persisted_state(context.next_note_id)
+                        .exceeds_snapshot_limit();
+                    if invalid_high_water_mark || snapshot_too_large {
+                        session.notes.remove(&id);
                         effects.push(ChatEffect::Notify(DisplayMessage::new(
                             DisplayMessageKind::Warning,
-                            format!("Note was not saved. {error}"),
+                            if invalid_high_water_mark {
+                                "The note was not saved because its ID exceeds the persisted high-water mark."
+                            } else {
+                                "The note was not saved because the combined chat snapshot would exceed its size limit."
+                            },
                         )));
+                    } else {
+                        tracing::debug!(
+                            note_id = %id,
+                            note_count = session.notes.iter().count(),
+                            next_note_id = context.next_note_id,
+                            "Player note committed in memory; requesting persistence"
+                        );
+                        effects.push(ChatEffect::Notify(DisplayMessage::new(
+                            DisplayMessageKind::Status,
+                            format!("Saved note {id}."),
+                        )));
+                        effects.push(ChatEffect::PersistChatState(
+                            session.persisted_state(context.next_note_id),
+                        ));
                     }
                 }
-            }
-            ChatEvent::ForgetNote { id } => {
-                if self.notes.forget(&id).is_some() {
-                    tracing::debug!(
-                        note_id = %id,
-                        note_count = self.notes.iter().count(),
-                        "Player note removed in memory; requesting persistence"
-                    );
-                    effects.push(ChatEffect::Notify(DisplayMessage::new(
-                        DisplayMessageKind::Status,
-                        if id == crate::notes::FORT_HISTORY_ID {
-                            format!("Emptied note {id}.")
-                        } else {
-                            format!("Forgot note {id}.")
-                        },
-                    )));
-                    effects.push(ChatEffect::PersistChatState(
-                        self.persisted_state(context.next_note_id),
-                    ));
-                } else {
-                    tracing::debug!(note_id = %id, "Player requested removal of a missing note");
+                Err(error) => {
+                    tracing::debug!(note_id = %id, "Player note creation rejected");
                     effects.push(ChatEffect::Notify(DisplayMessage::new(
                         DisplayMessageKind::Warning,
-                        format!("Note {id} was not found."),
+                        format!("Note was not saved. {error}"),
                     )));
                 }
             }
-        }
+        })
+    }
+
+    pub(crate) fn forget_note(&mut self, context: &Context, id: String) -> Vec<ChatEffect> {
+        self.transition("ForgetNote", |session, effects| {
+            if session.notes.forget(&id).is_some() {
+                tracing::debug!(
+                    note_id = %id,
+                    note_count = session.notes.iter().count(),
+                    "Player note removed in memory; requesting persistence"
+                );
+                effects.push(ChatEffect::Notify(DisplayMessage::new(
+                    DisplayMessageKind::Status,
+                    if id == crate::notes::FORT_HISTORY_ID {
+                        format!("Emptied note {id}.")
+                    } else {
+                        format!("Forgot note {id}.")
+                    },
+                )));
+                effects.push(ChatEffect::PersistChatState(
+                    session.persisted_state(context.next_note_id),
+                ));
+            } else {
+                tracing::debug!(note_id = %id, "Player requested removal of a missing note");
+                effects.push(ChatEffect::Notify(DisplayMessage::new(
+                    DisplayMessageKind::Warning,
+                    format!("Note {id} was not found."),
+                )));
+            }
+        })
     }
 }
 
@@ -1005,7 +1041,7 @@ impl ChatSession {
     }
 
     /// Starts a compaction job that reports back with
-    /// [`Event::CompactionFinished`].
+    /// [`Self::compaction_finished`].
     fn start_compaction(&mut self, configuration: AiConfiguration, effects: &mut Vec<ChatEffect>) {
         let compaction_id = self.next_compaction_id;
         self.next_compaction_id += 1;
