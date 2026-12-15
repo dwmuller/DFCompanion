@@ -361,7 +361,7 @@ fn should_record_known_session_cancellation_causes_without_input_payloads() {
             match cause {
                 "cancel" => session.cancel_turn(),
                 "pause" => session.set_paused(&context, true),
-                "hidden" => session.cancel_unnotified_turn(),
+                "hidden" => session.discard_unnotified_work(),
                 _ => unreachable!(),
             };
         }

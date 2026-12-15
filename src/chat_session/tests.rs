@@ -697,7 +697,7 @@ fn input_arriving_during_a_turn_waits_and_then_gets_its_own_turn() {
     let effects = session.user_request(&context(now), "second".to_owned(), Some(NotificationId(2)));
     assert!(started_turn(&effects).is_none());
     assert!(published(&effects).is_empty());
-    assert_eq!(session.pending_user_message_count(), 2);
+    assert_eq!(session.pending_request_count(), 2);
 
     let effects = session.turn_finished(&context(now), turn_id, answer(&history, &prompt, "one"));
     let (next_id, next_prompt, next_history, _) =
@@ -739,7 +739,7 @@ fn a_failed_turn_returns_its_inputs_to_pending_and_blocks() {
         ChatEffect::Block { reason } if reason.contains("AI request failed") && reason.contains("boom")
     )));
     assert_eq!(published(&effects), vec![ChatState::Blocked]);
-    assert_eq!(session.pending_user_message_count(), 1);
+    assert_eq!(session.pending_request_count(), 1);
     assert_eq!(session.history().len(), 0);
     assert!(persisted(&effects).is_empty());
 }
@@ -823,7 +823,7 @@ fn cancelling_returns_the_inputs_to_pending_without_blocking() {
         vec![(1, InputState::Processing, InputState::Pending)]
     );
     assert_eq!(published(&effects), vec![ChatState::Idle]);
-    assert_eq!(session.pending_user_message_count(), 1);
+    assert_eq!(session.pending_request_count(), 1);
 }
 
 #[test]
@@ -841,7 +841,7 @@ fn should_retain_batched_signals_and_player_input_when_the_turn_is_cancelled() {
     assert_eq!(prompt.included_inputs, 3);
     session.cancel_turn();
     session.turn_finished(&ctx, turn_id, Err(TurnError::Cancelled));
-    assert_eq!(session.pending_user_message_count(), 1);
+    assert_eq!(session.pending_request_count(), 1);
     assert_eq!(session.pending_urgent_announcement_id(), Some(42));
     assert_eq!(session.pending_checkin_date(), Some("250-01-01:100"));
 }
@@ -854,11 +854,11 @@ fn cancelling_an_unnotified_turn_discards_its_hidden_input() {
         session.startup_orientation(&context(now), "[Automatic session start]".to_owned());
     let (turn_id, _, _, cancel) = started_turn(&effects).unwrap();
 
-    session.cancel_unnotified_turn();
+    session.discard_unnotified_work();
     assert!(cancel.is_cancelled());
     session.turn_finished(&context(now), turn_id, Err(TurnError::Cancelled));
 
-    assert_eq!(session.pending_user_message_count(), 0);
+    assert_eq!(session.pending_request_count(), 0);
     assert_eq!(session.chat_state(), ChatState::Idle);
 }
 
@@ -871,8 +871,8 @@ fn should_discard_deferred_orientation_without_losing_visible_inputs_when_unload
     session.startup_orientation(&ctx, "[Automatic session start]".to_owned());
     session.user_request(&ctx, "Keep this".to_owned(), Some(NotificationId(1)));
     session.knowledge_update(&ctx, knowledge_update(), Some(NotificationId(2)));
-    session.cancel_unnotified_turn();
-    assert_eq!(session.pending_user_message_count(), 1);
+    session.discard_unnotified_work();
+    assert_eq!(session.pending_request_count(), 1);
     assert_eq!(session.pending_report_count(), 1);
     let (_, prompt, _, _) =
         started_turn(&session.set_paused(&ctx, false)).expect("visible input remains pending");
@@ -889,7 +889,7 @@ fn should_preserve_an_in_flight_user_request_when_discarding_queued_orientation(
             .unwrap();
     session.startup_orientation(&ctx, "[Automatic session start]".to_owned());
     session.knowledge_update(&ctx, knowledge_update(), Some(NotificationId(2)));
-    session.cancel_unnotified_turn();
+    session.discard_unnotified_work();
     assert!(!cancel.is_cancelled());
     let effects = session.turn_finished(&ctx, id, answer(&history, &prompt, "done"));
     let (_, next, _, _) = started_turn(&effects).expect("report remains pending");
@@ -953,7 +953,7 @@ fn resetting_for_a_new_fortress_cancels_old_work_and_starts_new_operation_ids() 
             old_cancel.is_cancelled(),
             stale_effects.is_empty(),
             new_turn_id,
-            session.pending_user_message_count(),
+            session.pending_request_count(),
         ),
         (true, true, old_turn_id + 1, 1)
     );
@@ -1003,7 +1003,7 @@ fn should_retain_both_player_and_automatic_inputs_when_a_mixed_turn_fails() {
     assert_eq!(prompt.included_inputs, 3);
 
     let effects = session.turn_finished(&ctx, id, Err(TurnError::Failed("failure".into())));
-    assert_eq!(session.pending_user_message_count(), 1);
+    assert_eq!(session.pending_request_count(), 1);
     assert_eq!(session.pending_report_count(), 2);
     assert_eq!(
         transitions(&effects),
@@ -1370,7 +1370,7 @@ fn should_preserve_pending_input_when_concurrent_notes_prevent_commit() {
 
     session.turn_finished(&finish_context, turn_id, Ok(output));
 
-    assert_eq!(session.pending_user_message_count(), 1);
+    assert_eq!(session.pending_request_count(), 1);
     assert_eq!(session.history().len(), 0);
     assert!(session.notes().find("n1").is_none());
 }
@@ -1571,7 +1571,7 @@ fn rolling_back_into_the_in_flight_batch_cancels_the_turn_and_drops_the_queue() 
     // Reports are not recovered; only the dropped requests appear.
     assert_eq!(reply, Ok("one\n\n\nthree".to_owned()));
     assert_eq!(session.chat_state(), ChatState::Idle);
-    assert_eq!(session.pending_user_message_count(), 0);
+    assert_eq!(session.pending_request_count(), 0);
     assert_eq!(session.pending_report_count(), 0);
 }
 
@@ -1591,7 +1591,7 @@ fn rolling_back_to_a_queued_input_leaves_the_in_flight_turn_alone() {
     assert_eq!(reply, Ok("two\n\n\ntyped".to_owned()));
     // The in-flight input is untouched and is still the floor.
     assert_eq!(session.rollback_floor(), Some(NotificationId(1)));
-    assert_eq!(session.pending_user_message_count(), 1);
+    assert_eq!(session.pending_request_count(), 1);
 }
 
 #[test]
@@ -1837,7 +1837,7 @@ fn a_large_history_triggers_compaction_before_the_next_turn() {
     let effects = session.user_request(&context(now), "next".to_owned(), Some(NotificationId(901)));
     let (compaction_id, _, _) = started_compaction(&effects).expect("compaction starts");
     assert!(started_turn(&effects).is_none());
-    assert_eq!(session.pending_user_message_count(), 1);
+    assert_eq!(session.pending_request_count(), 1);
 
     let current = session.history().clone();
     let effects = session.compaction_finished(

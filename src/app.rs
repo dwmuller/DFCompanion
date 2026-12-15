@@ -37,32 +37,38 @@ fortress, then give the player a brief greeting and summary of its situation.
 
 #[derive(Clone, Debug, PartialEq)]
 enum ExternalEvent {
+    /// Player text bound to the session known when it was submitted.
     UserInput {
         text: String,
         session_id: Option<String>,
     },
+    /// Request a hidden orientation turn when a configured fortress is loaded.
     Orient,
-    UrgentAnnouncement {
-        session_id: String,
-        id: i64,
-    },
+    /// An urgent announcement observed in this fortress, identified by ID.
+    UrgentAnnouncement { session_id: String, id: i64 },
+    /// A loading-state observation, processed ahead of ordinary inputs.
     Lifecycle(LifecycleEvent),
+    /// Completion of a restore attempt, fenced by generation and session.
     ChatStateLoaded {
         generation: u64,
         session_id: String,
         result: Result<Option<LoadedChatState>, String>,
     },
+    /// Lifecycle observation made during restore, fenced by generation and session.
     ChatRestoreLifecycle {
         generation: u64,
         session_id: String,
         snapshot: LifecycleSnapshot,
     },
+    /// A game-time check-in, fenced by session and settings revision.
     PeriodicCheckDue {
         session_id: String,
         revision: u32,
         game_date: String,
     },
+    /// A committed snapshot to save; the worker serializes and coalesces saves.
     ChatStateSaveRequested(ChatSaveRequest),
+    /// Completion of a save, identified separately from its session generation.
     ChatStateSaved {
         save_id: u64,
         generation: u64,
@@ -1218,6 +1224,7 @@ impl CompanionApp {
                     Some(item) => {
                         let item = match item {
                             ExternalEvent::ChatRestoreLifecycle { generation, session_id, snapshot } => {
+                                // An obsolete restore must not change the active lifecycle.
                                 if !restoring_chat.as_ref().is_some_and(|restore|
                                     restore.generation == generation && restore.session_id == session_id
                                 ) {
@@ -1236,6 +1243,8 @@ impl CompanionApp {
                             let previous_session_id = self.lifecycle.borrow().session_id.clone();
                             let pending_requests =
                                 self.session.lock().unwrap().pending_user_requests();
+                            // Replay requests on a same-session reload; otherwise
+                            // report their text so the player can resend it.
                             if previous_session_id.as_deref()
                                 != Some(target_session_id.as_str())
                             {
@@ -1294,6 +1303,8 @@ impl CompanionApp {
                         }
                         match item {
                             ExternalEvent::ChatStateLoaded { generation, session_id, result } => {
+                                // Restore only the current fortress; keep inputs
+                                // gated and retry if installation fails.
                                 if let Some(restore) = restoring_chat.as_mut().filter(|restore|
                                     restore.generation == generation && restore.session_id == session_id
                                 ) {
@@ -1310,6 +1321,8 @@ impl CompanionApp {
                                 }
                             }
                             ExternalEvent::ChatStateSaveRequested(request) => {
+                                // Never write before restoration; keep only the
+                                // latest snapshot while another save is in flight.
                                 if restoring_chat.is_some() && self.chat_save_request_is_current(&request) {
                                     self.notifier.notify(DisplayMessage::new(
                                         DisplayMessageKind::Warning,
@@ -1337,6 +1350,8 @@ impl CompanionApp {
                                 state,
                                 result,
                             } => {
+                                // A late save must not update a replacement session,
+                                // but its completion still releases the save slot.
                                 if save_in_flight != Some(save_id) {
                                     debug!(save_id, "Ignoring unexpected chat save completion");
                                     continue;
@@ -1409,6 +1424,8 @@ impl CompanionApp {
                                     && self.user_input_is_current(&session_id)
                                     && self.lifecycle.borrow().state == LifecycleState::MapLoaded
                                     && pending_normal.is_none() => {
+                                // Batch only the leading game signals with real
+                                // player text; commands and other normal work keep their order.
                                 let mut signals = Vec::new();
                                 // Do not wait for, or chase, signals arriving after this snapshot.
                                 for _ in 0..normal_rx.len() {
@@ -1440,11 +1457,13 @@ impl CompanionApp {
                 }, if restoring_chat.is_none() => match item {
                     Some(item @ ExternalEvent::PeriodicCheckDue { .. })
                         if self.lifecycle.borrow().state == LifecycleState::Unreachable => {
+                            // Keep the latest check-in for revalidation on reconnection.
                             interactive_burst = 0;
                             deferred_checkin = Some(item);
                         }
                     Some(ExternalEvent::UrgentAnnouncement { session_id, id })
                         if self.lifecycle.borrow().state == LifecycleState::Unreachable => {
+                            // Coalesce urgent signals per session while offline.
                             interactive_burst = 0;
                             match &mut deferred_urgent {
                                 Some(ExternalEvent::UrgentAnnouncement { session_id: previous_session, id: previous_id })
@@ -1589,15 +1608,19 @@ impl CompanionApp {
     async fn handle_external_event(self: &Arc<Self>, item: ExternalEvent) {
         match item {
             ExternalEvent::Lifecycle(LifecycleEvent::Unreachable) => {
-                self.dispatch(|session, _| session.cancel_unnotified_turn());
+                // Avoid completing hidden work against an unreachable game,
+                // without discarding visible in-flight requests.
+                self.dispatch(|session, _| session.discard_unnotified_work());
                 self.mark_lifecycle_unreachable();
             }
             ExternalEvent::Lifecycle(LifecycleEvent::Snapshot(snapshot)) => {
+                // Unloading cancels hidden work; loading a new session also
+                // resets fortress-scoped state before restoring its snapshot.
                 let is_new_fortress = self.snapshot_starts_new_session(&snapshot);
                 if !snapshot.map_loaded
                     && self.lifecycle.borrow().state == LifecycleState::MapLoaded
                 {
-                    self.dispatch(|session, _| session.cancel_unnotified_turn());
+                    self.dispatch(|session, _| session.discard_unnotified_work());
                 }
                 if is_new_fortress {
                     {
@@ -1620,9 +1643,11 @@ impl CompanionApp {
                 unreachable!("chat restore events are coordinated by the worker loop")
             }
             ExternalEvent::Orient => {
+                // Orientation is hidden and only starts when the game is ready.
                 self.perform_orient();
             }
             ExternalEvent::UserInput { text, session_id } => {
+                // Recheck the session after queueing; commands bypass AI turns.
                 if !self.user_input_is_current(&session_id) {
                     self.notify_discarded_user_input(text);
                     return;
@@ -1640,6 +1665,7 @@ impl CompanionApp {
                 self.dispatch(|session, context| session.user_request(context, text, Some(id)));
             }
             ExternalEvent::UrgentAnnouncement { session_id, id } => {
+                // The fortress may have changed since the signal was queued.
                 if self.urgent_announcement_is_current(&session_id, id) {
                     self.dispatch(|session, context| session.urgent_announcement(context, id));
                 }
@@ -1649,6 +1675,8 @@ impl CompanionApp {
                 revision,
                 game_date,
             } => {
+                // Validate while holding the session lock so settings changes
+                // cannot race admission of the check-in.
                 self.update_session(|session, context| {
                     if self.checkin_is_current(&session_id, revision) {
                         ((), session.periodic_check_due(context, game_date))
@@ -1881,7 +1909,7 @@ impl CompanionApp {
     }
 
     pub(crate) fn pending_user_message_count(&self) -> usize {
-        self.session.lock().unwrap().pending_user_message_count()
+        self.session.lock().unwrap().pending_request_count()
     }
 
     pub(crate) fn pending_report_count(&self) -> usize {

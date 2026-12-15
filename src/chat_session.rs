@@ -220,6 +220,7 @@ fn failure_message(error: &str) -> String {
 }
 
 impl ChatSession {
+    /// Creates an empty, unpaused session with the default fortress-history note.
     pub fn new() -> Self {
         Self {
             queue: VecDeque::new(),
@@ -248,6 +249,7 @@ impl ChatSession {
         }
     }
 
+    /// Returns the displayed state; pause and blocking take precedence over a turn.
     pub(crate) fn chat_state(&self) -> ChatState {
         if self.paused {
             ChatState::Paused
@@ -260,20 +262,24 @@ impl ChatSession {
         }
     }
 
+    /// Returns the committed notebook, excluding uncommitted in-flight changes.
     pub(crate) fn notes(&self) -> &Notes {
         &self.notes
     }
 
+    /// Installs the knowledge baseline used to identify and commit changes.
     pub(crate) fn set_knowledge_versions(&mut self, versions: crate::knowledge::KnowledgeVersions) {
         self.knowledge_versions = Some(Arc::new(versions));
     }
 
+    /// Returns a shared snapshot of the committed knowledge baseline, if installed.
     pub(crate) fn shared_knowledge_versions(
         &self,
     ) -> Option<Arc<crate::knowledge::KnowledgeVersions>> {
         self.knowledge_versions.clone()
     }
 
+    /// Restores both the current and last-saved announcement cursors.
     pub(crate) fn restore_announcement_progress(
         &mut self,
         urgent: Option<i64>,
@@ -288,6 +294,9 @@ impl ChatSession {
 
     /// Installs validated chat state for the current site and makes the next
     /// prompt explain the possible gap between the saved and live game dates.
+    ///
+    /// Returns an error without replacing the state if the required fortress
+    /// history note cannot be ensured.
     pub(crate) fn restore_chat_state(
         &mut self,
         history: History,
@@ -313,9 +322,11 @@ impl ChatSession {
         }
     }
 
-    /// Discards all state belonging to the previous fortress. Operation IDs
-    /// remain monotonic so a late result from cancelled work cannot be
-    /// mistaken for work in the new session.
+    /// Cancels work and discards state belonging to the previous fortress.
+    ///
+    /// Preserves pause and periodic-enable settings. Operation IDs remain
+    /// monotonic so late results cannot be mistaken for new work. The caller
+    /// must reset external notification state separately.
     pub(crate) fn reset_for_fortress(&mut self) {
         if let Some(in_flight) = &self.in_flight {
             in_flight.request_cancel(CancellationCause::FortressChanged);
@@ -335,6 +346,7 @@ impl ChatSession {
         self.next_compaction_id = next_compaction_id;
     }
 
+    /// Counts queued urgent-announcement and knowledge inputs, including in-flight inputs.
     pub(crate) fn pending_report_count(&self) -> usize {
         self.queue
             .iter()
@@ -348,11 +360,13 @@ impl ChatSession {
     }
 
     #[cfg(test)]
+    /// Returns committed conversation history.
     pub(crate) fn history(&self) -> &History {
         &self.history
     }
 
     #[cfg(test)]
+    /// Returns the first queued check-in's game date, including an in-flight one.
     pub(crate) fn pending_checkin_date(&self) -> Option<&str> {
         self.queue.iter().find_map(|input| match input {
             AiInput::PeriodicCheck { game_date } => Some(game_date.as_str()),
@@ -361,6 +375,7 @@ impl ChatSession {
     }
 
     #[cfg(test)]
+    /// Returns the highest queued urgent-announcement ID, including in-flight inputs.
     pub(crate) fn pending_urgent_announcement_id(&self) -> Option<i64> {
         self.queue
             .iter()
@@ -372,6 +387,7 @@ impl ChatSession {
     }
 
     #[cfg(test)]
+    /// Merges the queued knowledge changes, including in-flight inputs.
     pub(crate) fn pending_knowledge_changes(&self) -> crate::knowledge::KnowledgeChanges {
         let mut changes = crate::knowledge::KnowledgeChanges::default();
         for input in &self.queue {
@@ -385,16 +401,22 @@ impl ChatSession {
         changes
     }
 
+    /// Whether queued or in-flight inputs include knowledge changes.
     pub(crate) fn has_pending_knowledge_changes(&self) -> bool {
         self.queue
             .iter()
             .any(|input| matches!(input, AiInput::KnowledgeUpdate { .. }))
     }
 
-    pub(crate) fn pending_user_message_count(&self) -> usize {
+    /// Counts queued player requests and startup orientations, including in-flight inputs.
+    pub(crate) fn pending_request_count(&self) -> usize {
         self.queue.iter().filter(|i| i.is_request()).count()
     }
 
+    /// Copies queued player-request text in order, including in-flight inputs.
+    ///
+    /// Excludes startup orientation; the app uses this to retain requests across
+    /// a same-fortress reload or warn about their loss on a fortress change.
     pub(crate) fn pending_user_requests(&self) -> Vec<String> {
         self.queue
             .iter()
@@ -543,7 +565,10 @@ impl ChatSession {
             .or_else(|| self.queue.iter().find_map(AiInput::notification_id))
     }
 
-    /// Admits a player request together with already-validated game signals.
+    /// Queues a player request and already-validated game signals as one batch.
+    ///
+    /// Signals are recorded before attempting to start the player's turn, so
+    /// they cannot independently trigger an earlier automatic turn.
     pub(crate) fn handle_player_with_signals(
         &mut self,
         context: &Context,
@@ -603,6 +628,9 @@ impl ChatSession {
         })
     }
 
+    /// Queues a player request and tries to start a turn.
+    ///
+    /// `id` identifies its pending display notification, if one exists.
     pub(crate) fn user_request(
         &mut self,
         context: &Context,
@@ -612,6 +640,7 @@ impl ChatSession {
         self.queue_request(context, AiInput::UserRequest { text, id }, "UserRequest")
     }
 
+    /// Queues a hidden orientation request and tries to start a turn.
     pub(crate) fn startup_orientation(
         &mut self,
         context: &Context,
@@ -624,6 +653,10 @@ impl ChatSession {
         )
     }
 
+    /// Records an urgent announcement and starts a turn if automatic turns permit.
+    ///
+    /// `id` is an observed announcement ID, not notification text; pending
+    /// signals are coalesced to the highest observed ID.
     pub(crate) fn urgent_announcement(&mut self, context: &Context, id: i64) -> Vec<ChatEffect> {
         self.transition("UrgentAnnouncement", |session, effects| {
             if session.observe_urgent_announcement(id)
@@ -635,6 +668,9 @@ impl ChatSession {
         })
     }
 
+    /// Queues a knowledge change and starts a turn if automatic turns permit.
+    ///
+    /// `id` identifies its pending display notification, if one exists.
     pub(crate) fn knowledge_update(
         &mut self,
         context: &Context,
@@ -651,7 +687,11 @@ impl ChatSession {
         })
     }
 
-    /// Updates announcement progress after a save in the current fortress.
+    /// Updates durable announcement cursors after a save in the current fortress.
+    ///
+    /// On failure, restores the saved cursors only if this snapshot still
+    /// matches the current history and cursors. The caller must reject results
+    /// from obsolete fortress sessions before invoking this method.
     pub(crate) fn chat_state_saved(
         &mut self,
         state: PersistedChatState,
@@ -683,6 +723,9 @@ impl ChatSession {
         })
     }
 
+    /// Coalesces a due check-in and tries to start a turn when enabled.
+    ///
+    /// The caller must validate the fortress and check-in settings revision.
     pub(crate) fn periodic_check_due(
         &mut self,
         context: &Context,
@@ -695,6 +738,10 @@ impl ChatSession {
         })
     }
 
+    /// Applies current automatic-turn settings and starts newly eligible work.
+    ///
+    /// Disabling periodic turns removes queued check-ins and marks an in-flight
+    /// check-in for removal if its turn fails or is cancelled.
     pub(crate) fn automatic_turns_changed(&mut self, context: &Context) -> Vec<ChatEffect> {
         self.transition("AutomaticTurnsChanged", |session, effects| {
             if session.periodic_enabled != context.periodic_turns {
@@ -721,6 +768,9 @@ impl ChatSession {
     }
 
     /// Applies a turn result if its ID still identifies the in-flight turn.
+    ///
+    /// A cancelled token overrides even a successful result. Accepted work may
+    /// produce effects to publish, persist, block, or start the next turn.
     pub(crate) fn turn_finished(
         &mut self,
         context: &Context,
@@ -738,6 +788,9 @@ impl ChatSession {
     }
 
     /// Applies a compaction result if its ID still identifies the in-flight job.
+    ///
+    /// A successful result can persist the compacted history and start queued
+    /// work; a failed result blocks processing.
     pub(crate) fn compaction_finished(
         &mut self,
         context: &Context,
@@ -750,7 +803,9 @@ impl ChatSession {
         })
     }
 
-    /// Cancels the current turn, returning its inputs to pending.
+    /// Requests cancellation of the current turn without discarding its inputs.
+    ///
+    /// The inputs return to pending when the turn reports completion.
     #[allow(dead_code, reason = "Used in tests.")]
     pub(crate) fn cancel_turn(&mut self) -> Vec<ChatEffect> {
         self.transition("CancelTurn", |session, _effects| {
@@ -760,8 +815,14 @@ impl ChatSession {
         })
     }
 
-    /// Removes pending hidden inputs and cancels an entirely hidden turn.
-    pub(crate) fn cancel_unnotified_turn(&mut self) -> Vec<ChatEffect> {
+    /// Discards hidden queued work and cancels an entirely unnotified turn.
+    ///
+    /// Removes queued check-ins and requests without notification IDs, but
+    /// leaves queued urgent announcements and knowledge updates alone. If all
+    /// inputs in the in-flight turn have no notification ID, requests its
+    /// cancellation and discards that whole input batch on completion.
+    /// Otherwise the in-flight turn is left alone, including any hidden inputs.
+    pub(crate) fn discard_unnotified_work(&mut self) -> Vec<ChatEffect> {
         self.transition("CancelUnnotifiedTurn", |session, _effects| {
             let in_flight_inputs = session
                 .in_flight
@@ -789,6 +850,11 @@ impl ChatSession {
         })
     }
 
+    /// Pauses or resumes AI work without generally discarding pending inputs.
+    ///
+    /// Pausing cancels in-flight work and returns its inputs to pending, except
+    /// a check-in marked for removal after periodic turns were disabled.
+    /// Unpausing attempts to start queued work unless processing is blocked.
     pub(crate) fn set_paused(&mut self, context: &Context, paused: bool) -> Vec<ChatEffect> {
         self.transition("SetPaused", |session, effects| {
             if session.paused == paused {
@@ -819,13 +885,16 @@ impl ChatSession {
         })
     }
 
-    /// Clears the blocked state; the next request can start processing.
+    /// Clears the blocked state without starting queued work.
     pub(crate) fn resume(&mut self) -> Vec<ChatEffect> {
         self.transition("Resume", |session, _effects| {
             session.blocked = false;
         })
     }
 
+    /// Adds a player note and requests persistence, or notifies of rejection.
+    ///
+    /// `context.next_note_id` must already include the allocated note ID.
     pub(crate) fn remember_note(
         &mut self,
         context: &Context,
@@ -882,6 +951,9 @@ impl ChatSession {
         })
     }
 
+    /// Removes a note and requests persistence, or reports that it was missing.
+    ///
+    /// The reserved fortress-history note is emptied instead of removed.
     pub(crate) fn forget_note(&mut self, context: &Context, id: String) -> Vec<ChatEffect> {
         self.transition("ForgetNote", |session, effects| {
             if session.notes.forget(&id).is_some() {
@@ -976,7 +1048,7 @@ impl ChatSession {
             history_exceeds_hard_limit_with_notes(&self.history, &configuration, &self.notes);
         if compact && (self.compaction_cooldown_turns == 0 || hard_limit_reached) {
             tracing::debug!(
-                queued_player_messages = self.pending_user_message_count(),
+                queued_player_messages = self.pending_request_count(),
                 queued_reports = self.pending_report_count(),
                 queued_hidden_inputs = self
                     .queue
@@ -1406,7 +1478,11 @@ impl ChatSession {
         }
     }
 
-    /// Rolls back the target turn and returns the recovered editor text.
+    /// Rolls back from a notification and returns recovered player text.
+    ///
+    /// Combines recovered text with `editor_text` and returns effects to
+    /// truncate the log and persist the restored state. Returns an error for an
+    /// ineligible target; an in-flight compaction is cancelled even then.
     pub(crate) fn rollback(
         &mut self,
         context: &Context,

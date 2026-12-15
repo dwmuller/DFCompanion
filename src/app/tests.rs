@@ -2250,7 +2250,7 @@ async fn should_coalesce_a_full_ingress_snapshot_with_the_player_message() {
             let complete = {
                 let session = app.session.lock().unwrap();
                 session.pending_urgent_announcement_id() == Some(EVENT_QUEUE_CAPACITY as i64 - 1)
-                    && session.pending_user_message_count() == 1
+                    && session.pending_request_count() == 1
             };
             if complete {
                 break;
