@@ -2336,6 +2336,73 @@ async fn should_defer_and_coalesce_urgent_announcements_while_the_game_is_unreac
 }
 
 #[tokio::test]
+async fn should_process_queued_lifecycle_changes_before_replaying_deferred_signals() {
+    let app = new_for_test();
+    app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
+    let settings = CheckinSettings {
+        interval: Some(1200),
+        revision: 1,
+    };
+    app.apply_checkin_settings("a", settings.clone());
+    app.observe_lifecycle_unreachable().unwrap();
+    app.submit_urgent_announcement("a", 42).unwrap();
+    app.submit_checkin("a", 1, 100, "250-01-01:100".into())
+        .unwrap();
+    let worker = tokio::spawn(app.clone().run_companion_worker());
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while app.lifecycle().state != LifecycleState::Unreachable
+            || app.queue_tx.queue_tx.capacity() != EVENT_QUEUE_CAPACITY
+        {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("signals should be deferred while unreachable");
+
+    let snapshot = LifecycleSnapshot {
+        world_loaded: true,
+        map_loaded: true,
+        fortress_name: "Test fortress".into(),
+        session_id: Some("a".into()),
+        fortress_persona_id: None,
+        checkin: Some(settings),
+    };
+    let mut notifications = app.history.subscribe(None).1;
+    app.observe_lifecycle(snapshot.clone()).unwrap();
+    app.observe_lifecycle_unreachable().unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let message = recv_kind(&mut notifications, DisplayMessageKind::Status).await;
+            if message.text == "Lost contact with DFHack." {
+                break;
+            }
+        }
+    })
+    .await
+    .expect("both lifecycle changes should be processed");
+    assert_eq!(app.pending_report_count(), 0);
+    assert_eq!(app.session.lock().unwrap().pending_checkin_date(), None);
+
+    app.observe_lifecycle(snapshot).unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let delivered = {
+                let session = app.session.lock().unwrap();
+                session.pending_urgent_announcement_id() == Some(42)
+                    && session.pending_checkin_date() == Some("250-01-01:100")
+            };
+            if delivered {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("deferred signals should survive until the next reconnection");
+    worker.abort();
+}
+
+#[tokio::test]
 async fn automatic_turn_form_sets_event_trigger() {
     let app = crate::app::tests::new_for_test();
     for (body, events) in [("event_turns=on", true), ("", false)] {

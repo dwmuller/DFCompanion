@@ -53,11 +53,12 @@ worker prefers player input but handles waiting normal work after at most eight
 player inputs. When selecting a player message, it incorporates a bounded
 snapshot of leading queued urgent announcements and check-ins into the same
 turn, stopping before other normal work and revalidating their fortress and
-check-in settings. Commands are handled separately. A newly loaded fortress preempts and clears both input queues,
-resets fortress-scoped state, and pauses input consumption
-until saved chat state has been loaded. The DFHack plugin pauses the game and
-alerts the player if a report cannot be delivered, rather than silently losing
-it.
+check-in settings. Commands are handled separately. A newly loaded fortress
+preempts and clears both input queues, resets fortress-scoped state, and pauses
+input consumption until saved chat state has been loaded. Queued lifecycle and
+control events also take precedence over game signals deferred during an outage.
+The DFHack plugin pauses the game and alerts the player if a report cannot be
+delivered, rather than silently losing it.
 
 `ChatSession` is the conversation state machine. It contains pending inputs,
 conversation history, the in-flight turn or compaction, automatic-turn settings,

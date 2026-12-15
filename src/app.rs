@@ -1264,19 +1264,6 @@ impl CompanionApp {
                 && clearing.is_none()
                 && self.lifecycle.borrow().state == LifecycleState::MapLoaded
             {
-                if let Some(item) = deferred_checkin.take() {
-                    self.handle_external_event(item).await;
-                    continue;
-                }
-                if let Some(item) = deferred_urgent.take() {
-                    self.handle_external_event(item).await;
-                    continue;
-                }
-            }
-            if restoring_chat.is_none()
-                && clearing.is_none()
-                && self.lifecycle.borrow().state == LifecycleState::MapLoaded
-            {
                 self.deliver_pending_knowledge();
             }
             let restore_retry_at = restoring_chat.as_ref().and_then(|restore| restore.retry_at);
@@ -1502,6 +1489,13 @@ impl CompanionApp {
                         }
                     },
                     None => break,
+                },
+                _ = async {}, if restoring_chat.is_none() && clearing.is_none()
+                    && self.lifecycle.borrow().state == LifecycleState::MapLoaded
+                    && (deferred_checkin.is_some() || deferred_urgent.is_some()) => {
+                    if let Some(item) = deferred_checkin.take().or_else(|| deferred_urgent.take()) {
+                        self.handle_external_event(item).await;
+                    }
                 },
                 item = interactive_rx.recv(), if restoring_chat.is_none() && clearing.is_none()
                     && (interactive_burst < INTERACTIVE_BURST_LIMIT || !normal_waiting) => match item {
