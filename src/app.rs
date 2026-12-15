@@ -28,7 +28,11 @@ const LIFECYCLE_POLL_INTERVAL: Duration = Duration::from_secs(20);
 const CHAT_RESTORE_RETRY_INTERVAL: Duration = Duration::from_secs(5);
 const KNOWLEDGE_REPORT_ARTICLES: usize = 2;
 
-const ORIENT_MESSAGE: &str = "[Automatic session start] You are now connected to the player's Dwarf Fortress game. Use the read-only game-state tools to get your bearings on the fortress, then give the player a brief greeting and summary of its situation.";
+const ORIENT_MESSAGE: &str = "
+[Automatic session start] You are now connected to the player's Dwarf
+Fortress game. Use the read-only game-state tools to get your bearings on the
+fortress, then give the player a brief greeting and summary of its situation.
+";
 
 #[derive(Clone, Debug, PartialEq)]
 enum ExternalEvent {
