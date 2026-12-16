@@ -4,6 +4,47 @@ use crate::game_state::LifecycleState;
 use axum::body::to_bytes;
 use tower::ServiceExt;
 
+async fn next_event_containing(
+    stream: &mut (impl tokio_stream::Stream<Item = Result<axum::body::Bytes, axum::Error>> + Unpin),
+    expected: &str,
+) -> String {
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            let chunk = stream.next().await.unwrap().unwrap();
+            let event = String::from_utf8(chunk.to_vec()).unwrap();
+            if event.contains(expected) {
+                return event;
+            }
+        }
+    })
+    .await
+    .expect("expected event should be sent")
+}
+
+#[tokio::test]
+async fn should_not_expose_superseded_event_streams() {
+    let app = crate::app::tests::new_for_test();
+    for path in [
+        "/events",
+        "/chat-state",
+        "/lifecycle-state",
+        "/rollback-floor-events",
+        "/checkin-state",
+    ] {
+        let response = router(app.clone())
+            .oneshot(
+                Request::builder()
+                    .uri(path)
+                    .header(header::HOST, HTTP_HOST)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+    }
+}
+
 #[tokio::test]
 async fn should_trace_accounts_page_and_nested_listing_with_request_context() {
     use std::{io::Write, sync::Mutex};
@@ -753,7 +794,7 @@ async fn should_require_local_origin_and_update_control_stream_when_toggling_pau
         .clone()
         .oneshot(
             Request::builder()
-                .uri("/chat-state")
+                .uri("/ui-events")
                 .header(header::HOST, HTTP_HOST)
                 .body(Body::empty())
                 .unwrap(),
@@ -761,8 +802,8 @@ async fn should_require_local_origin_and_update_control_stream_when_toggling_pau
         .await
         .unwrap();
     let mut events = stream.into_body().into_data_stream();
-    let initial = events.next().await.unwrap().unwrap();
-    assert!(String::from_utf8_lossy(&initial).contains("Pause companion"));
+    let initial = next_event_containing(&mut events, "Pause companion").await;
+    assert!(initial.contains("id=\"chat-state\""));
     let request = |origin: Option<&str>| {
         let mut builder = Request::builder()
             .method("PUT")
@@ -792,12 +833,7 @@ async fn should_require_local_origin_and_update_control_stream_when_toggling_pau
             .status(),
         StatusCode::NO_CONTENT
     );
-    let paused = tokio::time::timeout(std::time::Duration::from_secs(2), events.next())
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
-    let html = String::from_utf8_lossy(&paused);
+    let html = next_event_containing(&mut events, "Resume companion").await;
     assert!(html.contains("Resume companion"));
     assert!(html.contains("disabled"));
 }
@@ -808,7 +844,7 @@ async fn should_update_persona_selector_when_fortress_loads() {
     let response = router(app.clone())
         .oneshot(
             Request::builder()
-                .uri("/lifecycle-state")
+                .uri("/ui-events")
                 .header(header::HOST, HTTP_HOST)
                 .body(Body::empty())
                 .unwrap(),
@@ -816,20 +852,15 @@ async fn should_update_persona_selector_when_fortress_loads() {
         .await
         .unwrap();
     let mut events = response.into_body().into_data_stream();
-    let first = events.next().await.unwrap().unwrap();
-    assert!(String::from_utf8_lossy(&first).contains("fortress not loaded"));
+    let first = next_event_containing(&mut events, "fortress not loaded").await;
+    assert!(first.contains("id=\"lifecycle-state\""));
     app.update_lifecycle(
         true,
         true,
         Some("Test fortress".into()),
         Some("session".into()),
     );
-    let next = tokio::time::timeout(std::time::Duration::from_secs(2), events.next())
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
-    let html = String::from_utf8_lossy(&next);
+    let html = next_event_containing(&mut events, "Test fortress").await;
     assert!(html.contains("hx-swap-oob=\"innerHTML\""));
     assert!(html.contains("Use global Persona"));
     assert!(html.contains("/fragments/ai-personas/fortress"));
@@ -1128,7 +1159,7 @@ async fn resume_chat_requires_local_origin_and_clears_blocked_state() {
         .clone()
         .oneshot(
             Request::builder()
-                .uri("/chat-state")
+                .uri("/ui-events")
                 .header(header::HOST, HTTP_HOST)
                 .body(Body::empty())
                 .unwrap(),
@@ -1141,13 +1172,8 @@ async fn resume_chat_requires_local_origin_and_clears_blocked_state() {
         .unwrap()
         .starts_with("text/event-stream"));
     let mut status_events = status_response.into_body().into_data_stream();
-    let initial_status =
-        tokio::time::timeout(std::time::Duration::from_secs(2), status_events.next())
-            .await
-            .expect("initial chat status should be sent")
-            .unwrap()
-            .unwrap();
-    assert!(!String::from_utf8_lossy(&initial_status).contains("AI processing is blocked"));
+    let initial_status = next_event_containing(&mut status_events, "id=\"chat-state\"").await;
+    assert!(!initial_status.contains("AI processing is blocked"));
 
     let mut state_changes = app.subscribe_chat_state();
     let worker = tokio::spawn(app.clone().run_companion_worker());
@@ -1166,12 +1192,8 @@ async fn resume_chat_requires_local_origin_and_clears_blocked_state() {
     .expect("chat should become blocked without an active configuration");
 
     let blocked_status =
-        tokio::time::timeout(std::time::Duration::from_secs(2), status_events.next())
-            .await
-            .expect("updated chat status should be sent")
-            .unwrap()
-            .unwrap();
-    assert!(String::from_utf8_lossy(&blocked_status).contains("AI processing is blocked"));
+        next_event_containing(&mut status_events, "AI processing is blocked").await;
+    assert!(blocked_status.contains("id=\"chat-state\""));
 
     let rejected = svc
         .clone()
@@ -1202,12 +1224,8 @@ async fn resume_chat_requires_local_origin_and_clears_blocked_state() {
         .unwrap();
     assert_eq!(resumed.status(), StatusCode::NO_CONTENT);
     assert_eq!(app.chat_state(), ChatState::Idle);
-    let idle_status = tokio::time::timeout(std::time::Duration::from_secs(2), status_events.next())
-        .await
-        .expect("resumed chat status should be sent")
-        .unwrap()
-        .unwrap();
-    assert!(!String::from_utf8_lossy(&idle_status).contains("AI processing is blocked"));
+    let idle_status = next_event_containing(&mut status_events, "id=\"chat-state\"").await;
+    assert!(!idle_status.contains("AI processing is blocked"));
     worker.abort();
 }
 
@@ -1254,7 +1272,7 @@ async fn lifecycle_state_streams_initial_and_changed_fortress_status() {
     let response = router(app.clone())
         .oneshot(
             Request::builder()
-                .uri("/lifecycle-state")
+                .uri("/ui-events")
                 .header(header::HOST, HTTP_HOST)
                 .body(Body::empty())
                 .unwrap(),
@@ -1263,12 +1281,8 @@ async fn lifecycle_state_streams_initial_and_changed_fortress_status() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let mut stream = response.into_body().into_data_stream();
-    let initial = tokio::time::timeout(std::time::Duration::from_secs(2), stream.next())
-        .await
-        .expect("initial lifecycle state should be sent")
-        .unwrap()
-        .unwrap();
-    assert!(String::from_utf8_lossy(&initial).contains("DFHack unavailable"));
+    let initial = next_event_containing(&mut stream, "DFHack unavailable").await;
+    assert!(initial.contains("id=\"lifecycle-state\""));
 
     app.update_lifecycle(
         true,
@@ -1276,12 +1290,7 @@ async fn lifecycle_state_streams_initial_and_changed_fortress_status() {
         Some("Bridgedmine".to_owned()),
         Some("a".to_owned()),
     );
-    let updated = tokio::time::timeout(std::time::Duration::from_secs(2), stream.next())
-        .await
-        .expect("changed lifecycle state should be sent")
-        .unwrap()
-        .unwrap();
-    let updated = String::from_utf8_lossy(&updated);
+    let updated = next_event_containing(&mut stream, "Bridgedmine").await;
     assert!(
         updated.contains("data-lifecycle-state=\"map-loaded\"") && updated.contains("Bridgedmine")
     );
@@ -1293,7 +1302,7 @@ async fn rollback_floor_events_streams_the_floor_as_a_named_event() {
     let response = router(app)
         .oneshot(
             Request::builder()
-                .uri("/rollback-floor-events")
+                .uri("/ui-events")
                 .header(header::HOST, HTTP_HOST)
                 .body(Body::empty())
                 .unwrap(),
@@ -1302,12 +1311,8 @@ async fn rollback_floor_events_streams_the_floor_as_a_named_event() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let mut stream = response.into_body().into_data_stream();
-    let chunk = tokio::time::timeout(std::time::Duration::from_millis(500), stream.next())
-        .await
-        .expect("the initial floor should be sent")
-        .unwrap()
-        .unwrap();
-    assert!(String::from_utf8_lossy(&chunk).contains("event: rollback-floor"));
+    let event = next_event_containing(&mut stream, "event: rollback-floor").await;
+    assert!(event.contains("data: "));
 }
 
 #[tokio::test]
@@ -1396,7 +1401,7 @@ async fn should_reject_lifecycle_when_body_and_header_sessions_differ() {
 
 async fn get_events_body(app: &Arc<CompanionApp>, last_event_id: Option<&str>) -> String {
     let mut request = Request::builder()
-        .uri("/events")
+        .uri("/ui-events")
         .header(header::HOST, HTTP_HOST);
     if let Some(last_event_id) = last_event_id {
         request = request.header("last-event-id", last_event_id);
@@ -1640,7 +1645,7 @@ async fn should_replay_retained_notifications_once_when_the_live_stream_lags() {
     let response = router(app.clone())
         .oneshot(
             Request::builder()
-                .uri("/events")
+                .uri("/ui-events")
                 .header(header::HOST, HTTP_HOST)
                 .body(Body::empty())
                 .unwrap(),
@@ -1658,14 +1663,19 @@ async fn should_replay_retained_notifications_once_when_the_live_stream_lags() {
 
     let mut body = String::new();
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
-        while !body.contains("id: 0:150\n") {
+        while !body.contains("id: 0:150\n")
+            || !body.contains("id=\"checkin-control\" hx-swap-oob=")
+            || !body.contains("id=\"chat-state\" hx-swap-oob=")
+            || !body.contains("id=\"lifecycle-state\" hx-swap-oob=")
+            || !body.contains("event: rollback-floor")
+        {
             let chunk = stream.next().await.unwrap().unwrap();
             body.push_str(&String::from_utf8_lossy(&chunk));
         }
     })
     .await
     .unwrap();
-    assert!(body.starts_with("event: reset"));
+    assert!(body.find("event: reset").unwrap() < body.find("id: 0:1\n").unwrap());
     assert_eq!(body.matches("id: 0:").count(), 150);
     assert!(
         tokio::time::timeout(std::time::Duration::from_millis(100), stream.next())
@@ -1694,7 +1704,7 @@ async fn a_live_input_state_change_is_sent_as_an_out_of_band_swap() {
     app.ai.configurations.set_active(Some(&config.id)).unwrap();
     let worker = tokio::spawn(app.clone().run_companion_worker());
     let request = Request::builder()
-        .uri("/events")
+        .uri("/ui-events")
         .header(header::HOST, HTTP_HOST)
         .body(Body::empty())
         .unwrap();
@@ -1708,7 +1718,7 @@ async fn a_live_input_state_change_is_sent_as_an_out_of_band_swap() {
         loop {
             let chunk = stream.next().await.unwrap().unwrap();
             body.push_str(&String::from_utf8_lossy(&chunk));
-            if body.contains("hx-swap-oob") {
+            if body.contains("notif-state-1\" class=\"input-state\" data-input-state=\"processing\" hx-swap-oob=\"true\"") {
                 break;
             }
         }
