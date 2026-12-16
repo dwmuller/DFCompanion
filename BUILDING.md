@@ -170,6 +170,23 @@ $env:RUST_LOG = "info,dfcompanion::ai=debug"
 Matching tracing events appear in the conversation as Tracing messages prefixed
 with their log level. The Tracing visibility filter is off by default; enable it
 to show these messages in the window and Markdown copy.
+
+To investigate a slow AI accounts page, opt into its timing events and reproduce
+the delay:
+
+```powershell
+$env:RUST_LOG = "warn,dfcompanion::account_timing=debug"
+.\build\cargo\debug\dfcompanion.exe --trace-to-file .\account-timing.log
+```
+
+The trace records total page and account-listing times, configuration read-lock
+wait, and each sequential credential-vault lookup in milliseconds. Numbered
+request and listing spans correlate concurrent events; lookup ordinals identify
+their position within a listing, not an account. Failed operations are marked
+without recording error details. These timing events contain no account names,
+IDs, URLs, or keys. Other enabled trace targets may have different privacy
+properties; the trace file is overwritten on startup.
+
 Structured prompt estimates and provider-usage records use the default-on,
 metadata-only Companion telemetry rather than formatted usage messages, including
 for turns or compactions that later fail or are cancelled. Telemetry is independent

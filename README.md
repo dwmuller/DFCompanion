@@ -10,11 +10,10 @@ APIs and for which you have an API key.
 The current Lua event prototype has been tested with Dwarf Fortress 53.16 and DFHack 53.16-r2 on Windows. You need a local DFHack installation and a DFCompanion build. See [BUILDING.md](./BUILDING.md) for developer setup and instructions to build and install the Lua script.
 
 1. Start DFCompanion. The local web app is at <http://127.0.0.1:3000/>.
-2. Copy the `dfcompanion <token>` command shown on the web page.
-3. With a fortress loaded in Dwarf Fortress, paste that command into the DFHack console. This enables the script and sends a connection-test event.
-4. Open **Manage AI models**, then **Manage provider accounts**. Create an account and save its API key, then create a model profile using that account (see [Getting AI API access](#getting-ai-api-access)).
-5. Select the configuration on the main page. Review the selected service's privacy policy and data-use terms before chatting.
-6. Ask a question in the web app's Chat box. Reports received since the previous AI answer are sent along with your question.
+2. Start Dwarf Fortress with DFHack and load a fortress. DFCompanion loads the plugin while polling DFHack; use **Help → DFHack connection** for status and troubleshooting.
+3. Open **AI → Provider accounts**. Create an account and save its API key, then create a profile under **AI → Model profiles** (see [Getting AI API access](#getting-ai-api-access)).
+4. Select the model below Chat or through **AI → Active model**. Review the selected service's privacy policy, data-use terms and pricing before chatting.
+5. Ask a question in the web app's Chat box. Use **Fortress** for check-ins and the fortress Persona, and **View** to show or hide notification categories.
 
 Unsent chat text is kept in the current browser tab's session storage so it
 survives navigation and reloads. It is cleared when the chat box is cleared

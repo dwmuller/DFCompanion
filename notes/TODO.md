@@ -12,8 +12,8 @@ prepare underlying infrastructure.
 - Investigate non-blocking plugin-to-Companion delivery. DFHack's Lua socket
   connection is synchronous and cannot be given a timeout before connecting,
   so an unresponsive local service can delay the game.
-- ? Investigate storing global DFCompanion configuration in DFHack's
-  `dfhack-config` via its Lua API. Consider startup and editing without a
+- Move global DFCompanion configuration to DFHack's `dfhack-config` using
+  `dfhack.filesystem`. Consider migration, startup and editing without a
   running game, multiple DF installations, portability, and failure handling.
   Keep API keys in the operating system credential vault, not DFHack data.
 - Continue investigating "AI history compaction failed" events. One oversized

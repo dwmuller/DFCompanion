@@ -10,6 +10,8 @@
     <link rel="stylesheet" href="/assets/style.css">
   </head>
   <body>
+    {% let chat_navigation = false %}
+    {% include "navigation.html" %}
     <h1>Provider Accounts</h1>
     <p>Accounts and their vault keys remain available even when no model profiles use them.</p>
     <p><a href="/ai-configurations">Back to model profiles</a> · <a href="/">Back to chat</a></p>

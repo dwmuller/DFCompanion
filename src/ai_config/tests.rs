@@ -51,6 +51,116 @@ fn account_id(repository: &ConfigurationRepository, profile: &AiConfiguration) -
 }
 
 #[test]
+fn should_trace_account_listing_timings_without_account_or_vault_data() {
+    use std::{io::Write, sync::Arc};
+
+    struct Writer(Arc<Mutex<Vec<u8>>>);
+    impl Write for Writer {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().write(data)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[derive(Default)]
+    struct SlowVault(TestVault);
+    impl CredentialVault for SlowVault {
+        fn get(&self, id: &str) -> Result<Option<String>, String> {
+            std::thread::sleep(std::time::Duration::from_millis(30));
+            self.0.get(id)
+        }
+        fn save(&self, id: &str, key: &str) -> Result<(), String> {
+            self.0.save(id, key)
+        }
+        fn forget(&self, id: &str) -> Result<(), String> {
+            self.0.forget(id)
+        }
+    }
+
+    struct FailingVault;
+    impl CredentialVault for FailingVault {
+        fn get(&self, _: &str) -> Result<Option<String>, String> {
+            Err("private vault failure".to_owned())
+        }
+        fn save(&self, _: &str, _: &str) -> Result<(), String> {
+            unreachable!()
+        }
+        fn forget(&self, _: &str) -> Result<(), String> {
+            unreachable!()
+        }
+    }
+
+    let mut repository = test_repository();
+    repository.vault = Box::<SlowVault>::default();
+    let id = repository
+        .create_account(
+            "private account name",
+            AdapterKind::OpenAI,
+            "https://private.example.com/",
+        )
+        .unwrap();
+    repository.vault.save(&id, "private credential").unwrap();
+    repository
+        .create_account(
+            "another account",
+            AdapterKind::OpenAI,
+            "https://example.com/",
+        )
+        .unwrap();
+
+    let output = Arc::new(Mutex::new(Vec::new()));
+    let writer = output.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_max_level(tracing::Level::DEBUG)
+        .with_writer(move || Writer(writer.clone()))
+        .finish();
+    tracing::subscriber::with_default(subscriber, || {
+        assert!(repository.list_accounts().unwrap()[0].api_key_saved);
+        repository.vault = Box::new(FailingVault);
+        assert_eq!(
+            repository.list_accounts().unwrap_err(),
+            "private vault failure"
+        );
+    });
+
+    let trace = String::from_utf8(output.lock().unwrap().clone()).unwrap();
+    assert_eq!(trace.matches("configuration read lock").count(), 2);
+    assert_eq!(trace.matches("credential vault lookup").count(), 3);
+    assert_eq!(trace.matches("account listing complete").count(), 2);
+    assert!(trace.contains("ordinal=1"));
+    assert!(trace.contains("ordinal=2"));
+    assert!(trace.contains("success=false"));
+    assert!(trace.contains("elapsed_ms="));
+    let successful_lookups: Vec<_> = trace
+        .lines()
+        .filter(|line| line.contains("credential vault lookup") && line.contains("success=true"))
+        .collect();
+    assert_eq!(successful_lookups.len(), 2);
+    for line in successful_lookups {
+        let elapsed_ms: f64 = line
+            .split_whitespace()
+            .find_map(|field| field.strip_prefix("elapsed_ms="))
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(elapsed_ms >= 30.0, "lookup time was {elapsed_ms} ms");
+    }
+    for private in [
+        id.as_str(),
+        "private account name",
+        "private.example.com",
+        "private credential",
+        "private vault failure",
+    ] {
+        assert!(!trace.contains(private), "trace exposed {private}");
+    }
+}
+
+#[test]
 fn supported_interaction_methods_have_labels() {
     assert_eq!(
         supported_interaction_method_label(AdapterKind::OpenAI),

@@ -12,64 +12,9 @@
     <link rel="stylesheet" href="/assets/style.css">
   </head>
   <body>
-    <h1>DFCompanion</h1>
-    <div class="header-bar">
-      <details>
-        <summary>Intro</summary>
-        <div class="popup">
-          <p>DFHack reports are collected locally and sent to the selected AI model with your next chat message. Review the configured service's privacy and data-use terms before using AI features.</p>
-        </div>
-      </details>
-      <details>
-        <summary>Connect DFHack</summary>
-        <div class="popup">
-          <p>Enter this command in the DFHack console to enable the Lua script and send a connection-test event. Use <code>disable dfcompanion</code> to disable it. If DFCompanion cannot be reached, the script pauses the game and shows an alert; fix or restart DFCompanion and unpause.</p>
-          <p class="copy-command">
-            <code id="dfhack-command">enable dfcompanion</code>
-            <button id="copy-dfhack-command" type="button" aria-label="Copy DFHack command" title="Copy command">
-              <svg aria-hidden="true" viewBox="0 0 24 24">
-                <path d="M8 4V2h12v14h-2M4 6h12v16H4z"></path>
-              </svg>
-            </button>
-            <span id="copy-status" role="status" aria-live="polite"></span>
-          </p>
-        </div>
-      </details>
-      <details id="notification-filters">
-        <summary>Show or hide notifications</summary>
-        <div class="popup">
-        <p>
-          <input type="checkbox" id="show-status">
-          <label for="show-status">Status messages</label>
-        </p>
-        <p>
-          <input type="checkbox" id="show-diagnostic">
-          <label for="show-diagnostic">Diagnostic messages</label>
-        </p>
-        <p>
-          <input type="checkbox" id="show-tracing">
-          <label for="show-tracing">Tracing messages</label>
-        </p>
-        </div>
-      </details>
-      <details id="automatic-turns">
-        <summary>Companion check-ins</summary>
-        <div class="popup">
-          <form hx-put="/api/automatic-turns" hx-trigger="load, change" hx-swap="none">
-            <p>
-              <input type="checkbox" id="event-turns" name="event_turns">
-              <label for="event-turns">Respond to urgent announcements. Uses AI tokens.</label>
-            </p>
-          </form>
-          <div id="checkin-control" hx-sse:connect="/checkin-state" hx-swap="innerHTML">
-            Loading check-in settings...
-          </div>
-          <p>The companion beeps when it has something to say on its own.</p>
-        </div>
-      </details>
-      <a href="/ai-personas">Manage Personas</a>
-      <a href="/knowledge">Game knowledge</a>
-    </div>
+    {% let chat_navigation = true %}
+    {% include "navigation.html" %}
+    <h1 class="visually-hidden">DFCompanion</h1>
     
     <div class="conversation-heading">
       <h2>Conversation and notifications</h2>

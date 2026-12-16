@@ -5,6 +5,15 @@ body {
   padding: 0 1rem;
 }
 
+.visually-hidden {
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
 #notifications {
   border: 1px solid #888;
   box-sizing: border-box;
@@ -168,26 +177,149 @@ body:has(#show-tracing:not(:checked)) [data-kind="tracing"] {
   display: none;
 }
 
-.header-bar {
+.site-navigation {
+  align-items: center;
+  background: #f4f4f4;
+  border: 1px solid #bbb;
   display: flex;
-  gap: 1.5rem;
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+  padding: 0.4rem 0.7rem;
 }
 
-.header-bar {
-  align-items: flex-start;
-  flex-wrap: wrap;
+.site-name {
+  color: inherit;
+  font-weight: 700;
+  text-decoration: none;
 }
 
-.header-bar #active-configuration p[role="alert"] {
-  margin: 0.2rem 0;
+.navigation-menus {
+  display: flex;
+  gap: 0.25rem;
 }
 
-.header-bar details,
+.navigation-toggle,
+.navigation-toggle-label {
+  display: none;
+}
+
+.navigation-menu,
 #active-configuration details {
   position: relative;
 }
 
-.header-bar .popup,
+.navigation-menu > summary {
+  border-radius: 0.2rem;
+  cursor: pointer;
+  list-style: none;
+  padding: 0.35rem 0.65rem;
+}
+
+.navigation-menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.navigation-menu[open] > summary,
+.navigation-menu > summary:hover {
+  background: #e0e0e0;
+}
+
+.navigation-popup {
+  background: #fff;
+  border: 1px solid #aaa;
+  box-shadow: 0 0.2rem 0.5rem #0002;
+  box-sizing: border-box;
+  left: 0;
+  max-height: min(75vh, 40rem);
+  max-width: calc(100vw - 2rem);
+  min-width: 13rem;
+  overflow: auto;
+  padding: 0.4rem;
+  position: absolute;
+  top: 100%;
+  width: 23rem;
+  z-index: 4;
+}
+
+.navigation-menu:last-child .navigation-popup {
+  left: auto;
+  right: 0;
+}
+
+.navigation-popup a,
+.navigation-popup > details > summary {
+  border-radius: 0.2rem;
+  color: inherit;
+  cursor: pointer;
+  display: block;
+  padding: 0.4rem;
+}
+
+.navigation-popup a:hover,
+.navigation-popup > details > summary:hover {
+  background: #f0f0f0;
+}
+
+.navigation-popup p {
+  margin: 0.4rem;
+}
+
+.navigation-section {
+  padding: 0 0.4rem 0.4rem;
+}
+
+.navigation-fortress {
+  border-bottom: 1px solid #ddd;
+  padding: 0.4rem;
+}
+
+.navigation-popup input[type="checkbox"] {
+  margin-right: 0.4rem;
+}
+
+@media (max-width: 38rem) {
+  .site-navigation {
+    flex-wrap: wrap;
+    justify-content: space-between;
+  }
+
+  .navigation-toggle {
+    position: absolute;
+    opacity: 0;
+    display: block;
+  }
+
+  .navigation-toggle-label {
+    cursor: pointer;
+    display: block;
+    padding: 0.35rem 0.65rem;
+  }
+
+  .navigation-toggle:focus-visible + .navigation-toggle-label {
+    outline: 2px solid currentColor;
+  }
+
+  .navigation-menus {
+    display: none;
+    flex-direction: column;
+    width: 100%;
+  }
+
+  .navigation-toggle:checked ~ .navigation-menus {
+    display: flex;
+  }
+
+  .navigation-popup,
+  .navigation-menu:last-child .navigation-popup {
+    box-shadow: none;
+    max-height: none;
+    max-width: 100%;
+    min-width: 0;
+    position: static;
+    width: 100%;
+  }
+}
+
 #active-configuration .popup {
   max-width: 24rem;
   width: max-content;
@@ -199,7 +331,6 @@ body:has(#show-tracing:not(:checked)) [data-kind="tracing"] {
   z-index: 1;
 }
 
-.header-bar .popup p,
 #active-configuration .popup p {
   margin: 0.2rem 0;
 }

@@ -1,7 +1,11 @@
 use std::{
     fs,
     path::PathBuf,
-    sync::{RwLock, RwLockReadGuard, RwLockWriteGuard},
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        RwLock, RwLockReadGuard, RwLockWriteGuard,
+    },
+    time::Instant,
 };
 
 use directories::ProjectDirs;
@@ -668,26 +672,61 @@ impl ConfigurationRepository {
     }
 
     pub fn list_accounts(&self) -> Result<Vec<ProviderAccountSummary>, String> {
-        let current = self.read()?;
-        current
-            .accounts
-            .iter()
-            .map(|account| {
-                Ok(ProviderAccountSummary {
-                    id: account.id.clone(),
-                    name: account.name.clone(),
-                    interaction_method: account.interaction_method,
-                    url: account.url.clone(),
-                    profile_count: current
-                        .configurations
-                        .iter()
-                        .filter(|profile| profile.account_id == account.id)
-                        .count(),
-                    api_key_saved: self.vault.get(&account.id)?.is_some(),
-                    discovery: account.discovery.clone(),
+        static NEXT_LISTING: AtomicU64 = AtomicU64::new(1);
+        let _span = tracing::debug_span!(
+            target: "dfcompanion::account_timing",
+            "account_listing",
+            listing = NEXT_LISTING.fetch_add(1, Ordering::Relaxed)
+        )
+        .entered();
+        let started = Instant::now();
+        let lock_started = Instant::now();
+        let current = self.read();
+        tracing::debug!(
+            target: "dfcompanion::account_timing",
+            elapsed_ms = lock_started.elapsed().as_secs_f64() * 1000.0,
+            success = current.is_ok(),
+            "configuration read lock"
+        );
+        let result = (|| {
+            let current = current?;
+            current
+                .accounts
+                .iter()
+                .enumerate()
+                .map(|(index, account)| {
+                    let lookup_started = Instant::now();
+                    let key = self.vault.get(&account.id);
+                    tracing::debug!(
+                        target: "dfcompanion::account_timing",
+                        ordinal = index + 1,
+                        elapsed_ms = lookup_started.elapsed().as_secs_f64() * 1000.0,
+                        success = key.is_ok(),
+                        "credential vault lookup"
+                    );
+                    Ok(ProviderAccountSummary {
+                        id: account.id.clone(),
+                        name: account.name.clone(),
+                        interaction_method: account.interaction_method,
+                        url: account.url.clone(),
+                        profile_count: current
+                            .configurations
+                            .iter()
+                            .filter(|profile| profile.account_id == account.id)
+                            .count(),
+                        api_key_saved: key?.is_some(),
+                        discovery: account.discovery.clone(),
+                    })
                 })
-            })
-            .collect()
+                .collect::<Result<Vec<_>, String>>()
+        })();
+        tracing::debug!(
+            target: "dfcompanion::account_timing",
+            elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
+            success = result.is_ok(),
+            "account listing complete"
+        );
+        result
     }
 
     pub fn create_account(

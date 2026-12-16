@@ -1,0 +1,84 @@
+<script src="/assets/navigation.js" defer></script>
+<nav class="site-navigation" aria-label="Main navigation">
+  <a class="site-name" href="/">DFCompanion</a>
+  <input class="navigation-toggle" type="checkbox" id="navigation-toggle">
+  <label class="navigation-toggle-label" for="navigation-toggle">Menu</label>
+  <div class="navigation-menus">
+    <details class="navigation-menu" name="main-navigation">
+      <summary>Help</summary>
+      <div class="navigation-popup">
+        <details>
+          <summary>Getting started</summary>
+          <div class="navigation-section">
+            <p>DFCompanion helps you understand your fortress using DFHack observations and an AI model. You remain in control of the game.</p>
+            <p>Create a provider account and model profile in AI, select a model, then ask a question in Chat. Review your provider's privacy terms and pricing: chat, game observations and notes may be sent to it, and calls can cost money.</p>
+          </div>
+        </details>
+        <details>
+          <summary>DFHack connection</summary>
+          <div class="navigation-section">
+            <p>DFCompanion loads the DFHack plugin while polling the game. It reports game state and forwards urgent announcements so the companion can respond. Forwarding is enabled automatically for a new fortress after it contacts the service and is saved per fortress.</p>
+            <p>In the DFHack console, use <code>dfcompanion status</code> to inspect it, <code>enable dfcompanion</code> to enable forwarding, or <code>disable dfcompanion</code> to stop forwarding. If delivery fails, the plugin pauses the game; restore the service and unpause to retry.</p>
+            {% if chat_navigation %}
+            <p class="copy-command">
+              <code id="dfhack-command">enable dfcompanion</code>
+              <button id="copy-dfhack-command" type="button" aria-label="Copy enable DFHack command" title="Copy command">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 4V2h12v14h-2M4 6h12v16H4z"></path></svg>
+              </button>
+              <span id="copy-status" role="status" aria-live="polite"></span>
+            </p>
+            {% endif %}
+          </div>
+        </details>
+        <a href="/knowledge">Game knowledge</a>
+      </div>
+    </details>
+    <details class="navigation-menu" name="main-navigation">
+      <summary>AI</summary>
+      <div class="navigation-popup">
+        <a href="/#active-configuration">Active model (global)</a>
+        <a href="/ai-configurations">Model profiles</a>
+        <a href="/ai-accounts">Provider accounts</a>
+        <a href="/ai-personas">Personas</a>
+      </div>
+    </details>
+    <details class="navigation-menu" name="main-navigation">
+      <summary>Fortress</summary>
+      <div class="navigation-popup">
+        {% if chat_navigation %}
+        <div class="navigation-fortress" id="navigation-fortress-state">Loading fortress status...</div>
+        <details id="automatic-turns">
+          <summary>Companion check-ins</summary>
+          <div class="navigation-section">
+            <form hx-put="/api/automatic-turns" hx-trigger="load, change" hx-swap="none">
+              <p>
+                <input type="checkbox" id="event-turns" name="event_turns">
+                <label for="event-turns">Respond to urgent announcements (browser preference). Uses AI tokens.</label>
+              </p>
+            </form>
+            <div id="checkin-control" hx-sse:connect="/checkin-state" hx-swap="innerHTML">
+              Loading check-in settings...
+            </div>
+            <p>Periodic check-ins are saved with the fortress. The companion beeps when it has something to say on its own.</p>
+          </div>
+        </details>
+        {% else %}
+        <a href="/#automatic-turns">Companion check-ins</a>
+        {% endif %}
+        <a href="/#persona-selector">Fortress persona</a>
+      </div>
+    </details>
+    <details class="navigation-menu" id="notification-filters" name="main-navigation">
+      <summary>View</summary>
+      <div class="navigation-popup">
+        {% if chat_navigation %}
+        <p><input type="checkbox" id="show-status"><label for="show-status">Status messages</label></p>
+        <p><input type="checkbox" id="show-diagnostic"><label for="show-diagnostic">Diagnostic messages</label></p>
+        <p><input type="checkbox" id="show-tracing"><label for="show-tracing">Tracing messages</label></p>
+        {% else %}
+        <a href="/#notification-filters">Show or hide notifications</a>
+        {% endif %}
+      </div>
+    </details>
+  </div>
+</nav>

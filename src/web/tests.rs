@@ -5,6 +5,103 @@ use axum::body::to_bytes;
 use tower::ServiceExt;
 
 #[tokio::test]
+async fn should_trace_accounts_page_and_nested_listing_with_request_context() {
+    use std::{io::Write, sync::Mutex};
+    use tracing::instrument::WithSubscriber;
+
+    struct Writer(Arc<Mutex<Vec<u8>>>);
+    impl Write for Writer {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().write(data)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let output = Arc::new(Mutex::new(Vec::new()));
+    let writer = output.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_max_level(tracing::Level::DEBUG)
+        .with_writer(move || Writer(writer.clone()))
+        .finish();
+    let response = router(crate::app::tests::new_for_test())
+        .oneshot(
+            Request::builder()
+                .uri("/ai-accounts")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .with_subscriber(subscriber)
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let trace = String::from_utf8(output.lock().unwrap().clone()).unwrap();
+    assert!(trace.contains("accounts_page{request="));
+    assert!(trace.contains("account_listing{listing="));
+    assert!(trace.contains("configuration read lock"));
+    assert!(trace.contains("accounts page complete"));
+    assert!(trace.contains("status=200"));
+    assert!(trace.contains("elapsed_ms="));
+}
+
+#[tokio::test]
+async fn should_expose_shared_navigation_and_chat_controls_on_their_pages() {
+    let app = crate::app::tests::new_for_test();
+    for path in [
+        "/",
+        "/ai-configurations",
+        "/ai-accounts",
+        "/ai-personas",
+        "/knowledge",
+    ] {
+        let response = router(app.clone())
+            .oneshot(
+                Request::builder()
+                    .uri(path)
+                    .header(header::HOST, HTTP_HOST)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let html = String::from_utf8(
+            to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(html.contains("aria-label=\"Main navigation\""), "{path}");
+        assert!(html.contains("href=\"/ai-configurations\""), "{path}");
+        assert!(html.contains("href=\"/ai-accounts\""), "{path}");
+        assert!(html.contains("href=\"/ai-personas\""), "{path}");
+        assert!(html.contains("href=\"/knowledge\""), "{path}");
+        if path == "/" {
+            for id in [
+                "event-turns",
+                "checkin-control",
+                "show-status",
+                "show-diagnostic",
+                "show-tracing",
+                "persona-selector",
+                "active-configuration",
+            ] {
+                assert_eq!(html.matches(&format!("id=\"{id}\"")).count(), 1, "{id}");
+            }
+        } else {
+            assert!(html.contains("href=\"/#automatic-turns\""), "{path}");
+            assert!(html.contains("href=\"/#notification-filters\""), "{path}");
+            assert!(!html.contains("id=\"event-turns\""), "{path}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn should_show_effective_articles_when_live_loading_is_enabled() {
     let root = std::env::temp_dir().join(format!("dfcompanion-kb-web-{}", rand::random::<u64>()));
     let knowledge = crate::knowledge::KnowledgeBase::load(Some(root.clone())).unwrap();

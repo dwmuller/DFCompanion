@@ -10,6 +10,8 @@
     <link rel="stylesheet" href="/assets/style.css">
   </head>
   <body>
+    {% let chat_navigation = false %}
+    {% include "navigation.html" %}
     <h1>AI Model Profiles</h1>
     <p>Model and connection metadata is saved locally. API keys are stored separately in the operating system credential vault and are never returned to this page.</p>
     <p><a href="/">Back to chat</a> · <a href="/ai-accounts">Manage provider accounts</a> · <a href="/ai-personas">Manage Personas</a></p>

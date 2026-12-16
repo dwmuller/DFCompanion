@@ -1,7 +1,14 @@
 mod inspection;
 mod templates;
 
-use std::{convert::Infallible, sync::Arc};
+use std::{
+    convert::Infallible,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
+    time::Instant,
+};
 
 use axum::{
     body::Body,
@@ -311,6 +318,7 @@ pub fn router(app: Arc<CompanionApp>) -> Router {
         .route("/api/checkin", put(set_checkin))
         .route("/checkin-state", get(checkin_state_events))
         .route("/assets/app.js", get(app_script))
+        .route("/assets/navigation.js", get(navigation_script))
         .route("/assets/hx-sse.min.js", get(htmx_sse_script))
         .route("/assets/htmx.min.js", get(htmx_script))
         .route("/assets/ai-configurations.js", get(configuration_script))
@@ -573,23 +581,40 @@ async fn configurations_page(State(app): State<Arc<CompanionApp>>) -> Response {
 }
 
 async fn accounts_page(State(app): State<Arc<CompanionApp>>) -> Response {
-    let providers = match built_in_providers() {
-        Ok(providers) => providers,
-        Err(error) => return (StatusCode::INTERNAL_SERVER_ERROR, error).into_response(),
-    };
-    let accounts = match app.ai.configurations.list_accounts() {
-        Ok(accounts) => accounts,
-        Err(error) => return (StatusCode::SERVICE_UNAVAILABLE, error).into_response(),
-    };
-    let items = accounts
-        .into_iter()
-        .map(templates::AccountListItem::from_account)
-        .collect::<Result<Vec<_>, _>>();
-    fragment_response(
-        StatusCode::OK,
-        items.and_then(|items| templates::render_accounts_page(&items, &providers)),
-        "provider accounts",
+    static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
+    let _span = tracing::debug_span!(
+        target: "dfcompanion::account_timing",
+        "accounts_page",
+        request = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed)
     )
+    .entered();
+    let started = Instant::now();
+    let response = (|| {
+        let providers = match built_in_providers() {
+            Ok(providers) => providers,
+            Err(error) => return (StatusCode::INTERNAL_SERVER_ERROR, error).into_response(),
+        };
+        let accounts = match app.ai.configurations.list_accounts() {
+            Ok(accounts) => accounts,
+            Err(error) => return (StatusCode::SERVICE_UNAVAILABLE, error).into_response(),
+        };
+        let items = accounts
+            .into_iter()
+            .map(templates::AccountListItem::from_account)
+            .collect::<Result<Vec<_>, _>>();
+        fragment_response(
+            StatusCode::OK,
+            items.and_then(|items| templates::render_accounts_page(&items, &providers)),
+            "provider accounts",
+        )
+    })();
+    tracing::debug!(
+        target: "dfcompanion::account_timing",
+        elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
+        status = response.status().as_u16(),
+        "accounts page complete"
+    );
+    response
 }
 
 async fn knowledge_page(State(app): State<Arc<CompanionApp>>) -> Response {
@@ -1486,6 +1511,13 @@ async fn app_script() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("web/static/app.js"),
+    )
+}
+
+async fn navigation_script() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("web/static/navigation.js"),
     )
 }
 
