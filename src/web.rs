@@ -22,7 +22,7 @@ use axum::{
     routing::{get, post, put},
     Router,
 };
-use futures_util::StreamExt as _;
+use futures_util::{stream::BoxStream, StreamExt as _};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 
@@ -314,6 +314,7 @@ pub fn router(app: Arc<CompanionApp>) -> Router {
                 )),
         )
         .route("/events", get(events))
+        .route("/ui-events", get(ui_events))
         .route("/api/automatic-turns", put(set_automatic_turns))
         .route("/api/checkin", put(set_checkin))
         .route("/checkin-state", get(checkin_state_events))
@@ -1647,24 +1648,35 @@ async fn set_checkin(
 async fn checkin_state_events(
     State(app): State<Arc<CompanionApp>>,
 ) -> Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>> {
-    let stream = futures_util::stream::unfold(
+    Sse::new(checkin_state_stream(app, false)).keep_alive(KeepAlive::default())
+}
+
+fn checkin_state_stream(
+    app: Arc<CompanionApp>,
+    out_of_band: bool,
+) -> impl tokio_stream::Stream<Item = Result<Event, Infallible>> {
+    futures_util::stream::unfold(
         (app.subscribe_checkin_settings(), true),
-        |(mut receiver, initial)| async move {
+        move |(mut receiver, initial)| async move {
             if !initial && receiver.changed().await.is_err() {
                 return None;
             }
             let settings = receiver.borrow_and_update().clone();
-            let event = match templates::render_checkin_control(settings.as_ref()) {
-                Ok(html) => Event::default().data(html),
+            let html = match templates::render_checkin_control(settings.as_ref()) {
+                Ok(html) => html,
                 Err(error) => {
                     tracing::error!(%error, "Could not render check-in settings");
-                    Event::default().data("Check-in settings are unavailable. Refresh the page.")
+                    "Check-in settings are unavailable. Refresh the page.".to_owned()
                 }
             };
-            Some((Ok(event), (receiver, false)))
+            let html = if out_of_band {
+                format!("<div id=\"checkin-control\" hx-swap-oob=\"innerHTML\">{html}</div>")
+            } else {
+                html
+            };
+            Some((Ok(Event::default().data(html)), (receiver, false)))
         },
-    );
-    Sse::new(stream).keep_alive(KeepAlive::default())
+    )
 }
 
 /// Handles GET requests for the server-sent events stream.
@@ -1672,6 +1684,27 @@ async fn events(
     State(app): State<Arc<CompanionApp>>,
     headers: HeaderMap,
 ) -> Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>> {
+    Sse::new(notification_stream(app, headers)).keep_alive(KeepAlive::default())
+}
+
+async fn ui_events(
+    State(app): State<Arc<CompanionApp>>,
+    headers: HeaderMap,
+) -> Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>> {
+    let streams: Vec<BoxStream<'static, Result<Event, Infallible>>> = vec![
+        notification_stream(app.clone(), headers).boxed(),
+        chat_state_stream(app.clone(), true).boxed(),
+        lifecycle_state_stream(app.clone(), true).boxed(),
+        checkin_state_stream(app.clone(), true).boxed(),
+        rollback_floor_stream(app).boxed(),
+    ];
+    Sse::new(futures_util::stream::select_all(streams)).keep_alive(KeepAlive::default())
+}
+
+fn notification_stream(
+    app: Arc<CompanionApp>,
+    headers: HeaderMap,
+) -> impl tokio_stream::Stream<Item = Result<Event, Infallible>> {
     // A reconnecting browser says where it left off, as `epoch:id`, so it
     // isn't sent messages it already has.
     let cursor = headers
@@ -1745,7 +1778,7 @@ async fn events(
     )
     .flatten();
 
-    Sse::new(backlog.chain(live)).keep_alive(KeepAlive::default())
+    backlog.chain(live)
 }
 
 #[derive(Default, Deserialize)]
@@ -1874,9 +1907,16 @@ async fn set_companion_pause(
 async fn chat_state_events(
     State(app): State<Arc<CompanionApp>>,
 ) -> Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>> {
-    let stream = futures_util::stream::unfold(
+    Sse::new(chat_state_stream(app, false)).keep_alive(KeepAlive::default())
+}
+
+fn chat_state_stream(
+    app: Arc<CompanionApp>,
+    out_of_band: bool,
+) -> impl tokio_stream::Stream<Item = Result<Event, Infallible>> {
+    futures_util::stream::unfold(
         (app.subscribe_chat_state(), true),
-        |(mut receiver, initial)| async move {
+        move |(mut receiver, initial)| async move {
             let chat_state = if initial || receiver.changed().await.is_ok() {
                 Some(*receiver.borrow_and_update())
             } else {
@@ -1884,20 +1924,29 @@ async fn chat_state_events(
             }?;
             let html = templates::render_chat_state_content(chat_state).and_then(|status| {
                 templates::render_chat_actions(chat_state).map(|actions| {
+                    let status = if out_of_band {
+                        format!("<div id=\"chat-state\" hx-swap-oob=\"innerHTML\">{status}</div>")
+                    } else {
+                        status
+                    };
                     format!("{status}<div id=\"chat-actions\" hx-swap-oob=\"innerHTML\">{actions}</div>")
                 })
             });
-            let event = match html {
-                Ok(html) => Event::default().data(html),
+            let html = match html {
+                Ok(html) => html,
                 Err(error) => {
                     eprintln!("Could not render chat state: {error}");
-                    Event::default().data("Chat status is unavailable. Refresh the page.")
+                    let message = "Chat status is unavailable. Refresh the page.";
+                    if out_of_band {
+                        format!("<div id=\"chat-state\" hx-swap-oob=\"innerHTML\">{message}</div>")
+                    } else {
+                        message.to_owned()
+                    }
                 }
             };
-            Some((Ok(event), (receiver, false)))
+            Some((Ok(Event::default().data(html)), (receiver, false)))
         },
-    );
-    Sse::new(stream).keep_alive(KeepAlive::default())
+    )
 }
 
 /// Streams the current game lifecycle state and subsequent changes as
@@ -1905,9 +1954,16 @@ async fn chat_state_events(
 async fn lifecycle_state_events(
     State(app): State<Arc<CompanionApp>>,
 ) -> Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>> {
-    let stream = futures_util::stream::unfold(
+    Sse::new(lifecycle_state_stream(app, false)).keep_alive(KeepAlive::default())
+}
+
+fn lifecycle_state_stream(
+    app: Arc<CompanionApp>,
+    out_of_band: bool,
+) -> impl tokio_stream::Stream<Item = Result<Event, Infallible>> {
+    futures_util::stream::unfold(
         (app.subscribe_lifecycle(), app, true),
-        |(mut receiver, app, initial)| async move {
+        move |(mut receiver, app, initial)| async move {
             if !initial && receiver.changed().await.is_err() {
                 return None;
             }
@@ -1916,19 +1972,30 @@ async fn lifecycle_state_events(
                 let (personas, global_id) = app.ai.configurations.list_personas()
                     .map_err(|error| RenderError::new(&error))?;
                 let selector = templates::render_persona_selector(&personas, global_id.as_deref(), &lifecycle, "")?;
+                let status = if out_of_band {
+                    format!("<div id=\"lifecycle-state\" hx-swap-oob=\"innerHTML\">{status}</div>")
+                } else {
+                    status
+                };
                 Ok(format!("{status}<div id=\"persona-selector\" hx-swap-oob=\"innerHTML\">{selector}</div>"))
             });
-            let event = match html {
-                Ok(html) => Event::default().data(html),
+            let html = match html {
+                Ok(html) => html,
                 Err(error) => {
                     eprintln!("Could not render lifecycle state: {error}");
-                    Event::default().data("Game status is unavailable. Refresh the page.")
+                    let message = "Game status is unavailable. Refresh the page.";
+                    if out_of_band {
+                        format!(
+                            "<div id=\"lifecycle-state\" hx-swap-oob=\"innerHTML\">{message}</div>"
+                        )
+                    } else {
+                        message.to_owned()
+                    }
                 }
             };
-            Some((Ok(event), (receiver, app, false)))
+            Some((Ok(Event::default().data(html)), (receiver, app, false)))
         },
-    );
-    Sse::new(stream).keep_alive(KeepAlive::default())
+    )
 }
 
 /// Handles POST requests to roll the conversation back to before one input.
@@ -1959,7 +2026,13 @@ async fn rollback(
 async fn rollback_floor_events(
     State(app): State<Arc<CompanionApp>>,
 ) -> Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>> {
-    let stream = futures_util::stream::unfold(
+    Sse::new(rollback_floor_stream(app)).keep_alive(KeepAlive::default())
+}
+
+fn rollback_floor_stream(
+    app: Arc<CompanionApp>,
+) -> impl tokio_stream::Stream<Item = Result<Event, Infallible>> {
+    futures_util::stream::unfold(
         (app.subscribe_rollback_floor(), true),
         |(mut receiver, initial)| async move {
             if !initial && receiver.changed().await.is_err() {
@@ -1972,8 +2045,7 @@ async fn rollback_floor_events(
                 (receiver, false),
             ))
         },
-    );
-    Sse::new(stream).keep_alive(KeepAlive::default())
+    )
 }
 
 async fn validate_local_request(request: Request<Body>, next: Next) -> Response {

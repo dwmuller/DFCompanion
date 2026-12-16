@@ -155,6 +155,9 @@ The HTTP UI and Lua event endpoint listen on `127.0.0.1:3000`.
 The conversation window and Markdown copy retain the latest 500 notifications,
 including hidden categories. The copy reflects the selected visibility filters
 and groups consecutive visible messages of the same kind.
+Each chat page uses one persistent event stream for notifications and live
+controls, including in background tabs. Reconnection replays missed retained
+notifications and refreshes the current control state.
 
 Console tracing goes to stdout at WARN or ERROR, independently of `RUST_LOG`.
 To write tracing output to a file, specify `--trace-to-file <path>`; the file

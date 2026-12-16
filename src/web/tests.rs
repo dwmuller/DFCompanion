@@ -82,6 +82,8 @@ async fn should_expose_shared_navigation_and_chat_controls_on_their_pages() {
         assert!(html.contains("href=\"/ai-personas\""), "{path}");
         assert!(html.contains("href=\"/knowledge\""), "{path}");
         if path == "/" {
+            assert_eq!(html.matches("hx-sse:connect=").count(), 1);
+            assert!(html.contains("hx-sse:connect=\"/ui-events\""));
             for id in [
                 "event-turns",
                 "checkin-control",
@@ -1414,6 +1416,144 @@ async fn get_events_body(app: &Arc<CompanionApp>, last_event_id: Option<&str>) -
         body.push_str(&String::from_utf8_lossy(&chunk));
     }
     body
+}
+
+#[tokio::test]
+async fn should_stream_initial_and_updated_ui_state_with_notifications_on_one_connection() {
+    let app = crate::app::tests::new_for_test();
+    app.notifier()
+        .notify(DisplayMessage::new(DisplayMessageKind::Status, "history"));
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .uri("/ui-events")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut stream = response.into_body().into_data_stream();
+    let mut body = String::new();
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while ![
+            "id: 0:1",
+            "id=\"chat-state\" hx-swap-oob=\"innerHTML\"",
+            "id=\"chat-actions\" hx-swap-oob=\"innerHTML\"",
+            "id=\"lifecycle-state\" hx-swap-oob=\"innerHTML\"",
+            "id=\"persona-selector\" hx-swap-oob=\"innerHTML\"",
+            "id=\"checkin-control\" hx-swap-oob=\"innerHTML\"",
+            "event: rollback-floor",
+        ]
+        .iter()
+        .all(|text| body.contains(text))
+        {
+            body.push_str(&String::from_utf8_lossy(
+                &stream.next().await.unwrap().unwrap(),
+            ));
+        }
+    })
+    .await
+    .expect("all initial state and history should arrive");
+    for event in body
+        .split("\n\n")
+        .filter(|event| event.contains("hx-swap-oob"))
+    {
+        assert!(!event.lines().any(|line| line.starts_with("id: ")));
+    }
+
+    app.set_paused(true);
+    app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
+    app.refresh_checkin_settings();
+    app.notifier()
+        .notify(DisplayMessage::new(DisplayMessageKind::Companion, "live message").with_beep(true));
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while !(body.contains("Resume companion")
+            && body.contains("Test fortress")
+            && body.matches("id=\"checkin-control\" hx-swap-oob=").count() == 2
+            && body.contains("live message")
+            && body.contains("event: beep"))
+        {
+            body.push_str(&String::from_utf8_lossy(
+                &stream.next().await.unwrap().unwrap(),
+            ));
+        }
+    })
+    .await
+    .expect("state changes and live notifications should arrive");
+}
+
+#[tokio::test]
+async fn should_resume_notifications_and_refresh_ui_state_on_one_connection() {
+    let app = crate::app::tests::new_for_test();
+    for message in ["already seen", "missed message"] {
+        app.notifier()
+            .notify(DisplayMessage::new(DisplayMessageKind::Status, message));
+    }
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .uri("/ui-events")
+                .header(header::HOST, HTTP_HOST)
+                .header("last-event-id", "0:1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let mut stream = response.into_body().into_data_stream();
+    let mut body = String::new();
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while !body.contains("id: 0:2")
+            || !body.contains("id=\"checkin-control\" hx-swap-oob=")
+            || !body.contains("event: rollback-floor")
+        {
+            body.push_str(&String::from_utf8_lossy(
+                &stream.next().await.unwrap().unwrap(),
+            ));
+        }
+    })
+    .await
+    .expect("replay and current UI state should arrive");
+    assert!(!body.contains("already seen"));
+    assert!(body.contains("missed message"));
+}
+
+#[tokio::test]
+async fn should_reset_and_replay_notifications_on_unified_stream_after_rollback() {
+    let app = crate::app::tests::new_for_test();
+    let id = app
+        .notifier()
+        .notify(DisplayMessage::new(DisplayMessageKind::Status, "removed"));
+    app.history.truncate_from(id);
+    app.notifier()
+        .notify(DisplayMessage::new(DisplayMessageKind::Companion, "retained").with_beep(true));
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .uri("/ui-events")
+                .header(header::HOST, HTTP_HOST)
+                .header("last-event-id", "0:1")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let mut stream = response.into_body().into_data_stream();
+    let mut body = String::new();
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while !body.contains("id: 1:2") || !body.contains("event: rollback-floor") {
+            body.push_str(&String::from_utf8_lossy(
+                &stream.next().await.unwrap().unwrap(),
+            ));
+        }
+    })
+    .await
+    .expect("reset and replay should arrive");
+    assert!(body.find("event: reset").unwrap() < body.find("retained").unwrap());
+    assert!(!body.contains("removed"));
+    assert!(!body.contains("event: beep"));
 }
 
 #[tokio::test]

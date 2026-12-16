@@ -2,6 +2,7 @@ const notifications = document.getElementById("notifications");
 const notificationLimit = Number(notifications.dataset.historyLimit);
 const bottomTolerance = 4;
 let followIncoming = false;
+let rollbackFloor;
 
 const notificationFilters = {
   status: document.getElementById("show-status"),
@@ -35,6 +36,7 @@ notifications.addEventListener("htmx:sse:before:message", (event) => {
 notifications.addEventListener("htmx:sse:after:message", (event) => {
   if (!event.detail.message.event) {
     updateNotifications();
+    applyRollbackFloor();
     if (followIncoming) {
       notifications.scrollTop = notifications.scrollHeight;
     }
@@ -66,13 +68,18 @@ document.addEventListener("reset", () => {
 // The server pushes the rollback floor whenever it changes. Any Rollback
 // button for a message that has fallen below it is no longer eligible and is
 // removed outright; an empty payload means nothing is eligible at all.
-document.addEventListener("rollback-floor", (event) => {
-  const floor = event.detail.data === "" ? null : Number(event.detail.data);
+function applyRollbackFloor() {
+  if (rollbackFloor === undefined) return;
   for (const form of notifications.querySelectorAll(".rollback-form")) {
-    if (floor === null || Number(form.dataset.id) < floor) {
+    if (rollbackFloor === null || Number(form.dataset.id) < rollbackFloor) {
       form.remove();
     }
   }
+}
+
+document.addEventListener("rollback-floor", (event) => {
+  rollbackFloor = event.detail.data === "" ? null : Number(event.detail.data);
+  applyRollbackFloor();
 });
 
 function beep() {

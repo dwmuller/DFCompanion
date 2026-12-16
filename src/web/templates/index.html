@@ -23,16 +23,15 @@
         <span id="copy-conversation-status" role="status" aria-live="polite"></span>
       </div>
     </div>
-    <div id="notifications" data-history-limit="{{ notification_history_limit }}" aria-live="polite" hx-sse:connect="/events" hx-swap="beforeend" hx-config="sse.pauseOnBackground:false"></div>
+    <div id="notifications" data-history-limit="{{ notification_history_limit }}" aria-live="polite" hx-sse:connect="/ui-events" hx-swap="beforeend" hx-config="sse.pauseOnBackground:false"></div>
     <div class="chat-heading">
       <h2>Chat</h2>
-      <div id="chat-state" role="status" aria-live="polite" hx-sse:connect="/chat-state" hx-swap="innerHTML">
+      <div id="chat-state" role="status" aria-live="polite">
         {% include "chat-state-content.html" %}
       </div>
-      <div id="lifecycle-state" role="status" aria-live="polite" hx-sse:connect="/lifecycle-state" hx-swap="innerHTML">
+      <div id="lifecycle-state" role="status" aria-live="polite">
         {% include "lifecycle-state-content.html" %}
       </div>
-      <div id="rollback-floor" hidden hx-sse:connect="/rollback-floor-events" hx-swap="none"></div>
     </div>
     <form id="chat-form"
         hx-post="/chat"
