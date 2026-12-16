@@ -317,7 +317,7 @@ mod tests {
                 let recorded = recorded.clone();
                 async move {
                     recorded.lock().unwrap().push(params.clone());
-                    let response = if params.get("list").is_some() {
+                    let response = if params.contains_key("list") {
                         if params.get("apcontinue").is_some_and(|s| !s.is_empty()) {
                             json!({"query":{"allpages":[{"pageid": 42,"ns":0,"title":"Steel"}]}})
                         } else {
