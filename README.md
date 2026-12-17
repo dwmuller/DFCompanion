@@ -15,6 +15,9 @@ The current Lua event prototype has been tested with Dwarf Fortress 53.16 and DF
 4. Select the model below Chat or through **AI → Active model**. Review the selected service's privacy policy, data-use terms and pricing before chatting.
 5. Ask a question in the web app's Chat box. Use **Fortress** for check-ins and the fortress Persona, and **View** to show or hide notification categories.
 
+Drag the divider above Chat to resize the message editor, or focus it and use
+the arrow keys. Help and tool-list commands show collapsible output below Chat.
+
 Unsent chat text is kept in the current browser tab's session storage so it
 survives navigation and reloads. It is cleared when the chat box is cleared
 after a successful send; it is not saved in DFCompanion or the game save.

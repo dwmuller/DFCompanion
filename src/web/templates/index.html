@@ -11,46 +11,62 @@
     <script src="/assets/app.js" defer></script>
     <link rel="stylesheet" href="/assets/style.css">
   </head>
-  <body>
+  <body class="chat-page">
     {% let chat_navigation = true %}
     {% include "navigation.html" %}
-    <h1 class="visually-hidden">DFCompanion</h1>
-    
-    <div class="conversation-heading">
-      <h2>Conversation and notifications</h2>
-      <div>
-        <button id="copy-conversation" type="button" aria-label="Copy visible conversation as Markdown">Copy visible session as Markdown</button>
-        <span id="copy-conversation-status" role="status" aria-live="polite"></span>
-      </div>
-    </div>
-    <div id="notifications" data-history-limit="{{ notification_history_limit }}" aria-live="polite" hx-sse:connect="/ui-events" hx-swap="beforeend" hx-config="sse.pauseOnBackground:false"></div>
-    <div class="chat-heading">
-      <h2>Chat</h2>
-      <div id="chat-state" role="status" aria-live="polite">
-        {% include "chat-state-content.html" %}
-      </div>
-      <div id="lifecycle-state" role="status" aria-live="polite">
-        {% include "lifecycle-state-content.html" %}
-      </div>
-    </div>
-    <form id="chat-form"
-        hx-post="/chat"
-        hx-target="#chat-status"
-        hx-disable="find textarea">
-      <label hidden for="message">Message</label>
-      {% include "chat-message.html" %}
-    </form>
-    <div id="chat-draft-status" role="status" aria-live="polite"></div>
-    <div class="chat-controls">
-      <div id="persona-selector">
-        {% include "persona-selector.html" %}
-      </div>
-      {% include "active-configuration.html" %}
-      <div id="chat-actions">
-        {% include "chat-actions.html" %}
-      </div>
-    </div>
-    <div id="chat-status" role="status"></div>
-    <span id="rollback-status" role="status" aria-live="polite"></span>
+    <main class="app-main">
+      <h1 class="visually-hidden">DFCompanion</h1>
+
+      <section class="conversation-section" aria-labelledby="conversation-heading">
+        <div class="conversation-heading">
+          <h2 id="conversation-heading">Conversation and notifications</h2>
+          <div>
+            <button id="copy-conversation" type="button" aria-label="Copy visible conversation as Markdown">Copy visible session as Markdown</button>
+            <span id="copy-conversation-status" role="status" aria-live="polite"></span>
+          </div>
+        </div>
+        <div id="notifications" data-history-limit="{{ notification_history_limit }}" aria-live="polite" hx-sse:connect="/ui-events" hx-swap="beforeend" hx-config="sse.pauseOnBackground:false"></div>
+      </section>
+
+      <div id="chat-divider" class="chat-divider" role="separator" tabindex="0"
+           aria-label="Resize message editor" aria-controls="chat-form"
+           aria-describedby="chat-divider-help"
+           aria-orientation="horizontal" aria-valuemin="80" aria-valuemax="80" aria-valuenow="80"
+           aria-valuetext="80 pixels" title="Drag or use arrow keys to resize the message editor"></div>
+      <span id="chat-divider-help" class="visually-hidden">Use the up and down arrow keys to resize the message editor.</span>
+
+      <section class="chat-section" aria-labelledby="chat-heading">
+        <div class="chat-heading">
+          <h2 id="chat-heading">Chat</h2>
+          <div id="chat-state" role="status" aria-live="polite">
+            {% include "chat-state-content.html" %}
+          </div>
+          <div id="lifecycle-state" role="status" aria-live="polite">
+            {% include "lifecycle-state-content.html" %}
+          </div>
+        </div>
+        <form id="chat-form"
+            hx-post="/chat"
+            hx-target="#chat-status"
+            hx-disable="find textarea">
+          <label class="composer-label" for="message">Message</label>
+          {% include "chat-message.html" %}
+          <span class="composer-hint">Enter to send, Shift+Enter for a new line</span>
+        </form>
+        <div id="chat-draft-status" role="status" aria-live="polite"></div>
+        <div class="chat-controls">
+          <div id="persona-selector">
+            {% include "persona-selector.html" %}
+          </div>
+          {% include "active-configuration.html" %}
+          <div id="chat-actions">
+            {% include "chat-actions.html" %}
+          </div>
+        </div>
+        <div id="chat-status" role="status"></div>
+        <span id="rollback-status" role="status" aria-live="polite"></span>
+      </section>
+      <div id="command-output"></div>
+    </main>
   </body>
 </html>

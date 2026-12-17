@@ -953,6 +953,31 @@ async fn should_show_tool_listings_as_help_output_without_queueing() {
     assert_eq!(crate::app::tests::test_pending_event_count(&app), 0);
 }
 
+#[tokio::test]
+async fn should_show_the_command_in_collapsible_output_when_help_is_requested() {
+    let app = crate::app::tests::new_for_test();
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/chat")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("message=%2Fhelp"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let html = String::from_utf8(body.to_vec()).unwrap();
+
+    assert!(html.contains("<details id=\"command-output\""));
+    assert!(html.contains("hx-swap-oob=\"outerHTML\""));
+    assert!(html.contains("<code>/help</code>"));
+    assert!(html.contains("/remember"));
+}
+
 #[test]
 fn list_items_maps_summaries_and_marks_the_active_configuration() {
     let items = vec![

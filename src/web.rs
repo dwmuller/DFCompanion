@@ -1843,7 +1843,7 @@ async fn chat(
     if let Some(help_text) = help_text {
         return fragment_response(
             StatusCode::OK,
-            templates::render_chat_help(&help_text),
+            templates::render_chat_help(message, &help_text),
             "chat help",
         );
     }

@@ -2,6 +2,7 @@ const notifications = document.getElementById("notifications");
 const notificationLimit = Number(notifications.dataset.historyLimit);
 const bottomTolerance = 4;
 let followIncoming = false;
+let notificationsAtBottom = true;
 let rollbackFloor;
 
 const notificationFilters = {
@@ -31,6 +32,11 @@ notifications.addEventListener("htmx:sse:before:message", (event) => {
     followIncoming =
       notifications.scrollHeight - notifications.clientHeight - notifications.scrollTop <= bottomTolerance;
   }
+});
+
+notifications.addEventListener("scroll", () => {
+  notificationsAtBottom =
+    notifications.scrollHeight - notifications.clientHeight - notifications.scrollTop <= bottomTolerance;
 });
 
 notifications.addEventListener("htmx:sse:after:message", (event) => {
@@ -105,7 +111,80 @@ eventTurns.addEventListener("change", () => localStorage.setItem("event-turns", 
 
 const chatDraftKey = "dfcompanion-chat-draft";
 const chatDraftStatus = document.getElementById("chat-draft-status");
+const chatDivider = document.getElementById("chat-divider");
+const conversationSection = document.querySelector(".conversation-section");
 let chatMessage = document.getElementById("message");
+let editorHeight = chatMessage.getBoundingClientRect().height;
+let preferredEditorHeight = editorHeight;
+let editorMaxHeight = editorHeight;
+let dividerDrag;
+
+function updateDividerBounds() {
+  const conversationMinHeight = parseFloat(getComputedStyle(conversationSection).minHeight);
+  const available = conversationSection.clientHeight - conversationMinHeight;
+  const overflow = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+  editorMaxHeight = Math.max(80, editorHeight + available - overflow);
+  chatDivider.setAttribute("aria-valuemax", Math.round(editorMaxHeight));
+}
+
+function fitEditor() {
+  updateDividerBounds();
+  editorHeight = Math.round(Math.max(80, Math.min(editorMaxHeight, preferredEditorHeight)));
+  if (chatMessage.style.height !== `${editorHeight}px`) {
+    chatMessage.style.height = `${editorHeight}px`;
+  }
+  chatDivider.setAttribute("aria-valuenow", editorHeight);
+  chatDivider.setAttribute("aria-valuetext", `${editorHeight} pixels`);
+}
+
+function resizeEditor(height) {
+  updateDividerBounds();
+  preferredEditorHeight = Math.max(80, Math.min(editorMaxHeight, height));
+  fitEditor();
+}
+
+chatDivider.addEventListener("pointerdown", (event) => {
+  if (event.button !== 0) return;
+  chatDivider.setPointerCapture(event.pointerId);
+  dividerDrag = { y: event.clientY, height: editorHeight };
+  event.preventDefault();
+});
+
+chatDivider.addEventListener("pointermove", (event) => {
+  if (dividerDrag && chatDivider.hasPointerCapture(event.pointerId)) {
+    resizeEditor(dividerDrag.height + dividerDrag.y - event.clientY);
+  }
+});
+
+chatDivider.addEventListener("lostpointercapture", () => {
+  dividerDrag = undefined;
+});
+
+chatDivider.addEventListener("keydown", (event) => {
+  updateDividerBounds();
+  let height;
+  switch (event.key) {
+    case "ArrowUp": height = editorHeight + 16; break;
+    case "ArrowDown": height = editorHeight - 16; break;
+    case "Home": height = 80; break;
+    case "End": height = editorMaxHeight; break;
+    default: return;
+  }
+  event.preventDefault();
+  resizeEditor(height);
+});
+
+const layoutObserver = new ResizeObserver(fitEditor);
+layoutObserver.observe(conversationSection);
+let commandOutput = document.getElementById("command-output");
+layoutObserver.observe(commandOutput);
+window.addEventListener("resize", fitEditor);
+new ResizeObserver(() => {
+  if (notificationsAtBottom) {
+    notifications.scrollTop = notifications.scrollHeight;
+  }
+}).observe(notifications);
+fitEditor();
 
 function saveChatDraft() {
   try {
@@ -136,9 +215,17 @@ document.addEventListener("input", (event) => {
 });
 
 document.addEventListener("htmx:after:swap", () => {
+  const currentOutput = document.getElementById("command-output");
+  if (currentOutput !== commandOutput) {
+    layoutObserver.unobserve(commandOutput);
+    commandOutput = currentOutput;
+    layoutObserver.observe(commandOutput);
+    fitEditor();
+  }
   const currentMessage = document.getElementById("message");
   if (currentMessage && currentMessage !== chatMessage) {
     chatMessage = currentMessage;
+    chatMessage.style.height = `${editorHeight}px`;
     saveChatDraft();
   }
 });

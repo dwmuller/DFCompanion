@@ -252,14 +252,16 @@ struct ChatSentTemplate<'a> {
 #[template(path = "chat-help.html")]
 struct ChatHelpTemplate<'a> {
     help: &'a str,
+    command: &'a str,
     oob: bool,
     value: &'a str,
 }
 
 /// Renders help-style command output shown below the conversation.
-pub fn render_chat_help(help: &str) -> Result<String, RenderError> {
+pub fn render_chat_help(command: &str, help: &str) -> Result<String, RenderError> {
     Ok(ChatHelpTemplate {
         help,
+        command,
         oob: true,
         value: "",
     }
@@ -1010,6 +1012,15 @@ mod test {
         assert!(rendered.contains("Message queued."));
         assert!(rendered.contains("id=\"message\""));
         assert!(rendered.contains("hx-swap-oob=\"true\""));
+    }
+
+    #[test]
+    fn should_escape_command_and_output_when_rendering_chat_help() {
+        let rendered = render_chat_help("/tool <name>", "Result: <unknown>")
+            .expect("fragment should render");
+
+        assert!(rendered.contains("/tool &#60;name&#62;"));
+        assert!(rendered.contains("Result: &#60;unknown&#62;"));
     }
 
     #[test]
