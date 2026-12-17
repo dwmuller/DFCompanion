@@ -608,6 +608,18 @@ escaped inside an untrusted-reference delimiter. These measures do not make
 wiki content trustworthy or eliminate prompt injection; markup and templates
 remain unexpanded. The index lasts until process restart.
 
+The DFHack documentation tools use the fixed public stable Sphinx site, whose
+version can differ from the installed DFHack. They parse its bounded search
+index as JSON without executing JavaScript and search indexed terms locally.
+Only indexed document paths are fetched, without redirects or embedded
+resources; queries are not sent to the site, but document paths and the user's
+IP are visible to it. `scraper` parses the main HTML content, excluding
+scripts, comments and some hidden elements. Escaped, paged excerpts are
+untrusted reference data; CSS-based hiding and semantic prompt injection
+cannot be eliminated by filtering. The index lasts until process restart.
+Shared tokenization, stemming and reference-text escaping live in the private
+`text` module, used by the knowledge, wiki and documentation modules.
+
 Search tokenizes the query and each article's title, ID, body, and optional
 `keywords` into lowercase word sets (not substrings), then stems each token
 with the `snowstem` crate's English Snowball algorithm, except tokens

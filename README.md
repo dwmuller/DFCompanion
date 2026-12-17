@@ -279,6 +279,15 @@ injection defense by itself and wikitext can include hidden HTML or template
 markup. The browser blocks images in chat, but external links remain clickable:
 opening one can disclose information encoded in its URL.
 
+The experimental `search_dfhack_docs` and `read_dfhack_docs` tools consult
+the public stable DFHack documentation, which may not match the installed
+version. The first search downloads a cached search index; queries are searched
+locally. Reading sends the selected indexed document path and the user's IP
+address to the documentation site. Only indexed pages are fetched, without
+redirects or embedded resources. Pages are parsed into bounded excerpts.
+Some hidden content is removed, but filtering cannot prevent prompt injection:
+documentation is untrusted and may be incorrect or malicious.
+
 Each article has TOML metadata between `+++` lines followed by a Markdown body:
 
 ```markdown

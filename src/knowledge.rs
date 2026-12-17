@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use snowstem::{Algorithm, Stemmer};
 
+use crate::text::{normalize_term, tokenize};
+
 const BUNDLED: &[(&str, &str)] = &[
     (
         "zones-and-locations.md",
@@ -521,26 +523,6 @@ fn article_id(path: &Path) -> Result<String, String> {
         .ok_or_else(|| format!("Invalid article filename {}.", path.display()))?;
     validate_id(id)?;
     Ok(id.to_owned())
-}
-
-/// Splits text into lowercase alphanumeric word tokens, matching word
-/// boundaries rather than substrings (so a query for "fuel" does not match
-/// inside "refueled").
-fn tokenize(text: &str) -> impl Iterator<Item = String> + '_ {
-    text.split(|c: char| !c.is_alphanumeric())
-        .filter(|s| !s.is_empty())
-        .map(str::to_lowercase)
-}
-
-/// Stems a lowercase token with the English Snowball algorithm, except for
-/// numeric and id-like tokens (any token containing a digit), which are
-/// left unchanged so version numbers and article IDs are never mangled.
-fn normalize_term(stemmer: &Stemmer, term: String) -> String {
-    if term.bytes().any(|b| b.is_ascii_digit()) {
-        term
-    } else {
-        stemmer.stem(&term).into_owned()
-    }
 }
 
 fn validate(article: &Article) -> Result<(), String> {

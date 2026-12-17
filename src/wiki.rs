@@ -9,6 +9,7 @@ use tokio::sync::OnceCell;
 
 use crate::ai_tools::ToolOutput;
 use crate::telemetry::ToolFailureCategory;
+use crate::text::sanitize_reference;
 
 const API: &str = "https://dwarffortresswiki.org/api.php";
 const MAX_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
@@ -200,7 +201,7 @@ impl Wiki {
             .iter()
             .skip(args.offset)
             .take(10)
-            .map(|page| json!({"page_id": page.pageid, "title": sanitize(&page.title)}))
+            .map(|page| json!({"page_id": page.pageid, "title": sanitize_reference(&page.title)}))
             .collect();
         let next_offset = args.offset.saturating_add(entries.len());
         Ok(json!({
@@ -244,7 +245,7 @@ impl Wiki {
             .pointer("/revisions/0/slots/main/content")
             .and_then(Value::as_str)
             .ok_or_else(|| "Wiki article has no accessible wikitext.".to_owned())?;
-        let text = sanitize(text);
+        let text = sanitize_reference(text);
         let total_chars = text.chars().count();
         let excerpt: String = text.chars().skip(args.offset).take(PAGE_CHARS).collect();
         let next_offset = args.offset.saturating_add(excerpt.chars().count());
@@ -261,40 +262,6 @@ impl Wiki {
 
 fn invalid_arguments(message: String) -> ToolOutput {
     ToolOutput::error(ToolFailureCategory::InvalidArguments, message)
-}
-
-/// Removes comments and hidden control characters, then escapes reference delimiters.
-fn sanitize(input: &str) -> String {
-    let mut visible = String::new();
-    let mut rest = input;
-    while let Some(start) = rest.find("<!--") {
-        visible.push_str(&rest[..start]);
-        let comment = &rest[start + 4..];
-        match comment.find("-->") {
-            Some(end) => rest = &comment[end + 3..],
-            None => {
-                rest = "";
-                break;
-            }
-        }
-    }
-    visible.push_str(rest);
-    let mut output = String::new();
-    for ch in visible.chars() {
-        if (ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
-            || matches!(ch, '\u{00ad}' | '\u{061c}' | '\u{200b}'..='\u{200f}'
-                | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
-        {
-            continue;
-        }
-        match ch {
-            '&' => output.push_str("&amp;"),
-            '<' => output.push_str("&lt;"),
-            '>' => output.push_str("&gt;"),
-            _ => output.push(ch),
-        }
-    }
-    output
 }
 
 #[cfg(test)]
@@ -397,11 +364,6 @@ mod tests {
             .iter()
             .all(|request| !request.contains_key("pageids")));
         server.abort();
-    }
-
-    #[test]
-    fn should_discard_unclosed_comments_and_hidden_controls() {
-        assert_eq!(sanitize("one\u{202e}two<!-- hidden"), "onetwo");
     }
 
     #[tokio::test]
