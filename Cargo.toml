@@ -8,7 +8,7 @@ license = "MIT OR Apache-2.0"
 askama = "0.16.1"
 axum = { version = "0.7", features = ["form"] }
 directories = "6"
-dfhack-remote = "0.12.0"
+dfhack-remote = { git = "https://github.com/dwmuller/dfhack-remote.git", branch = "zip-security-update" }
 genai = "0.7"
 keyring = { version = "3", features = ["windows-native"] }
 rand = "0.8"
