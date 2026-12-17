@@ -1,0 +1,59 @@
+/* DFCompanion design tokens. Dark is the default; light follows the OS or [data-theme="light"]. */
+:root {
+  color-scheme: dark light;
+
+  --df-bg: #161b1f;
+  --df-surface: #1f262b;
+  --df-surface-2: #2a3238;
+  --df-border: #3a444b;
+  --df-text: #e8edf0;
+  --df-text-muted: #9fb0b8;
+
+  --df-accent: #f0a830;
+  --df-accent-hover: #ffbc4d;
+  --df-on-accent: #1b1405;
+  --df-gem: #5fd0e0;
+  --df-gem-strong: #2fa8c4;
+
+  --df-ok: #6fcf97;
+  --df-warn: #f2c94c;
+  --df-danger: #ff7b72;
+
+  --df-focus: 0 0 0 3px rgba(240, 168, 48, .55);
+
+  --df-font-ui: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --df-font-mono: ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
+
+  --df-space-1: 4px; --df-space-2: 8px; --df-space-3: 12px;
+  --df-space-4: 16px; --df-space-5: 24px; --df-space-6: 32px;
+  --df-radius-control: 6px; --df-radius-panel: 10px;
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --df-bg: #f4f6f7;
+    --df-surface: #ffffff;
+    --df-surface-2: #eaeff1;
+    --df-border: #c9d3d8;
+    --df-text: #182025;
+    --df-text-muted: #4d5d66;
+    --df-accent: #b87400;          /* darker amber keeps 4.5:1 text contrast on light surfaces */
+    --df-accent-hover: #9a6000;
+    --df-on-accent: #ffffff;
+    --df-gem: #0b7a91;
+    --df-gem-strong: #0b7a91;
+    --df-ok: #1d7a46; --df-warn: #8a6d00; --df-danger: #b3261e;
+    --df-focus: 0 0 0 3px rgba(184, 116, 0, .5);
+  }
+}
+:root[data-theme="light"] {
+  --df-bg: #f4f6f7; --df-surface: #ffffff; --df-surface-2: #eaeff1; --df-border: #c9d3d8;
+  --df-text: #182025; --df-text-muted: #4d5d66;
+  --df-accent: #b87400; --df-accent-hover: #9a6000; --df-on-accent: #ffffff;
+  --df-gem: #0b7a91; --df-gem-strong: #0b7a91;
+  --df-ok: #1d7a46; --df-warn: #8a6d00; --df-danger: #b3261e;
+  --df-focus: 0 0 0 3px rgba(184, 116, 0, .5);
+}
+
+body { background: var(--df-bg); color: var(--df-text); font: 15px/1.5 var(--df-font-ui); }
+:focus-visible { outline: none; box-shadow: var(--df-focus); }

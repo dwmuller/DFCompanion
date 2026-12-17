@@ -4,9 +4,10 @@
 
 The DFCompanion application acts as an AI companion for users playing Dwarf
 Fortress with the DFHack mod framework. It provides an AI chat interface with a
-model that is given access to the state of the running game. The DFCompanion
-process interacts with the user via an HTTP service, and with the game through
-Lua RPC and plugin scripts.
+model that is given access to the state of the running game and selected public
+resources like the Dwarf Fortress wiki and DFHack documentation. The DFCompanion
+process interacts with the user via a local-only Web app (Rust backend, browser
+UI), and with the game through Lua RPC and plugin scripts.
 
 ### Tool use during development
 
