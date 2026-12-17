@@ -531,6 +531,7 @@ struct ConfigurationCreateSuccessTemplate<'a> {
 #[template(path = "configuration-edit-form.html")]
 struct ConfigurationEditFormTemplate<'a> {
     values: FormFieldValues,
+    account_name: &'a str,
     error: &'a str,
 }
 
@@ -861,6 +862,7 @@ pub fn render_created_configuration(
 
 pub fn render_edit_form(
     configuration: &AiConfiguration,
+    account_name: &str,
     error: &str,
 ) -> Result<String, RenderError> {
     let interaction_method =
@@ -876,6 +878,7 @@ pub fn render_edit_form(
             token_budget: configuration.token_budget(),
             reasoning_mode: configuration.reasoning_mode,
         }),
+        account_name,
         error,
     }
     .render()?)
@@ -1269,7 +1272,7 @@ mod test {
 
         assert!(rendered.contains("id=\"new-configuration\""));
         assert!(rendered.contains("Create new model profile"));
-        assert!(!rendered.contains("No configurations yet."));
+        assert!(rendered.contains("No model profiles yet."));
     }
 
     #[test]
@@ -1296,6 +1299,29 @@ mod test {
     }
 
     #[test]
+    fn should_render_independently_editable_profile_rows() {
+        let rendered = render_configuration_list(&[
+            item("first", "First profile", true),
+            item("second", "Second profile", true),
+        ])
+        .unwrap();
+
+        assert!(rendered.contains("<table class=\"model-table\">"));
+        assert!(rendered.contains("hx-target=\"#configuration-first\""));
+        assert!(rendered.contains("hx-target=\"#configuration-second\""));
+        assert!(rendered.contains("scope=\"row\" class=\"model-profile-name\">First profile"));
+    }
+
+    #[test]
+    fn should_keep_duplicate_action_inside_the_open_profile() {
+        let rendered = render_edit_form(&editable_configuration(), "Account", "").unwrap();
+
+        assert!(rendered.contains("<summary>Duplicate profile</summary>"));
+        assert!(rendered.contains("hx-target=\"#model-empty\""));
+        assert!(rendered.contains("hx-swap=\"beforebegin\""));
+    }
+
+    #[test]
     fn create_form_has_no_api_key_field() {
         let rendered = render_empty_create_form(&[], "").expect("form should render");
 
@@ -1307,15 +1333,17 @@ mod test {
 
     #[test]
     fn edit_form_has_no_api_key_field() {
-        let rendered = render_edit_form(&editable_configuration(), "").expect("form should render");
+        let rendered =
+            render_edit_form(&editable_configuration(), "Account", "").expect("form should render");
 
         assert!(!rendered.contains("name=\"api_key\""));
     }
 
     #[test]
     fn should_link_to_account_management_when_editing_a_model() {
-        let rendered = render_edit_form(&editable_configuration(), "").unwrap();
+        let rendered = render_edit_form(&editable_configuration(), "Account", "").unwrap();
         assert!(rendered.contains("href=\"/ai-accounts\""));
+        assert!(rendered.contains("Account"));
         assert!(!rendered.contains("data-configuration-method"));
     }
 
@@ -1347,8 +1375,8 @@ mod test {
 
     #[test]
     fn edit_form_prefills_values_and_shows_error() {
-        let rendered =
-            render_edit_form(&editable_configuration(), "Bad key").expect("form should render");
+        let rendered = render_edit_form(&editable_configuration(), "Account", "Bad key")
+            .expect("form should render");
 
         assert!(rendered.contains("value=\"My config\""));
         assert!(rendered.contains("Bad key"));
@@ -1356,7 +1384,8 @@ mod test {
 
     #[test]
     fn model_configuration_should_keep_manual_entry_alongside_suggestion_select() {
-        let rendered = render_edit_form(&editable_configuration(), "").expect("form should render");
+        let rendered =
+            render_edit_form(&editable_configuration(), "Account", "").expect("form should render");
 
         assert!(rendered.contains("name=\"model_id\""));
         assert!(rendered.contains("type=\"text\""));
@@ -1367,6 +1396,26 @@ mod test {
     }
 
     #[test]
+    fn model_forms_should_use_distinct_help_targets_and_describe_the_input_limit() {
+        let edit = render_edit_form(&editable_configuration(), "Account", "").unwrap();
+        let create = render_empty_create_form(&[], "").unwrap();
+
+        for (html, id) in [(&edit, "edit-id"), (&create, "new")] {
+            for topic in ["suggestions", "context", "output", "reasoning"] {
+                let target = format!("{id}-{topic}-help");
+                assert!(html.contains(&format!("popovertarget=\"{target}\"")));
+                assert!(html.contains(&format!("id=\"{target}\" popover")));
+            }
+            assert_eq!(
+                html.matches(&format!("aria-describedby=\"{id}-input-budget-hint\""))
+                    .count(),
+                2
+            );
+            assert!(html.contains("At least 4,096 tokens must remain for input."));
+        }
+    }
+
+    #[test]
     fn model_discovery_result_should_render_selectable_model_suggestions() {
         let models = vec!["alpha".to_owned(), "beta".to_owned()];
 
@@ -1374,6 +1423,7 @@ mod test {
             render_model_discovery_result("profile", &models, "").expect("result should render");
 
         assert!(rendered.contains("Refreshed 2 model suggestions."));
+        assert!(rendered.contains("role=\"status\" aria-live=\"polite\""));
         assert!(rendered.contains("<select"));
         assert!(rendered.contains("id=\"profile-configuration-models\""));
         assert!(rendered.contains("hx-swap-oob=\"innerHTML\""));

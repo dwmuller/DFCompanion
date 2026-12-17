@@ -72,8 +72,9 @@ current suggestions. The refresh uses the profile's saved credential and never
 returns it to the browser.
 
 Profiles can share an account, its connection, and its API key. Use **Provider
-Accounts** to create and manage accounts, keys, and model profiles, or add
-another model using an existing profile. Changes to a connection affect all
+Accounts** to create and manage accounts, keys, and model profiles. On the model
+profiles page, open multiple profiles to compare their settings, or duplicate a
+profile to reuse its account and settings. Changes to a connection affect all
 its profiles. Deleting a profile retains the account and key; delete the unused
 account explicitly to remove both.
 

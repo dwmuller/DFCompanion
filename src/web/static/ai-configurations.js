@@ -1,5 +1,16 @@
 let providersPromise = null;
 
+document.addEventListener("htmx:after:swap", (event) => {
+  if (!document.body.classList.contains("models-page")) {
+    return;
+  }
+  const row = event.target;
+  if (!(row instanceof Element) || !row.matches("tr.model-profile-row, tr.model-create-row")) {
+    return;
+  }
+  row.querySelector(".model-form [name=account_id], .model-form [name=name], .model-row-actions button, button")?.focus();
+});
+
 function loadProviders() {
   providersPromise ??= fetch("/api/ai-providers", { cache: "no-store" }).then(
     (response) => {

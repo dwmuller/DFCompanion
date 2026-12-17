@@ -1,33 +1,40 @@
-<li id="new-configuration">
+<tr id="new-configuration" class="model-create-row model-expanded-row">
+  <td colspan="4">
   <form
+    class="model-form"
     data-configuration-form
     hx-post="/fragments/ai-configurations/new"
     hx-target="#new-configuration"
     hx-swap="outerHTML"
     hx-disable="find button">
 
-    <b>Creating New AI Model Profile</b>
-    <button type="submit">Create model profile</button>
-    <button
-      type="button"
-      hx-get="/fragments/ai-configurations/new/closed"
-      hx-target="#new-configuration"
-      hx-swap="outerHTML">
-      Cancel
-    </button>
-    <br>
+    <h3>New model profile</h3>
+    <div class="model-form-actions">
+      <button type="submit">Create model profile</button>
+      <button
+        type="button"
+        hx-get="/fragments/ai-configurations/new/closed"
+        hx-target="#new-configuration"
+        hx-swap="outerHTML">
+        Cancel
+      </button>
+    </div>
     <p id="new-configuration-form-error" role="alert">{{ error }}</p>
-    <br>
-    <label for="new-provider-account">Provider account</label>
-    <select id="new-provider-account" name="account_id" required>
-      <option value="">Choose an account</option>
-      {% for account in accounts %}
-      <option value="{{ account.id }}" data-method="{{ account.interaction_method }}" data-url="{{ account.url }}">{{ account.name }} — {{ account.interaction_label }}</option>
-      {% endfor %}
-    </select>
-    <p>Create or edit accounts on the <a href="/ai-accounts">provider accounts</a> page.</p>
-
+    <div class="model-field-grid">
+      {% include "configuration-name-field.html" %}
+      <div class="model-field">
+        <label for="new-provider-account">Provider account</label>
+        <select id="new-provider-account" name="account_id" required>
+          <option value="">Choose an account</option>
+          {% for account in accounts %}
+          <option value="{{ account.id }}" data-method="{{ account.interaction_method }}" data-url="{{ account.url }}">{{ account.name }} — {{ account.interaction_label }}</option>
+          {% endfor %}
+        </select>
+        <a href="/ai-accounts">Manage provider accounts</a>
+      </div>
+    </div>
     {% include "configuration-form-fields.html" %}
 
   </form>
-</li>
+  </td>
+</tr>

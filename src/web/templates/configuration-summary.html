@@ -1,30 +1,15 @@
-<li id="configuration-{{ configuration.id }}">
-  {% include "configuration-details.html" %}
-
+<tr id="configuration-{{ configuration.id }}" class="model-profile-row">
+  <th scope="row" class="model-profile-name">{{ configuration.name }}</th>
+  <td><a href="/ai-accounts">{{ configuration.account_name }}</a><span class="model-secondary">{{ configuration.interaction_method }}</span></td>
+  <td><code>{{ configuration.model_id }}</code></td>
+  <td class="model-row-actions">
   <button
     type="button"
     hx-get="/fragments/ai-configurations/{{ configuration.id }}"
     hx-target="#configuration-{{ configuration.id }}"
-    hx-swap="outerHTML">
-    Edit
+    hx-swap="outerHTML"
+    aria-label="View and edit {{ configuration.name }}">
+    View / edit
   </button>
-
-  <a href="/ai-accounts">Manage account and API key</a>
-  <details>
-    <summary>Add another model using this account</summary>
-    <p>The new profile shares this account's connection and API key, and starts
-      with this profile's behavior and token settings.</p>
-    <form
-      hx-post="/fragments/ai-configurations/{{ configuration.id }}/shared-model"
-      hx-target="#configuration-list ul"
-      hx-swap="beforeend"
-      hx-disable="find button">
-      <label for="shared-name-{{ configuration.id }}">Profile name</label>
-      <input id="shared-name-{{ configuration.id }}" name="name" maxlength="128" required>
-      <label for="shared-model-{{ configuration.id }}">Model ID</label>
-      <input id="shared-model-{{ configuration.id }}" name="model_id" maxlength="256" required>
-      <button type="submit">Add model</button>
-      <p id="{{ configuration.id }}-configuration-form-error" role="alert"></p>
-    </form>
-  </details>
-</li>
+  </td>
+</tr>

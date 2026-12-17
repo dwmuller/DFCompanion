@@ -1,34 +1,58 @@
-<li id="configuration-{{ values.id }}">
+<tr id="configuration-{{ values.id }}" class="model-profile-row model-expanded-row">
+  <td colspan="4">
   <form
+    class="model-form"
     data-configuration-form
     hx-put="/fragments/ai-configurations/{{ values.id }}"
     hx-target="#configuration-{{ values.id }}"
     hx-swap="outerHTML"
     hx-disable="find button">
 
-    <b>Editing model profile {{ values.name }}</b>
-    <button type="submit">Save changes</button>
-    <button
-      type="button"
-      hx-get="/fragments/ai-configurations/{{ values.id }}/closed"
-      hx-target="#configuration-{{ values.id }}"
-      hx-swap="outerHTML"
-      hx-confirm="Are you sure you want to discard any unsaved edits?">
-      Cancel
-    </button>
-    <button
-      type="button"
-      hx-delete="/fragments/ai-configurations/{{ values.id }}"
-      hx-target="#configuration-{{ values.id }}"
-      hx-swap="outerHTML"
-      hx-confirm="Delete this model profile? Its provider account and API key will remain.">
-      Delete
-    </button>
-    <br>
-    <br>
+    <h3>{{ values.name }}</h3>
+    <div class="model-form-actions">
+      <button type="submit">Save changes</button>
+      <button
+        type="button"
+        hx-get="/fragments/ai-configurations/{{ values.id }}/closed"
+        hx-target="#configuration-{{ values.id }}"
+        hx-swap="outerHTML"
+        hx-confirm="Are you sure you want to discard any unsaved edits?">
+        Close
+      </button>
+      <button
+        type="button"
+        hx-delete="/fragments/ai-configurations/{{ values.id }}"
+        hx-target="#configuration-{{ values.id }}"
+        hx-swap="outerHTML"
+        hx-confirm="Delete this model profile? Its provider account and API key will remain.">
+        Delete
+      </button>
+    </div>
     <p id="{{ values.id }}-configuration-form-error" role="alert">{{ error }}</p>
-    <br>
+    <div class="model-field-grid">
+      {% include "configuration-name-field.html" %}
+      <div class="model-field">
+        <span class="model-field-label">Account</span>
+        <a href="/ai-accounts">{{ account_name }}</a>
+      </div>
+    </div>
     {% include "configuration-form-fields.html" %}
-
   </form>
-</li>
+  <details class="model-duplicate">
+    <summary>Duplicate profile</summary>
+    <p>The new profile shares this account and starts with this profile's saved token and reasoning settings.</p>
+    <form class="model-form"
+      hx-post="/fragments/ai-configurations/{{ values.id }}/shared-model"
+      hx-target="#model-empty"
+      hx-swap="beforebegin"
+      hx-disable="find button">
+      <label for="shared-name-{{ values.id }}">New profile name</label>
+      <input id="shared-name-{{ values.id }}" name="name" maxlength="128" required>
+      <label for="shared-model-{{ values.id }}">Model ID</label>
+      <input id="shared-model-{{ values.id }}" name="model_id" maxlength="256" required>
+      <button type="submit">Duplicate profile</button>
+      <p id="{{ values.id }}-duplicate-configuration-form-error" role="alert"></p>
+    </form>
+  </details>
+  </td>
+</tr>

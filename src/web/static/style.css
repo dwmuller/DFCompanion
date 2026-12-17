@@ -691,6 +691,245 @@ body > section {
   padding-top: 1rem;
 }
 
+.models-page main {
+  margin-top: 1.5rem;
+}
+
+.models-page-heading h1,
+.models-page-heading p {
+  margin: 0 0 0.6rem;
+}
+
+.models-active,
+.models-list {
+  margin-top: 1.5rem;
+}
+
+.models-active h2,
+.models-list h2 {
+  font-size: 1.2rem;
+  margin: 0 0 0.5rem;
+}
+
+.models-list > p {
+  margin: 0 0 0.75rem;
+}
+
+.models-active {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+}
+
+.model-table-scroll {
+  overflow-x: auto;
+}
+
+.model-table {
+  background: var(--df-surface);
+  border: 1px solid var(--df-border);
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.model-table th,
+.model-table td {
+  border-bottom: 1px solid var(--df-border);
+  overflow-wrap: anywhere;
+  padding: 0.65rem 0.75rem;
+  text-align: left;
+  vertical-align: top;
+}
+
+.model-table thead th {
+  background: var(--df-bg);
+  font-size: 0.875rem;
+}
+
+.model-table .model-profile-name {
+  font-weight: 650;
+}
+
+.model-secondary {
+  display: block;
+  font-size: 0.875rem;
+  margin-top: 0.25rem;
+}
+
+.model-row-actions {
+  white-space: nowrap;
+}
+
+.model-table button {
+  margin-top: 0;
+}
+
+.model-profile-row ~ .model-empty {
+  display: none;
+}
+
+.model-expanded-row > td {
+  padding: 1rem;
+}
+
+.model-form,
+.model-duplicate {
+  max-width: 42rem;
+}
+
+.model-form h3 {
+  margin: 0 0 0.5rem;
+}
+
+.model-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.75rem 0 1rem;
+}
+
+.model-form > label,
+.model-form > input:not([type="hidden"]),
+.model-form > select {
+  display: block;
+}
+
+.model-form > label {
+  font-weight: 600;
+  margin-top: 1rem;
+}
+
+.model-field-grid {
+  display: grid;
+  gap: 0.5rem 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  margin-top: 0.75rem;
+}
+
+.model-field {
+  min-width: 0;
+}
+
+.model-form > .model-field {
+  margin-top: 0.75rem;
+}
+
+.model-field > label,
+.model-field-label {
+  display: block;
+  font-weight: 600;
+}
+
+.model-field > input,
+.model-field > select {
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 0.4rem;
+  width: 100%;
+}
+
+.model-field-heading,
+.model-discovery-heading {
+  align-items: baseline;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.5rem;
+}
+
+.model-field-heading label,
+.model-discovery-heading label {
+  font-weight: 600;
+}
+
+.model-help {
+  anchor-scope: --model-help;
+  display: inline-flex;
+}
+
+.model-table .model-help-button {
+  anchor-name: --model-help;
+  background: var(--df-surface);
+  border: 1px solid var(--df-border);
+  border-radius: 0.3rem;
+  color: var(--df-text);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 700;
+  height: 1.65rem;
+  padding: 0;
+  width: 1.65rem;
+}
+
+.model-help-popover {
+  background: var(--df-surface);
+  border: 1px solid var(--df-border);
+  border-radius: 0.3rem;
+  box-sizing: border-box;
+  color: var(--df-text);
+  font-size: 0.875rem;
+  max-width: min(22rem, calc(100vw - 2rem));
+  overflow-wrap: anywhere;
+  padding: 0.65rem 0.75rem;
+  width: 22rem;
+}
+
+@supports (anchor-scope: --model-help) and (position-try-fallbacks: flip-inline) {
+  .model-help-popover {
+    inset: auto;
+    left: anchor(left);
+    margin: 0.25rem 0 0;
+    position-anchor: --model-help;
+    position-try-fallbacks: flip-inline, flip-block;
+    top: anchor(bottom);
+  }
+}
+
+@media (max-width: 40rem) {
+  .model-help-popover {
+    inset: 0;
+    margin: auto;
+    position-anchor: auto;
+    position-try-fallbacks: none;
+  }
+}
+
+.model-discovery-heading [role="status"] {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.model-form > input:not([type="hidden"]),
+.model-form > select {
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 0.4rem;
+  width: 100%;
+}
+
+.model-form > p {
+  margin: 0.35rem 0 0.75rem;
+}
+
+.model-form > [role="alert"]:empty {
+  display: none;
+}
+
+.model-duplicate {
+  border-top: 1px solid var(--df-border);
+  margin-top: 1.25rem;
+  padding-top: 0.75rem;
+}
+
+.model-duplicate summary {
+  cursor: pointer;
+}
+
+.model-duplicate button {
+  margin-top: 0.75rem;
+}
+
 button {
   margin-top: 0.5rem;
 }

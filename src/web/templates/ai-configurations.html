@@ -9,21 +9,26 @@
     <script src="/assets/ai-configurations.js" defer></script>
     <link rel="stylesheet" href="/assets/style.css">
   </head>
-  <body>
+  <body class="models-page">
     {% let chat_navigation = false %}
     {% include "navigation.html" %}
-    <h1>AI Model Profiles</h1>
-    <p>Model and connection metadata is saved locally. API keys are stored separately in the operating system credential vault and are never returned to this page.</p>
-    <p><a href="/">Back to chat</a> · <a href="/ai-accounts">Manage provider accounts</a> · <a href="/ai-personas">Manage Personas</a></p>
+    <main>
+      <header class="models-page-heading">
+        <h1>AI Model Profiles</h1>
+        <p>Manage model settings here; connections and API keys belong to <a href="/ai-accounts">provider accounts</a>.</p>
+        <p><a href="/">Back to chat</a> · <a href="/ai-personas">Manage Personas</a></p>
+      </header>
 
-    <section aria-labelledby="active-configuration-heading">
-      <h2 id="active-configuration-heading">Active model</h2>
-      {% include "active-configuration.html" %}
-    </section>
+      <section class="models-active" aria-labelledby="active-configuration-heading">
+        <h2 id="active-configuration-heading">Active model</h2>
+        {% include "active-configuration.html" %}
+      </section>
 
-    <section aria-labelledby="config-list-heading">
-      <h2 id="config-list-heading">Saved model profiles</h2>
-      {% include "configuration-list.html" %}
-    </section>
+      <section class="models-list" aria-labelledby="config-list-heading">
+        <h2 id="config-list-heading">Saved model profiles</h2>
+        <p>Open more than one profile to compare or edit their settings.</p>
+        {% include "configuration-list.html" %}
+      </section>
+    </main>
   </body>
 </html>

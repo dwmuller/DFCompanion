@@ -1,98 +1,104 @@
-<label for="{{ values.id }}-configuration-name">Name</label>
-<input
-  id="{{ values.id }}-configuration-name"
-  name="name"
-  type="text"
-  maxlength="128"
-  value="{{ values.name }}"
-  required>
-
 {% if values.editing %}
-<p>Connection settings are managed on the <a href="/ai-accounts">provider accounts</a> page.</p>
 <input type="hidden" name="interaction_method" value="{{ values.interaction_method }}">
 <input type="hidden" name="url" value="{{ values.url }}">
 {% endif %}
 
-<label for="{{ values.id }}-configuration-model">Model ID</label>
-<input
-  id="{{ values.id }}-configuration-model"
-  name="model_id"
-  type="text"
-  maxlength="256"
-  autocomplete="off"
-  value="{{ values.model_id }}"
-  data-configuration-model
-  required>
-<label for="{{ values.id }}-configuration-models">Suggested models</label>
-<select
-  id="{{ values.id }}-configuration-models"
-  data-configuration-models>
-</select>
+<div class="model-field">
+  <label for="{{ values.id }}-configuration-model">Model ID</label>
+  <input
+    id="{{ values.id }}-configuration-model"
+    name="model_id"
+    type="text"
+    maxlength="256"
+    autocomplete="off"
+    value="{{ values.model_id }}"
+    data-configuration-model
+    required>
+</div>
 
-<p>
-  Select a suggestion to fill the model ID, or enter any model ID manually.
-  Suggestions may vary by account or region.
-</p>
-<button
-  type="button"
-  hx-post="/fragments/ai-configurations/{{ values.id }}/models"
-  hx-include="closest form"
-  hx-target="#{{ values.id }}-model-discovery-status"
-  hx-swap="outerHTML"
-  hx-disable="this">
-  Refresh models
-</button>
-<span
-  id="{{ values.id }}-model-discovery-status"
-  role="status"
-  aria-live="polite"></span>
-<p>
-  Refresh uses the account's saved API key. Set a custom model-list URL and protocol using
-  Model discovery settings on the provider account page.
-</p>
+<div class="model-field">
+  <div class="model-discovery-heading">
+    <label for="{{ values.id }}-configuration-models">Suggested models</label>
+    <span class="model-help">
+      <button class="model-help-button" type="button" popovertarget="{{ values.id }}-suggestions-help" aria-label="Help: suggested models">?</button>
+      <span class="model-help-popover" id="{{ values.id }}-suggestions-help" popover role="region" aria-label="Suggested models help" tabindex="-1" autofocus>
+        Choose a suggestion to fill the model ID, or enter an ID manually. Suggestions may vary by account or region. Refresh uses the account's saved API key; custom model-list settings are on the provider account page.
+      </span>
+    </span>
+    <button
+      type="button"
+      hx-post="/fragments/ai-configurations/{{ values.id }}/models"
+      hx-include="closest form"
+      hx-target="#{{ values.id }}-model-discovery-status"
+      hx-swap="outerHTML"
+      hx-disable="this">
+      Refresh models
+    </button>
+    <span
+      id="{{ values.id }}-model-discovery-status"
+      role="status"
+      aria-live="polite"></span>
+  </div>
+  <select id="{{ values.id }}-configuration-models" data-configuration-models></select>
+</div>
 
-<label for="{{ values.id }}-context-window">Context window tokens</label>
-<input
-  id="{{ values.id }}-context-window"
-  name="context_window_tokens"
-  type="number"
-  min="4097"
-  max="4294967295"
-  step="1"
-  value="{{ values.context_window_tokens }}"
-  required>
-<p>The model's total input-plus-output context window.</p>
+<div class="model-field-grid">
+  <div class="model-field">
+    <div class="model-field-heading">
+      <label for="{{ values.id }}-context-window">Context window tokens</label>
+      <span class="model-help">
+        <button class="model-help-button" type="button" popovertarget="{{ values.id }}-context-help" aria-label="Help: context window tokens">?</button>
+        <span class="model-help-popover" id="{{ values.id }}-context-help" popover role="region" aria-label="Context window help" tabindex="-1" autofocus>The model's total input-plus-output context window.</span>
+      </span>
+    </div>
+    <input
+      id="{{ values.id }}-context-window"
+      name="context_window_tokens"
+      type="number"
+      min="4097"
+      max="4294967295"
+      step="1"
+      value="{{ values.context_window_tokens }}"
+      aria-describedby="{{ values.id }}-input-budget-hint"
+      required>
+  </div>
+  <div class="model-field">
+    <div class="model-field-heading">
+      <label for="{{ values.id }}-max-output">Maximum output tokens</label>
+      <span class="model-help">
+        <button class="model-help-button" type="button" popovertarget="{{ values.id }}-output-help" aria-label="Help: maximum output tokens">?</button>
+        <span class="model-help-popover" id="{{ values.id }}-output-help" popover role="region" aria-label="Maximum output help" tabindex="-1" autofocus>DFCompanion reserves this many tokens for a response and subtracts them from the context window.</span>
+      </span>
+    </div>
+    <input
+      id="{{ values.id }}-max-output"
+      name="max_output_tokens"
+      type="number"
+      min="1"
+      max="4294967295"
+      step="1"
+      value="{{ values.max_output_tokens }}"
+      aria-describedby="{{ values.id }}-input-budget-hint"
+      required>
+  </div>
+</div>
+<p class="model-limit-hint" id="{{ values.id }}-input-budget-hint">At least 4,096 tokens must remain for input.</p>
 
-<label for="{{ values.id }}-max-output">Maximum output tokens</label>
-<input
-  id="{{ values.id }}-max-output"
-  name="max_output_tokens"
-  type="number"
-  min="1"
-  max="4294967295"
-  step="1"
-  value="{{ values.max_output_tokens }}"
-  required>
-<p>
-  Reserved response budget. DFCompanion subtracts this from the context window;
-  at least 4096 tokens must remain for input.
-</p>
-
-<label for="{{ values.id }}-reasoning-mode">Reasoning effort</label>
-<select
-  id="{{ values.id }}-reasoning-mode"
-  name="reasoning_mode"
-  required>
-  {% for mode in values.reasoning_modes %}
-    <option
-      value="{{ mode.value }}"
-      {% if values.reasoning_mode == mode.value %}selected{% endif %}>
-      {{ mode.label }}
-    </option>
-  {% endfor %}
-</select>
-<p>
-  Provider default leaves reasoning unchanged. Compaction uses Low when this is
-  set to Provider default.
-</p>
-
+<div class="model-field">
+  <div class="model-field-heading">
+    <label for="{{ values.id }}-reasoning-mode">Reasoning effort</label>
+    <span class="model-help">
+      <button class="model-help-button" type="button" popovertarget="{{ values.id }}-reasoning-help" aria-label="Help: reasoning effort">?</button>
+      <span class="model-help-popover" id="{{ values.id }}-reasoning-help" popover role="region" aria-label="Reasoning effort help" tabindex="-1" autofocus>Provider default leaves reasoning unchanged. Compaction uses Low when this is set to Provider default.</span>
+    </span>
+  </div>
+  <select id="{{ values.id }}-reasoning-mode" name="reasoning_mode" required>
+    {% for mode in values.reasoning_modes %}
+      <option
+        value="{{ mode.value }}"
+        {% if values.reasoning_mode == mode.value %}selected{% endif %}>
+        {{ mode.label }}
+      </option>
+    {% endfor %}
+  </select>
+</div>

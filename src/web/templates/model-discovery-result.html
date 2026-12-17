@@ -1,4 +1,4 @@
-<span id="{{ id }}-model-discovery-status">{{ status }}</span>
+<span id="{{ id }}-model-discovery-status" role="status" aria-live="polite">{{ status }}</span>
 {% if has_models %}
   <select
     id="{{ id }}-configuration-models"

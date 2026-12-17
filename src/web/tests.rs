@@ -253,6 +253,45 @@ async fn should_ignore_connection_fields_when_editing_a_profile() {
 }
 
 #[tokio::test]
+async fn should_remove_only_the_profile_row_when_deleting_a_model() {
+    let app = crate::app::tests::new_for_test();
+    let profile = app
+        .ai
+        .configurations
+        .create(
+            "Profile",
+            genai::adapter::AdapterKind::OpenAI,
+            "model",
+            "https://example.com/",
+            "Be helpful",
+        )
+        .unwrap();
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .method("DELETE")
+                .uri(format!("/fragments/ai-configurations/{}", profile.id))
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("hx-target=\"closest tr\" hx-swap=\"delete\""));
+    assert!(html.contains("hx-target=\"#active-configuration\""));
+}
+
+#[tokio::test]
 async fn should_create_an_independent_account_via_http() {
     let app = crate::app::tests::new_for_test();
     let response = router(app)
@@ -636,7 +675,53 @@ async fn should_create_another_model_using_an_existing_account() {
     )
     .unwrap();
     assert!(html.contains("second-model"));
-    assert!(html.contains("account: First"));
+    assert!(html.contains("href=\"/ai-accounts\">First</a>"));
+}
+
+#[tokio::test]
+async fn should_show_duplicate_errors_at_the_duplicate_form() {
+    let app = crate::app::tests::new_for_test();
+    let profile = app
+        .ai
+        .configurations
+        .create(
+            "First",
+            genai::adapter::AdapterKind::OpenAI,
+            "first-model",
+            "https://example.com/",
+            "Be helpful",
+        )
+        .unwrap();
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!(
+                    "/fragments/ai-configurations/{}/shared-model",
+                    profile.id
+                ))
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("name=First&model_id=second-model"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains(&format!(
+        "id=\"{}-duplicate-configuration-form-error\"",
+        profile.id
+    )));
+    assert!(html.contains("role=\"alert\""));
 }
 
 #[tokio::test]

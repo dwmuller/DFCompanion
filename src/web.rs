@@ -1086,9 +1086,13 @@ async fn edit_configuration_form_fragment(
         }
         Err(response) => return (StatusCode::INTERNAL_SERVER_ERROR, response).into_response(),
     };
+    let account_name = match app.ai.configurations.account_name_for_profile(&id) {
+        Ok(name) => name,
+        Err(error) => return (StatusCode::INTERNAL_SERVER_ERROR, error).into_response(),
+    };
     fragment_response(
         StatusCode::OK,
-        templates::render_edit_form(&config, ""),
+        templates::render_edit_form(&config, &account_name, ""),
         "edit configuration form",
     )
 }
@@ -1166,7 +1170,11 @@ async fn create_shared_model_fragment(
     Form(form): Form<SharedAccountForm>,
 ) -> Response {
     if let Err(status) = validate_local_origin(&headers) {
-        return configuration_form_error_response(status, &id, "Request origin not allowed.");
+        return configuration_form_error_response(
+            status,
+            &format!("{id}-duplicate"),
+            "Request origin not allowed.",
+        );
     }
     let configuration =
         match app
@@ -1176,7 +1184,11 @@ async fn create_shared_model_fragment(
         {
             Ok(configuration) => configuration,
             Err(error) => {
-                return configuration_form_error_response(StatusCode::BAD_REQUEST, &id, &error);
+                return configuration_form_error_response(
+                    StatusCode::BAD_REQUEST,
+                    &format!("{id}-duplicate"),
+                    &error,
+                );
             }
         };
     let item = match configuration_item(&app, &configuration) {
@@ -1437,7 +1449,7 @@ fn with_selector(app: &CompanionApp, html: String) -> Result<String, RenderError
     // Note that hx-target="this" does not seem to work as expected.
     let selector = get_active_configuration_selector(app)?;
     if html.is_empty() {
-        Ok(selector + &as_partial("", "closest li", "delete"))
+        Ok(selector + &as_partial("", "closest tr", "delete"))
     } else {
         Ok(selector + &html)
     }
