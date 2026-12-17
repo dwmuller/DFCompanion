@@ -46,6 +46,10 @@ prepare underlying infrastructure.
 
 Items that are primarily about the mechanics of AI interactions.
 
+- ? Consolidate blocked/paused AI states. Is there any value in distinguishing
+  between them, or is pausing simply a side-effect of a failure which is
+  reported to the user? Perhaps display a reason for pausing, which could be
+  either an error or "User paused AI processing".
 - Review live Companion telemetry distributions and quality before tightening
   development limits. Use the [analysis workflow](../tools/analyze-telemetry.ps1)
   for estimator error, per-tool contribution, compaction savings/cache effects
