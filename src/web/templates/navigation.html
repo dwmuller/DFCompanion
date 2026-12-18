@@ -36,12 +36,12 @@
     <details class="navigation-menu" name="main-navigation">
       <summary>AI</summary>
       <div class="navigation-popup navigation-ai">
+        <button id="navigation-persona-trigger" class="navigation-submenu-trigger" type="button" popovertarget="navigation-persona-popover"
+          hx-get="/fragments/navigation/personas" hx-target="#navigation-persona-content" hx-swap="innerHTML" hx-sync="#navigation-persona-popover:replace">Personas (global default)</button>
         <button id="navigation-model-trigger" class="navigation-submenu-trigger" type="button" popovertarget="navigation-model-popover"
           hx-get="/fragments/navigation/models" hx-target="#navigation-model-content" hx-swap="innerHTML" hx-sync="#navigation-model-popover:replace">Active model (global)</button>
         <button id="navigation-account-trigger" class="navigation-submenu-trigger" type="button" popovertarget="navigation-account-popover"
           hx-get="/fragments/navigation/accounts" hx-target="#navigation-account-content" hx-swap="innerHTML">Provider accounts</button>
-        <button id="navigation-persona-trigger" class="navigation-submenu-trigger" type="button" popovertarget="navigation-persona-popover"
-          hx-get="/fragments/navigation/personas" hx-target="#navigation-persona-content" hx-swap="innerHTML" hx-sync="#navigation-persona-popover:replace">Personas (global default)</button>
       </div>
     </details>
     <details class="navigation-menu" name="main-navigation">
