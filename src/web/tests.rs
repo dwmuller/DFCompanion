@@ -583,6 +583,272 @@ async fn should_select_a_global_persona_via_http() {
 }
 
 #[tokio::test]
+async fn should_select_global_persona_from_navigation_without_replacing_editors() {
+    let app = crate::app::tests::new_for_test();
+    let id = app
+        .ai
+        .configurations
+        .create_persona("Chronicler", "Record events.")
+        .unwrap();
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/fragments/navigation/personas")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!("id={id}")))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("aria-label=\"Selected\">✓</span> Chronicler"));
+    assert!(html.contains("hx-target=\"#persona-selector\""));
+    assert!(html.contains("hx-target=\"#global-persona\""));
+    assert!(!html.contains("hx-target=\"#personas-page\""));
+    assert_eq!(
+        app.ai.configurations.list_personas().unwrap().1.as_deref(),
+        Some(id.as_str())
+    );
+}
+
+#[tokio::test]
+async fn should_show_none_and_reject_an_unknown_global_persona_in_navigation() {
+    let app = crate::app::tests::new_for_test();
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/fragments/navigation/personas")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("id=missing"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("aria-label=\"Selected\">✓</span> None"));
+    assert!(html.contains("role=\"alert\""));
+    assert_eq!(
+        app.ai.configurations.list_personas().unwrap().1.as_deref(),
+        Some("builtin-default")
+    );
+}
+
+#[tokio::test]
+async fn should_show_fortress_persona_choices_without_changing_the_global_default() {
+    let app = crate::app::tests::new_for_test();
+    app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .uri("/fragments/navigation/fortress-personas")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("aria-label=\"Selected\">✓</span> Use global Persona"));
+    assert!(html.contains("hx-post=\"/fragments/ai-personas/fortress\""));
+    assert!(!html.contains("hx-post=\"/fragments/navigation/personas\""));
+}
+
+#[tokio::test]
+async fn should_not_offer_fortress_persona_choices_without_a_loaded_fortress() {
+    let app = crate::app::tests::new_for_test();
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .uri("/fragments/navigation/fortress-personas")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("Load a fortress"));
+    assert!(!html.contains("hx-post="));
+}
+
+#[tokio::test]
+async fn should_keep_fortress_persona_menu_open_when_selection_is_invalid() {
+    let app = crate::app::tests::new_for_test();
+    app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/fragments/ai-personas/fortress")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("id=missing"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("Choose an existing Persona."));
+    assert!(html.contains("Use global Persona"));
+    assert!(!html.contains("<hx-partial"));
+}
+
+#[test]
+fn should_reserve_none_for_the_builtin_persona() {
+    let app = crate::app::tests::new_for_test();
+    assert!(app
+        .ai
+        .configurations
+        .create_persona("none", "Custom instructions")
+        .is_err());
+    assert!(app
+        .ai
+        .configurations
+        .create_persona("Default", "Custom instructions")
+        .is_ok());
+}
+
+#[tokio::test]
+async fn should_open_the_selected_provider_account_from_its_navigation_link() {
+    let app = crate::app::tests::new_for_test();
+    let id = app
+        .ai
+        .configurations
+        .create_account(
+            "Example",
+            genai::adapter::AdapterKind::OpenAI,
+            "https://example.com/",
+        )
+        .unwrap();
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .uri("/fragments/navigation/accounts")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let menu = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(menu.contains(&format!("/ai-accounts?open={id}#account-{id}")));
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .uri(format!("/ai-accounts?open={id}"))
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let page = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(page.contains(&format!("id=\"account-header-{id}\"")));
+    assert!(page.contains("aria-expanded=\"true\""));
+}
+
+#[tokio::test]
+async fn should_select_model_from_navigation_and_update_the_quick_selector() {
+    let app = crate::app::tests::new_for_test();
+    let account = app
+        .ai
+        .configurations
+        .create_account(
+            "Example",
+            genai::adapter::AdapterKind::OpenAI,
+            "https://example.com/",
+        )
+        .unwrap();
+    let profile = app
+        .ai
+        .configurations
+        .create_model_for_account(&account, "My Profile", "example-model")
+        .unwrap();
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri("/fragments/navigation/models")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(format!("id={}", profile.id)))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("aria-label=\"Selected\">✓</span> My Profile"));
+    assert!(html.contains("hx-target=\"#active-configuration\""));
+    assert_eq!(
+        app.ai.configurations.list().unwrap().1.as_deref(),
+        Some(profile.id.as_str())
+    );
+}
+
+#[tokio::test]
 async fn should_create_a_persona_from_the_persona_text_form_field() {
     let app = crate::app::tests::new_for_test();
     let response = router(app.clone())
@@ -1230,8 +1496,8 @@ async fn should_update_persona_selector_when_fortress_loads() {
     );
     let html = next_event_containing(&mut events, "Test fortress").await;
     assert!(html.contains("hx-swap-oob=\"innerHTML\""));
-    assert!(html.contains("Use global Persona"));
-    assert!(html.contains("/fragments/ai-personas/fortress"));
+    assert!(html.contains("popovertarget=\"navigation-persona-popover\""));
+    assert!(html.contains("/fragments/navigation/fortress-personas"));
 }
 
 #[tokio::test]
@@ -1379,11 +1645,14 @@ fn list_items_maps_summaries_and_marks_the_active_configuration() {
     let list = templates::render_configuration_list(&items).expect("list should render");
     let selector = templates::render_active_configuration(&items, Some("test-id-1"), false, "")
         .expect("selector should render");
+    let menu = templates::render_navigation_models(&items, Some("test-id-1"), "")
+        .expect("menu should render");
 
     assert!(list.contains("Test configuration 2"));
     assert!(list.contains("OpenAI"));
-    assert!(selector.contains("value=\"test-id-1\" checked"));
-    assert!(!selector.contains("value=\"test-id-2\" checked"));
+    assert!(selector.contains("Model: Test configuration 1"));
+    assert!(menu.contains("aria-label=\"Selected\">✓</span> Test configuration 1"));
+    assert!(!menu.contains("aria-label=\"Selected\">✓</span> Test configuration 2"));
 }
 
 #[tokio::test]

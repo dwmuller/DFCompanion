@@ -335,8 +335,7 @@ body:has(#show-tracing:not(:checked)) [data-kind="tracing"] {
   display: none;
 }
 
-.navigation-menu,
-#active-configuration details {
+.navigation-menu {
   position: relative;
 }
 
@@ -379,7 +378,8 @@ body:has(#show-tracing:not(:checked)) [data-kind="tracing"] {
 }
 
 .navigation-popup a,
-.navigation-popup > details > summary {
+.navigation-popup > details > summary,
+.navigation-submenu-trigger {
   border-radius: 0.2rem;
   color: inherit;
   cursor: pointer;
@@ -388,12 +388,111 @@ body:has(#show-tracing:not(:checked)) [data-kind="tracing"] {
 }
 
 .navigation-popup a:hover,
-.navigation-popup > details > summary:hover {
+.navigation-popup > details > summary:hover,
+.navigation-submenu-trigger:hover,
+.navigation-submenu-trigger[data-popover-active] {
   background: #f0f0f0;
 }
 
 .navigation-popup p {
   margin: 0.4rem;
+}
+
+.navigation-ai {
+  overflow: visible;
+  width: 16rem;
+}
+
+.navigation-submenu-trigger {
+  background: transparent;
+  border: 0;
+  border-left: 3px solid transparent;
+  color: inherit;
+  font: inherit;
+  margin: 0;
+  position: relative;
+  text-align: left;
+  width: 100%;
+}
+
+.navigation-submenu-trigger[data-popover-active] {
+  border-left-color: currentColor;
+}
+
+.navigation-submenu-trigger::after {
+  content: "›";
+  position: absolute;
+  right: 0.5rem;
+}
+
+.navigation-popover {
+  background: var(--df-surface);
+  border: 1px solid var(--df-border);
+  box-shadow: 0 0.2rem 0.5rem #0002;
+  box-sizing: border-box;
+  color: var(--df-text);
+  max-height: min(65vh, 30rem);
+  max-width: calc(100vw - 1.5rem);
+  overflow: auto;
+  padding: 0.4rem;
+  width: 18rem;
+}
+
+@supports (position-area: right) and (position-try-fallbacks: flip-inline, top span-right) {
+  .navigation-popover {
+    inset: auto;
+    margin: 0;
+    position-area: right span-bottom;
+    position-try-fallbacks: flip-inline, top span-right, top span-left, bottom span-right, bottom span-left;
+  }
+}
+
+.navigation-popover a {
+  border-radius: 0.2rem;
+  color: inherit;
+  display: block;
+  padding: 0.4rem;
+}
+
+.navigation-popover a:hover {
+  background: var(--df-bg);
+}
+
+.navigation-popover p {
+  margin: 0.4rem;
+}
+
+.navigation-submenu-content hr {
+  border: 0;
+  border-top: 1px solid var(--df-border);
+}
+
+.navigation-submenu-content a,
+.navigation-choice {
+  overflow-wrap: anywhere;
+}
+
+.navigation-choice {
+  background: transparent;
+  border: 0;
+  border-radius: 0.2rem;
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  font: inherit;
+  gap: 0.3rem;
+  margin: 0;
+  padding: 0.4rem;
+  text-align: left;
+  width: 100%;
+}
+
+.navigation-choice span {
+  flex: 0 0 1em;
+}
+
+.navigation-choice:hover {
+  background: var(--df-bg);
 }
 
 .navigation-section {
@@ -457,21 +556,6 @@ body:has(#show-tracing:not(:checked)) [data-kind="tracing"] {
 
 }
 
-#active-configuration .popup {
-  max-width: 24rem;
-  width: max-content;
-  background: #fff;
-  border: 1px solid #bbb;
-  margin: 0;
-  padding: 0.4rem 0.6rem;
-  position: absolute;
-  z-index: 1;
-}
-
-#active-configuration .popup p {
-  margin: 0.2rem 0;
-}
-
 textarea {
   box-sizing: border-box;
   min-height: 5rem;
@@ -501,44 +585,16 @@ textarea {
   min-width: 0;
 }
 
-.chat-controls details {
-  position: relative;
-}
-
-.chat-controls summary,
-.chat-controls #persona-selector > button {
+.chat-controls #persona-selector > button,
+.chat-controls #active-configuration > button {
   box-sizing: border-box;
   display: block;
   margin: 0;
+  min-height: 24px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   width: 100%;
-}
-
-.chat-controls .popup {
-  background: #fff;
-  border: 1px solid #bbb;
-  bottom: 100%;
-  box-sizing: border-box;
-  left: 0;
-  margin: 0;
-  max-width: calc(100vw - 2rem);
-  padding: 0.4rem 0.6rem;
-  position: absolute;
-  width: 24rem;
-  z-index: 2;
-}
-
-.chat-controls #active-configuration .popup {
-  left: auto;
-  max-width: calc(100vw - 2rem);
-  right: 0;
-  width: 24rem;
-}
-
-.chat-controls #active-configuration details {
-  position: static;
 }
 
 #chat-actions {

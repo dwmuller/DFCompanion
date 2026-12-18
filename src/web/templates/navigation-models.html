@@ -1,0 +1,10 @@
+<a href="/ai-configurations">Go to AI model management</a>
+<hr>
+<form hx-put="/fragments/navigation/models" hx-target="closest .navigation-submenu-content" hx-swap="innerHTML" hx-disable="find button"
+  hx-confirm="Changing the model profile may prevent reuse of cached prompt context, increasing the cost of subsequent requests. Continue?">
+  <button type="submit" name="id" value="" class="navigation-choice">{% if active_id.is_none() %}<span aria-label="Selected">✓</span>{% else %}<span aria-hidden="true"></span>{% endif %} None</button>
+  {% for configuration in configurations %}
+  <button type="submit" name="id" value="{{ configuration.id }}" class="navigation-choice">{% if active_id == Some(configuration.id.as_str()) %}<span aria-label="Selected">✓</span>{% else %}<span aria-hidden="true"></span>{% endif %} {{ configuration.name }}{% if !configuration.api_key_saved %} (API key needed){% endif %}</button>
+  {% endfor %}
+</form>
+{% if !error.is_empty() %}<p role="alert">{{ error }}</p>{% endif %}

@@ -35,11 +35,13 @@
     </details>
     <details class="navigation-menu" name="main-navigation">
       <summary>AI</summary>
-      <div class="navigation-popup">
-        <a href="/#active-configuration">Active model (global)</a>
-        <a href="/ai-configurations">Model profiles</a>
-        <a href="/ai-accounts">Provider accounts</a>
-        <a href="/ai-personas">Personas</a>
+      <div class="navigation-popup navigation-ai">
+        <button id="navigation-model-trigger" class="navigation-submenu-trigger" type="button" popovertarget="navigation-model-popover"
+          hx-get="/fragments/navigation/models" hx-target="#navigation-model-content" hx-swap="innerHTML" hx-sync="#navigation-model-popover:replace">Active model (global)</button>
+        <button id="navigation-account-trigger" class="navigation-submenu-trigger" type="button" popovertarget="navigation-account-popover"
+          hx-get="/fragments/navigation/accounts" hx-target="#navigation-account-content" hx-swap="innerHTML">Provider accounts</button>
+        <button id="navigation-persona-trigger" class="navigation-submenu-trigger" type="button" popovertarget="navigation-persona-popover"
+          hx-get="/fragments/navigation/personas" hx-target="#navigation-persona-content" hx-swap="innerHTML" hx-sync="#navigation-persona-popover:replace">Personas (global default)</button>
       </div>
     </details>
     <details class="navigation-menu" name="main-navigation">
@@ -82,3 +84,12 @@
     </details>
   </div>
 </nav>
+<div id="navigation-model-popover" class="navigation-popover" popover>
+  <div id="navigation-model-content" class="navigation-submenu-content" aria-live="polite"><a href="/ai-configurations">Go to AI model management</a><p>Loading models...</p></div>
+</div>
+<div id="navigation-account-popover" class="navigation-popover" popover>
+  <div id="navigation-account-content" class="navigation-submenu-content" aria-live="polite"><a href="/ai-accounts">Go to Provider Management</a><p>Loading accounts...</p></div>
+</div>
+<div id="navigation-persona-popover" class="navigation-popover" popover>
+  <div id="navigation-persona-content" class="navigation-submenu-content" aria-live="polite"><a href="/ai-personas">Go to Persona management</a><p>Loading Personas...</p></div>
+</div>

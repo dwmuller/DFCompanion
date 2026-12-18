@@ -33,7 +33,11 @@
             </thead>
             <tbody id="account-list">
               {% for account in accounts %}
+                {% if open_account_id == Some(account.id.as_str()) %}
+                {% include "account-editor.html" %}
+                {% else %}
                 {% include "account-summary.html" %}
+                {% endif %}
               {% endfor %}
               <tr id="account-empty" class="account-empty">
                 <td colspan="4">No provider accounts yet. Add an account to get started.</td>

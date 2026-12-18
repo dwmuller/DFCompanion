@@ -15,7 +15,7 @@
     <main id="personas-page">
       <header class="models-page-heading">
         <h1>Personas</h1>
-        <p>Personas are model-independent instructions. The built-in Default Persona cannot be edited or deleted.</p>
+        <p>Personas are model-independent instructions. The built-in None option adds no Persona instructions and cannot be edited or deleted.</p>
         <p><a href="/">Back to chat</a> · <a href="/ai-configurations">Manage AI models</a></p>
       </header>
       {% if !error.is_empty() %}<p role="alert">{{ error }}</p>{% endif %}
@@ -35,7 +35,7 @@
           <label for="global-persona">Selected Persona</label>
           <select id="global-persona" name="id">
             {% for persona in personas %}
-              <option value="{{ persona.id }}"{% if persona.id == global_id %} selected{% endif %}>{{ persona.name }}</option>
+              <option value="{{ persona.id }}"{% if persona.id == global_id %} selected{% endif %}>{{ persona.display_name() }}</option>
             {% endfor %}
           </select>
           <button type="submit">Save global Persona</button>
@@ -62,7 +62,7 @@
             <select id="fortress-persona" name="id">
               <option value=""{% if fortress_persona_id.is_none() %} selected{% endif %}>Use global Persona</option>
               {% for persona in personas %}
-                <option value="{{ persona.id }}"{% if fortress_persona_id == Some(persona.id.as_str()) %} selected{% endif %}>{{ persona.name }}</option>
+                <option value="{{ persona.id }}"{% if fortress_persona_id == Some(persona.id.as_str()) %} selected{% endif %}>{{ persona.display_name() }}</option>
               {% endfor %}
             </select>
             <button type="submit">Save fortress Persona</button>
@@ -90,7 +90,7 @@
                   <tr class="persona-row">
                     <td>
                       <details data-editor{% if open_persona_id == Some(persona.id.as_str()) %} open{% endif %}>
-                        <summary class="row-disclosure">{{ persona.name }}</summary>
+                        <summary class="row-disclosure">{{ persona.display_name() }}</summary>
                         <div class="persona-editor">
                           <form class="model-form" data-editor-form id="persona-form-{{ persona.id }}"
                             method="post"

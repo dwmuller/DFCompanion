@@ -219,6 +219,16 @@ pub struct PersonaSummary {
     pub built_in: bool,
 }
 
+impl PersonaSummary {
+    pub(crate) fn display_name(&self) -> std::borrow::Cow<'_, str> {
+        if !self.built_in && self.name.eq_ignore_ascii_case("None") {
+            format!("{} (custom)", self.name).into()
+        } else {
+            self.name.as_str().into()
+        }
+    }
+}
+
 impl AiConfiguration {
     pub fn input_token_budget(&self) -> usize {
         (self.context_window_tokens - self.max_output_tokens) as usize
@@ -567,7 +577,7 @@ impl ConfigurationRepository {
         let current = self.read()?;
         let mut personas = vec![PersonaSummary {
             id: DEFAULT_PERSONA_ID.to_owned(),
-            name: "Default".to_owned(),
+            name: "None".to_owned(),
             persona_text: String::new(),
             built_in: true,
         }];
@@ -1437,7 +1447,10 @@ fn ensure_unique_persona_name(
     exclude_id: Option<&str>,
 ) -> Result<(), String> {
     let normalized = name.trim().to_lowercase();
-    if normalized == "default"
+    let unchanged_reserved_name = personas.iter().any(|persona| {
+        Some(persona.id.as_str()) == exclude_id && persona.name.trim().eq_ignore_ascii_case("none")
+    });
+    if (normalized == "none" && !unchanged_reserved_name)
         || personas.iter().any(|persona| {
             Some(persona.id.as_str()) != exclude_id
                 && persona.name.trim().to_lowercase() == normalized

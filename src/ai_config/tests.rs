@@ -1,4 +1,15 @@
 use super::*;
+
+#[test]
+fn should_allow_an_existing_custom_none_persona_to_be_edited() {
+    let personas = [Persona {
+        id: "custom".to_owned(),
+        name: "None".to_owned(),
+        persona_text: "Existing instructions".to_owned(),
+    }];
+    assert!(ensure_unique_persona_name(&personas, "None", Some("custom")).is_ok());
+    assert!(ensure_unique_persona_name(&personas, "None", None).is_err());
+}
 use genai::adapter::AdapterKind;
 use std::{collections::HashMap, sync::Mutex};
 

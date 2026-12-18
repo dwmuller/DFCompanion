@@ -77,6 +77,11 @@ struct PersonaSelectionForm {
 }
 
 #[derive(Deserialize)]
+struct AccountsPageQuery {
+    open: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct PauseForm {
     paused: bool,
 }
@@ -222,6 +227,19 @@ pub fn router(app: Arc<CompanionApp>) -> Router {
         .route("/ai-personas", get(personas_page).post(create_persona))
         .route("/knowledge", get(knowledge_page))
         .route("/ai-personas/global", post(select_global_persona))
+        .route(
+            "/fragments/navigation/models",
+            get(navigation_models).put(select_navigation_model),
+        )
+        .route("/fragments/navigation/accounts", get(navigation_accounts))
+        .route(
+            "/fragments/navigation/personas",
+            get(navigation_personas).post(select_navigation_persona),
+        )
+        .route(
+            "/fragments/navigation/fortress-personas",
+            get(navigation_fortress_personas),
+        )
         .route("/ai-personas/fortress", post(select_fortress_persona))
         .route("/ai-personas/:id", post(update_persona).put(update_persona))
         .route(
@@ -602,7 +620,10 @@ async fn configurations_page(State(app): State<Arc<CompanionApp>>) -> Response {
     }
 }
 
-async fn accounts_page(State(app): State<Arc<CompanionApp>>) -> Response {
+async fn accounts_page(
+    State(app): State<Arc<CompanionApp>>,
+    Query(query): Query<AccountsPageQuery>,
+) -> Response {
     static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
     let _span = tracing::debug_span!(
         target: "dfcompanion::account_timing",
@@ -624,9 +645,20 @@ async fn accounts_page(State(app): State<Arc<CompanionApp>>) -> Response {
             .into_iter()
             .map(templates::AccountListItem::from_account)
             .collect::<Result<Vec<_>, _>>();
+        let items = match items {
+            Ok(items) => items,
+            Err(error) => return render_error_response("provider accounts", error),
+        };
+        if query
+            .open
+            .as_deref()
+            .is_some_and(|id| !items.iter().any(|item| item.id == id))
+        {
+            return (StatusCode::NOT_FOUND, "Provider account was not found.").into_response();
+        }
         fragment_response(
             StatusCode::OK,
-            items.and_then(|items| templates::render_accounts_page(&items, &providers)),
+            templates::render_accounts_page(&items, &providers, query.open.as_deref()),
             "provider accounts",
         )
     })();
@@ -637,6 +669,120 @@ async fn accounts_page(State(app): State<Arc<CompanionApp>>) -> Response {
         "accounts page complete"
     );
     response
+}
+
+async fn navigation_models(State(app): State<Arc<CompanionApp>>) -> Response {
+    navigation_models_response(&app, StatusCode::OK, "", false)
+}
+
+fn navigation_models_response(
+    app: &CompanionApp,
+    status: StatusCode,
+    error: &str,
+    update_selector: bool,
+) -> Response {
+    let (items, active_id) = match configuration_items(&app.ai.configurations) {
+        Ok(items) => items,
+        Err(error) => return render_error_response("configuration items", error),
+    };
+    let rendered = templates::render_navigation_models(&items, active_id.as_deref(), error)
+        .and_then(|menu| {
+            if update_selector {
+                let selector = templates::render_active_configuration(
+                    &items,
+                    active_id.as_deref(),
+                    false,
+                    "",
+                )?;
+                Ok(format!(
+                    "{}{menu}",
+                    as_partial(&selector, "#active-configuration", "outerHTML"),
+                ))
+            } else {
+                Ok(menu)
+            }
+        });
+    fragment_response(status, rendered, "model navigation")
+}
+
+async fn select_navigation_model(
+    State(app): State<Arc<CompanionApp>>,
+    headers: HeaderMap,
+    Form(form): Form<SelectConfigurationForm>,
+) -> Response {
+    if let Err(status) = validate_local_origin(&headers) {
+        return navigation_models_response(&app, status, "Request origin not allowed.", false);
+    }
+    let id = (!form.id.is_empty()).then_some(form.id.as_str());
+    if let Err(error) = app.ai.configurations.set_active(id) {
+        return navigation_models_response(&app, StatusCode::BAD_REQUEST, &error, false);
+    }
+    if id.is_some() {
+        let _ = app.orient();
+    }
+    navigation_models_response(&app, StatusCode::OK, "", true)
+}
+
+async fn navigation_accounts(State(app): State<Arc<CompanionApp>>) -> Response {
+    match app.ai.configurations.list_accounts() {
+        Ok(accounts) => fragment_response(
+            StatusCode::OK,
+            templates::render_navigation_accounts(&accounts),
+            "account navigation",
+        ),
+        Err(error) => (StatusCode::SERVICE_UNAVAILABLE, error).into_response(),
+    }
+}
+
+async fn navigation_personas(State(app): State<Arc<CompanionApp>>) -> Response {
+    navigation_personas_response(&app, StatusCode::OK, "", false)
+}
+
+fn navigation_personas_response(
+    app: &CompanionApp,
+    status: StatusCode,
+    error: &str,
+    update_selectors: bool,
+) -> Response {
+    let (personas, global_id) = match app.ai.configurations.list_personas() {
+        Ok(personas) => personas,
+        Err(error) => return (StatusCode::SERVICE_UNAVAILABLE, error).into_response(),
+    };
+    let global_id = global_id.as_deref().unwrap_or("builtin-default");
+    let rendered =
+        templates::render_navigation_personas(&personas, global_id, error).and_then(|menu| {
+            if update_selectors {
+                let selector = templates::render_persona_selector(
+                    &personas,
+                    Some(global_id),
+                    &app.lifecycle(),
+                    "",
+                )?;
+                let options = templates::render_global_persona_options(&personas, global_id)?;
+                Ok(format!(
+                    "{}{}{menu}",
+                    as_partial(&selector, "#persona-selector", "innerHTML"),
+                    as_partial(&options, "#global-persona", "innerHTML"),
+                ))
+            } else {
+                Ok(menu)
+            }
+        });
+    fragment_response(status, rendered, "Persona navigation")
+}
+
+async fn select_navigation_persona(
+    State(app): State<Arc<CompanionApp>>,
+    headers: HeaderMap,
+    Form(form): Form<PersonaSelectionForm>,
+) -> Response {
+    if let Err(status) = validate_local_origin(&headers) {
+        return navigation_personas_response(&app, status, "Request origin not allowed.", false);
+    }
+    if let Err(error) = app.ai.configurations.set_active_persona(Some(&form.id)) {
+        return navigation_personas_response(&app, StatusCode::BAD_REQUEST, &error, false);
+    }
+    navigation_personas_response(&app, StatusCode::OK, "", true)
 }
 
 async fn knowledge_page(State(app): State<Arc<CompanionApp>>) -> Response {
@@ -796,18 +942,50 @@ async fn apply_fortress_persona(app: &CompanionApp, id: &str) -> Result<(), (Sta
         .map_err(|error| (StatusCode::BAD_REQUEST, error))
 }
 
-fn persona_selector_response(app: &CompanionApp, status: StatusCode, error: &str) -> Response {
+async fn navigation_fortress_personas(State(app): State<Arc<CompanionApp>>) -> Response {
+    fortress_persona_menu_response(&app, StatusCode::OK, "", false)
+}
+
+fn fortress_persona_menu_response(
+    app: &CompanionApp,
+    status: StatusCode,
+    error: &str,
+    update_selector: bool,
+) -> Response {
+    let lifecycle = app.lifecycle();
+    if lifecycle.state != crate::game_state::LifecycleState::MapLoaded {
+        return (
+            StatusCode::CONFLICT,
+            "<p role=\"alert\">Load a fortress to select its Persona.</p>",
+        )
+            .into_response();
+    }
     match app.ai.configurations.list_personas() {
-        Ok((personas, global_id)) => fragment_response(
-            status,
-            templates::render_persona_selector(
+        Ok((personas, global_id)) => {
+            let rendered = templates::render_navigation_fortress_personas(
                 &personas,
                 global_id.as_deref(),
-                &app.lifecycle(),
+                &lifecycle,
                 error,
-            ),
-            "Persona selector",
-        ),
+            )
+            .and_then(|menu| {
+                if update_selector {
+                    let selector = templates::render_persona_selector(
+                        &personas,
+                        global_id.as_deref(),
+                        &lifecycle,
+                        "",
+                    )?;
+                    Ok(format!(
+                        "{}{menu}",
+                        as_partial(&selector, "#persona-selector", "innerHTML")
+                    ))
+                } else {
+                    Ok(menu)
+                }
+            });
+            fragment_response(status, rendered, "fortress Persona menu")
+        }
         Err(error) => render_error_response("Persona selector", RenderError::new(&error)),
     }
 }
@@ -818,11 +996,11 @@ async fn select_fortress_persona_fragment(
     Form(form): Form<PersonaSelectionForm>,
 ) -> Response {
     if let Err(status) = validate_local_origin(&headers) {
-        return persona_selector_response(&app, status, "Request origin not allowed.");
+        return fortress_persona_menu_response(&app, status, "Request origin not allowed.", false);
     }
     match apply_fortress_persona(&app, &form.id).await {
-        Ok(()) => persona_selector_response(&app, StatusCode::OK, ""),
-        Err((status, error)) => persona_selector_response(&app, status, &error),
+        Ok(()) => fortress_persona_menu_response(&app, StatusCode::OK, "", true),
+        Err((status, error)) => fortress_persona_menu_response(&app, status, &error, false),
     }
 }
 

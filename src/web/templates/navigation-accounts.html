@@ -1,0 +1,5 @@
+<a href="/ai-accounts">Go to Provider Management</a>
+{% if !accounts.is_empty() %}<hr>{% endif %}
+{% for account in accounts %}
+<a href="/ai-accounts?open={{ account.id }}#account-{{ account.id }}">{{ account.name }}</a>
+{% endfor %}

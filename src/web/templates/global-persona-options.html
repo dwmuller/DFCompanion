@@ -1,0 +1,3 @@
+{% for persona in personas %}
+<option value="{{ persona.id }}"{% if persona.id == global_id %} selected{% endif %}>{{ persona.display_name() }}</option>
+{% endfor %}

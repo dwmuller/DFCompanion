@@ -471,7 +471,7 @@ an existing account and profile editing does not modify its connection.
 Model-independent Personas and the global Persona selection are persisted in
 the same local configuration file. A fortress-specific Persona override is
 stored separately in DFHack site data, not keyed by the transient activation
-session. The built-in Default Persona is always available. If a fortress
+session. The built-in None Persona is always available. If a fortress
 references a deleted Persona, AI processing reports the missing selection and
 requires the player to choose another; it never silently substitutes a
 different Persona. Runtime AI configuration combines the active model profile

@@ -311,7 +311,6 @@ pub(super) fn render_checkin_control(
 }
 
 struct PersonaSelectorView<'a> {
-    personas: &'a [PersonaSummary],
     selected_id: &'a str,
     fortress_loaded: bool,
     label: String,
@@ -328,8 +327,10 @@ impl<'a> PersonaSelectorView<'a> {
     ) -> Self {
         let global_name = global_id
             .and_then(|id| personas.iter().find(|persona| persona.id == id))
-            .map_or("none selected", |persona| persona.name.as_str())
-            .to_owned();
+            .map_or_else(
+                || "none selected".to_owned(),
+                |persona| persona.display_name().into_owned(),
+            );
         let fortress_loaded = lifecycle.state == LifecycleState::MapLoaded;
         let selected_id = lifecycle.fortress_persona_id.as_deref().unwrap_or("");
         let label = if !fortress_loaded {
@@ -340,11 +341,12 @@ impl<'a> PersonaSelectorView<'a> {
             personas
                 .iter()
                 .find(|persona| persona.id == selected_id)
-                .map_or("unavailable", |persona| persona.name.as_str())
-                .to_owned()
+                .map_or_else(
+                    || "unavailable".to_owned(),
+                    |persona| persona.display_name().into_owned(),
+                )
         };
         Self {
-            personas,
             selected_id,
             fortress_loaded,
             label,
@@ -450,8 +452,40 @@ struct ConfigurationsPageTemplate<'a> {
 #[template(path = "ai-accounts.html")]
 struct AccountsPageTemplate<'a> {
     accounts: &'a [AccountListItem],
+    open_account_id: Option<&'a str>,
     interaction_methods: Vec<InteractionMethodOption>,
     providers: Vec<ProviderOption>,
+}
+
+#[derive(Template)]
+#[template(path = "navigation-models.html")]
+struct NavigationModelsTemplate<'a> {
+    configurations: &'a [ConfigurationListItem],
+    active_id: Option<&'a str>,
+    error: &'a str,
+}
+
+#[derive(Template)]
+#[template(path = "navigation-accounts.html")]
+struct NavigationAccountsTemplate<'a> {
+    accounts: &'a [ProviderAccountSummary],
+}
+
+#[derive(Template)]
+#[template(path = "navigation-personas.html")]
+struct NavigationPersonasTemplate<'a> {
+    personas: &'a [PersonaSummary],
+    selected_id: &'a str,
+    global_name: &'a str,
+    fortress: bool,
+    error: &'a str,
+}
+
+#[derive(Template)]
+#[template(path = "global-persona-options.html")]
+struct GlobalPersonaOptionsTemplate<'a> {
+    personas: &'a [PersonaSummary],
+    global_id: &'a str,
 }
 
 #[derive(Template)]
@@ -744,11 +778,75 @@ fn provider_options(providers: &[Provider]) -> Vec<ProviderOption> {
 pub fn render_accounts_page(
     accounts: &[AccountListItem],
     providers: &[Provider],
+    open_account_id: Option<&str>,
 ) -> Result<String, RenderError> {
     Ok(AccountsPageTemplate {
         accounts,
+        open_account_id,
         interaction_methods: account_method_options(),
         providers: provider_options(providers),
+    }
+    .render()?)
+}
+
+pub(super) fn render_navigation_models(
+    configurations: &[ConfigurationListItem],
+    active_id: Option<&str>,
+    error: &str,
+) -> Result<String, RenderError> {
+    Ok(NavigationModelsTemplate {
+        configurations,
+        active_id,
+        error,
+    }
+    .render()?)
+}
+
+pub(super) fn render_navigation_accounts(
+    accounts: &[ProviderAccountSummary],
+) -> Result<String, RenderError> {
+    Ok(NavigationAccountsTemplate { accounts }.render()?)
+}
+
+pub(super) fn render_navigation_personas(
+    personas: &[PersonaSummary],
+    global_id: &str,
+    error: &str,
+) -> Result<String, RenderError> {
+    Ok(NavigationPersonasTemplate {
+        personas,
+        selected_id: global_id,
+        global_name: "",
+        fortress: false,
+        error,
+    }
+    .render()?)
+}
+
+pub(super) fn render_navigation_fortress_personas(
+    personas: &[PersonaSummary],
+    global_id: Option<&str>,
+    lifecycle: &LifecycleStatus,
+    error: &str,
+) -> Result<String, RenderError> {
+    let persona = PersonaSelectorView::new(personas, global_id, lifecycle, error);
+    Ok(NavigationPersonasTemplate {
+        personas,
+        selected_id: persona.selected_id,
+        global_name: &persona.global_name,
+        fortress: true,
+        error,
+    }
+    .render()?)
+}
+
+pub(super) fn render_global_persona_options(
+    personas: &[PersonaSummary],
+    global_id: &str,
+) -> Result<String, RenderError> {
+    Ok(GlobalPersonaOptionsTemplate {
+        personas,
+        global_id,
     }
     .render()?)
 }
@@ -1107,8 +1205,8 @@ mod test {
 
     #[test]
     fn should_escape_command_and_output_when_rendering_chat_help() {
-        let rendered = render_chat_help("/tool <name>", "Result: <unknown>")
-            .expect("fragment should render");
+        let rendered =
+            render_chat_help("/tool <name>", "Result: <unknown>").expect("fragment should render");
 
         assert!(rendered.contains("/tool &#60;name&#62;"));
         assert!(rendered.contains("Result: &#60;unknown&#62;"));
@@ -1142,7 +1240,7 @@ mod test {
         )
         .expect("index should render");
         assert!(index.contains("id=\"active-configuration\""));
-        assert!(index.contains("value=\"one\" checked"));
+        assert!(index.contains("Model: First</button>"));
         assert!(index.contains("htmx-config"));
         assert!(index.contains("name=\"message\""));
         assert!(index.contains(&format!(
@@ -1171,8 +1269,8 @@ mod test {
         let personas = [
             PersonaSummary {
                 id: "builtin-default".to_owned(),
-                name: "Default".to_owned(),
-                persona_text: "Default instructions.".to_owned(),
+                name: "None".to_owned(),
+                persona_text: String::new(),
                 built_in: true,
             },
             PersonaSummary {
@@ -1232,8 +1330,44 @@ mod test {
         };
         let html = render_persona_selector(&personas, Some("global"), &loaded, "").unwrap();
         assert!(html.contains("Persona: Chronicler"));
-        assert!(html.contains("Use global Persona (Global)"));
-        assert!(html.contains("cached prompt context"));
+        assert!(html.contains("popovertarget=\"navigation-persona-popover\""));
+        let menu =
+            render_navigation_fortress_personas(&personas, Some("global"), &loaded, "").unwrap();
+        assert!(menu.contains("Use global Persona (Global)"));
+        assert!(menu.contains("cached prompt context"));
+        assert!(menu.contains("aria-label=\"Selected\">✓</span> Chronicler"));
+    }
+
+    #[test]
+    fn should_distinguish_an_existing_custom_none_persona_from_the_builtin() {
+        let personas = [
+            PersonaSummary {
+                id: "builtin-default".to_owned(),
+                name: "None".to_owned(),
+                persona_text: String::new(),
+                built_in: true,
+            },
+            PersonaSummary {
+                id: "custom".to_owned(),
+                name: "None".to_owned(),
+                persona_text: "Custom instructions".to_owned(),
+                built_in: false,
+            },
+        ];
+        let menu = render_navigation_personas(&personas, "custom", "").unwrap();
+        assert!(menu.contains("> None</button>"));
+        assert!(menu.contains("> None (custom)</button>"));
+        let selector = render_persona_selector(
+            &personas,
+            Some("custom"),
+            &LifecycleStatus {
+                state: LifecycleState::MapLoaded,
+                ..LifecycleStatus::default()
+            },
+            "",
+        )
+        .unwrap();
+        assert!(selector.contains("Persona: None (custom) (global)"));
     }
 
     #[test]
@@ -1397,9 +1531,13 @@ mod test {
         .unwrap();
 
         assert!(rendered.contains("<table class=\"model-table\">"));
-        assert!(rendered.contains("hx-target=\"#configuration-first\""));
-        assert!(rendered.contains("hx-target=\"#configuration-second\""));
-        assert!(rendered.contains("scope=\"row\" class=\"model-profile-name\">First profile"));
+        for (id, name) in [("first", "First profile"), ("second", "Second profile")] {
+            assert!(rendered.contains(&format!(
+                "class=\"row-disclosure\" aria-expanded=\"false\"\n      \
+                 hx-get=\"/fragments/ai-configurations/{id}\"\n      \
+                 hx-target=\"#configuration-{id}\" hx-swap=\"outerHTML\">{name}</button>"
+            )));
+        }
     }
 
     #[test]
@@ -1445,10 +1583,11 @@ mod test {
             .expect("selector should render");
 
         assert!(rendered.contains("hx-partial"));
-        assert!(rendered.contains("hx-put=\"/fragments/ai-configurations/active\""));
-        assert!(rendered.contains("value=\"id-1\">"));
-        assert!(rendered.contains("value=\"id-2\" checked"));
-        assert!(rendered.contains("(API key needed)"));
+        assert!(rendered.contains("popovertarget=\"navigation-model-popover\""));
+        assert!(rendered.contains("Model: Second"));
+        let menu = render_navigation_models(&configurations, Some("id-2"), "").unwrap();
+        assert!(menu.contains("aria-label=\"Selected\">✓</span> Second"));
+        assert!(menu.contains("(API key needed)"));
 
         let plain = render_active_configuration(&configurations, Some("id-2"), false, "Oops")
             .expect("selector should render");
