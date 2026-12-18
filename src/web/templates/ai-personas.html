@@ -11,16 +11,18 @@
   <body>
     {% let chat_navigation = false %}
     {% include "navigation.html" %}
-    <div id="personas-page">
-      <h1>Personas</h1>
-      <p>Personas are model-independent instructions. The built-in Default Persona cannot be edited or deleted.</p>
-      <p><a href="/">Back to chat</a> · <a href="/ai-configurations">Manage AI models</a></p>
+    <main id="personas-page">
+      <header class="models-page-heading">
+        <h1>Personas</h1>
+        <p>Personas are model-independent instructions. The built-in Default Persona cannot be edited or deleted.</p>
+        <p><a href="/">Back to chat</a> · <a href="/ai-configurations">Manage AI models</a></p>
+      </header>
       {% if !error.is_empty() %}<p role="alert">{{ error }}</p>{% endif %}
 
-      <section>
+      <section class="models-list">
         <h2>Global Persona</h2>
         <p>Used outside a loaded fortress and as the default in fortresses without an override.</p>
-        <form
+        <form class="model-form"
           method="post"
           action="/ai-personas/global"
           hx-post="/ai-personas/global"
@@ -39,14 +41,14 @@
         </form>
       </section>
 
-      <section>
+      <section class="models-list">
         <h2>Fortress Persona</h2>
         {% if fortress_loaded %}
           <p>Saved with the current fortress{% if let Some(name) = fortress_name %}: {{ name }}{% endif %}.</p>
           {% if fortress_persona_missing %}
             <p role="alert">This fortress references a Persona that no longer exists. Choose a replacement.</p>
           {% endif %}
-          <form
+          <form class="model-form"
             method="post"
             action="/ai-personas/fortress"
             hx-post="/ai-personas/fortress"
@@ -69,61 +71,81 @@
         {% endif %}
       </section>
 
-      <section>
-        <h2>Saved Personas</h2>
-        {% for persona in personas %}
-          {% if !persona.built_in %}
-            <details{% if open_persona_id == Some(persona.id.as_str()) %} open{% endif %}>
-              <summary>{{ persona.name }}</summary>
-              <form
-                method="post"
-                action="/ai-personas/{{ persona.id }}"
-                hx-put="/ai-personas/{{ persona.id }}"
-                hx-target="#personas-page"
-                hx-select="#personas-page"
-                hx-swap="outerHTML"
-                hx-disable="find button"
-                referrerpolicy="strict-origin">
-                <label for="persona-name-{{ persona.id }}">Name</label>
-                <input id="persona-name-{{ persona.id }}" name="name" value="{{ persona.name }}" maxlength="128" required>
-                <label for="persona-text-{{ persona.id }}">Persona instructions</label>
-                <textarea id="persona-text-{{ persona.id }}" name="persona_text" maxlength="16384" required>{{ persona.persona_text }}</textarea>
-                <button type="submit">Save Persona</button>
-              </form>
-              <form
-                method="post"
-                action="/ai-personas/{{ persona.id }}/delete"
-                hx-delete="/ai-personas/{{ persona.id }}/delete"
-                hx-target="#personas-page"
-                hx-select="#personas-page"
-                hx-swap="outerHTML"
-                hx-disable="find button"
-                referrerpolicy="strict-origin">
-                <button type="submit">Delete Persona</button>
-              </form>
-            </details>
-          {% endif %}
-        {% endfor %}
-      </section>
+      <section class="models-list" aria-labelledby="personas-heading">
+        <h2 id="personas-heading">Saved Personas</h2>
+        <p>Open multiple Personas to compare them. Submitting a form refreshes the page and discards unsaved edits.</p>
+        <div class="model-table-scroll">
+          <table class="model-table persona-table">
+            <thead>
+              <tr><th scope="col">Persona</th></tr>
+            </thead>
+            <tbody>
+              {% for persona in personas %}
+                {% if persona.built_in %}
+                  <tr>
+                    <td><span class="model-profile-name">{{ persona.name }}</span> <span class="persona-builtin">Built-in</span></td>
+                  </tr>
+                {% else %}
+                  <tr class="persona-row">
+                    <td>
+                      <details{% if open_persona_id == Some(persona.id.as_str()) %} open{% endif %}>
+                        <summary><span class="model-profile-name">{{ persona.name }}</span> <span class="persona-action" aria-hidden="true"></span></summary>
+                        <div class="persona-editor">
+                          <form class="model-form"
+                            method="post"
+                            action="/ai-personas/{{ persona.id }}"
+                            hx-put="/ai-personas/{{ persona.id }}"
+                            hx-target="#personas-page"
+                            hx-select="#personas-page"
+                            hx-swap="outerHTML"
+                            hx-disable="find button"
+                            referrerpolicy="strict-origin">
+                            <label for="persona-name-{{ persona.id }}">Name</label>
+                            <input type="text" id="persona-name-{{ persona.id }}" name="name" value="{{ persona.name }}" maxlength="128" required>
+                            <label for="persona-text-{{ persona.id }}">Persona instructions</label>
+                            <textarea id="persona-text-{{ persona.id }}" name="persona_text" maxlength="16384" required>{{ persona.persona_text }}</textarea>
+                            <button type="submit">Save Persona</button>
+                          </form>
+                          <form
+                            method="post"
+                            action="/ai-personas/{{ persona.id }}/delete"
+                            hx-delete="/ai-personas/{{ persona.id }}/delete"
+                            hx-target="#personas-page"
+                            hx-select="#personas-page"
+                            hx-swap="outerHTML"
+                            hx-disable="find button"
+                            referrerpolicy="strict-origin">
+                            <button type="submit">Delete Persona</button>
+                          </form>
+                        </div>
+                      </details>
+                    </td>
+                  </tr>
+                {% endif %}
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
 
-      <section>
-        <h2>Create Persona</h2>
-        <form
-          method="post"
-          action="/ai-personas"
-          hx-post="/ai-personas"
-          hx-target="#personas-page"
-          hx-select="#personas-page"
-          hx-swap="outerHTML"
-          hx-disable="find button"
-          referrerpolicy="strict-origin">
-          <label for="new-persona-name">Name</label>
-          <input id="new-persona-name" name="name" maxlength="128" required>
-          <label for="new-persona-text">Persona instructions</label>
-          <textarea id="new-persona-text" name="persona_text" maxlength="16384" required></textarea>
-          <button type="submit">Create Persona</button>
-        </form>
+        <div class="persona-create">
+          <h3>Create Persona</h3>
+          <form class="model-form"
+            method="post"
+            action="/ai-personas"
+            hx-post="/ai-personas"
+            hx-target="#personas-page"
+            hx-select="#personas-page"
+            hx-swap="outerHTML"
+            hx-disable="find button"
+            referrerpolicy="strict-origin">
+            <label for="new-persona-name">Name</label>
+            <input type="text" id="new-persona-name" name="name" maxlength="128" required>
+            <label for="new-persona-text">Persona instructions</label>
+            <textarea id="new-persona-text" name="persona_text" maxlength="16384" required></textarea>
+            <button type="submit">Create Persona</button>
+          </form>
+        </div>
       </section>
-    </div>
+    </main>
   </body>
 </html>

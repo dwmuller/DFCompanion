@@ -787,6 +787,44 @@ body > section {
   margin: 0 0 0.75rem;
 }
 
+.persona-row > td {
+  padding: 0;
+}
+
+.persona-row summary {
+  cursor: pointer;
+  padding: 0.65rem 0.75rem;
+}
+
+.persona-action,
+.persona-builtin {
+  float: right;
+  font-size: 0.875rem;
+  margin-left: 1rem;
+}
+
+.persona-action::after {
+  content: "View / edit";
+}
+
+.persona-row details[open] .persona-action::after {
+  content: "Close";
+}
+
+.persona-editor {
+  border-top: 1px solid var(--df-border);
+  padding: 0.75rem;
+}
+
+.persona-create {
+  margin-top: 1rem;
+}
+
+.persona-create h3 {
+  font-size: 1rem;
+  margin: 0;
+}
+
 .account-section,
 .account-danger {
   border-top: 1px solid var(--df-border);
