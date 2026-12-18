@@ -775,7 +775,8 @@ impl ConfigurationRepository {
         Ok(id)
     }
 
-    pub fn update_account(
+    #[cfg(test)]
+    pub(crate) fn update_account(
         &self,
         id: &str,
         name: &str,
@@ -880,7 +881,8 @@ impl ConfigurationRepository {
     }
 
     /// Creates a model profile from an existing account without copying another profile.
-    pub fn create_model_for_account(
+    #[cfg(test)]
+    pub(crate) fn create_model_for_account(
         &self,
         account_id: &str,
         name: &str,
@@ -1130,7 +1132,8 @@ impl ConfigurationRepository {
     }
 
     /// Updates account discovery without changing the chat connection.
-    pub fn set_account_discovery_override(
+    #[cfg(test)]
+    pub(crate) fn set_account_discovery_override(
         &self,
         account_id: &str,
         url: &str,

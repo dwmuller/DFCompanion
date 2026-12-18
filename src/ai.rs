@@ -843,7 +843,8 @@ fn format_queued_inputs(inputs: &[&AiInput], pending_request: bool) -> (PromptKi
 /// Builds the prompt for the next turn from the inputs at the head of
 /// `pending_input`, or `None` if there is nothing to send. Player messages and
 /// automatic inputs can share a turn, but only a bounded prefix is consumed.
-pub fn build_prompt(
+#[cfg(test)]
+pub(crate) fn build_prompt(
     history: &History,
     pending_input: &VecDeque<AiInput>,
     configuration: &AiConfiguration,
@@ -1002,7 +1003,8 @@ pub(crate) fn history_exceeds_snapshot_limit(history: &History) -> bool {
 /// Whether `history` should be compacted before the next turn: it holds more
 /// messages than are kept verbatim, or exceeds the message, token, or snapshot
 /// size budget.
-pub fn should_compact(history: &History, configuration: &AiConfiguration) -> bool {
+#[cfg(test)]
+pub(crate) fn should_compact(history: &History, configuration: &AiConfiguration) -> bool {
     should_compact_with_notes(history, configuration, &Notes::default())
 }
 
@@ -1029,7 +1031,11 @@ pub fn should_compact_with_notes(
         || history_tokens_estimate(history) > soft_history_limit
 }
 
-pub fn history_exceeds_hard_limit(history: &History, configuration: &AiConfiguration) -> bool {
+#[cfg(test)]
+pub(crate) fn history_exceeds_hard_limit(
+    history: &History,
+    configuration: &AiConfiguration,
+) -> bool {
     history_exceeds_hard_limit_with_notes(history, configuration, &Notes::default())
 }
 
@@ -1233,27 +1239,6 @@ impl AiRuntime {
         crate::ai_tools::execute_named(&self.game_state, name, arguments).await
     }
 
-    /// Runs one turn: sends `prompt` after `history` to the AI, runs the tools
-    /// it asks for, and returns its answer along with the history to use next.
-    ///
-    /// This changes no state of the runtime, so a turn that fails or is
-    /// cancelled leaves nothing behind. `cancel` is honored while waiting for
-    /// the provider and between tool rounds; a tool call that has begun is
-    /// allowed to finish.
-    pub async fn run_turn(
-        &self,
-        configuration: &AiConfiguration,
-        history: &History,
-        prompt: &Prompt,
-        cancel: &CancellationToken,
-    ) -> Result<TurnOutput, TurnError> {
-        let key = self
-            .configurations
-            .get_api_key_for_configuration(configuration)?;
-        self.run_turn_with_key(configuration, &key, history, prompt, cancel)
-            .await
-    }
-
     #[allow(clippy::too_many_arguments)]
     pub async fn run_turn_with_notes(
         &self,
@@ -1281,7 +1266,7 @@ impl AiRuntime {
     }
 
     /// Replaces the older part of `history` with a summary produced by the AI,
-    /// keeping the most recent messages verbatim. See [`should_compact`].
+    /// keeping the most recent messages verbatim. See [`should_compact_with_notes`].
     ///
     /// A history that is already short enough is returned unchanged without a
     /// request. This changes no state of the runtime: on any failure the
@@ -1328,6 +1313,7 @@ impl AiRuntime {
         .await
     }
 
+    #[cfg(test)]
     async fn run_turn_with_key(
         &self,
         configuration: &AiConfiguration,

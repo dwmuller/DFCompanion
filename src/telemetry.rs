@@ -34,7 +34,6 @@ static NEXT_OPERATION: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Copy, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum CancellationCause {
-    PlayerCancel,
     HiddenInputRemoved,
     Paused,
     Rollback,

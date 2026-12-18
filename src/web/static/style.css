@@ -960,11 +960,6 @@ details[open] > summary.row-disclosure::before {
   font-weight: 600;
 }
 
-.model-form > .account-confirm {
-  font-weight: normal;
-  margin-top: 0.75rem;
-}
-
 .account-editor > [role="status"]:empty,
 .account-danger > [role="alert"]:empty,
 .account-section > [role="alert"]:empty {

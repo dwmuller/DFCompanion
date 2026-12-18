@@ -805,29 +805,7 @@ fn a_configuration_error_blocks_with_the_error() {
 }
 
 #[test]
-fn cancelling_returns_the_inputs_to_pending_without_blocking() {
-    let now = Instant::now();
-    let mut session = ChatSession::new();
-    let effects = session.user_request(&context(now), "hello".to_owned(), Some(NotificationId(1)));
-    let (turn_id, _, _, cancel) = started_turn(&effects).unwrap();
-
-    let effects = session.cancel_turn();
-    assert!(cancel.is_cancelled());
-    // The turn is still in flight until it reports back.
-    assert!(effects.is_empty());
-    assert_eq!(session.chat_state(), ChatState::Processing);
-
-    let effects = session.turn_finished(&context(now), turn_id, Err(TurnError::Cancelled));
-    assert_eq!(
-        transitions(&effects),
-        vec![(1, InputState::Processing, InputState::Pending)]
-    );
-    assert_eq!(published(&effects), vec![ChatState::Idle]);
-    assert_eq!(session.pending_request_count(), 1);
-}
-
-#[test]
-fn should_retain_batched_signals_and_player_input_when_the_turn_is_cancelled() {
+fn should_retain_batched_signals_and_player_input_when_paused() {
     let ctx = context(Instant::now());
     let mut session = ChatSession::new();
     let effects = session.handle_player_with_signals(
@@ -837,13 +815,16 @@ fn should_retain_batched_signals_and_player_input_when_the_turn_is_cancelled() {
         Some(42),
         Some("250-01-01:100".into()),
     );
-    let (turn_id, prompt, _, _) = started_turn(&effects).unwrap();
+    let (turn_id, prompt, _, cancel) = started_turn(&effects).unwrap();
     assert_eq!(prompt.included_inputs, 3);
-    session.cancel_turn();
+    session.set_paused(&ctx, true);
+    assert!(cancel.is_cancelled());
     session.turn_finished(&ctx, turn_id, Err(TurnError::Cancelled));
     assert_eq!(session.pending_request_count(), 1);
     assert_eq!(session.pending_urgent_announcement_id(), Some(42));
     assert_eq!(session.pending_checkin_date(), Some("250-01-01:100"));
+    let (_, resumed_prompt, _, _) = started_turn(&session.set_paused(&ctx, false)).unwrap();
+    assert_eq!(resumed_prompt.included_inputs, 3);
 }
 
 #[test]
@@ -1257,14 +1238,15 @@ fn should_discard_note_changes_when_a_cancelled_turn_returns_success() {
     use std::sync::{atomic::AtomicU64, Arc};
     let now = Instant::now();
     let mut session = ChatSession::new();
-    let effects = session.user_request(&context(now), "hello".to_owned(), Some(NotificationId(1)));
-    let (turn_id, prompt, history, _) = started_turn(&effects).unwrap();
+    let effects = session.startup_orientation(&context(now), "orientation".to_owned());
+    let (turn_id, prompt, history, cancel) = started_turn(&effects).unwrap();
     let mut workspace =
         crate::notes::NoteWorkspace::new(Notes::default(), Arc::new(AtomicU64::new(1)));
     workspace.create("discard".to_owned()).unwrap();
     let mut output = answer(&history, &prompt, "done").unwrap();
     output.notes = Some(workspace);
-    session.cancel_turn();
+    session.discard_unnotified_work();
+    assert!(cancel.is_cancelled());
     let mut finish_context = context(now);
     finish_context.next_note_id = 2;
 

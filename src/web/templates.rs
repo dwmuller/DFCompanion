@@ -287,7 +287,6 @@ struct IndexTemplate<'a> {
     lifecycle: LifecycleStateView,
     oob: bool,
     value: &'a str,
-    error: &'a str,
     notification_history_limit: usize,
 }
 
@@ -445,7 +444,6 @@ struct ConfigurationsPageTemplate<'a> {
     configurations: &'a [ConfigurationListItem],
     active_id: Option<&'a str>,
     oob: bool,
-    error: &'a str,
 }
 
 #[derive(Template)]
@@ -523,7 +521,6 @@ struct AccountSettingsUpdatedTemplate<'a> {
 #[template(path = "account-updated.html")]
 struct AccountUpdatedTemplate<'a> {
     account: &'a AccountListItem,
-    section: &'a str,
     message: &'a str,
 }
 
@@ -543,18 +540,11 @@ struct AccountErrorTemplate<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "configuration-list.html")]
-struct ConfigurationListTemplate<'a> {
-    configurations: &'a [ConfigurationListItem],
-}
-
-#[derive(Template)]
 #[template(path = "active-configuration.html")]
 struct ActiveConfigurationTemplate<'a> {
     configurations: &'a [ConfigurationListItem],
     active_id: Option<&'a str>,
     oob: bool,
-    error: &'a str,
 }
 
 #[derive(Template)]
@@ -692,7 +682,6 @@ pub fn render_index(
         lifecycle: LifecycleStateView::new(lifecycle),
         oob: false,
         value: "",
-        error: "",
     }
     .render()?)
 }
@@ -755,15 +744,8 @@ pub fn render_configurations_page(
         configurations,
         active_id,
         oob: false,
-        error: "",
     }
     .render()?)
-}
-
-pub fn render_configuration_list(
-    configurations: &[ConfigurationListItem],
-) -> Result<String, RenderError> {
-    Ok(ConfigurationListTemplate { configurations }.render()?)
 }
 
 fn provider_options(providers: &[Provider]) -> Vec<ProviderOption> {
@@ -890,15 +872,9 @@ pub(super) fn render_account_settings_updated(
 
 pub(super) fn render_account_updated(
     account: &AccountListItem,
-    section: &str,
     message: &str,
 ) -> Result<String, RenderError> {
-    Ok(AccountUpdatedTemplate {
-        account,
-        section,
-        message,
-    }
-    .render()?)
+    Ok(AccountUpdatedTemplate { account, message }.render()?)
 }
 
 pub fn render_created_account(
@@ -923,13 +899,11 @@ pub fn render_active_configuration(
     configurations: &[ConfigurationListItem],
     active_id: Option<&str>,
     oob: bool,
-    error: &str,
 ) -> Result<String, RenderError> {
     Ok(ActiveConfigurationTemplate {
         configurations,
         active_id,
         oob,
-        error,
     }
     .render()?)
 }
@@ -1492,7 +1466,7 @@ mod test {
 
     #[test]
     fn configuration_list_renders_empty_state() {
-        let rendered = render_configuration_list(&[]).expect("list should render");
+        let rendered = render_configurations_page(&[], None).expect("page should render");
 
         assert!(rendered.contains("id=\"new-configuration\""));
         assert!(rendered.contains("Create new model profile"));
@@ -1504,7 +1478,8 @@ mod test {
         let mut configuration = item("test-id", "<script>bad</script>", true);
         configuration.interaction_method = "OpenAI Responses".to_owned();
         configuration.model_id = "deepseek-flash".to_owned();
-        let rendered = render_configuration_list(&[configuration]).expect("list should render");
+        let rendered =
+            render_configurations_page(&[configuration], None).expect("page should render");
 
         assert!(rendered.contains("&#60;script&#62;bad&#60;/script&#62;"));
         assert!(!rendered.contains("<script>bad</script>"));
@@ -1517,17 +1492,20 @@ mod test {
 
     #[test]
     fn should_link_to_account_key_management_from_model_list() {
-        let rendered = render_configuration_list(&[item("configuration-id", "Test", false)])
-            .expect("list should render");
+        let rendered = render_configurations_page(&[item("configuration-id", "Test", false)], None)
+            .expect("page should render");
         assert!(rendered.contains("href=\"/ai-accounts\""));
     }
 
     #[test]
     fn should_render_independently_editable_profile_rows() {
-        let rendered = render_configuration_list(&[
-            item("first", "First profile", true),
-            item("second", "Second profile", true),
-        ])
+        let rendered = render_configurations_page(
+            &[
+                item("first", "First profile", true),
+                item("second", "Second profile", true),
+            ],
+            None,
+        )
         .unwrap();
 
         assert!(rendered.contains("<table class=\"model-table\">"));
@@ -1579,7 +1557,7 @@ mod test {
     fn active_configuration_marks_active_and_flags_missing_key() {
         let configurations = [item("id-1", "First", false), item("id-2", "Second", true)];
 
-        let rendered = render_active_configuration(&configurations, Some("id-2"), true, "")
+        let rendered = render_active_configuration(&configurations, Some("id-2"), true)
             .expect("selector should render");
 
         assert!(rendered.contains("hx-partial"));
@@ -1589,10 +1567,9 @@ mod test {
         assert!(menu.contains("aria-label=\"Selected\">✓</span> Second"));
         assert!(menu.contains("(API key needed)"));
 
-        let plain = render_active_configuration(&configurations, Some("id-2"), false, "Oops")
+        let plain = render_active_configuration(&configurations, Some("id-2"), false)
             .expect("selector should render");
         assert!(!plain.contains("hx-swap-oob"));
-        assert!(plain.contains("Oops"));
     }
 
     #[test]

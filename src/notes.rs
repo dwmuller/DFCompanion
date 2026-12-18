@@ -145,7 +145,8 @@ impl Notes {
         Ok(())
     }
 
-    pub fn from_records(records: Vec<Note>) -> Result<Self, String> {
+    #[cfg(test)]
+    pub(crate) fn from_records(records: Vec<Note>) -> Result<Self, String> {
         let notes = Self(records);
         notes.validate()?;
         Ok(notes)

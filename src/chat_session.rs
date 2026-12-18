@@ -803,18 +803,6 @@ impl ChatSession {
         })
     }
 
-    /// Requests cancellation of the current turn without discarding its inputs.
-    ///
-    /// The inputs return to pending when the turn reports completion.
-    #[allow(dead_code, reason = "Used in tests.")]
-    pub(crate) fn cancel_turn(&mut self) -> Vec<ChatEffect> {
-        self.transition("CancelTurn", |session, _effects| {
-            if let Some(in_flight) = &session.in_flight {
-                in_flight.request_cancel(CancellationCause::PlayerCancel);
-            }
-        })
-    }
-
     /// Discards hidden queued work and cancels an entirely unnotified turn.
     ///
     /// Removes queued check-ins and requests without notification IDs, but

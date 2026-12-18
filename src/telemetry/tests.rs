@@ -347,7 +347,7 @@ fn should_record_known_session_cancellation_causes_without_input_payloads() {
         next_note_id: 1,
     };
     tracing::subscriber::with_default(tracing_subscriber::registry().with(layer), || {
-        for cause in ["cancel", "pause", "hidden"] {
+        for cause in ["pause", "hidden"] {
             let mut session = ChatSession::new();
             if cause == "hidden" {
                 session.startup_orientation(&context, "private orientation".to_owned());
@@ -359,7 +359,6 @@ fn should_record_known_session_cancellation_causes_without_input_payloads() {
                 );
             }
             match cause {
-                "cancel" => session.cancel_turn(),
                 "pause" => session.set_paused(&context, true),
                 "hidden" => session.discard_unnotified_work(),
                 _ => unreachable!(),
@@ -393,7 +392,6 @@ fn should_record_known_session_cancellation_causes_without_input_payloads() {
             .map(|record| record["cause"].as_str().unwrap())
             .collect::<Vec<_>>(),
         [
-            "player_cancel",
             "paused",
             "hidden_input_removed",
             "rollback",

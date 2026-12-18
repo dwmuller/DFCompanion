@@ -372,7 +372,7 @@ async fn should_render_account_editor_and_closed_row_independently() {
 }
 
 #[tokio::test]
-async fn should_update_only_connection_section_when_account_is_saved() {
+async fn should_update_account_settings_without_replacing_key_section() {
     let app = crate::app::tests::new_for_test();
     let id = app
         .ai
@@ -387,11 +387,11 @@ async fn should_update_only_connection_section_when_account_is_saved() {
         .oneshot(
             Request::builder()
                 .method("PUT")
-                .uri(format!("/fragments/ai-accounts/{id}"))
+                .uri(format!("/fragments/ai-accounts/{id}/settings"))
                 .header(header::HOST, HTTP_HOST)
                 .header(header::ORIGIN, HTTP_ORIGIN)
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from("name=Renamed&interaction_method=OpenAI&url=https%3A%2F%2Fexample.com%2F&original_method=OpenAI&original_url=https%3A%2F%2Fexample.com%2F"))
+                .body(Body::from("name=Renamed&interaction_method=OpenAI&url=https%3A%2F%2Fexample.com%2F&original_method=OpenAI&original_url=https%3A%2F%2Fexample.com%2F&discovery_url=&discovery_protocol="))
                 .unwrap(),
         )
         .await
@@ -407,7 +407,7 @@ async fn should_update_only_connection_section_when_account_is_saved() {
     assert!(html.contains(&format!("id=\"account-connection-{id}\"")));
     assert!(html.contains(&format!("hx-target=\"#account-header-{id}\"")));
     assert!(html.contains("Renamed"));
-    assert!(!html.contains(&format!("id=\"account-discovery-{id}\"")));
+    assert!(html.contains(&format!("id=\"account-discovery-{id}\"")));
     assert!(!html.contains(&format!("id=\"account-key-section-{id}\"")));
     assert!(!html.contains(&format!("id=\"account-model-{id}\"")));
 }
@@ -922,49 +922,6 @@ async fn should_update_a_persona_from_the_persona_text_form_field() {
 }
 
 #[tokio::test]
-async fn should_create_a_model_for_an_account_via_http() {
-    let app = crate::app::tests::new_for_test();
-    let id = app
-        .ai
-        .configurations
-        .create_account(
-            "Account",
-            genai::adapter::AdapterKind::OpenAI,
-            "https://example.com/",
-        )
-        .unwrap();
-    let response = router(app.clone())
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri(format!("/fragments/ai-accounts/{id}/models"))
-                .header(header::HOST, HTTP_HOST)
-                .header(header::ORIGIN, HTTP_ORIGIN)
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from("name=Profile&model_id=test-model"))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(
-        app.ai.configurations.list().unwrap().0[0].model_id,
-        "test-model"
-    );
-    let html = String::from_utf8(
-        to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap()
-            .to_vec(),
-    )
-    .unwrap();
-    assert!(html.contains(&format!("id=\"account-model-{id}\"")));
-    assert!(html.contains(&format!("hx-target=\"#account-header-{id}\"")));
-    assert!(html.contains("1 model profile(s)"));
-    assert!(!html.contains(&format!("id=\"account-connection-{id}\"")));
-}
-
-#[tokio::test]
 async fn should_show_invalid_key_error_in_key_section_without_replacing_drafts() {
     let app = crate::app::tests::new_for_test();
     let id = app
@@ -1101,11 +1058,11 @@ async fn should_reject_stale_account_discovery_form() {
         .oneshot(
             Request::builder()
                 .method("PUT")
-                .uri(format!("/fragments/ai-accounts/{id}/discovery"))
+                .uri(format!("/fragments/ai-accounts/{id}/settings"))
                 .header(header::HOST, HTTP_HOST)
                 .header(header::ORIGIN, HTTP_ORIGIN)
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from("url=https%3A%2F%2Fcatalog.example%2Fmodels&protocol=OpenAI&confirm_external=yes&original_method=OpenAI&original_url=https%3A%2F%2Fexample.com%2F"))
+                .body(Body::from("name=Account&interaction_method=OpenAI&url=https%3A%2F%2Fexample.com%2F&discovery_url=https%3A%2F%2Fcatalog.example%2Fmodels&discovery_protocol=OpenAI&confirm_external=yes&original_method=OpenAI&original_url=https%3A%2F%2Fexample.com%2F"))
                 .unwrap(),
         )
         .await
@@ -1119,7 +1076,7 @@ async fn should_reject_stale_account_discovery_form() {
     )
     .unwrap();
     assert!(html.contains("changed while this form was open"));
-    assert!(html.contains(&format!("id=\"account-error-{id}-discovery\"")));
+    assert!(html.contains(&format!("id=\"account-error-{id}-settings\"")));
     assert!(html.contains("hx-swap-oob"));
 }
 
@@ -1343,14 +1300,14 @@ async fn should_discover_openai_models_for_an_anthropic_chat_account() {
             Request::builder()
                 .method("PUT")
                 .uri(format!(
-                    "/fragments/ai-accounts/{}/discovery",
+                    "/fragments/ai-accounts/{}/settings",
                     account_id
                 ))
                 .header(header::HOST, HTTP_HOST)
                 .header(header::ORIGIN, HTTP_ORIGIN)
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
                 .body(Body::from(format!(
-                    "url=http%3A%2F%2F{address}%2Fv1%2Fmodels&protocol=OpenAI&original_method=Anthropic&original_url=http%3A%2F%2F{address}%2Fanthropic"
+                    "name=DeepSeek&interaction_method=Anthropic&url=http%3A%2F%2F{address}%2Fanthropic&discovery_url=http%3A%2F%2F{address}%2Fv1%2Fmodels&discovery_protocol=OpenAI&original_method=Anthropic&original_url=http%3A%2F%2F{address}%2Fanthropic"
                 )))
                 .unwrap(),
         )
@@ -1642,8 +1599,9 @@ fn list_items_maps_summaries_and_marks_the_active_configuration() {
     .map(|c| ConfigurationListItem::from_configuration(&c, c.name.clone(), false))
     .collect::<Vec<_>>();
 
-    let list = templates::render_configuration_list(&items).expect("list should render");
-    let selector = templates::render_active_configuration(&items, Some("test-id-1"), false, "")
+    let list = templates::render_configurations_page(&items, Some("test-id-1"))
+        .expect("page should render");
+    let selector = templates::render_active_configuration(&items, Some("test-id-1"), false)
         .expect("selector should render");
     let menu = templates::render_navigation_models(&items, Some("test-id-1"), "")
         .expect("menu should render");

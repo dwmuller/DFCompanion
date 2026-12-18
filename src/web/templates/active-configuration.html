@@ -2,9 +2,6 @@
 <div id="active-configuration">
   <button id="chat-model-trigger" type="button" title="Choose model profile" popovertarget="navigation-model-popover"
     hx-get="/fragments/navigation/models" hx-target="#navigation-model-content" hx-swap="innerHTML" hx-sync="#navigation-model-popover:replace">Model: {% if let Some(active_id) = active_id %}{% for configuration in configurations %}{% if active_id == &configuration.id %}{{ configuration.name }}{% endif %}{% endfor %}{% else %}none selected{% endif %}</button>
-  {% if !error.is_empty() %}
-  <p role="alert">{{ error }}</p>
-  {% endif %}
 </div>
 {% if oob %}</hx-partial>{% endif %}
   
