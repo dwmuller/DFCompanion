@@ -219,9 +219,14 @@ pub fn router(app: Arc<CompanionApp>) -> Router {
         )
         .route(
             "/fragments/ai-accounts/:id",
-            put(update_account_fragment)
+            get(edit_account_fragment)
+                .put(update_account_fragment)
                 .delete(delete_account_fragment)
                 .layer(DefaultBodyLimit::max(8_192)),
+        )
+        .route(
+            "/fragments/ai-accounts/:id/closed",
+            get(closed_account_fragment),
         )
         .route(
             "/fragments/ai-accounts/:id/key",
@@ -235,7 +240,9 @@ pub fn router(app: Arc<CompanionApp>) -> Router {
         )
         .route(
             "/fragments/ai-accounts/:id/discovery",
-            put(save_account_discovery_fragment).layer(DefaultBodyLimit::max(8_192)),
+            get(reload_account_discovery_fragment)
+                .put(save_account_discovery_fragment)
+                .layer(DefaultBodyLimit::max(8_192)),
         )
         .route("/chat", post(chat))
         .route("/chat/resume", post(resume_chat))
@@ -825,6 +832,26 @@ fn account_error_response(status: StatusCode, id: &str, error: &str) -> Response
     )
 }
 
+fn account_section_error(status: StatusCode, id: &str, section: &str, error: &str) -> Response {
+    account_error_response(status, &format!("{id}-{section}"), error)
+}
+
+fn account_section_response(
+    app: &CompanionApp,
+    id: &str,
+    section: &str,
+    message: &str,
+) -> Response {
+    match account_item(app, id) {
+        Ok(item) => fragment_response(
+            StatusCode::OK,
+            templates::render_account_updated(&item, section, message),
+            "provider account section",
+        ),
+        Err(response) => response,
+    }
+}
+
 fn account_summary_response(app: &CompanionApp, id: &str) -> Response {
     match account_item(app, id) {
         Ok(item) => fragment_response(
@@ -834,6 +861,34 @@ fn account_summary_response(app: &CompanionApp, id: &str) -> Response {
         ),
         Err(response) => response,
     }
+}
+
+async fn edit_account_fragment(
+    State(app): State<Arc<CompanionApp>>,
+    Path(id): Path<String>,
+) -> Response {
+    match account_item(&app, &id) {
+        Ok(item) => fragment_response(
+            StatusCode::OK,
+            templates::render_account_editor(&item),
+            "provider account editor",
+        ),
+        Err(response) => response,
+    }
+}
+
+async fn closed_account_fragment(
+    State(app): State<Arc<CompanionApp>>,
+    Path(id): Path<String>,
+) -> Response {
+    account_summary_response(&app, &id)
+}
+
+async fn reload_account_discovery_fragment(
+    State(app): State<Arc<CompanionApp>>,
+    Path(id): Path<String>,
+) -> Response {
+    account_section_response(&app, &id, "discovery", "Discovery settings reloaded.")
 }
 
 async fn create_account_fragment(
@@ -882,10 +937,15 @@ async fn update_account_fragment(
     Form(form): Form<AccountForm>,
 ) -> Response {
     if let Err(status) = validate_local_origin(&headers) {
-        return account_error_response(status, &id, "Request origin not allowed.");
+        return account_section_error(status, &id, "connection", "Request origin not allowed.");
     }
     let Some(method) = supported_interaction_method_from_name(&form.interaction_method) else {
-        return account_error_response(StatusCode::BAD_REQUEST, &id, "Invalid interaction method.");
+        return account_section_error(
+            StatusCode::BAD_REQUEST,
+            &id,
+            "connection",
+            "Invalid interaction method.",
+        );
     };
     let original = match (
         form.original_method.as_deref(),
@@ -897,9 +957,10 @@ async fn update_account_fragment(
         _ => None,
     };
     let Some(original) = original else {
-        return account_error_response(
+        return account_section_error(
             StatusCode::BAD_REQUEST,
             &id,
+            "connection",
             "Reload the account form before saving.",
         );
     };
@@ -911,9 +972,9 @@ async fn update_account_fragment(
         form.confirm_connection_change.is_some(),
         Some(original),
     ) {
-        return account_error_response(StatusCode::BAD_REQUEST, &id, &error);
+        return account_section_error(StatusCode::BAD_REQUEST, &id, "connection", &error);
     }
-    account_summary_response(&app, &id)
+    account_section_response(&app, &id, "connection", "Connection saved.")
 }
 
 async fn delete_account_fragment(
@@ -922,10 +983,10 @@ async fn delete_account_fragment(
     headers: HeaderMap,
 ) -> Response {
     if let Err(status) = validate_local_origin(&headers) {
-        return account_error_response(status, &id, "Request origin not allowed.");
+        return account_section_error(status, &id, "delete", "Request origin not allowed.");
     }
     if let Err(error) = app.ai.configurations.delete_account(&id) {
-        return account_error_response(StatusCode::BAD_REQUEST, &id, &error);
+        return account_section_error(StatusCode::BAD_REQUEST, &id, "delete", &error);
     }
     fragment_response(
         StatusCode::OK,
@@ -941,16 +1002,16 @@ async fn save_account_key_fragment(
     Form(form): Form<ApiKeyForm>,
 ) -> Response {
     if let Err(status) = validate_local_origin(&headers) {
-        return account_error_response(status, &id, "Request origin not allowed.");
+        return account_section_error(status, &id, "key", "Request origin not allowed.");
     }
     if let Err(error) = app
         .ai
         .configurations
         .save_account_api_key(&id, &form.api_key)
     {
-        return account_error_response(StatusCode::BAD_REQUEST, &id, &error);
+        return account_section_error(StatusCode::BAD_REQUEST, &id, "key", &error);
     }
-    account_summary_response(&app, &id)
+    account_section_response(&app, &id, "key", "API key saved.")
 }
 
 async fn forget_account_key_fragment(
@@ -959,12 +1020,12 @@ async fn forget_account_key_fragment(
     headers: HeaderMap,
 ) -> Response {
     if let Err(status) = validate_local_origin(&headers) {
-        return account_error_response(status, &id, "Request origin not allowed.");
+        return account_section_error(status, &id, "forget-key", "Request origin not allowed.");
     }
     if let Err(error) = app.ai.configurations.forget_account_api_key(&id) {
-        return account_error_response(StatusCode::SERVICE_UNAVAILABLE, &id, &error);
+        return account_section_error(StatusCode::SERVICE_UNAVAILABLE, &id, "forget-key", &error);
     }
-    account_summary_response(&app, &id)
+    account_section_response(&app, &id, "key", "API key forgotten.")
 }
 
 async fn create_account_model_fragment(
@@ -974,16 +1035,16 @@ async fn create_account_model_fragment(
     Form(form): Form<AccountModelForm>,
 ) -> Response {
     if let Err(status) = validate_local_origin(&headers) {
-        return account_error_response(status, &id, "Request origin not allowed.");
+        return account_section_error(status, &id, "model", "Request origin not allowed.");
     }
     if let Err(error) =
         app.ai
             .configurations
             .create_model_for_account(&id, &form.name, &form.model_id)
     {
-        return account_error_response(StatusCode::BAD_REQUEST, &id, &error);
+        return account_section_error(StatusCode::BAD_REQUEST, &id, "model", &error);
     }
-    account_summary_response(&app, &id)
+    account_section_response(&app, &id, "model", "Model profile added.")
 }
 
 async fn save_account_discovery_fragment(
@@ -993,12 +1054,13 @@ async fn save_account_discovery_fragment(
     Form(form): Form<DiscoverySettingsForm>,
 ) -> Response {
     if let Err(status) = validate_local_origin(&headers) {
-        return account_error_response(status, &id, "Request origin not allowed.");
+        return account_section_error(status, &id, "discovery", "Request origin not allowed.");
     }
     let Some(method) = supported_interaction_method_from_name(&form.original_method) else {
-        return account_error_response(
+        return account_section_error(
             StatusCode::BAD_REQUEST,
             &id,
+            "discovery",
             "Reload the account form before saving.",
         );
     };
@@ -1007,9 +1069,10 @@ async fn save_account_discovery_fragment(
         "OpenAI" => Some(genai::adapter::AdapterKind::OpenAI),
         "Anthropic" => Some(genai::adapter::AdapterKind::Anthropic),
         _ => {
-            return account_error_response(
+            return account_section_error(
                 StatusCode::BAD_REQUEST,
                 &id,
+                "discovery",
                 "Choose a valid model-list protocol.",
             )
         }
@@ -1022,9 +1085,9 @@ async fn save_account_discovery_fragment(
         form.confirm_shared.is_some(),
         Some((method, &form.original_url)),
     ) {
-        return account_error_response(StatusCode::BAD_REQUEST, &id, &error);
+        return account_section_error(StatusCode::BAD_REQUEST, &id, "discovery", &error);
     }
-    account_summary_response(&app, &id)
+    account_section_response(&app, &id, "discovery", "Model discovery settings saved.")
 }
 
 fn fragment_response(

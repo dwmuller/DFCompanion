@@ -72,11 +72,12 @@ current suggestions. The refresh uses the profile's saved credential and never
 returns it to the browser.
 
 Profiles can share an account, its connection, and its API key. Use **Provider
-Accounts** to create and manage accounts, keys, and model profiles. On the model
+Accounts** to create and manage accounts and keys. On the model
 profiles page, open multiple profiles to compare their settings, or duplicate a
-profile to reuse its account and settings. Changes to a connection affect all
-its profiles. Deleting a profile retains the account and key; delete the unused
-account explicitly to remove both.
+profile to reuse its account and settings. On the accounts page, open multiple
+accounts for comparison; saving one section leaves drafts in other sections
+untouched. Changes to a connection affect all its profiles. Deleting a profile
+retains the account and key; delete the unused account explicitly to remove both.
 
 Use **Model discovery settings** on an account to configure a full model-list URL
 and an OpenAI- or Anthropic-compatible list protocol independently of the chat
@@ -84,13 +85,15 @@ route. The setting is shared by the account's profiles. A different origin
 requires explicit approval to send the account's key there; redirects are not
 followed. URLs cannot contain credentials, query strings, or fragments. Clear
 custom discovery on the account page before changing the chat service origin.
+If the connection changes while discovery settings are open, reload that section
+before saving it; copy any unsaved discovery edits first.
 
 Each model profile also has a reasoning-effort setting. **Provider default**
 preserves the model's normal behavior; Off, Low, Medium, and High are mapped
 through `genai` to the selected adapter. Compaction uses Low when the profile is
 set to Provider default.
 
-The provider-neutral [`genai` Rust library](https://github.com/jeremychone/rust-genai) supplies the adapters for the three interaction methods. API keys are stored in the operating system credential vault (Windows Credential Manager on Windows), under the provider account; they are never returned to the browser or written to the configuration file or a game save. Use **Forget API key** to remove a key for every profile sharing the account.
+The provider-neutral [`genai` Rust library](https://github.com/jeremychone/rust-genai) supplies the adapters for the three interaction methods. API keys are stored in the operating system credential vault (Windows Credential Manager on Windows), under the provider account; they are never returned to the browser or written to the configuration file or a game save. Use **Delete API Key** to remove a key for every profile sharing the account.
 
 DFCompanion does not make AI calls just because reports arrive. It keeps reports in local memory until you ask a question, then sends the accumulated reports and chat context to the selected provider. Review the linked policy and data-use terms before using AI features. Provider policy pages are maintained by the providers and can change.
 

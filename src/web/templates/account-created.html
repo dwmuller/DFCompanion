@@ -1,4 +1,4 @@
-<hx-partial hx-target="#account-list" hx-swap="beforeend">
-  {% include "account-summary.html" %}
+{% include "account-summary.html" %}
+<hx-partial hx-target="#new-account" hx-swap="outerHTML">
+  {% include "account-create.html" %}
 </hx-partial>
-{% include "account-create.html" %}

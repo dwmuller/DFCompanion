@@ -1,6 +1,15 @@
 let providersPromise = null;
 
 document.addEventListener("htmx:after:swap", (event) => {
+  if (document.body.classList.contains("accounts-page")) {
+    const target = event.target;
+    if (target instanceof Element && target.matches("tr.account-row")) {
+      target.querySelector("button")?.focus();
+    } else if (target instanceof Element && target.matches(".account-section")) {
+      target.querySelector("summary, button")?.focus();
+    }
+    return;
+  }
   if (!document.body.classList.contains("models-page")) {
     return;
   }

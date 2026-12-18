@@ -1,0 +1,19 @@
+<tr id="account-{{ account.id }}" class="account-row model-expanded-row">
+  <td colspan="5">
+    <div class="account-editor">
+      {% include "account-header.html" %}
+      <button type="button" hx-get="/fragments/ai-accounts/{{ account.id }}/closed"
+        hx-target="#account-{{ account.id }}" hx-swap="outerHTML"
+        hx-confirm="Close this account and discard any unsaved edits?">Close</button>
+      <p id="account-status-{{ account.id }}" role="status"></p>
+      {% include "account-connection.html" %}
+      {% include "account-key.html" %}
+      {% include "account-discovery.html" %}
+      <div class="account-danger">
+        <button type="button" hx-delete="/fragments/ai-accounts/{{ account.id }}" hx-swap="none"
+          hx-confirm="Delete {{ account.name }} and its saved API key? Any unsaved edits will be discarded.">Delete account</button>
+        <p id="account-error-{{ account.id }}-delete" role="alert"></p>
+      </div>
+    </div>
+  </td>
+</tr>

@@ -1,0 +1,8 @@
+{% if section == "connection" %}{% include "account-connection.html" %}{% endif %}
+{% if section == "key" %}{% include "account-key.html" %}{% endif %}
+{% if section == "discovery" %}{% include "account-discovery.html" %}{% endif %}
+{% if section == "model" %}{% include "account-model.html" %}{% endif %}
+<hx-partial hx-target="#account-header-{{ account.id }}" hx-swap="outerHTML">
+  {% include "account-header.html" %}
+</hx-partial>
+<hx-partial hx-target="#account-status-{{ account.id }}" hx-swap="innerHTML">{{ message }}</hx-partial>

@@ -1,0 +1,21 @@
+<section id="account-model-{{ account.id }}" class="account-section">
+  <details>
+    <summary>Add model profile using this account</summary>
+    <form class="model-form" hx-post="/fragments/ai-accounts/{{ account.id }}/models"
+      hx-target="#account-model-{{ account.id }}" hx-swap="outerHTML" hx-disable="find button">
+      <div class="model-field-grid">
+        <div class="model-field">
+          <label for="account-model-name-{{ account.id }}">Profile name</label>
+          <input id="account-model-name-{{ account.id }}" name="name" maxlength="128" aria-describedby="account-error-{{ account.id }}-model" required>
+        </div>
+        <div class="model-field">
+          <label for="account-model-id-{{ account.id }}">Model ID</label>
+          <input id="account-model-id-{{ account.id }}" name="model_id" maxlength="256" aria-describedby="account-error-{{ account.id }}-model" required>
+        </div>
+      </div>
+      <p>Token limits and reasoning use defaults; edit the profile to change them.</p>
+      <p id="account-error-{{ account.id }}-model" role="alert"></p>
+      <button type="submit">Add model profile</button>
+    </form>
+  </details>
+</section>

@@ -474,6 +474,20 @@ struct AccountSummaryTemplate<'a> {
 }
 
 #[derive(Template)]
+#[template(path = "account-editor.html")]
+struct AccountEditorTemplate<'a> {
+    account: &'a AccountListItem,
+}
+
+#[derive(Template)]
+#[template(path = "account-updated.html")]
+struct AccountUpdatedTemplate<'a> {
+    account: &'a AccountListItem,
+    section: &'a str,
+    message: &'a str,
+}
+
+#[derive(Template)]
 #[template(path = "account-created.html")]
 struct AccountCreatedTemplate<'a> {
     account: &'a AccountListItem,
@@ -760,6 +774,23 @@ pub fn render_account_summary(account: &AccountListItem) -> Result<String, Rende
     Ok(AccountSummaryTemplate { account }.render()?)
 }
 
+pub(super) fn render_account_editor(account: &AccountListItem) -> Result<String, RenderError> {
+    Ok(AccountEditorTemplate { account }.render()?)
+}
+
+pub(super) fn render_account_updated(
+    account: &AccountListItem,
+    section: &str,
+    message: &str,
+) -> Result<String, RenderError> {
+    Ok(AccountUpdatedTemplate {
+        account,
+        section,
+        message,
+    }
+    .render()?)
+}
+
 pub fn render_created_account(
     account: &AccountListItem,
     providers: &[Provider],
@@ -953,6 +984,40 @@ mod test {
             max_output_tokens: crate::ai_config::DEFAULT_MAX_OUTPUT_TOKENS,
             reasoning_mode: crate::ai_config::ReasoningMode::Default,
         }
+    }
+
+    #[test]
+    fn should_show_key_actions_for_the_saved_state_without_a_model_shortcut() {
+        let mut account = AccountListItem {
+            id: "account-1".to_owned(),
+            name: "Account".to_owned(),
+            url: "https://example.com/".to_owned(),
+            interaction_method: "OpenAI".to_owned(),
+            interaction_label: "OpenAI Chat Completions".to_owned(),
+            profile_count: 0,
+            api_key_saved: false,
+            interaction_methods: account_method_options(),
+            discovery_url: String::new(),
+            discovery_protocol: String::new(),
+        };
+        let without_key = render_account_editor(&account).unwrap();
+        assert!(without_key.contains(">Save API Key</button>"));
+        assert!(!without_key.contains(">Delete API Key</button>"));
+        assert!(!without_key.contains("Add model profile using this account"));
+
+        account.api_key_saved = true;
+        let with_key = render_account_editor(&account).unwrap();
+        assert!(with_key.contains(">Replace API Key</button>"));
+        assert!(with_key.contains(">Delete API Key</button>"));
+        assert!(!with_key.contains(">Save API Key</button>"));
+        assert!(with_key.contains("type=\"password\""));
+        assert!(!with_key.contains("Add model profile using this account"));
+        assert!(
+            with_key
+                .find("hx-delete=\"/fragments/ai-accounts/account-1/key\"")
+                .unwrap()
+                < with_key.find("id=\"account-key-form-account-1\"").unwrap()
+        );
     }
 
     #[test]

@@ -765,7 +765,56 @@ body > section {
   margin-top: 0;
 }
 
-.model-profile-row ~ .model-empty {
+.model-profile-row ~ .model-empty,
+.account-row ~ .account-empty {
+  display: none;
+}
+
+.account-header h3 {
+  margin: 0 0 0.25rem;
+}
+
+#new-account {
+  margin-top: 1rem;
+}
+
+#new-account summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.account-header p {
+  margin: 0 0 0.75rem;
+}
+
+.account-section,
+.account-danger {
+  border-top: 1px solid var(--df-border);
+  margin-top: 1rem;
+  padding-top: 0.75rem;
+}
+
+.account-section h4 {
+  margin: 0;
+}
+
+.account-section > p {
+  margin: 0.5rem 0;
+}
+
+.account-section summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.model-form > .account-confirm {
+  font-weight: normal;
+  margin-top: 0.75rem;
+}
+
+.account-editor > [role="status"]:empty,
+.account-danger > [role="alert"]:empty,
+.account-section > [role="alert"]:empty {
   display: none;
 }
 
