@@ -8,6 +8,7 @@
     <title>DFCompanion</title>
     <script src="/assets/htmx.min.js" defer></script>
     <script src="/assets/hx-sse.min.js" defer></script>
+    <script src="/assets/ai-configurations.js" defer></script>
     <script src="/assets/app.js" defer></script>
     <link rel="stylesheet" href="/assets/style.css">
   </head>
@@ -63,18 +64,26 @@
         </form>
         <div id="chat-draft-status" role="status" aria-live="polite"></div>
         <div class="chat-controls">
-          <div id="persona-selector">
+          <div id="persona-selector" hx-sync="this:replace">
             {% include "persona-selector.html" %}
           </div>
           {% include "active-configuration.html" %}
           <div id="chat-actions">
             {% include "chat-actions.html" %}
           </div>
+          <div id="persona-refresh-status" role="status" aria-live="polite"></div>
         </div>
         <div id="chat-status" role="status"></div>
         <span id="rollback-status" role="status" aria-live="polite"></span>
       </section>
       <div id="command-output"></div>
     </main>
+    <div id="management-popover" class="management-popover" popover="manual" role="dialog" aria-label="AI management">
+      <div class="management-toolbar">
+        <button type="button" id="management-close" hx-sync="this:replace">Close</button>
+      </div>
+      <p id="management-status" role="status"></p>
+      <div id="management-content"></div>
+    </div>
   </body>
 </html>

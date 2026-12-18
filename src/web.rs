@@ -17,7 +17,7 @@ use axum::{
     middleware::{self, Next},
     response::{
         sse::{Event, KeepAlive},
-        Html, IntoResponse, Response, Sse,
+        Html, IntoResponse, Redirect, Response, Sse,
     },
     routing::{get, post, put},
     Router,
@@ -219,6 +219,7 @@ pub fn router(app: Arc<CompanionApp>) -> Router {
             "/fragments/navigation/fortress-personas",
             get(navigation_fortress_personas),
         )
+        .route("/fragments/persona-selector", get(persona_selector))
         .route("/ai-personas/fortress", post(select_fortress_persona))
         .route("/ai-personas/:id", post(update_persona).put(update_persona))
         .route(
@@ -566,22 +567,58 @@ async fn index(State(app): State<Arc<CompanionApp>>) -> Response {
     }
 }
 
+fn is_htmx_request(headers: &HeaderMap) -> bool {
+    headers
+        .get("hx-request")
+        .is_some_and(|value| value == "true")
+}
+
+fn management_redirect(view: &str, open: Option<&str>) -> Response {
+    let mut query = url::form_urlencoded::Serializer::new(String::new());
+    query.append_pair("manage", view);
+    if let Some(id) = open {
+        query.append_pair("open", id);
+    }
+    let mut response = Redirect::to(&format!("/?{}", query.finish())).into_response();
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+        .headers_mut()
+        .insert(header::VARY, HeaderValue::from_static("HX-Request"));
+    response
+}
+
+fn vary_management_response(mut response: Response) -> Response {
+    response
+        .headers_mut()
+        .insert(header::VARY, HeaderValue::from_static("HX-Request"));
+    response
+}
+
 /// Handles GET requests for the AI configurations page.
-async fn configurations_page(State(app): State<Arc<CompanionApp>>) -> Response {
-    match configuration_items(&app.ai.configurations) {
+async fn configurations_page(State(app): State<Arc<CompanionApp>>, headers: HeaderMap) -> Response {
+    if !is_htmx_request(&headers) {
+        return management_redirect("/ai-configurations", None);
+    }
+    vary_management_response(match configuration_items(&app.ai.configurations) {
         Ok((items, active_id)) => fragment_response(
             StatusCode::OK,
             templates::render_configurations_page(&items, active_id.as_deref()),
             "page",
         ),
         Err(err) => render_error_response("configurations page", err),
-    }
+    })
 }
 
 async fn accounts_page(
     State(app): State<Arc<CompanionApp>>,
     Query(query): Query<AccountsPageQuery>,
+    headers: HeaderMap,
 ) -> Response {
+    if !is_htmx_request(&headers) {
+        return management_redirect("/ai-accounts", query.open.as_deref());
+    }
     static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
     let _span = tracing::debug_span!(
         target: "dfcompanion::account_timing",
@@ -626,7 +663,7 @@ async fn accounts_page(
         status = response.status().as_u16(),
         "accounts page complete"
     );
-    response
+    vary_management_response(response)
 }
 
 async fn navigation_models(State(app): State<Arc<CompanionApp>>) -> Response {
@@ -783,8 +820,11 @@ fn personas_page_response_with_open_persona(
     )
 }
 
-async fn personas_page(State(app): State<Arc<CompanionApp>>) -> Response {
-    personas_page_response(&app, StatusCode::OK, "")
+async fn personas_page(State(app): State<Arc<CompanionApp>>, headers: HeaderMap) -> Response {
+    if !is_htmx_request(&headers) {
+        return management_redirect("/ai-personas", None);
+    }
+    vary_management_response(personas_page_response(&app, StatusCode::OK, ""))
 }
 
 async fn create_persona(
@@ -898,6 +938,22 @@ async fn apply_fortress_persona(app: &CompanionApp, id: &str) -> Result<(), (Sta
 
 async fn navigation_fortress_personas(State(app): State<Arc<CompanionApp>>) -> Response {
     fortress_persona_menu_response(&app, StatusCode::OK, "", false)
+}
+
+async fn persona_selector(State(app): State<Arc<CompanionApp>>) -> Response {
+    match app.ai.configurations.list_personas() {
+        Ok((personas, global_id)) => fragment_response(
+            StatusCode::OK,
+            templates::render_persona_selector(
+                &personas,
+                global_id.as_deref(),
+                &app.lifecycle(),
+                "",
+            ),
+            "Persona selector",
+        ),
+        Err(error) => render_error_response("Persona selector", RenderError::new(&error)),
+    }
 }
 
 fn fortress_persona_menu_response(

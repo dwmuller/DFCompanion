@@ -73,6 +73,7 @@ async fn should_trace_accounts_page_and_nested_listing_with_request_context() {
             Request::builder()
                 .uri("/ai-accounts")
                 .header(header::HOST, HTTP_HOST)
+                .header("HX-Request", "true")
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -104,6 +105,7 @@ async fn should_expose_shared_navigation_and_chat_controls_on_their_pages() {
                 Request::builder()
                     .uri(path)
                     .header(header::HOST, HTTP_HOST)
+                    .header("HX-Request", "true")
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -124,6 +126,9 @@ async fn should_expose_shared_navigation_and_chat_controls_on_their_pages() {
         assert!(html.contains("href=\"/knowledge\""), "{path}");
         assert!(!html.contains("<summary>View</summary>"), "{path}");
         if path == "/" {
+            assert!(html.contains("id=\"management-popover\""));
+            assert!(html.contains("id=\"management-content\""));
+            assert!(html.contains("/assets/ai-configurations.js"));
             assert_eq!(html.matches("hx-sse:connect=").count(), 1);
             assert!(html.contains("hx-sse:connect=\"/ui-events\""));
             let conversation = html
@@ -155,6 +160,57 @@ async fn should_expose_shared_navigation_and_chat_controls_on_their_pages() {
             );
             assert!(!html.contains("id=\"event-turns\""), "{path}");
         }
+    }
+}
+
+#[tokio::test]
+async fn should_render_current_persona_selector_for_chat_refresh() {
+    let app = crate::app::tests::new_for_test();
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .uri("/fragments/persona-selector")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("Persona:"));
+}
+
+#[tokio::test]
+async fn should_redirect_direct_management_visits_to_chat() {
+    let app = crate::app::tests::new_for_test();
+    for (path, expected) in [
+        ("/ai-configurations", "/?manage=%2Fai-configurations"),
+        ("/ai-personas", "/?manage=%2Fai-personas"),
+        (
+            "/ai-accounts?open=account-1",
+            "/?manage=%2Fai-accounts&open=account-1",
+        ),
+    ] {
+        let response = router(app.clone())
+            .oneshot(
+                Request::builder()
+                    .uri(path)
+                    .header(header::HOST, HTTP_HOST)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SEE_OTHER, "{path}");
+        assert_eq!(response.headers()[header::LOCATION], expected);
+        assert_eq!(response.headers()[header::VARY], "HX-Request");
     }
 }
 
@@ -791,12 +847,15 @@ async fn should_open_the_selected_provider_account_from_its_navigation_link() {
             .to_vec(),
     )
     .unwrap();
-    assert!(menu.contains(&format!("/ai-accounts?open={id}#account-{id}")));
+    assert!(menu.contains(&format!(
+        "href=\"/ai-accounts?open={id}#account-{id}\">Example…</a>"
+    )));
     let response = router(app)
         .oneshot(
             Request::builder()
                 .uri(format!("/ai-accounts?open={id}"))
                 .header(header::HOST, HTTP_HOST)
+                .header("HX-Request", "true")
                 .body(Body::empty())
                 .unwrap(),
         )

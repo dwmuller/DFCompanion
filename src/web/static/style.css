@@ -3,6 +3,8 @@
   --df-surface: #fff;
   --df-border: #888;
   --df-text: #182025;
+  --df-radius-panel: 0.625rem;
+  --df-shadow: black;
   background: var(--df-bg);
   color: var(--df-text);
   color-scheme: light;
@@ -452,6 +454,7 @@ body:has(#show-tracing:not(:checked)) [data-kind="tracing"] {
   color: inherit;
   display: block;
   padding: 0.4rem;
+  text-decoration: none;
 }
 
 .navigation-popover a:hover {
@@ -751,7 +754,7 @@ body > section {
   margin-top: 1.5rem;
 }
 
-.models-page-heading h1,
+.models-page-heading h2,
 .models-page-heading p {
   margin: 0 0 0.6rem;
 }
@@ -761,8 +764,8 @@ body > section {
   margin-top: 1.5rem;
 }
 
-.models-active h2,
-.models-list h2 {
+.models-active > h3,
+.models-list > h3 {
   font-size: 1.2rem;
   margin: 0 0 0.5rem;
 }
@@ -1202,6 +1205,36 @@ button {
 
 .conversation-filter-popover input {
   margin-right: 0.4rem;
+}
+
+.management-popover {
+  background: var(--df-bg);
+  border: 2px solid var(--df-border);
+  border-radius: var(--df-radius-panel);
+  box-shadow: 0 0.25rem 0.5rem color-mix(in srgb, var(--df-shadow) 18%, transparent),
+    0 1rem 2.5rem color-mix(in srgb, var(--df-shadow) 22%, transparent);
+  box-sizing: border-box;
+  color: var(--df-text);
+  height: min(90vh, 60rem);
+  height: min(90dvh, 60rem);
+  max-height: calc(100vh - 1rem);
+  max-height: calc(100dvh - 1rem);
+  max-width: calc(100vw - 1rem);
+  overflow: auto;
+  padding: 1rem;
+  width: min(60rem, calc(100vw - 1rem));
+}
+
+.management-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.management-toolbar button {
+  margin: 0;
 }
 
 @supports (position-area: bottom span-left) {

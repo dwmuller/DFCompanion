@@ -12,16 +12,17 @@
   <body>
     {% let chat_navigation = false %}
     {% include "navigation.html" %}
+    <h1 class="visually-hidden">Personas</h1>
     <main id="personas-page">
       <header class="models-page-heading">
-        <h1>Personas</h1>
+        <h2>Personas</h2>
         <p>Personas are model-independent instructions. The built-in None option adds no Persona instructions and cannot be edited or deleted.</p>
         <p><a href="/">Back to chat</a> · <a href="/ai-configurations">Manage AI models</a></p>
       </header>
       {% if !error.is_empty() %}<p role="alert">{{ error }}</p>{% endif %}
 
       <section class="models-list">
-        <h2>Global Persona</h2>
+        <h3>Global Persona</h3>
         <p>Used outside a loaded fortress and as the default in fortresses without an override.</p>
         <form class="model-form"
           method="post"
@@ -43,7 +44,7 @@
       </section>
 
       <section class="models-list">
-        <h2>Fortress Persona</h2>
+        <h3>Fortress Persona</h3>
         {% if fortress_loaded %}
           <p>Saved with the current fortress{% if let Some(name) = fortress_name %}: {{ name }}{% endif %}.</p>
           {% if fortress_persona_missing %}
@@ -73,7 +74,7 @@
       </section>
 
       <section class="models-list" aria-labelledby="personas-heading">
-        <h2 id="personas-heading">Saved Personas</h2>
+        <h3 id="personas-heading">Saved Personas</h3>
         <p>Open multiple Personas to compare them. Submitting a form refreshes the page and discards unsaved edits.</p>
         <div class="model-table-scroll">
           <table class="model-table persona-table">
@@ -132,7 +133,7 @@
         </div>
 
         <div class="persona-create">
-          <h3>Create Persona</h3>
+          <h4>Create Persona</h4>
           <form class="model-form"
             method="post"
             action="/ai-personas"

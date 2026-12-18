@@ -75,8 +75,9 @@ document.addEventListener("submit", (event) => {
 }, true);
 
 document.addEventListener("htmx:after:swap", (event) => {
-  if (document.body.classList.contains("accounts-page")) {
-    const target = event.target;
+  const target = event.target;
+  if (document.body.classList.contains("accounts-page") ||
+      target instanceof Element && target.closest(".account-table")) {
     if (target instanceof Element && target.matches("tr.account-row")) {
       target.querySelector("button")?.focus();
     } else if (target instanceof Element && target.matches(".account-section")) {
@@ -84,7 +85,8 @@ document.addEventListener("htmx:after:swap", (event) => {
     }
     return;
   }
-  if (!document.body.classList.contains("models-page")) {
+  if (!document.body.classList.contains("models-page") &&
+      !(target instanceof Element && target.closest("#configuration-list"))) {
     return;
   }
   const row = event.target;
@@ -93,6 +95,152 @@ document.addEventListener("htmx:after:swap", (event) => {
   }
   row.querySelector(".row-disclosure, .model-form [name=account_id], .model-form [name=name], button")?.focus();
 });
+
+const managementPopover = document.getElementById("management-popover");
+if (managementPopover) {
+  const content = document.getElementById("management-content");
+  const closeButton = document.getElementById("management-close");
+  const status = document.getElementById("management-status");
+  const personaSelector = document.getElementById("persona-selector");
+  const personaStatus = document.getElementById("persona-refresh-status");
+  let returnFocus = null;
+  let pendingAccount = null;
+  const views = {
+    "/ai-configurations": "main > header, main > section.models-list",
+    "/ai-accounts": "main > header, main > section.models-list",
+    "/ai-personas": "#personas-page",
+  };
+
+  function canDiscardManagementEdits() {
+    return !Array.from(content.querySelectorAll("form"))
+      .some((form) => formHasChanges(form, true)) ||
+      window.confirm("Discard unsaved edits and close?");
+  }
+
+  function closeManagement() {
+    if (!canDiscardManagementEdits()) return;
+    htmx.trigger(closeButton, "htmx:abort");
+    managementPopover.hidePopover();
+    content.replaceChildren();
+    status.textContent = "";
+    returnFocus?.focus();
+  }
+
+  function openManagement(url, link) {
+    if (managementPopover.matches(":popover-open") && !canDiscardManagementEdits()) return;
+    if (!managementPopover.matches(":popover-open")) {
+      const trigger = link?.closest(".navigation-popover")
+        ? document.getElementById(activePopoverTrigger) || link
+        : link || document.querySelector(".site-name");
+      const menu = trigger?.closest(".navigation-menu");
+      const toggle = document.getElementById("navigation-toggle");
+      returnFocus = menu
+        ? (getComputedStyle(toggle).display === "none" ? menu.querySelector(":scope > summary") : toggle)
+        : trigger;
+      managementPopover.showPopover();
+    }
+    link?.closest(".navigation-popover")?.hidePopover();
+    closeNavigation();
+    pendingAccount = url.pathname === "/ai-accounts" ? url.searchParams.get("open") : null;
+    content.replaceChildren();
+    status.textContent = "Loading...";
+    closeButton.focus();
+    htmx.ajax("GET", url.pathname + url.search, {
+      source: closeButton,
+      target: content,
+      select: views[url.pathname],
+      swap: "innerHTML ignoreTitle:true",
+    });
+  }
+
+  closeButton.addEventListener("click", closeManagement);
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !managementPopover.matches(":popover-open") ||
+        document.querySelector(":popover-open:not(#management-popover)")) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    closeManagement();
+  }, true);
+
+  document.addEventListener("click", (event) => {
+    const link = event.target.closest?.("a[href]");
+    if (!link || event.defaultPrevented || event.button !== 0 ||
+        event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
+        link.target || link.hasAttribute("download")) return;
+    const url = new URL(link.href);
+    if (url.origin !== location.origin) return;
+    if (managementPopover.contains(link) && url.pathname === "/") {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      closeManagement();
+      return;
+    }
+    const select = views[url.pathname];
+    if (!select) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    openManagement(url, link);
+  }, true);
+
+  document.addEventListener("DOMContentLoaded", () => {
+    const params = new URLSearchParams(location.search);
+    const initialView = params.get("manage");
+    if (initialView && Object.hasOwn(views, initialView)) {
+      const url = new URL(initialView, location.origin);
+      if (params.has("open")) url.searchParams.set("open", params.get("open"));
+      history.replaceState(null, "", location.pathname + location.hash);
+      openManagement(url, null);
+    }
+  });
+
+  document.addEventListener("htmx:after:swap", (event) => {
+    const target = event.detail.ctx.target;
+    if (target === content) {
+      status.textContent = "";
+      if (pendingAccount) {
+        const row = document.getElementById(`account-${pendingAccount}`);
+        const disclosure = row?.querySelector(".row-disclosure");
+        disclosure?.scrollIntoView({ block: "nearest" });
+        disclosure?.focus();
+        pendingAccount = null;
+      }
+      return;
+    }
+    if (target === personaSelector) {
+      personaStatus.textContent = "";
+      return;
+    }
+    if (target?.id !== "personas-page" || event.detail.ctx.response.status >= 400 ||
+        !managementPopover.contains(content.querySelector("#personas-page"))) return;
+    htmx.ajax("GET", "/fragments/persona-selector", {
+      source: personaSelector,
+      target: personaSelector,
+      swap: "innerHTML",
+    });
+  });
+
+  document.addEventListener("htmx:before:swap", (event) => {
+    const target = event.detail.ctx.target;
+    if (event.detail.ctx.response.status < 400) return;
+    if (event.detail.ctx.sourceElement === personaSelector && target === personaSelector) {
+      event.preventDefault();
+      personaStatus.textContent = "Could not refresh the chat Persona selector. Reload the page to try again.";
+      return;
+    }
+    if (event.detail.ctx.sourceElement !== closeButton || target !== content) return;
+    event.preventDefault();
+    status.textContent = "Could not load AI management. Close and try again.";
+  });
+
+  document.addEventListener("htmx:error", (event) => {
+    if (event.detail.error?.name === "AbortError") return;
+    if (event.detail.ctx?.sourceElement === personaSelector) {
+      personaStatus.textContent = "Could not refresh the chat Persona selector. Reload the page to try again.";
+    } else if (event.detail.ctx?.sourceElement === closeButton) {
+      status.textContent = "Could not load AI management. Check the connection and try again.";
+    }
+  });
+}
 
 function loadProviders() {
   providersPromise ??= fetch("/api/ai-providers", { cache: "no-store" }).then(

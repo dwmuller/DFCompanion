@@ -1634,13 +1634,14 @@ async fn configuration_api_supports_rename_and_delete() {
 }
 
 #[tokio::test]
-async fn configuration_management_page_is_served_separately() {
+async fn configuration_management_is_available_as_an_htmx_response() {
     let app = crate::app::tests::new_for_test();
     let response = crate::web::router(app.clone())
         .oneshot(
             HttpRequest::builder()
                 .uri("/ai-configurations")
                 .header(header::HOST, "127.0.0.1:3000")
+                .header("HX-Request", "true")
                 .body(Body::empty())
                 .unwrap(),
         )

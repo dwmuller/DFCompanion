@@ -64,22 +64,6 @@ document.addEventListener("click", (event) => {
     return;
   }
   const link = event.target.closest("a");
-  if (link && location.pathname === "/ai-accounts" && link.pathname === "/ai-accounts") {
-    const id = new URL(link.href).searchParams.get("open");
-    const row = id && document.getElementById(`account-${id}`);
-    const disclosure = row?.querySelector(".row-disclosure");
-    if (disclosure) {
-      event.preventDefault();
-      closeNavigation();
-      row.scrollIntoView({ block: "nearest" });
-      if (row.classList.contains("model-expanded-row")) {
-        disclosure.focus();
-      } else {
-        disclosure.click();
-      }
-      return;
-    }
-  }
   if (!link || link.pathname !== "/" || !link.hash || location.pathname !== "/") {
     return;
   }
