@@ -593,7 +593,7 @@ fn player_note_changes_persist_with_the_current_note_id_high_water_mark() {
 fn rollback_restores_companion_notes_but_keeps_current_player_notes_and_id_state() {
     let now = Instant::now();
     let mut session = ChatSession::new();
-    session.notes = Notes::from_records(vec![
+    session.notes = crate::notes::tests::from_records(vec![
         Note::new(
             "n1".to_owned(),
             "Companion note before the turn.".to_owned(),
@@ -614,7 +614,7 @@ fn rollback_restores_companion_notes_but_keeps_current_player_notes_and_id_state
     let started = session.user_request(&context, "Question".to_owned(), Some(NotificationId(1)));
     let (turn_id, prompt, history, _) = started_turn(&started).unwrap();
     session.turn_finished(&context, turn_id, answer(&history, &prompt, "Answer"));
-    session.notes = Notes::from_records(vec![
+    session.notes = crate::notes::tests::from_records(vec![
         Note::new(
             "n1".to_owned(),
             "Player edit to companion note.".to_owned(),
@@ -1259,7 +1259,7 @@ fn should_discard_note_changes_when_a_cancelled_turn_returns_success() {
 fn should_restore_history_without_migrating_diaries_and_persist_player_clearing() {
     let now = Instant::now();
     let mut session = ChatSession::new();
-    let legacy = Notes::from_records(vec![Note::new(
+    let legacy = crate::notes::tests::from_records(vec![Note::new(
         "n5".to_owned(),
         "old diary".to_owned(),
         NoteSource::Companion,
@@ -1339,7 +1339,7 @@ fn should_preserve_pending_input_when_concurrent_notes_prevent_commit() {
     let mut workspace =
         crate::notes::NoteWorkspace::new(Notes::default(), Arc::new(AtomicU64::new(1)));
     workspace.create("staged".to_owned()).unwrap();
-    session.notes = Notes::from_records(
+    session.notes = crate::notes::tests::from_records(
         (2..=201)
             .map(|id| Note::new(format!("n{id}"), "player".to_owned(), NoteSource::Player).unwrap())
             .collect(),

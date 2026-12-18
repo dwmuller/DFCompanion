@@ -1,4 +1,76 @@
 use super::*;
+use genai::adapter::AdapterKind;
+use std::{collections::HashMap, sync::Mutex};
+
+pub(crate) fn update_account(
+    repository: &ConfigurationRepository,
+    id: &str,
+    name: &str,
+    interaction_method: AdapterKind,
+    url: &str,
+    confirm_connection_change: bool,
+    expected_connection: Option<(AdapterKind, &str)>,
+) -> Result<(), String> {
+    let mut current = repository.write()?;
+    let mut next = current.clone();
+    apply_account_connection(
+        &mut next,
+        id,
+        name,
+        interaction_method,
+        url,
+        confirm_connection_change,
+        expected_connection,
+    )?;
+    repository.persist(&next)?;
+    *current = next;
+    Ok(())
+}
+
+pub(crate) fn create_model_for_account(
+    repository: &ConfigurationRepository,
+    account_id: &str,
+    name: &str,
+    model_id: &str,
+) -> Result<AiConfiguration, String> {
+    repository.create_model_for_account_with_settings(
+        account_id,
+        ModelSettingsInput {
+            name,
+            model_id,
+            token_budget: TokenBudget {
+                context_window_tokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
+                max_output_tokens: DEFAULT_MAX_OUTPUT_TOKENS,
+            },
+            reasoning_mode: ReasoningMode::Default,
+        },
+    )
+}
+
+pub(crate) fn set_account_discovery_override(
+    repository: &ConfigurationRepository,
+    account_id: &str,
+    url: &str,
+    protocol: Option<AdapterKind>,
+    confirm_external: bool,
+    confirm_shared: bool,
+    expected_connection: Option<(AdapterKind, &str)>,
+) -> Result<(), String> {
+    let mut current = repository.write()?;
+    let mut next = current.clone();
+    apply_account_discovery(
+        &mut next,
+        account_id,
+        url,
+        protocol,
+        confirm_external,
+        confirm_shared,
+        expected_connection,
+    )?;
+    repository.persist(&next)?;
+    *current = next;
+    Ok(())
+}
 
 #[test]
 fn should_allow_an_existing_custom_none_persona_to_be_edited() {
@@ -10,8 +82,6 @@ fn should_allow_an_existing_custom_none_persona_to_be_edited() {
     assert!(ensure_unique_persona_name(&personas, "None", Some("custom")).is_ok());
     assert!(ensure_unique_persona_name(&personas, "None", None).is_err());
 }
-use genai::adapter::AdapterKind;
-use std::{collections::HashMap, sync::Mutex};
 
 const PERSONA_TEXT: &str = "Answer carefully.";
 
@@ -200,16 +270,16 @@ fn configuration_crud_tracks_selection_and_rename() {
 
     assert_eq!(repository.active().unwrap().unwrap().id, first.id);
     repository.set_active(Some(&second.id)).unwrap();
-    repository
-        .update_account(
-            &account_id(&repository, &second),
-            "Secondary",
-            AdapterKind::Anthropic,
-            "https://api.anthropic.com/",
-            true,
-            None,
-        )
-        .unwrap();
+    update_account(
+        &repository,
+        &account_id(&repository, &second),
+        "Secondary",
+        AdapterKind::Anthropic,
+        "https://api.anthropic.com/",
+        true,
+        None,
+    )
+    .unwrap();
     let renamed = repository
         .update_model_settings(
             &second.id,
@@ -517,26 +587,26 @@ fn should_require_confirmation_when_changing_a_shared_connection() {
         .unwrap();
     let id = account_id(&repository, &first);
 
-    assert!(repository
-        .update_account(
-            &id,
-            "First",
-            AdapterKind::Anthropic,
-            "https://example.com/",
-            false,
-            None
-        )
-        .is_err());
-    repository
-        .update_account(
-            &id,
-            "First",
-            AdapterKind::Anthropic,
-            "https://example.com/",
-            true,
-            None,
-        )
-        .unwrap();
+    assert!(update_account(
+        &repository,
+        &id,
+        "First",
+        AdapterKind::Anthropic,
+        "https://example.com/",
+        false,
+        None
+    )
+    .is_err());
+    update_account(
+        &repository,
+        &id,
+        "First",
+        AdapterKind::Anthropic,
+        "https://example.com/",
+        true,
+        None,
+    )
+    .unwrap();
     assert_eq!(
         repository.try_get(&second.id).unwrap().unwrap().url,
         "https://example.com/"
@@ -549,16 +619,16 @@ fn should_require_confirmation_when_changing_a_connection_with_a_saved_key() {
     let profile = create(&repository, "First");
     repository.save_api_key(&profile.id, "test-key").unwrap();
 
-    let error = repository
-        .update_account(
-            &account_id(&repository, &profile),
-            "First",
-            profile.interaction_method,
-            "https://other.example/",
-            false,
-            None,
-        )
-        .unwrap_err();
+    let error = update_account(
+        &repository,
+        &account_id(&repository, &profile),
+        "First",
+        profile.interaction_method,
+        "https://other.example/",
+        false,
+        None,
+    )
+    .unwrap_err();
     assert!(error.contains("Confirm"));
 }
 
@@ -577,9 +647,7 @@ fn should_create_a_profile_for_an_independent_account_with_its_existing_key() {
         .save_account_api_key(&account.id, "test-key")
         .unwrap();
 
-    let profile = repository
-        .create_model_for_account(&account.id, "Profile", "model")
-        .unwrap();
+    let profile = create_model_for_account(&repository, &account.id, "Profile", "model").unwrap();
     assert_eq!(
         repository.get_api_key_for_configuration(&profile).unwrap(),
         "test-key"
@@ -622,17 +690,17 @@ fn should_require_confirmation_when_changing_an_account_connection() {
         .create_account("Account", AdapterKind::OpenAI, "https://example.com/")
         .unwrap();
 
-    assert!(repository
-        .update_account(
-            &id,
-            "Account",
-            AdapterKind::OpenAI,
-            "https://other.example/",
-            false,
-            None
-        )
-        .unwrap_err()
-        .contains("Confirm"));
+    assert!(update_account(
+        &repository,
+        &id,
+        "Account",
+        AdapterKind::OpenAI,
+        "https://other.example/",
+        false,
+        None
+    )
+    .unwrap_err()
+    .contains("Confirm"));
 }
 
 #[test]
@@ -641,28 +709,28 @@ fn should_reject_stale_account_edits_after_connection_changes() {
     let id = repository
         .create_account("Account", AdapterKind::OpenAI, "https://example.com/")
         .unwrap();
-    repository
-        .update_account(
-            &id,
-            "Account",
-            AdapterKind::OpenAI,
-            "https://other.example/",
-            true,
-            None,
-        )
-        .unwrap();
+    update_account(
+        &repository,
+        &id,
+        "Account",
+        AdapterKind::OpenAI,
+        "https://other.example/",
+        true,
+        None,
+    )
+    .unwrap();
 
-    assert!(repository
-        .update_account(
-            &id,
-            "Account",
-            AdapterKind::OpenAI,
-            "https://example.com/",
-            true,
-            Some((AdapterKind::OpenAI, "https://example.com/")),
-        )
-        .unwrap_err()
-        .contains("changed while this form was open"));
+    assert!(update_account(
+        &repository,
+        &id,
+        "Account",
+        AdapterKind::OpenAI,
+        "https://example.com/",
+        true,
+        Some((AdapterKind::OpenAI, "https://example.com/")),
+    )
+    .unwrap_err()
+    .contains("changed while this form was open"));
 }
 
 #[test]
@@ -686,19 +754,17 @@ fn should_clear_custom_discovery_for_an_account_without_profiles() {
         .unwrap();
     repository.delete(&profile.id).unwrap();
 
-    repository
-        .set_account_discovery_override(&account_id, "", None, false, false, None)
-        .unwrap();
-    repository
-        .update_account(
-            &account_id,
-            "Account",
-            AdapterKind::OpenAI,
-            "https://other.example/",
-            true,
-            None,
-        )
-        .unwrap();
+    set_account_discovery_override(&repository, &account_id, "", None, false, false, None).unwrap();
+    update_account(
+        &repository,
+        &account_id,
+        "Account",
+        AdapterKind::OpenAI,
+        "https://other.example/",
+        true,
+        None,
+    )
+    .unwrap();
 }
 
 #[test]
@@ -707,27 +773,27 @@ fn should_reject_stale_account_discovery_edits_after_connection_changes() {
     let id = repository
         .create_account("Account", AdapterKind::OpenAI, "https://example.com/")
         .unwrap();
-    repository
-        .update_account(
-            &id,
-            "Account",
-            AdapterKind::OpenAI,
-            "https://other.example/",
-            true,
-            None,
-        )
-        .unwrap();
+    update_account(
+        &repository,
+        &id,
+        "Account",
+        AdapterKind::OpenAI,
+        "https://other.example/",
+        true,
+        None,
+    )
+    .unwrap();
 
-    let error = repository
-        .set_account_discovery_override(
-            &id,
-            "https://catalog.example/models",
-            Some(AdapterKind::OpenAI),
-            true,
-            false,
-            Some((AdapterKind::OpenAI, "https://example.com/")),
-        )
-        .unwrap_err();
+    let error = set_account_discovery_override(
+        &repository,
+        &id,
+        "https://catalog.example/models",
+        Some(AdapterKind::OpenAI),
+        true,
+        false,
+        Some((AdapterKind::OpenAI, "https://example.com/")),
+    )
+    .unwrap_err();
     assert!(error.contains("changed while this form was open"));
 }
 
@@ -777,16 +843,16 @@ fn should_preserve_changed_account_connection_when_saving_an_open_profile() {
         .account_id_for_profile(&profile.id)
         .unwrap()
         .to_owned();
-    repository
-        .update_account(
-            &account_id,
-            "Account",
-            AdapterKind::OpenAI,
-            "https://other.example/",
-            true,
-            None,
-        )
-        .unwrap();
+    update_account(
+        &repository,
+        &account_id,
+        "Account",
+        AdapterKind::OpenAI,
+        "https://other.example/",
+        true,
+        None,
+    )
+    .unwrap();
 
     let result = repository
         .update_model_settings(
@@ -874,16 +940,16 @@ fn should_use_account_discovery_and_key_before_any_profile_exists() {
         )
         .unwrap();
     repository.save_account_api_key(&id, "test-key").unwrap();
-    repository
-        .set_account_discovery_override(
-            &id,
-            "https://example.com/v1/models",
-            Some(AdapterKind::OpenAI),
-            false,
-            false,
-            None,
-        )
-        .unwrap();
+    set_account_discovery_override(
+        &repository,
+        &id,
+        "https://example.com/v1/models",
+        Some(AdapterKind::OpenAI),
+        false,
+        false,
+        None,
+    )
+    .unwrap();
 
     let (method, target) = repository.discovery_target_for_account(&id).unwrap();
     assert_eq!(
@@ -957,16 +1023,16 @@ fn should_reject_chat_origin_change_while_custom_discovery_is_saved() {
         )
         .unwrap();
 
-    let error = repository
-        .update_account(
-            &account_id(&repository, &profile),
-            "First",
-            profile.interaction_method,
-            "https://other.example/",
-            true,
-            None,
-        )
-        .unwrap_err();
+    let error = update_account(
+        &repository,
+        &account_id(&repository, &profile),
+        "First",
+        profile.interaction_method,
+        "https://other.example/",
+        true,
+        None,
+    )
+    .unwrap_err();
     assert!(error.contains("Remove the custom model-list endpoint"));
 }
 

@@ -775,32 +775,6 @@ impl ConfigurationRepository {
         Ok(id)
     }
 
-    #[cfg(test)]
-    pub(crate) fn update_account(
-        &self,
-        id: &str,
-        name: &str,
-        interaction_method: AdapterKind,
-        url: &str,
-        confirm_connection_change: bool,
-        expected_connection: Option<(AdapterKind, &str)>,
-    ) -> Result<(), String> {
-        let mut current = self.write()?;
-        let mut next = current.clone();
-        apply_account_connection(
-            &mut next,
-            id,
-            name,
-            interaction_method,
-            url,
-            confirm_connection_change,
-            expected_connection,
-        )?;
-        self.persist(&next)?;
-        *current = next;
-        Ok(())
-    }
-
     /// Validates and persists connection and discovery changes as one transaction.
     pub(crate) fn update_account_settings(
         &self,
@@ -880,28 +854,6 @@ impl ConfigurationRepository {
         Ok(())
     }
 
-    /// Creates a model profile from an existing account without copying another profile.
-    #[cfg(test)]
-    pub(crate) fn create_model_for_account(
-        &self,
-        account_id: &str,
-        name: &str,
-        model_id: &str,
-    ) -> Result<AiConfiguration, String> {
-        self.create_model_for_account_with_settings(
-            account_id,
-            ModelSettingsInput {
-                name,
-                model_id,
-                token_budget: TokenBudget {
-                    context_window_tokens: DEFAULT_CONTEXT_WINDOW_TOKENS,
-                    max_output_tokens: DEFAULT_MAX_OUTPUT_TOKENS,
-                },
-                reasoning_mode: ReasoningMode::Default,
-            },
-        )
-    }
-
     pub fn create_model_for_account_with_settings(
         &self,
         account_id: &str,
@@ -962,7 +914,7 @@ impl ConfigurationRepository {
         persona_text: &str,
     ) -> Result<AiConfiguration, String> {
         let account_id = self.create_account(name, interaction_method, url)?;
-        let mut profile = self.create_model_for_account(&account_id, name, model_id)?;
+        let mut profile = tests::create_model_for_account(self, &account_id, name, model_id)?;
         self.set_active(Some(&profile.id))?;
         let persona_id = self.create_persona(&format!("{name} Persona"), persona_text)?;
         self.set_active_persona(Some(&persona_id))?;
@@ -1121,7 +1073,8 @@ impl ConfigurationRepository {
         confirm_shared: bool,
     ) -> Result<(), String> {
         let account_id = self.read()?.account_id_for_profile(id)?.to_owned();
-        self.set_account_discovery_override(
+        tests::set_account_discovery_override(
+            self,
             &account_id,
             url,
             protocol,
@@ -1129,33 +1082,6 @@ impl ConfigurationRepository {
             confirm_shared,
             None,
         )
-    }
-
-    /// Updates account discovery without changing the chat connection.
-    #[cfg(test)]
-    pub(crate) fn set_account_discovery_override(
-        &self,
-        account_id: &str,
-        url: &str,
-        protocol: Option<AdapterKind>,
-        confirm_external: bool,
-        confirm_shared: bool,
-        expected_connection: Option<(AdapterKind, &str)>,
-    ) -> Result<(), String> {
-        let mut current = self.write()?;
-        let mut next = current.clone();
-        apply_account_discovery(
-            &mut next,
-            account_id,
-            url,
-            protocol,
-            confirm_external,
-            confirm_shared,
-            expected_connection,
-        )?;
-        self.persist(&next)?;
-        *current = next;
-        Ok(())
     }
 
     /// Atomically checks the saved chat route and captures the approved discovery route and key.
@@ -1704,4 +1630,4 @@ fn credential_entry(id: &str) -> Result<Entry, String> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -144,13 +144,6 @@ impl Notes {
         }
         Ok(())
     }
-
-    #[cfg(test)]
-    pub(crate) fn from_records(records: Vec<Note>) -> Result<Self, String> {
-        let notes = Self(records);
-        notes.validate()?;
-        Ok(notes)
-    }
 }
 
 /// A turn-local notebook. Mutations are applied to the live notebook only
@@ -469,4 +462,4 @@ fn validate_text(text: &str, limit: usize, allow_empty: bool) -> Result<(), Stri
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

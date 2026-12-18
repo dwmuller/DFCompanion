@@ -483,17 +483,16 @@ async fn should_keep_approved_external_discovery_when_renaming_an_account() {
             "https://example.com/",
         )
         .unwrap();
-    app.ai
-        .configurations
-        .set_account_discovery_override(
-            &id,
-            "https://other.example/models",
-            Some(genai::adapter::AdapterKind::OpenAI),
-            true,
-            true,
-            None,
-        )
-        .unwrap();
+    crate::ai_config::tests::set_account_discovery_override(
+        &app.ai.configurations,
+        &id,
+        "https://other.example/models",
+        Some(genai::adapter::AdapterKind::OpenAI),
+        true,
+        true,
+        None,
+    )
+    .unwrap();
     let response = router(app.clone())
         .oneshot(
             Request::builder().method("PUT")
@@ -525,17 +524,16 @@ async fn should_reject_stale_combined_account_settings_without_saving_either_cha
             "https://example.com/",
         )
         .unwrap();
-    app.ai
-        .configurations
-        .update_account(
-            &id,
-            "Example",
-            genai::adapter::AdapterKind::OpenAI,
-            "https://new.example/",
-            true,
-            None,
-        )
-        .unwrap();
+    crate::ai_config::tests::update_account(
+        &app.ai.configurations,
+        &id,
+        "Example",
+        genai::adapter::AdapterKind::OpenAI,
+        "https://new.example/",
+        true,
+        None,
+    )
+    .unwrap();
     let response = router(app.clone())
         .oneshot(
             Request::builder().method("PUT")
@@ -814,11 +812,13 @@ async fn should_select_model_from_navigation_and_update_the_quick_selector() {
             "https://example.com/",
         )
         .unwrap();
-    let profile = app
-        .ai
-        .configurations
-        .create_model_for_account(&account, "My Profile", "example-model")
-        .unwrap();
+    let profile = crate::ai_config::tests::create_model_for_account(
+        &app.ai.configurations,
+        &account,
+        "My Profile",
+        "example-model",
+    )
+    .unwrap();
     let response = router(app.clone())
         .oneshot(
             Request::builder()
@@ -1043,17 +1043,16 @@ async fn should_reject_stale_account_discovery_form() {
             "https://example.com/",
         )
         .unwrap();
-    app.ai
-        .configurations
-        .update_account(
-            &id,
-            "Account",
-            genai::adapter::AdapterKind::OpenAI,
-            "https://other.example/",
-            true,
-            None,
-        )
-        .unwrap();
+    crate::ai_config::tests::update_account(
+        &app.ai.configurations,
+        &id,
+        "Account",
+        genai::adapter::AdapterKind::OpenAI,
+        "https://other.example/",
+        true,
+        None,
+    )
+    .unwrap();
     let response = router(app)
         .oneshot(
             Request::builder()
@@ -1092,10 +1091,13 @@ async fn should_reject_deleting_an_account_in_use_via_http() {
             "https://example.com/",
         )
         .unwrap();
-    app.ai
-        .configurations
-        .create_model_for_account(&id, "Profile", "model")
-        .unwrap();
+    crate::ai_config::tests::create_model_for_account(
+        &app.ai.configurations,
+        &id,
+        "Profile",
+        "model",
+    )
+    .unwrap();
     let response = router(app)
         .oneshot(
             Request::builder()

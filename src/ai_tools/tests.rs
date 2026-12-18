@@ -138,8 +138,8 @@ fn should_read_staged_note_changes_within_the_same_turn() {
 
 #[test]
 fn should_reject_note_tool_changes_to_player_notes() {
-    use crate::notes::{Note, NoteSource, Notes};
-    let notes = Notes::from_records(vec![Note::new(
+    use crate::notes::{Note, NoteSource};
+    let notes = crate::notes::tests::from_records(vec![Note::new(
         "n1".into(),
         "player".into(),
         NoteSource::Player,

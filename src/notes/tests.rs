@@ -1,5 +1,11 @@
 use super::*;
 
+pub(crate) fn from_records(records: Vec<Note>) -> Result<Notes, String> {
+    let notes = Notes(records);
+    notes.validate()?;
+    Ok(notes)
+}
+
 fn note(id: &str, text: &str, source: NoteSource) -> Note {
     Note::new(id.to_owned(), text.to_owned(), source).unwrap()
 }
@@ -30,12 +36,12 @@ fn should_reject_empty_and_oversized_note_text() {
 
 #[test]
 fn should_keep_player_notes_and_restore_companion_notes_during_rollback() {
-    let before = Notes::from_records(vec![
+    let before = crate::notes::tests::from_records(vec![
         note("n1", "companion before", NoteSource::Companion),
         note("n2", "player before", NoteSource::Player),
     ])
     .unwrap();
-    let current = Notes::from_records(vec![
+    let current = crate::notes::tests::from_records(vec![
         note("n1", "companion edited by player", NoteSource::Companion),
         note("n2", "player updated", NoteSource::Player),
         note("n3", "new player note", NoteSource::Player),
@@ -58,14 +64,17 @@ fn should_keep_player_notes_and_restore_companion_notes_during_rollback() {
 
 #[test]
 fn should_advance_the_next_id_after_the_highest_remaining_note() {
-    let notes = Notes::from_records(vec![note("n7", "text", NoteSource::Player)]).unwrap();
+    let notes =
+        crate::notes::tests::from_records(vec![note("n7", "text", NoteSource::Player)]).unwrap();
     assert_eq!(notes.next_id_floor().unwrap(), 8);
     assert_eq!(Notes::default().next_id_floor().unwrap(), 1);
 }
 
 #[test]
 fn should_apply_the_last_committed_companion_note_edit_after_player_deletion() {
-    let current = Notes::from_records(vec![note("n1", "before", NoteSource::Companion)]).unwrap();
+    let current =
+        crate::notes::tests::from_records(vec![note("n1", "before", NoteSource::Companion)])
+            .unwrap();
     let mut workspace = NoteWorkspace::new(current.clone(), Arc::new(AtomicU64::new(2)));
     workspace.edit("n1", "after".to_owned()).unwrap();
     let mut deleted = current;
@@ -76,7 +85,8 @@ fn should_apply_the_last_committed_companion_note_edit_after_player_deletion() {
 
 #[test]
 fn should_refuse_companion_changes_to_player_notes() {
-    let notes = Notes::from_records(vec![note("n1", "player", NoteSource::Player)]).unwrap();
+    let notes =
+        crate::notes::tests::from_records(vec![note("n1", "player", NoteSource::Player)]).unwrap();
     let mut workspace = NoteWorkspace::new(notes, Arc::new(AtomicU64::new(2)));
     assert!(workspace.edit("n1", "replacement".to_owned()).is_err());
     assert!(workspace.delete("n1").is_err());
@@ -125,7 +135,8 @@ fn should_preserve_serialized_concurrent_appends_to_current_text() {
 #[test]
 fn should_reject_replacement_and_deletion_when_a_note_is_append_only() {
     let mut current =
-        Notes::from_records(vec![note("n1", "original", NoteSource::Companion)]).unwrap();
+        crate::notes::tests::from_records(vec![note("n1", "original", NoteSource::Companion)])
+            .unwrap();
     let mut stale = NoteWorkspace::new(current.clone(), Arc::new(AtomicU64::new(2)));
     stale.edit("n1", "replacement".to_owned()).unwrap();
     current.0[0].append_only = true;
@@ -159,7 +170,7 @@ fn should_enforce_larger_history_limits_without_truncating_text() {
 fn should_revalidate_capacity_when_a_concurrent_append_has_filled_history() {
     let mut initial = Note::fort_history();
     initial.text = "x".repeat(MAX_APPEND_ONLY_NOTE_TEXT_BYTES - 5);
-    let current = Notes::from_records(vec![initial]).unwrap();
+    let current = crate::notes::tests::from_records(vec![initial]).unwrap();
     let mut first = NoteWorkspace::new(current.clone(), Arc::new(AtomicU64::new(1)));
     let mut second = first.clone();
     first.append(FORT_HISTORY_ID, "a".to_owned()).unwrap();

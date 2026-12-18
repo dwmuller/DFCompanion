@@ -15,6 +15,27 @@ use axum::{
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
 
+async fn run_turn_with_key(
+    runtime: &AiRuntime,
+    configuration: &AiConfiguration,
+    key: &str,
+    history: &History,
+    prompt: &Prompt,
+    cancel: &CancellationToken,
+) -> Result<TurnOutput, TurnError> {
+    runtime
+        .run_turn_with_workspace(
+            configuration,
+            key,
+            history,
+            prompt,
+            cancel,
+            None,
+            AnnouncementCursors::default(),
+        )
+        .await
+}
+
 #[derive(Clone, Default)]
 struct TelemetryCapture(Arc<std::sync::Mutex<Vec<Value>>>);
 
@@ -277,16 +298,16 @@ async fn should_replace_visible_truncated_answer_when_output_recovery_succeeds()
     ])
     .await;
     let configuration = compaction_configuration(url);
-    let result = runtime
-        .run_turn_with_key(
-            &configuration,
-            "secret",
-            &History::default(),
-            &test_prompt(PromptKind::UserRequest, "question"),
-            &CancellationToken::new(),
-        )
-        .await
-        .unwrap();
+    let result = run_turn_with_key(
+        &runtime,
+        &configuration,
+        "secret",
+        &History::default(),
+        &test_prompt(PromptKind::UserRequest, "question"),
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
     let _ = requests.recv().await.unwrap();
     let (_, _, _, recovery) = requests.recv().await.unwrap();
     server.abort();
@@ -320,16 +341,16 @@ async fn should_not_reject_fitting_content_when_json_escaping_inflates_telemetry
         .with_tools(crate::ai_tools::definitions())
         .with_store(false);
     assert!(request_tokens(&normalized) > configuration.input_token_budget());
-    let result = runtime
-        .run_turn_with_key(
-            &configuration,
-            "secret",
-            &History::default(),
-            &prompt,
-            &CancellationToken::new(),
-        )
-        .await
-        .unwrap();
+    let result = run_turn_with_key(
+        &runtime,
+        &configuration,
+        "secret",
+        &History::default(),
+        &prompt,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
     server.abort();
     assert_eq!(result.answer, "Answer.");
 }
@@ -346,16 +367,16 @@ async fn should_estimate_retained_tool_turns_when_provider_omits_usage() {
     let mut responses = vec![response; 4];
     responses.push(summary_response("Answer after four tools."));
     let (url, _, server) = start_mock_provider(responses).await;
-    let result = runtime
-        .run_turn_with_key(
-            &compaction_configuration(url),
-            "secret",
-            &History::default(),
-            &test_prompt(PromptKind::UserRequest, "question"),
-            &CancellationToken::new(),
-        )
-        .await
-        .unwrap();
+    let result = run_turn_with_key(
+        &runtime,
+        &compaction_configuration(url),
+        "secret",
+        &History::default(),
+        &test_prompt(PromptKind::UserRequest, "question"),
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
     server.abort();
     assert!(!result.exploration_limited);
 }
@@ -366,15 +387,15 @@ async fn should_fail_instead_of_accepting_partial_text_when_output_recovery_is_a
     let mut truncated = summary_response("Unfinished answer");
     truncated["choices"][0]["finish_reason"] = json!("length");
     let (url, requests, server) = start_mock_provider(vec![truncated]).await;
-    let result = runtime
-        .run_turn_with_key(
-            &compaction_configuration(url),
-            "secret",
-            &History::default(),
-            &test_prompt(PromptKind::UserRequest, "question"),
-            &CancellationToken::new(),
-        )
-        .await;
+    let result = run_turn_with_key(
+        &runtime,
+        &compaction_configuration(url),
+        "secret",
+        &History::default(),
+        &test_prompt(PromptKind::UserRequest, "question"),
+        &CancellationToken::new(),
+    )
+    .await;
     server.abort();
     assert!(
         matches!(result, Err(TurnError::Failed(message)) if message.contains("still truncated"))
@@ -407,16 +428,16 @@ async fn should_request_final_answer_when_individual_tool_budget_is_exhausted() 
         summary_response("Answer with limitations."),
     ])
     .await;
-    let result = runtime
-        .run_turn_with_key(
-            &compaction_configuration(url),
-            "secret",
-            &History::default(),
-            &test_prompt(PromptKind::UserRequest, "question"),
-            &CancellationToken::new(),
-        )
-        .await
-        .unwrap();
+    let result = run_turn_with_key(
+        &runtime,
+        &compaction_configuration(url),
+        "secret",
+        &History::default(),
+        &test_prompt(PromptKind::UserRequest, "question"),
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
     let _ = requests.recv().await.unwrap();
     let (_, _, _, finalization) = requests.recv().await.unwrap();
     server.abort();
@@ -429,15 +450,15 @@ async fn should_request_final_answer_when_individual_tool_budget_is_exhausted() 
 async fn should_stop_when_provider_ignores_tools_disabled_finalization() {
     let runtime = make_test_runtime();
     let (url, requests, server) = start_mock_provider(vec![tool_budget_response()]).await;
-    let result = runtime
-        .run_turn_with_key(
-            &compaction_configuration(url),
-            "secret",
-            &History::default(),
-            &test_prompt(PromptKind::UserRequest, "question"),
-            &CancellationToken::new(),
-        )
-        .await;
+    let result = run_turn_with_key(
+        &runtime,
+        &compaction_configuration(url),
+        "secret",
+        &History::default(),
+        &test_prompt(PromptKind::UserRequest, "question"),
+        &CancellationToken::new(),
+    )
+    .await;
     server.abort();
     assert!(
         matches!(result, Err(TurnError::Failed(message)) if message.contains("continued requesting tools"))
@@ -456,16 +477,16 @@ async fn should_retry_same_provider_request_once_when_service_is_temporarily_una
         (StatusCode::OK, summary_response("Recovered.")),
     ])
     .await;
-    let result = runtime
-        .run_turn_with_key(
-            &compaction_configuration(url),
-            "secret",
-            &History::default(),
-            &test_prompt(PromptKind::UserRequest, "question"),
-            &CancellationToken::new(),
-        )
-        .await
-        .unwrap();
+    let result = run_turn_with_key(
+        &runtime,
+        &compaction_configuration(url),
+        "secret",
+        &History::default(),
+        &test_prompt(PromptKind::UserRequest, "question"),
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
     let first = requests.recv().await.unwrap().3;
     let second = requests.recv().await.unwrap().3;
     server.abort();
@@ -481,15 +502,15 @@ async fn should_not_retry_when_provider_rejects_authentication() {
         json!({"error": {"message": "bad key"}}),
     )])
     .await;
-    let result = runtime
-        .run_turn_with_key(
-            &compaction_configuration(url),
-            "secret",
-            &History::default(),
-            &test_prompt(PromptKind::UserRequest, "question"),
-            &CancellationToken::new(),
-        )
-        .await;
+    let result = run_turn_with_key(
+        &runtime,
+        &compaction_configuration(url),
+        "secret",
+        &History::default(),
+        &test_prompt(PromptKind::UserRequest, "question"),
+        &CancellationToken::new(),
+    )
+    .await;
     server.abort();
     assert!(matches!(result, Err(TurnError::Failed(_))));
     assert_eq!(requests.len(), 1);
@@ -512,16 +533,16 @@ async fn should_retain_tool_context_without_replaying_tools_when_a_later_request
         (StatusCode::OK, summary_response("Recovered with evidence.")),
     ])
     .await;
-    let result = runtime
-        .run_turn_with_key(
-            &compaction_configuration(url),
-            "secret",
-            &History::default(),
-            &test_prompt(PromptKind::UserRequest, "question"),
-            &CancellationToken::new(),
-        )
-        .await
-        .unwrap();
+    let result = run_turn_with_key(
+        &runtime,
+        &compaction_configuration(url),
+        "secret",
+        &History::default(),
+        &test_prompt(PromptKind::UserRequest, "question"),
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
     let _ = requests.recv().await.unwrap();
     let second = requests.recv().await.unwrap().3;
     let third = requests.recv().await.unwrap().3;
@@ -541,15 +562,15 @@ async fn should_not_commit_visible_text_when_provider_filters_the_response() {
     let mut response = summary_response("Partially filtered text.");
     response["choices"][0]["finish_reason"] = json!("content_filter");
     let (url, requests, server) = start_mock_provider(vec![response]).await;
-    let result = runtime
-        .run_turn_with_key(
-            &compaction_configuration(url),
-            "secret",
-            &History::default(),
-            &test_prompt(PromptKind::UserRequest, "question"),
-            &CancellationToken::new(),
-        )
-        .await;
+    let result = run_turn_with_key(
+        &runtime,
+        &compaction_configuration(url),
+        "secret",
+        &History::default(),
+        &test_prompt(PromptKind::UserRequest, "question"),
+        &CancellationToken::new(),
+    )
+    .await;
     server.abort();
     assert!(matches!(result, Err(TurnError::Failed(message)) if message.contains("filtered")));
     assert_eq!(requests.len(), 1);
@@ -566,16 +587,16 @@ async fn should_stop_after_one_transient_retry_when_provider_keeps_failing() {
         json!({"error": {"message": "try later"}}),
     )])
     .await;
-    let result = runtime
-        .run_turn_with_key(
-            &compaction_configuration(url),
-            "secret",
-            &History::default(),
-            &test_prompt(PromptKind::UserRequest, "question"),
-            &CancellationToken::new(),
-        )
-        .with_subscriber(tracing_subscriber::registry().with(capture.clone()))
-        .await;
+    let result = run_turn_with_key(
+        &runtime,
+        &compaction_configuration(url),
+        "secret",
+        &History::default(),
+        &test_prompt(PromptKind::UserRequest, "question"),
+        &CancellationToken::new(),
+    )
+    .with_subscriber(tracing_subscriber::registry().with(capture.clone()))
+    .await;
     server.abort();
     assert!(matches!(result, Err(TurnError::Failed(_))));
     assert_eq!(requests.len(), 2);
@@ -603,7 +624,14 @@ async fn should_cancel_without_retrying_when_cancellation_arrives_during_transie
     let history = History::default();
     let prompt = test_prompt(PromptKind::UserRequest, "question");
     let cancel = CancellationToken::new();
-    let turn = runtime.run_turn_with_key(&configuration, "secret", &history, &prompt, &cancel);
+    let turn = run_turn_with_key(
+        &runtime,
+        &configuration,
+        "secret",
+        &history,
+        &prompt,
+        &cancel,
+    );
     tokio::pin!(turn);
     tokio::select! {
         result = &mut turn => panic!("Turn finished before cancellation: {result:?}"),
@@ -632,16 +660,16 @@ async fn should_send_silence_protocol_when_running_an_automatic_turn() {
     configuration.url = url;
     configuration.persona_text = "Custom Persona instructions.".to_owned();
 
-    runtime
-        .run_turn_with_key(
-            &configuration,
-            "test-secret",
-            &History::default(),
-            &test_prompt(PromptKind::Automated, "periodic"),
-            &CancellationToken::new(),
-        )
-        .await
-        .unwrap();
+    run_turn_with_key(
+        &runtime,
+        &configuration,
+        "test-secret",
+        &History::default(),
+        &test_prompt(PromptKind::Automated, "periodic"),
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
     let (_, _, _, request) = requests.recv().await.unwrap();
     server.abort();
 
@@ -708,7 +736,7 @@ fn should_include_game_time_and_check_in_instructions_without_reports() {
 
 #[test]
 fn should_include_and_account_for_player_notes_in_the_prompt() {
-    let notes = Notes::from_records(vec![Note::new(
+    let notes = crate::notes::tests::from_records(vec![Note::new(
         "n1".to_owned(),
         "Solon Memorial Metalworks".to_owned(),
         NoteSource::Player,
@@ -741,7 +769,7 @@ async fn should_identify_notes_as_application_context_when_sending_a_player_requ
     let (url, mut requests, server) = start_mock_provider(vec![summary_response("Answer.")]).await;
     let mut configuration = prompt_configuration();
     configuration.url = url;
-    let notes = Notes::from_records(vec![Note::new(
+    let notes = crate::notes::tests::from_records(vec![Note::new(
         "n1".to_owned(),
         "Remember the metalworks".to_owned(),
         NoteSource::Player,
@@ -761,16 +789,16 @@ async fn should_identify_notes_as_application_context_when_sending_a_player_requ
     )
     .unwrap();
 
-    runtime
-        .run_turn_with_key(
-            &configuration,
-            "test-secret",
-            &History::default(),
-            &prompt,
-            &CancellationToken::new(),
-        )
-        .await
-        .unwrap();
+    run_turn_with_key(
+        &runtime,
+        &configuration,
+        "test-secret",
+        &History::default(),
+        &prompt,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
     let (_, _, _, request) = requests.recv().await.unwrap();
     server.abort();
 
@@ -803,7 +831,7 @@ fn should_include_mandatory_rules_when_persona_instructions_are_customized() {
 
 #[test]
 fn should_indicate_omitted_notes_when_a_note_exceeds_the_context_budget() {
-    let notes = Notes::from_records(vec![Note::new(
+    let notes = crate::notes::tests::from_records(vec![Note::new(
         "n1".to_owned(),
         "unusual text ".repeat(1000),
         NoteSource::Player,
@@ -977,7 +1005,7 @@ fn should_round_trip_notes_and_the_next_note_id_in_snapshot_version_two() {
     );
     let state = PersistedChatState {
         history,
-        notes: Notes::from_records(vec![Note::new(
+        notes: crate::notes::tests::from_records(vec![Note::new(
             "n12".to_owned(),
             "Finish the west wall.".to_owned(),
             NoteSource::Player,
@@ -1055,7 +1083,7 @@ fn should_load_legacy_snapshot_with_site_id_and_omit_it_when_saving() {
 fn should_reject_a_snapshot_whose_next_note_id_would_reuse_an_existing_id() {
     let state = PersistedChatState {
         history: History::default(),
-        notes: Notes::from_records(vec![Note::new(
+        notes: crate::notes::tests::from_records(vec![Note::new(
             "n7".to_owned(),
             "text".to_owned(),
             NoteSource::Player,
@@ -1250,15 +1278,15 @@ async fn a_cancelled_turn_sends_nothing_and_reports_cancellation() {
     let cancel = CancellationToken::new();
     cancel.cancel();
 
-    let result = runtime
-        .run_turn_with_key(
-            &configuration,
-            "test-secret",
-            &History::default(),
-            &prompt,
-            &cancel,
-        )
-        .await;
+    let result = run_turn_with_key(
+        &runtime,
+        &configuration,
+        "test-secret",
+        &History::default(),
+        &prompt,
+        &cancel,
+    )
+    .await;
     let request_sent = requests.try_recv().is_ok();
     server.abort();
 
@@ -1303,7 +1331,8 @@ async fn cancelling_while_waiting_for_the_provider_ends_the_turn() {
 
     let result = tokio::time::timeout(
         std::time::Duration::from_secs(10),
-        runtime.run_turn_with_key(
+        run_turn_with_key(
+            &runtime,
             &configuration,
             "test-secret",
             &History::default(),
@@ -1393,15 +1422,15 @@ async fn should_record_provider_usage_before_a_later_request_is_cancelled() {
     .unwrap();
     let cancel = CancellationToken::new();
     let mut turn = Box::pin(
-        runtime
-            .run_turn_with_key(
-                &configuration,
-                "test-secret",
-                &previous_history,
-                &prompt,
-                &cancel,
-            )
-            .with_subscriber(subscriber),
+        run_turn_with_key(
+            &runtime,
+            &configuration,
+            "test-secret",
+            &previous_history,
+            &prompt,
+            &cancel,
+        )
+        .with_subscriber(subscriber),
     );
 
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
@@ -1745,16 +1774,16 @@ async fn should_use_configured_anthropic_route_for_a_deepseek_model() {
     configuration.interaction_method = genai::adapter::AdapterKind::Anthropic;
     configuration.model_id = "deepseek-flash".to_owned();
     configuration.url = url;
-    let output = make_test_runtime()
-        .run_turn_with_key(
-            &configuration,
-            "test-secret",
-            &History::default(),
-            &test_prompt(PromptKind::UserRequest, "Hello"),
-            &CancellationToken::new(),
-        )
-        .await
-        .unwrap();
+    let output = run_turn_with_key(
+        &make_test_runtime(),
+        &configuration,
+        "test-secret",
+        &History::default(),
+        &test_prompt(PromptKind::UserRequest, "Hello"),
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
     let (path, header, _, body) = requests.recv().await.unwrap();
     server.abort();
 
@@ -1887,17 +1916,17 @@ async fn genai_dispatches_to_each_configured_protocol_and_url() {
             max_output_tokens: crate::ai_config::DEFAULT_MAX_OUTPUT_TOKENS,
             reasoning_mode: crate::ai_config::ReasoningMode::Default,
         };
-        let result = runtime
-            .run_turn_with_key(
-                &configuration,
-                "test-secret",
-                &History::default(),
-                &prompt,
-                &CancellationToken::new(),
-            )
-            .with_subscriber(subscriber)
-            .await
-            .unwrap();
+        let result = run_turn_with_key(
+            &runtime,
+            &configuration,
+            "test-secret",
+            &History::default(),
+            &prompt,
+            &CancellationToken::new(),
+        )
+        .with_subscriber(subscriber)
+        .await
+        .unwrap();
         let (path, auth_header, authorization, request_body) = requests.recv().await.unwrap();
         server.abort();
 
@@ -1970,16 +1999,16 @@ async fn anthropic_tool_results_share_one_message() {
         notes_context: String::new(),
     };
 
-    let result = runtime
-        .run_turn_with_key(
-            &configuration,
-            "test-secret",
-            &History::default(),
-            &prompt,
-            &CancellationToken::new(),
-        )
-        .await
-        .unwrap();
+    let result = run_turn_with_key(
+        &runtime,
+        &configuration,
+        "test-secret",
+        &History::default(),
+        &prompt,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
     let _ = requests.recv().await.unwrap();
     let (_, _, _, second_request) = requests.recv().await.unwrap();
     server.abort();
@@ -2052,16 +2081,16 @@ async fn genai_tool_calls_are_dispatched_and_returned_to_the_model() {
         notes_context: String::new(),
     };
 
-    let result = runtime
-        .run_turn_with_key(
-            &configuration,
-            "test-secret",
-            &History::default(),
-            &prompt,
-            &CancellationToken::new(),
-        )
-        .await
-        .unwrap();
+    let result = run_turn_with_key(
+        &runtime,
+        &configuration,
+        "test-secret",
+        &History::default(),
+        &prompt,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
     let _ = requests.recv().await.unwrap();
     let (_, _, _, second_request) = requests.recv().await.unwrap();
     server.abort();
@@ -2117,16 +2146,16 @@ async fn oversized_tool_results_should_be_reported_without_blocking_the_turn() {
     configuration.max_output_tokens = 1;
     let prompt = test_prompt(PromptKind::UserRequest, "Use a tool.");
 
-    let result = runtime
-        .run_turn_with_key(
-            &configuration,
-            "test-secret",
-            &History::default(),
-            &prompt,
-            &CancellationToken::new(),
-        )
-        .await
-        .unwrap();
+    let result = run_turn_with_key(
+        &runtime,
+        &configuration,
+        "test-secret",
+        &History::default(),
+        &prompt,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
     let _ = requests.recv().await.unwrap();
     let (_, _, _, second_request) = requests.recv().await.unwrap();
     assert_eq!(result.answer, "Answered with available context.");
@@ -2169,16 +2198,16 @@ async fn max_tokens_without_text_should_retry_once_without_tools() {
     configuration.interaction_method = genai::adapter::AdapterKind::OpenAIResp;
     let prompt = test_prompt(PromptKind::UserRequest, "answer");
 
-    let result = runtime
-        .run_turn_with_key(
-            &configuration,
-            "test-secret",
-            &History::default(),
-            &prompt,
-            &CancellationToken::new(),
-        )
-        .await
-        .unwrap();
+    let result = run_turn_with_key(
+        &runtime,
+        &configuration,
+        "test-secret",
+        &History::default(),
+        &prompt,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
     let _ = requests.recv().await.unwrap();
     let (_, _, _, recovery_request) = requests.recv().await.unwrap();
     server.abort();
@@ -2440,16 +2469,16 @@ async fn normal_turn_should_send_configured_reasoning_effort() {
     configuration.reasoning_mode = crate::ai_config::ReasoningMode::Medium;
     let prompt = test_prompt(PromptKind::UserRequest, "hello");
 
-    let _ = runtime
-        .run_turn_with_key(
-            &configuration,
-            "test-secret",
-            &History::default(),
-            &prompt,
-            &CancellationToken::new(),
-        )
-        .await
-        .unwrap();
+    let _ = run_turn_with_key(
+        &runtime,
+        &configuration,
+        "test-secret",
+        &History::default(),
+        &prompt,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
     let (_, _, _, request_body) = requests.recv().await.unwrap();
     server.abort();
 
@@ -2733,16 +2762,16 @@ async fn a_turns_request_includes_the_history_summary() {
         History::with_test_summary("Therapy Squad is not for combat.", &History::default());
     let prompt = test_prompt(PromptKind::UserRequest, "Do you remember?");
 
-    let _ = runtime
-        .run_turn_with_key(
-            &configuration,
-            "test-secret",
-            &history,
-            &prompt,
-            &CancellationToken::new(),
-        )
-        .await
-        .unwrap();
+    let _ = run_turn_with_key(
+        &runtime,
+        &configuration,
+        "test-secret",
+        &history,
+        &prompt,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
     let (_, _, _, request_body) = requests.recv().await.unwrap();
     server.abort();
 

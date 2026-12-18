@@ -1313,27 +1313,6 @@ impl AiRuntime {
         .await
     }
 
-    #[cfg(test)]
-    async fn run_turn_with_key(
-        &self,
-        configuration: &AiConfiguration,
-        key: &str,
-        history: &History,
-        prompt: &Prompt,
-        cancel: &CancellationToken,
-    ) -> Result<TurnOutput, TurnError> {
-        self.run_turn_with_workspace(
-            configuration,
-            key,
-            history,
-            prompt,
-            cancel,
-            None,
-            AnnouncementCursors::default(),
-        )
-        .await
-    }
-
     #[allow(clippy::too_many_arguments)]
     async fn run_turn_with_workspace(
         &self,
