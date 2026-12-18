@@ -91,7 +91,7 @@ document.addEventListener("htmx:after:swap", (event) => {
   if (!(row instanceof Element) || !row.matches("tr.model-profile-row, tr.model-create-row")) {
     return;
   }
-  row.querySelector(".model-form [name=account_id], .model-form [name=name], .model-row-actions button, button")?.focus();
+  row.querySelector(".row-disclosure, .model-form [name=account_id], .model-form [name=name], button")?.focus();
 });
 
 function loadProviders() {

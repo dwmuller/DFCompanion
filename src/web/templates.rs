@@ -999,6 +999,17 @@ mod test {
     }
 
     #[test]
+    fn should_render_model_disclosure_for_collapsed_and_expanded_rows() {
+        let closed = render_configuration_summary(&item("edit-id", "My config", false)).unwrap();
+        let open = render_edit_form(&editable_configuration(), "Account", "").unwrap();
+
+        assert!(closed.contains("class=\"row-disclosure\" aria-expanded=\"false\""));
+        assert!(open.contains("class=\"row-disclosure\" aria-expanded=\"true\" data-editor-close"));
+        assert!(!closed.contains("View / edit"));
+        assert!(!open.contains("View / edit"));
+    }
+
+    #[test]
     fn should_show_key_actions_for_the_saved_state_without_a_model_shortcut() {
         let mut account = AccountListItem {
             id: "account-1".to_owned(),
@@ -1189,6 +1200,8 @@ mod test {
         assert!(rendered.contains("This fortress references a Persona that no longer exists"));
         assert!(rendered.contains("Use global Persona"));
         assert!(rendered.contains("Chronicler"));
+        assert!(rendered.contains("<summary class=\"row-disclosure\">Chronicler</summary>"));
+        assert!(!rendered.contains("View / edit"));
     }
 
     #[test]

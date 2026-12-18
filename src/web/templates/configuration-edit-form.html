@@ -1,5 +1,5 @@
 <tr id="configuration-{{ values.id }}" class="model-profile-row model-expanded-row" data-editor>
-  <td colspan="4">
+  <td colspan="3">
   <form
     class="model-form"
     data-configuration-form
@@ -10,7 +10,9 @@
     hx-swap="outerHTML"
     hx-disable="#configuration-{{ values.id }} button">
 
-    <h3>{{ values.name }}</h3>
+    <h3><button type="button" class="row-disclosure" aria-expanded="true" data-editor-close
+      hx-get="/fragments/ai-configurations/{{ values.id }}/closed"
+      hx-target="#configuration-{{ values.id }}" hx-swap="outerHTML">{{ values.name }}</button></h3>
     <p id="{{ values.id }}-configuration-form-error" role="alert">{{ error }}</p>
     <div class="model-field-grid">
       {% include "configuration-name-field.html" %}

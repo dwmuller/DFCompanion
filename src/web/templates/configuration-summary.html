@@ -1,15 +1,9 @@
 <tr id="configuration-{{ configuration.id }}" class="model-profile-row">
-  <th scope="row" class="model-profile-name">{{ configuration.name }}</th>
+  <th scope="row">
+    <button type="button" class="row-disclosure" aria-expanded="false"
+      hx-get="/fragments/ai-configurations/{{ configuration.id }}"
+      hx-target="#configuration-{{ configuration.id }}" hx-swap="outerHTML">{{ configuration.name }}</button>
+  </th>
   <td><a href="/ai-accounts">{{ configuration.account_name }}</a><span class="model-secondary">{{ configuration.interaction_method }}</span></td>
   <td><code>{{ configuration.model_id }}</code></td>
-  <td class="model-row-actions">
-  <button
-    type="button"
-    hx-get="/fragments/ai-configurations/{{ configuration.id }}"
-    hx-target="#configuration-{{ configuration.id }}"
-    hx-swap="outerHTML"
-    aria-label="View and edit {{ configuration.name }}">
-    View / edit
-  </button>
-  </td>
 </tr>

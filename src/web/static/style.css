@@ -757,8 +757,44 @@ body > section {
   margin-top: 0.25rem;
 }
 
-.model-row-actions {
-  white-space: nowrap;
+.row-disclosure {
+  align-items: center;
+  color: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 650;
+  gap: 0.65rem;
+  max-width: 100%;
+  min-height: 1.5rem;
+  text-align: left;
+}
+
+button.row-disclosure {
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+
+.row-disclosure::before {
+  border-bottom: 2px solid currentColor;
+  border-right: 2px solid currentColor;
+  box-sizing: border-box;
+  content: "";
+  flex: 0 0 0.45rem;
+  height: 0.45rem;
+  transform: rotate(-45deg);
+}
+
+.row-disclosure[aria-expanded="true"]::before,
+details[open] > summary.row-disclosure::before {
+  transform: rotate(45deg);
+}
+
+.row-disclosure:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
 }
 
 .model-table button {
@@ -793,22 +829,23 @@ body > section {
 
 .persona-row summary {
   cursor: pointer;
+  display: flex;
+  list-style: none;
   padding: 0.65rem 0.75rem;
 }
 
-.persona-action,
+.persona-row summary::-webkit-details-marker {
+  display: none;
+}
+
+.persona-builtin-name {
+  padding-left: 1.1rem;
+}
+
 .persona-builtin {
   float: right;
   font-size: 0.875rem;
   margin-left: 1rem;
-}
-
-.persona-action::after {
-  content: "View / edit";
-}
-
-.persona-row details[open] .persona-action {
-  display: none;
 }
 
 .persona-editor {
@@ -879,7 +916,7 @@ body > section {
 }
 
 .model-expanded-row > td {
-  padding: 1rem;
+  padding: 1rem 0.75rem;
 }
 
 .model-form,

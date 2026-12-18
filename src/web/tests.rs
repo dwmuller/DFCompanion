@@ -334,11 +334,12 @@ async fn should_render_account_editor_and_closed_row_independently() {
             "https://example.com/",
         )
         .unwrap();
-    for (suffix, expected) in [
-        ("", format!("id=\"account-discovery-{id}\"")),
+    for (suffix, expected, expanded) in [
+        ("", format!("id=\"account-discovery-{id}\""), "true"),
         (
             "/closed",
             format!("id=\"account-{id}\" class=\"account-row\""),
+            "false",
         ),
     ] {
         let response = router(app.clone())
@@ -360,6 +361,13 @@ async fn should_render_account_editor_and_closed_row_independently() {
         )
         .unwrap();
         assert!(html.contains(&expected));
+        assert!(html.contains(&format!(
+            "class=\"row-disclosure\" aria-expanded=\"{expanded}\""
+        )));
+        assert!(!html.contains("View / edit"));
+        if expanded == "true" {
+            assert!(html.contains("aria-expanded=\"true\" data-editor-close"));
+        }
     }
 }
 

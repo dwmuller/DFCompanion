@@ -84,13 +84,13 @@
               {% for persona in personas %}
                 {% if persona.built_in %}
                   <tr>
-                    <td><span class="model-profile-name">{{ persona.name }}</span> <span class="persona-builtin">Built-in</span></td>
+                    <td><span class="model-profile-name persona-builtin-name">{{ persona.name }}</span> <span class="persona-builtin">Built-in</span></td>
                   </tr>
                 {% else %}
                   <tr class="persona-row">
                     <td>
                       <details data-editor{% if open_persona_id == Some(persona.id.as_str()) %} open{% endif %}>
-                        <summary><span class="model-profile-name">{{ persona.name }}</span> <span class="persona-action" aria-hidden="true"></span></summary>
+                        <summary class="row-disclosure">{{ persona.name }}</summary>
                         <div class="persona-editor">
                           <form class="model-form" data-editor-form id="persona-form-{{ persona.id }}"
                             method="post"

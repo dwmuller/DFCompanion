@@ -1,11 +1,10 @@
 <tr id="account-{{ account.id }}" class="account-row">
-  <th scope="row" class="model-profile-name">{{ account.name }}</th>
+  <th scope="row">
+    <button type="button" class="row-disclosure" aria-expanded="false"
+      hx-get="/fragments/ai-accounts/{{ account.id }}"
+      hx-target="#account-{{ account.id }}" hx-swap="outerHTML">{{ account.name }}</button>
+  </th>
   <td>{{ account.interaction_label }}</td>
   <td>{{ account.profile_count }}</td>
   <td>{% if account.api_key_saved %}Saved{% else %}Not saved{% endif %}</td>
-  <td class="model-row-actions">
-    <button type="button" hx-get="/fragments/ai-accounts/{{ account.id }}"
-      hx-target="#account-{{ account.id }}" hx-swap="outerHTML"
-      aria-label="View and edit {{ account.name }}">View / edit</button>
-  </td>
 </tr>
