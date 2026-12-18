@@ -1582,7 +1582,7 @@ fn should_include_knowledge_changes_as_reference_data_in_automatic_prompt() {
     assert_eq!(prompt.kind, PromptKind::Automated);
     assert!(prompt.content.contains("\"kind\":\"knowledge_update\""));
     assert!(prompt.content.contains("\"id\":\"reference\""));
-    assert!(prompt.content.contains(KNOWLEDGE_UPDATE_PROMPT));   
+    assert!(prompt.content.contains(KNOWLEDGE_UPDATE_PROMPT));
     assert!(!prompt.content.contains("Article text"));
 }
 
