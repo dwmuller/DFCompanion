@@ -295,7 +295,40 @@ struct IndexTemplate<'a> {
 struct CheckinControlTemplate<'a> {
     session_id: &'a str,
     enabled: bool,
+    event_enabled: bool,
     available: bool,
+}
+
+#[derive(Template)]
+#[template(path = "fortress-settings.html")]
+struct FortressSettingsTemplate<'a> {
+    session_id: &'a str,
+    personas: &'a [PersonaSummary],
+    selected_id: &'a str,
+    global_name: String,
+    missing: bool,
+    enabled: bool,
+    event_enabled: bool,
+}
+
+pub(super) fn render_fortress_settings(
+    personas: &[PersonaSummary],
+    global_id: Option<&str>,
+    lifecycle: &LifecycleStatus,
+    settings: &crate::app::ActiveCheckinSettings,
+) -> Result<String, RenderError> {
+    let persona = PersonaSelectorView::new(personas, global_id, lifecycle, "");
+    Ok(FortressSettingsTemplate {
+        session_id: &settings.session_id,
+        personas,
+        selected_id: persona.selected_id,
+        global_name: persona.global_name,
+        missing: !persona.selected_id.is_empty()
+            && !personas.iter().any(|item| item.id == persona.selected_id),
+        enabled: settings.settings.interval.is_some(),
+        event_enabled: settings.settings.event_turns,
+    }
+    .render()?)
 }
 
 pub(super) fn render_checkin_control(
@@ -304,6 +337,7 @@ pub(super) fn render_checkin_control(
     Ok(CheckinControlTemplate {
         session_id: settings.map_or("", |active| active.session_id.as_str()),
         enabled: settings.is_some_and(|active| active.settings.interval.is_some()),
+        event_enabled: settings.is_some_and(|active| active.settings.event_turns),
         available: settings.is_some(),
     }
     .render()?)
@@ -380,6 +414,7 @@ pub struct LifecycleStateView {
     label: String,
     detail: Option<String>,
     accessible_description: String,
+    session_id: String,
 }
 
 impl LifecycleStateView {
@@ -428,6 +463,11 @@ impl LifecycleStateView {
             label: label.to_owned(),
             detail,
             accessible_description,
+            session_id: if status.state == LifecycleState::MapLoaded {
+                status.session_id.clone().unwrap_or_default()
+            } else {
+                String::new()
+            },
         }
     }
 }
@@ -476,26 +516,21 @@ struct NavigationPersonasTemplate<'a> {
     selected_id: &'a str,
     global_name: &'a str,
     fortress: bool,
+    session_id: &'a str,
     error: &'a str,
-}
-
-#[derive(Template)]
-#[template(path = "global-persona-options.html")]
-struct GlobalPersonaOptionsTemplate<'a> {
-    personas: &'a [PersonaSummary],
-    global_id: &'a str,
 }
 
 #[derive(Template)]
 #[template(path = "ai-personas.html")]
 struct PersonasPageTemplate<'a> {
     personas: &'a [PersonaSummary],
-    global_id: &'a str,
-    fortress_persona_id: Option<&'a str>,
-    fortress_persona_missing: bool,
-    fortress_loaded: bool,
-    fortress_name: Option<&'a str>,
     open_persona_id: Option<&'a str>,
+    error: &'a str,
+}
+
+#[derive(Template)]
+#[template(path = "persona-create-error.html")]
+struct PersonaCreateErrorTemplate<'a> {
     error: &'a str,
 }
 
@@ -800,6 +835,7 @@ pub(super) fn render_navigation_personas(
         selected_id: global_id,
         global_name: "",
         fortress: false,
+        session_id: "",
         error,
     }
     .render()?)
@@ -817,43 +853,27 @@ pub(super) fn render_navigation_fortress_personas(
         selected_id: persona.selected_id,
         global_name: &persona.global_name,
         fortress: true,
+        session_id: lifecycle.session_id.as_deref().unwrap_or(""),
         error,
     }
     .render()?)
 }
 
-pub(super) fn render_global_persona_options(
+pub(super) fn render_personas_page(
     personas: &[PersonaSummary],
-    global_id: &str,
-) -> Result<String, RenderError> {
-    Ok(GlobalPersonaOptionsTemplate {
-        personas,
-        global_id,
-    }
-    .render()?)
-}
-
-pub fn render_personas_page(
-    personas: &[PersonaSummary],
-    global_id: &str,
-    fortress_persona_id: Option<&str>,
-    fortress_loaded: bool,
-    fortress_name: Option<&str>,
     open_persona_id: Option<&str>,
     error: &str,
 ) -> Result<String, RenderError> {
     Ok(PersonasPageTemplate {
         personas,
-        global_id,
-        fortress_persona_id,
-        fortress_persona_missing: fortress_persona_id
-            .is_some_and(|id| !personas.iter().any(|persona| persona.id == id)),
-        fortress_loaded,
-        fortress_name,
         open_persona_id,
         error,
     }
     .render()?)
+}
+
+pub(super) fn render_persona_create_error(error: &str) -> Result<String, RenderError> {
+    Ok(PersonaCreateErrorTemplate { error }.render()?)
 }
 
 pub fn render_account_summary(account: &AccountListItem) -> Result<String, RenderError> {
@@ -1025,6 +1045,8 @@ mod test {
             settings: crate::game_state::CheckinSettings {
                 interval: Some(2400),
                 revision: 3,
+                event_turns: false,
+                event_revision: 0,
             },
         };
         let enabled = render_checkin_control(Some(&settings)).unwrap();
@@ -1039,6 +1061,8 @@ mod test {
             settings: crate::game_state::CheckinSettings {
                 interval: None,
                 revision: 3,
+                event_turns: false,
+                event_revision: 0,
             },
         };
         let html = render_checkin_control(Some(&settings)).unwrap();
@@ -1239,7 +1263,7 @@ mod test {
     }
 
     #[test]
-    fn persona_page_should_explain_a_missing_fortress_persona() {
+    fn persona_page_should_list_only_editable_personas_and_offer_creation() {
         let personas = [
             PersonaSummary {
                 id: "builtin-default".to_owned(),
@@ -1255,25 +1279,24 @@ mod test {
             },
         ];
 
-        let rendered = render_personas_page(
-            &personas,
-            "builtin-default",
-            Some("deleted-persona"),
-            true,
-            Some("Bridgedmine"),
-            None,
-            "",
-        )
-        .unwrap();
+        let rendered = render_personas_page(&personas, None, "").unwrap();
 
         assert!(rendered.contains("name=\"persona_text\""));
         assert!(!rendered.contains("name=\"system_text\""));
         assert!(rendered.contains("hx-put=\"/ai-personas/persona-1\""));
-        assert!(rendered.contains("This fortress references a Persona that no longer exists"));
-        assert!(rendered.contains("Use global Persona"));
         assert!(rendered.contains("Chronicler"));
         assert!(rendered.contains("<summary class=\"row-disclosure\">Chronicler</summary>"));
-        assert!(!rendered.contains("View / edit"));
+        let main = rendered
+            .split("<main id=\"personas-page\">")
+            .nth(1)
+            .unwrap();
+        assert!(!main.contains("Global Persona</h3>"));
+        assert!(!main.contains("Fortress Persona</h3>"));
+        assert!(!main.contains("persona-builtin"));
+        assert!(
+            main.find("Chronicler</summary>").unwrap()
+                < main.find("Create new persona</summary>").unwrap()
+        );
     }
 
     #[test]
@@ -1353,16 +1376,7 @@ mod test {
             built_in: false,
         }];
 
-        let rendered = render_personas_page(
-            &personas,
-            "builtin-default",
-            None,
-            false,
-            None,
-            Some("persona-1"),
-            "",
-        )
-        .unwrap();
+        let rendered = render_personas_page(&personas, Some("persona-1"), "").unwrap();
 
         assert!(rendered.contains("<details data-editor open>"));
     }
@@ -1470,6 +1484,7 @@ mod test {
 
         assert!(rendered.contains("id=\"new-configuration\""));
         assert!(rendered.contains("Create new model profile"));
+        assert!(rendered.contains("class=\"row-disclosure\"\n    aria-expanded=\"false\""));
         assert!(rendered.contains("No model profiles yet."));
     }
 
@@ -1491,10 +1506,11 @@ mod test {
     }
 
     #[test]
-    fn should_link_to_account_key_management_from_model_list() {
+    fn should_show_account_without_linking_to_account_management_from_model_list() {
         let rendered = render_configurations_page(&[item("configuration-id", "Test", false)], None)
             .expect("page should render");
-        assert!(rendered.contains("href=\"/ai-accounts\""));
+        let main = rendered.split("<main>").nth(1).unwrap();
+        assert!(!main.contains("href=\"/ai-accounts\""));
     }
 
     #[test]
@@ -1546,9 +1562,9 @@ mod test {
     }
 
     #[test]
-    fn should_link_to_account_management_when_editing_a_model() {
+    fn should_show_account_without_linking_to_account_management_when_editing_a_model() {
         let rendered = render_edit_form(&editable_configuration(), "Account", "").unwrap();
-        assert!(rendered.contains("href=\"/ai-accounts\""));
+        assert!(!rendered.contains("href=\"/ai-accounts\""));
         assert!(rendered.contains("Account"));
         assert!(!rendered.contains("data-configuration-method"));
     }
@@ -1577,6 +1593,18 @@ mod test {
         let rendered = render_empty_create_form(&[], "Bad key").expect("form should render");
 
         assert!(rendered.contains("Bad key"));
+        assert!(rendered.contains("data-editor-form data-unsaved"));
+    }
+
+    #[test]
+    fn should_render_the_new_profile_as_an_expanded_guarded_row() {
+        let rendered = render_empty_create_form(&[], "").expect("form should render");
+
+        assert!(
+            rendered.contains("class=\"row-disclosure\" aria-expanded=\"true\" data-editor-close")
+        );
+        assert!(rendered.contains("data-editor-form"));
+        assert!(!rendered.contains("data-unsaved"));
     }
 
     #[test]

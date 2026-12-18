@@ -1,7 +1,8 @@
-<div id="new-account">
-  <details>
-    <summary>Add provider account</summary>
-    <form class="model-form" data-configuration-form hx-post="/fragments/ai-accounts" hx-target="#account-empty" hx-swap="beforebegin" hx-disable="find button">
+<tr id="new-account" class="persona-row">
+  <td colspan="4">
+  <details data-editor>
+    <summary class="row-disclosure">Add provider account</summary>
+    <form class="model-form persona-editor" data-editor-form data-configuration-form hx-post="/fragments/ai-accounts" hx-target="#account-empty" hx-swap="beforebegin" hx-disable="find button">
       <label for="new-provider-preset">Provider preset</label>
       <select id="new-provider-preset" data-configuration-provider>
         <option value="">Choose a provider preset</option>
@@ -25,6 +26,8 @@
       <p>Use HTTPS, or HTTP on localhost. Credentials cannot be included in the URL.</p>
       <p id="account-error-new" role="alert"></p>
       <button type="submit">Add account</button>
+      <button type="button" data-editor-close>Cancel</button>
     </form>
   </details>
-</div>
+  </td>
+</tr>

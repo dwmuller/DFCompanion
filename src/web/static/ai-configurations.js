@@ -1,8 +1,11 @@
 let providersPromise = null;
+let dismissManagementPopover;
+let dismissFortressSettings;
 
-function formHasChanges(form, includeConfirmations = false) {
+function formHasChanges(form, includeConfirmations = false, includeDisabled = false) {
+  if (form.hasAttribute("data-unsaved")) return true;
   return Array.from(form.elements).some((control) => {
-    if (!control.name || control.disabled ||
+    if (!control.name || (!includeDisabled && control.disabled) ||
         (!includeConfirmations && control.hasAttribute("data-ignore-dirty"))) {
       return false;
     }
@@ -19,6 +22,50 @@ function formHasChanges(form, includeConfirmations = false) {
     return false;
   });
 }
+
+function markFormSaved(form) {
+  for (const control of form.elements) {
+    if (control instanceof HTMLInputElement && ["checkbox", "radio"].includes(control.type)) {
+      control.defaultChecked = control.checked;
+    } else if (control instanceof HTMLSelectElement) {
+      const selected = control.value;
+      for (const option of control.options) option.defaultSelected = option.value === selected;
+      control.value = selected;
+    } else if (control instanceof HTMLTextAreaElement ||
+        control instanceof HTMLInputElement && !["hidden", "submit", "button"].includes(control.type)) {
+      control.defaultValue = control.value;
+    }
+  }
+}
+
+let focusBeforeOutsideClick = null;
+document.addEventListener("pointerdown", () => {
+  focusBeforeOutsideClick = document.activeElement;
+}, true);
+
+// Manual popovers are needed because native light-dismiss cannot be cancelled.
+document.addEventListener("click", (event) => {
+  const popover = document.querySelector("#management-popover:popover-open, #fortress-settings:popover-open");
+  if (!popover || popover.contains(event.target)) return;
+  const dismiss = popover.id === "management-popover" ? dismissManagementPopover : dismissFortressSettings;
+  if (dismiss && !dismiss(false)) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (popover.contains(focusBeforeOutsideClick)) focusBeforeOutsideClick.focus();
+  }
+}, true);
+
+window.addEventListener("beforeunload", (event) => {
+  const chatDraft = document.getElementById("message");
+  const openDialogs = document.querySelectorAll("#management-popover:popover-open, #fortress-settings:popover-open");
+  const dirtyDialog = Array.from(openDialogs).some((dialog) =>
+    dialog.getAttribute("aria-busy") === "true" ||
+    Array.from(dialog.querySelectorAll("form")).some((form) => formHasChanges(form, true, true)));
+  if (dirtyDialog || chatDraft?.value) {
+    event.preventDefault();
+    event.returnValue = "";
+  }
+});
 
 function updateEditors() {
   document.querySelectorAll("[data-editor]").forEach((editor) => {
@@ -80,6 +127,8 @@ document.addEventListener("htmx:after:swap", (event) => {
       target instanceof Element && target.closest(".account-table")) {
     if (target instanceof Element && target.matches("tr.account-row")) {
       target.querySelector("button")?.focus();
+    } else if (target instanceof Element && target.id === "account-empty") {
+      target.previousElementSibling?.querySelector("button")?.focus();
     } else if (target instanceof Element && target.matches(".account-section")) {
       target.querySelector("summary, button")?.focus();
     }
@@ -113,32 +162,32 @@ if (managementPopover) {
 
   function canDiscardManagementEdits() {
     return !Array.from(content.querySelectorAll("form"))
-      .some((form) => formHasChanges(form, true)) ||
+      .some((form) => formHasChanges(form, true, true)) ||
       window.confirm("Discard unsaved edits and close?");
   }
 
-  function closeManagement() {
-    if (!canDiscardManagementEdits()) return;
+  function closeManagement(restoreFocus = true) {
+    if (!canDiscardManagementEdits()) return false;
     htmx.trigger(closeButton, "htmx:abort");
     managementPopover.hidePopover();
     content.replaceChildren();
     status.textContent = "";
-    returnFocus?.focus();
+    if (restoreFocus) returnFocus?.focus();
+    return true;
   }
+  dismissManagementPopover = closeManagement;
 
   function openManagement(url, link) {
-    if (managementPopover.matches(":popover-open") && !canDiscardManagementEdits()) return;
-    if (!managementPopover.matches(":popover-open")) {
-      const trigger = link?.closest(".navigation-popover")
-        ? document.getElementById(activePopoverTrigger) || link
-        : link || document.querySelector(".site-name");
-      const menu = trigger?.closest(".navigation-menu");
-      const toggle = document.getElementById("navigation-toggle");
-      returnFocus = menu
-        ? (getComputedStyle(toggle).display === "none" ? menu.querySelector(":scope > summary") : toggle)
-        : trigger;
-      managementPopover.showPopover();
-    }
+    if (managementPopover.matches(":popover-open")) return;
+    const trigger = link?.closest(".navigation-popover")
+      ? document.getElementById(activePopoverTrigger) || link
+      : link || document.querySelector(".site-name");
+    const menu = trigger?.closest(".navigation-menu");
+    const toggle = document.getElementById("navigation-toggle");
+    returnFocus = menu
+      ? (getComputedStyle(toggle).display === "none" ? menu.querySelector(":scope > summary") : toggle)
+      : trigger;
+    managementPopover.showPopover();
     link?.closest(".navigation-popover")?.hidePopover();
     closeNavigation();
     pendingAccount = url.pathname === "/ai-accounts" ? url.searchParams.get("open") : null;
@@ -153,7 +202,7 @@ if (managementPopover) {
     });
   }
 
-  closeButton.addEventListener("click", closeManagement);
+  closeButton.addEventListener("click", () => closeManagement());
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || !managementPopover.matches(":popover-open") ||
         document.querySelector(":popover-open:not(#management-popover)")) return;
@@ -169,12 +218,6 @@ if (managementPopover) {
         link.target || link.hasAttribute("download")) return;
     const url = new URL(link.href);
     if (url.origin !== location.origin) return;
-    if (managementPopover.contains(link) && url.pathname === "/") {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      closeManagement();
-      return;
-    }
     const select = views[url.pathname];
     if (!select) return;
     event.preventDefault();
@@ -212,6 +255,9 @@ if (managementPopover) {
     }
     if (target?.id !== "personas-page" || event.detail.ctx.response.status >= 400 ||
         !managementPopover.contains(content.querySelector("#personas-page"))) return;
+    if (event.detail.ctx.sourceElement?.matches('form[action="/ai-personas"]')) {
+      content.querySelector("#new-persona summary")?.focus();
+    }
     htmx.ajax("GET", "/fragments/persona-selector", {
       source: personaSelector,
       target: personaSelector,

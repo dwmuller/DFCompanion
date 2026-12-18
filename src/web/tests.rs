@@ -91,6 +91,132 @@ async fn should_trace_accounts_page_and_nested_listing_with_request_context() {
 }
 
 #[tokio::test]
+async fn should_render_fortress_settings_outside_the_management_popover() {
+    let response = router(crate::app::tests::new_for_test())
+        .oneshot(
+            Request::builder()
+                .uri("/")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let html = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let document = scraper::Html::parse_document(std::str::from_utf8(&html).unwrap());
+    let selector = scraper::Selector::parse("body > #fortress-settings").unwrap();
+    assert_eq!(document.select(&selector).count(), 1);
+}
+
+fn fortress_settings_test_app() -> Arc<CompanionApp> {
+    let app = crate::app::tests::new_for_test();
+    crate::app::tests::load_fortress_for_test(
+        &app,
+        crate::game_state::LifecycleSnapshot {
+            world_loaded: true,
+            map_loaded: true,
+            fortress_name: "Test fortress".into(),
+            session_id: Some("a".into()),
+            fortress_persona_id: Some("builtin-default".into()),
+            checkin: Some(crate::game_state::CheckinSettings {
+                interval: Some(2400),
+                revision: 1,
+                event_turns: true,
+                event_revision: 1,
+            }),
+        },
+    );
+    app
+}
+
+#[tokio::test]
+async fn should_render_current_fortress_settings_as_editable_draft() {
+    let response = router(fortress_settings_test_app())
+        .oneshot(
+            Request::builder()
+                .uri("/fragments/fortress-settings")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let document = scraper::Html::parse_document(std::str::from_utf8(&body).unwrap());
+    for selector in [
+        "select[name=persona_id] option[value=builtin-default][selected]",
+        "input[name=event_turns][checked]",
+        "input[name=periodic_turns][checked]",
+    ] {
+        assert_eq!(
+            document
+                .select(&scraper::Selector::parse(selector).unwrap())
+                .count(),
+            1
+        );
+    }
+}
+
+#[tokio::test]
+async fn should_not_write_unchanged_fortress_settings() {
+    let response = router(fortress_settings_test_app())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/fortress-settings")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(
+                    "session_id=a&persona_id=builtin-default&event_turns=on&periodic_turns=on",
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn should_reject_fortress_settings_from_an_old_session() {
+    let response = router(fortress_settings_test_app())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/fortress-settings")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("session_id=b&persona_id=&event_turns=on"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn should_validate_the_persona_before_saving_other_fortress_settings() {
+    let response = router(fortress_settings_test_app())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/fortress-settings")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("session_id=a&persona_id=missing"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert!(String::from_utf8_lossy(&body).contains("Choose an existing Persona."));
+}
+
+#[tokio::test]
 async fn should_expose_shared_navigation_and_chat_controls_on_their_pages() {
     let app = crate::app::tests::new_for_test();
     for path in [
@@ -124,9 +250,18 @@ async fn should_expose_shared_navigation_and_chat_controls_on_their_pages() {
         assert!(html.contains("href=\"/ai-accounts\""), "{path}");
         assert!(html.contains("href=\"/ai-personas\""), "{path}");
         assert!(html.contains("href=\"/knowledge\""), "{path}");
+        assert!(
+            html.find("<summary>Settings</summary>").unwrap()
+                < html.find("<summary>Help</summary>").unwrap(),
+            "{path}"
+        );
+        assert!(!html.contains("<summary>Fortress</summary>"), "{path}");
         assert!(!html.contains("<summary>View</summary>"), "{path}");
         if path == "/" {
             assert!(html.contains("id=\"management-popover\""));
+            assert!(html.contains("id=\"fortress-settings\""));
+            assert!(html.contains("id=\"fortress-settings-content\""));
+            assert!(html.contains("id=\"fortress-settings-trigger\" class=\"navigation-menu-action\" type=\"button\" disabled"));
             assert!(html.contains("id=\"management-content\""));
             assert!(html.contains("/assets/ai-configurations.js"));
             assert_eq!(html.matches("hx-sse:connect=").count(), 1);
@@ -141,8 +276,8 @@ async fn should_expose_shared_navigation_and_chat_controls_on_their_pages() {
                 .unwrap();
             assert!(heading.contains("popovertarget=\"notification-filters\""));
             assert!(heading.contains("aria-label=\"Filter conversation messages\""));
+            assert!(!html.contains("<summary>Companion check-ins</summary>"));
             for id in [
-                "event-turns",
                 "checkin-control",
                 "show-status",
                 "show-diagnostic",
@@ -153,13 +288,45 @@ async fn should_expose_shared_navigation_and_chat_controls_on_their_pages() {
                 assert_eq!(html.matches(&format!("id=\"{id}\"")).count(), 1, "{id}");
             }
         } else {
-            assert!(html.contains("href=\"/#automatic-turns\""), "{path}");
+            assert!(!html.contains("href=\"/#fortress-settings\""), "{path}");
             assert!(
                 !html.contains("popovertarget=\"notification-filters\""),
                 "{path}"
             );
             assert!(!html.contains("id=\"event-turns\""), "{path}");
         }
+        assert!(!html.contains("Back to chat"), "{path}");
+    }
+}
+
+#[tokio::test]
+async fn should_label_management_lists_without_redundant_saved_headings() {
+    let app = crate::app::tests::new_for_test();
+    for (path, heading, title) in [
+        (
+            "/ai-configurations",
+            "config-list-heading",
+            "AI Model Profiles",
+        ),
+        ("/ai-accounts", "accounts-heading", "Provider Accounts"),
+        ("/ai-personas", "personas-heading", "Personas"),
+    ] {
+        let response = router(app.clone())
+            .oneshot(
+                Request::builder()
+                    .uri(path)
+                    .header(header::HOST, HTTP_HOST)
+                    .header("HX-Request", "true")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let html = String::from_utf8_lossy(&body);
+        assert!(html.contains(&format!("<h2 id=\"{heading}\">{title}</h2>")));
+        assert!(html.contains(&format!("aria-labelledby=\"{heading}\"")));
+        assert!(!html.contains(&format!("<h3 id=\"{heading}\">")));
     }
 }
 
@@ -389,7 +556,40 @@ async fn should_create_an_independent_account_via_http() {
     .unwrap();
     assert!(html.contains("Test account"));
     assert!(html.contains("hx-target=\"#new-account\" hx-swap=\"outerHTML\""));
+    assert!(html.contains("<tr id=\"new-account\""));
     assert!(html.contains("<tr id=\"account-"));
+}
+
+#[tokio::test]
+async fn should_keep_account_creation_after_saved_accounts_and_the_empty_marker() {
+    let app = crate::app::tests::new_for_test();
+    let id = app
+        .ai
+        .configurations
+        .create_account(
+            "Example",
+            genai::adapter::AdapterKind::OpenAI,
+            "https://example.com/",
+        )
+        .unwrap();
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .uri("/ai-accounts")
+                .header(header::HOST, HTTP_HOST)
+                .header("HX-Request", "true")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let html = String::from_utf8_lossy(&body);
+    let account = html.find(&format!("id=\"account-{id}\"")).unwrap();
+    let empty = html.find("id=\"account-empty\"").unwrap();
+    let create = html.find("<tr id=\"new-account\"").unwrap();
+    assert!(account < empty && empty < create);
+    assert!(html.contains("hx-target=\"#account-empty\" hx-swap=\"beforebegin\""));
 }
 
 #[tokio::test]
@@ -681,7 +881,7 @@ async fn should_select_global_persona_from_navigation_without_replacing_editors(
     .unwrap();
     assert!(html.contains("aria-label=\"Selected\">✓</span> Chronicler"));
     assert!(html.contains("hx-target=\"#persona-selector\""));
-    assert!(html.contains("hx-target=\"#global-persona\""));
+    assert!(!html.contains("hx-target=\"#global-persona\""));
     assert!(!html.contains("hx-target=\"#personas-page\""));
     assert_eq!(
         app.ai.configurations.list_personas().unwrap().1.as_deref(),
@@ -700,7 +900,7 @@ async fn should_show_none_and_reject_an_unknown_global_persona_in_navigation() {
                 .header(header::HOST, HTTP_HOST)
                 .header(header::ORIGIN, HTTP_ORIGIN)
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from("id=missing"))
+                .body(Body::from("id=missing&session_id=a"))
                 .unwrap(),
         )
         .await
@@ -785,7 +985,7 @@ async fn should_keep_fortress_persona_menu_open_when_selection_is_invalid() {
                 .header(header::HOST, HTTP_HOST)
                 .header(header::ORIGIN, HTTP_ORIGIN)
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from("id=missing"))
+                .body(Body::from("id=missing&session_id=a"))
                 .unwrap(),
         )
         .await
@@ -801,6 +1001,28 @@ async fn should_keep_fortress_persona_menu_open_when_selection_is_invalid() {
     assert!(html.contains("Choose an existing Persona."));
     assert!(html.contains("Use global Persona"));
     assert!(!html.contains("<hx-partial"));
+}
+
+#[tokio::test]
+async fn should_reject_fortress_persona_selection_from_an_old_session() {
+    let app = crate::app::tests::new_for_test();
+    app.update_lifecycle(true, true, Some("New fortress".into()), Some("b".into()));
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/fragments/ai-personas/fortress")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("id=&session_id=a"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert!(String::from_utf8_lossy(&body).contains("fortress changed"));
 }
 
 #[test]
@@ -945,6 +1167,32 @@ async fn should_create_a_persona_from_the_persona_text_form_field() {
     assert!(personas.iter().any(|persona| {
         persona.name == "Chronicler" && persona.persona_text == "Write as a careful chronicler."
     }));
+}
+
+#[tokio::test]
+async fn should_return_an_inline_error_without_replacing_a_persona_creation_draft() {
+    let app = crate::app::tests::new_for_test();
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/ai-personas")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header("HX-Request", "true")
+                .body(Body::from("name=+&persona_text=Keep+this+draft"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let html = String::from_utf8_lossy(&body);
+    assert!(html.contains("hx-target=\"#persona-create-error\""));
+    assert!(html.contains("Persona name must contain"));
+    assert!(!html.contains("<main"));
 }
 
 #[tokio::test]
@@ -1256,7 +1504,7 @@ async fn should_create_another_model_using_an_existing_account() {
     )
     .unwrap();
     assert!(html.contains("second-model"));
-    assert!(html.contains("href=\"/ai-accounts\">First</a>"));
+    assert!(html.contains("<td>First<span class=\"model-secondary\">"));
 }
 
 #[tokio::test]

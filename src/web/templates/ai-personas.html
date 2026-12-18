@@ -15,66 +15,12 @@
     <h1 class="visually-hidden">Personas</h1>
     <main id="personas-page">
       <header class="models-page-heading">
-        <h2>Personas</h2>
+        <h2 id="personas-heading">Personas</h2>
         <p>Personas are model-independent instructions. The built-in None option adds no Persona instructions and cannot be edited or deleted.</p>
-        <p><a href="/">Back to chat</a> · <a href="/ai-configurations">Manage AI models</a></p>
       </header>
       {% if !error.is_empty() %}<p role="alert">{{ error }}</p>{% endif %}
 
-      <section class="models-list">
-        <h3>Global Persona</h3>
-        <p>Used outside a loaded fortress and as the default in fortresses without an override.</p>
-        <form class="model-form"
-          method="post"
-          action="/ai-personas/global"
-          hx-post="/ai-personas/global"
-          hx-target="#personas-page"
-          hx-select="#personas-page"
-          hx-swap="outerHTML"
-          hx-disable="find button"
-          referrerpolicy="strict-origin">
-          <label for="global-persona">Selected Persona</label>
-          <select id="global-persona" name="id">
-            {% for persona in personas %}
-              <option value="{{ persona.id }}"{% if persona.id == global_id %} selected{% endif %}>{{ persona.display_name() }}</option>
-            {% endfor %}
-          </select>
-          <button type="submit">Save global Persona</button>
-        </form>
-      </section>
-
-      <section class="models-list">
-        <h3>Fortress Persona</h3>
-        {% if fortress_loaded %}
-          <p>Saved with the current fortress{% if let Some(name) = fortress_name %}: {{ name }}{% endif %}.</p>
-          {% if fortress_persona_missing %}
-            <p role="alert">This fortress references a Persona that no longer exists. Choose a replacement.</p>
-          {% endif %}
-          <form class="model-form"
-            method="post"
-            action="/ai-personas/fortress"
-            hx-post="/ai-personas/fortress"
-            hx-target="#personas-page"
-            hx-select="#personas-page"
-            hx-swap="outerHTML"
-            hx-disable="find button"
-            referrerpolicy="strict-origin">
-            <label for="fortress-persona">Persona for this fortress</label>
-            <select id="fortress-persona" name="id">
-              <option value=""{% if fortress_persona_id.is_none() %} selected{% endif %}>Use global Persona</option>
-              {% for persona in personas %}
-                <option value="{{ persona.id }}"{% if fortress_persona_id == Some(persona.id.as_str()) %} selected{% endif %}>{{ persona.display_name() }}</option>
-              {% endfor %}
-            </select>
-            <button type="submit">Save fortress Persona</button>
-          </form>
-        {% else %}
-          <p>Load a fortress to choose a fortress-specific Persona.</p>
-        {% endif %}
-      </section>
-
       <section class="models-list" aria-labelledby="personas-heading">
-        <h3 id="personas-heading">Saved Personas</h3>
         <p>Open multiple Personas to compare them. Submitting a form refreshes the page and discards unsaved edits.</p>
         <div class="model-table-scroll">
           <table class="model-table persona-table">
@@ -83,11 +29,7 @@
             </thead>
             <tbody>
               {% for persona in personas %}
-                {% if persona.built_in %}
-                  <tr>
-                    <td><span class="model-profile-name persona-builtin-name">{{ persona.name }}</span> <span class="persona-builtin">Built-in</span></td>
-                  </tr>
-                {% else %}
+                {% if !persona.built_in %}
                   <tr class="persona-row">
                     <td>
                       <details data-editor{% if open_persona_id == Some(persona.id.as_str()) %} open{% endif %}>
@@ -128,28 +70,34 @@
                   </tr>
                 {% endif %}
               {% endfor %}
+              <tr id="new-persona" class="persona-row">
+                <td>
+                  <details data-editor>
+                    <summary class="row-disclosure">Create new persona</summary>
+                    <form class="model-form persona-editor" data-editor-form
+                      method="post"
+                      action="/ai-personas"
+                      hx-post="/ai-personas"
+                      hx-target="#personas-page"
+                      hx-select="#personas-page"
+                      hx-swap="outerHTML swapEmpty:false"
+                      hx-disable="find button"
+                      referrerpolicy="strict-origin">
+                      <label for="new-persona-name">Name</label>
+                      <input type="text" id="new-persona-name" name="name" maxlength="128" aria-describedby="persona-create-error" required>
+                      <label for="new-persona-text">Persona instructions</label>
+                      <textarea id="new-persona-text" name="persona_text" maxlength="16384" aria-describedby="persona-create-error" required></textarea>
+                      <p id="persona-create-error" role="alert"></p>
+                      <button type="submit">Create Persona</button>
+                      <button type="button" data-editor-close>Cancel</button>
+                    </form>
+                  </details>
+                </td>
+              </tr>
             </tbody>
           </table>
         </div>
 
-        <div class="persona-create">
-          <h4>Create Persona</h4>
-          <form class="model-form"
-            method="post"
-            action="/ai-personas"
-            hx-post="/ai-personas"
-            hx-target="#personas-page"
-            hx-select="#personas-page"
-            hx-swap="outerHTML"
-            hx-disable="find button"
-            referrerpolicy="strict-origin">
-            <label for="new-persona-name">Name</label>
-            <input type="text" id="new-persona-name" name="name" maxlength="128" required>
-            <label for="new-persona-text">Persona instructions</label>
-            <textarea id="new-persona-text" name="persona_text" maxlength="16384" required></textarea>
-            <button type="submit">Create Persona</button>
-          </form>
-        </div>
       </section>
     </main>
   </body>

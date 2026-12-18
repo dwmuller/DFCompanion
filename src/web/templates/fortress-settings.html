@@ -1,0 +1,26 @@
+<form id="fortress-settings-form" hx-post="/api/fortress-settings" hx-swap="none" hx-sync="this:drop">
+  <input type="hidden" name="session_id" value="{{ session_id }}">
+  <label for="fortress-persona">Fortress Persona</label>
+  <select id="fortress-persona" name="persona_id" data-original="{{ selected_id }}">
+    <option value=""{% if selected_id == "" %} selected{% endif %}>Use global Persona ({{ global_name }})</option>
+    {% if missing %}<option value="{{ selected_id }}" selected>Unavailable Persona (choose a replacement)</option>{% endif %}
+    {% for item in personas %}
+    <option value="{{ item.id }}"{% if item.id == selected_id %} selected{% endif %}>{{ item.display_name() }}</option>
+    {% endfor %}
+  </select>
+  <h3>Companion check-ins</h3>
+  <div class="navigation-checkin">
+    <input type="checkbox" id="fortress-event-turns" name="event_turns"{% if event_enabled %} checked{% endif %}>
+    <label for="fortress-event-turns">Respond to urgent announcements</label>
+    <span class="model-help"><button class="model-help-button" type="button" popovertarget="fortress-event-help" aria-label="Help: urgent announcements">?</button>
+      <span class="model-help-popover" id="fortress-event-help" popover role="region" aria-label="Urgent announcements help" tabindex="-1" autofocus>The companion may respond to urgent announcements on its own. Responses use AI tokens. This setting is saved with the fortress.</span></span>
+  </div>
+  <div class="navigation-checkin">
+    <input type="checkbox" id="fortress-periodic-turns" name="periodic_turns"{% if enabled %} checked{% endif %}>
+    <label for="fortress-periodic-turns">Periodic check-ins</label>
+    <span class="model-help"><button class="model-help-button" type="button" popovertarget="fortress-periodic-help" aria-label="Help: periodic check-ins">?</button>
+      <span class="model-help-popover" id="fortress-periodic-help" popover role="region" aria-label="Periodic check-ins help" tabindex="-1" autofocus>Check in regularly in game time while the game runs. This setting is saved with the fortress and uses AI tokens. The companion beeps when it has something to say on its own.</span></span>
+  </div>
+  <p id="fortress-settings-error" role="alert"></p>
+  <p id="fortress-settings-status" role="status"></p>
+</form>

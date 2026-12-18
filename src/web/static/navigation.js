@@ -1,16 +1,167 @@
 const navigation = document.querySelector(".site-navigation");
 const lifecycle = document.getElementById("lifecycle-state");
-const fortressStatus = document.getElementById("navigation-fortress-state");
-if (lifecycle && fortressStatus) {
+const fortressSettings = document.getElementById("fortress-settings");
+const fortressTrigger = document.getElementById("fortress-settings-trigger");
+let fortressSession = "";
+let openedFortressSession = "";
+let fortressSaving = false;
+let fortressSaveAction = "";
+function focusSettingsMenu() {
+  const toggle = document.getElementById("navigation-toggle");
+  const target = getComputedStyle(toggle).display === "none"
+    ? navigation.querySelector(".navigation-menu > summary") : toggle;
+  target?.focus();
+}
+if (lifecycle && fortressSettings && fortressTrigger) {
+  const checkinControl = document.getElementById("checkin-control");
+  const closeFortressPopovers = () => {
+    document.getElementById("navigation-persona-popover")?.hidePopover();
+    fortressSettings.querySelectorAll(":popover-open").forEach((popover) => popover.hidePopover());
+  };
   const updateFortressStatus = () => {
-    fortressStatus.textContent = lifecycle.textContent.replace(/\s+/g, " ").trim();
+    const indicator = lifecycle.querySelector(".lifecycle-indicator");
+    fortressSession = indicator?.dataset.fortressSession || "";
+    const settingsSession = checkinControl.querySelector('input[name="session_id"]')?.value || "";
+    fortressTrigger.disabled = fortressSaving || !fortressSession || settingsSession !== fortressSession;
+    if (fortressSettings.matches(":popover-open") && fortressSession !== openedFortressSession) {
+      const form = document.getElementById("fortress-settings-form");
+      if (form && (fortressSaving || formHasChanges(form, true, true))) {
+        const error = document.getElementById("fortress-settings-error");
+        error.dataset.sessionChanged = "true";
+        error.textContent = "Fortress changed. These edits cannot be saved here; cancel and reopen settings." +
+          (error.dataset.saveError ? ` ${error.dataset.saveError}` : "");
+        document.getElementById("fortress-settings-apply").disabled = true;
+        document.getElementById("fortress-settings-ok").disabled = true;
+      } else {
+        fortressSettings.hidePopover();
+        closeFortressPopovers();
+        document.getElementById("chat-status").textContent = "Fortress changed; reopen Fortress settings.";
+        focusSettingsMenu();
+      }
+    } else {
+      const error = document.getElementById("fortress-settings-error");
+      if (error?.dataset.sessionChanged) {
+        delete error.dataset.sessionChanged;
+        error.textContent = error.dataset.saveError || "";
+        document.getElementById("fortress-settings-apply").disabled = fortressSaving;
+        document.getElementById("fortress-settings-ok").disabled = fortressSaving;
+      }
+    }
   };
   new MutationObserver(updateFortressStatus).observe(lifecycle, { childList: true, subtree: true, characterData: true });
+  new MutationObserver(updateFortressStatus).observe(checkinControl, { childList: true, subtree: true });
   updateFortressStatus();
+  fortressTrigger.addEventListener("click", () => {
+    openedFortressSession = fortressSession;
+    document.getElementById("fortress-settings-content").textContent = "Loading fortress settings...";
+    document.getElementById("fortress-settings-apply").disabled = true;
+    document.getElementById("fortress-settings-ok").disabled = true;
+    document.getElementById("fortress-settings-name").textContent =
+      lifecycle.querySelector(".lifecycle-detail")?.textContent || "Current fortress";
+    closeNavigation();
+    fortressSettings.showPopover();
+    document.getElementById("fortress-settings-heading").focus();
+  });
+  const closeFortressSettings = (restoreFocus = true) => {
+    if (fortressSaving) return false;
+    const form = document.getElementById("fortress-settings-form");
+    if (form && formHasChanges(form, true, true) &&
+        !confirm("Discard unsaved edits and close?")) return false;
+    htmx.trigger(fortressTrigger, "htmx:abort");
+    fortressSettings.hidePopover();
+    closeFortressPopovers();
+    if (restoreFocus) focusSettingsMenu();
+    return true;
+  };
+  dismissFortressSettings = closeFortressSettings;
+  fortressSettings.addEventListener("click", (event) => {
+    if (event.target.id === "fortress-settings-cancel") closeFortressSettings();
+  });
+  fortressSettings.addEventListener("change", (event) => {
+    if (event.target.closest("#fortress-settings-form")) {
+      document.getElementById("fortress-settings-status").textContent = "";
+    }
+  });
+  fortressSettings.addEventListener("submit", (event) => {
+    if (event.target.id !== "fortress-settings-form") return;
+    const persona = document.getElementById("fortress-persona");
+    if (persona.value !== persona.dataset.original &&
+        !confirm("Changing the Persona may prevent reuse of cached prompt context, increasing the cost of subsequent requests. Continue?")) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
+    fortressSaveAction = event.submitter?.value || "ok";
+  }, true);
+  document.addEventListener("htmx:after:swap", (event) => {
+    if (event.detail.ctx.target.id === "fortress-settings-content" &&
+        fortressSettings.matches(":popover-open")) {
+      const persona = document.getElementById("fortress-persona");
+      const disabled = !persona || fortressSession !== openedFortressSession;
+      document.getElementById("fortress-settings-apply").disabled = disabled;
+      document.getElementById("fortress-settings-ok").disabled = disabled;
+      if (fortressSession !== openedFortressSession) updateFortressStatus();
+      persona?.focus();
+    }
+  });
+  document.addEventListener("htmx:before:request", (event) => {
+    if (event.target.id !== "fortress-settings-form") return;
+    fortressSaving = true;
+    fortressSettings.setAttribute("aria-busy", "true");
+    updateFortressStatus();
+    event.target.querySelectorAll("button, select, input:not([type=hidden])").forEach((control) => { control.disabled = true; });
+    fortressSettings.querySelectorAll(".fortress-settings-actions button").forEach((button) => { button.disabled = true; });
+    const error = document.getElementById("fortress-settings-error");
+    delete error.dataset.saveError;
+    error.textContent = "";
+    document.getElementById("fortress-settings-status").textContent = "Saving...";
+  });
+  document.addEventListener("htmx:finally:request", (event) => {
+    if (event.target.id !== "fortress-settings-form") return;
+    fortressSaving = false;
+    fortressSettings.removeAttribute("aria-busy");
+    updateFortressStatus();
+    event.target.querySelectorAll("button, select, input:not([type=hidden])").forEach((control) => { control.disabled = false; });
+    fortressSettings.querySelectorAll(".fortress-settings-actions button").forEach((button) => { button.disabled = false; });
+    const response = event.detail.ctx.response;
+    const error = event.target.querySelector("#fortress-settings-error");
+    const status = event.target.querySelector("#fortress-settings-status");
+    const sessionChanged = fortressSession !== openedFortressSession;
+    if (sessionChanged) {
+      document.getElementById("fortress-settings-apply").disabled = true;
+      document.getElementById("fortress-settings-ok").disabled = true;
+    }
+    if (!response || response.status >= 400) {
+      status.textContent = "";
+      const message = event.detail.ctx.text ||
+        "Could not save all settings. Some may already have been saved; review and try again.";
+      error.dataset.saveError = message;
+      error.textContent = sessionChanged
+        ? `Fortress changed. These edits cannot be saved here; cancel and reopen settings. ${message}`
+        : message;
+      if (!fortressSettings.matches(":popover-open")) {
+        document.getElementById("chat-status").textContent = error.textContent;
+      }
+      return;
+    }
+    const persona = event.target.querySelector("#fortress-persona");
+    persona.dataset.original = persona.value;
+    markFormSaved(event.target);
+    delete error.dataset.saveError;
+    status.textContent = "Saved.";
+    if (sessionChanged) error.textContent = "Fortress changed; cancel and reopen Fortress settings.";
+    if (fortressSaveAction === "ok" && fortressSettings.matches(":popover-open")) closeFortressSettings();
+  });
+  document.addEventListener("htmx:error", (event) => {
+    if (event.target.id === "fortress-settings-form") {
+      event.target.querySelector("#fortress-settings-error").textContent =
+        "Could not save all settings. Some may already have been saved; review and try again.";
+    }
+  });
 }
 
 function closeNavigation() {
-  const active = document.querySelector(".navigation-submenu-trigger[data-popover-active]");
+  const active = navigation.querySelector(".navigation-submenu-trigger[data-popover-active]");
   const popover = active && document.getElementById(active.getAttribute("popovertarget"));
   if (popover?.matches(":popover-open")) popover.hidePopover();
   navigation.querySelectorAll(".navigation-menu[open]").forEach((menu) => {
@@ -75,6 +226,16 @@ document.addEventListener("click", (event) => {
 
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
+  if (fortressSettings?.matches(":popover-open") && !document.querySelector(":popover-open:not(#fortress-settings)")) {
+    event.preventDefault();
+    const cancel = document.getElementById("fortress-settings-cancel");
+    if (cancel) cancel.click();
+    else if (!fortressSaving) {
+      fortressSettings.hidePopover();
+      focusSettingsMenu();
+    }
+    return;
+  }
   const filters = document.getElementById("notification-filters");
   if (filters?.matches(":popover-open")) {
     event.preventDefault();
@@ -124,7 +285,13 @@ document.addEventListener("htmx:after:swap", (event) => {
   const popover = event.target.closest(".navigation-popover");
   if (popover.matches(":popover-open")) popover.hidePopover();
   closeNavigation();
-  document.getElementById(triggerId)?.focus();
+  const trigger = document.getElementById(triggerId);
+  const menu = trigger?.closest(".navigation-menu");
+  const toggle = document.getElementById("navigation-toggle");
+  const focusTarget = menu
+    ? (getComputedStyle(toggle).display === "none" ? menu.querySelector(":scope > summary") : toggle)
+    : trigger;
+  focusTarget?.focus();
 });
 
 document.addEventListener("htmx:error", (event) => {
@@ -147,7 +314,7 @@ document.addEventListener("htmx:error", (event) => {
 
 function openChatTarget(hash) {
   const id = hash.slice(1);
-  if (!["active-configuration", "persona-selector", "automatic-turns"].includes(id)) return;
+  if (!["active-configuration", "persona-selector"].includes(id)) return;
   const target = document.getElementById(id);
   if (!target) return;
   if (navigation.contains(target)) {
@@ -161,7 +328,7 @@ function openChatTarget(hash) {
   const control = target.matches("details") ? target : target.querySelector("details");
   if (control) control.open = true;
   target.scrollIntoView({ block: "nearest" });
-  (control?.querySelector("summary") || target.querySelector("button"))?.focus();
+  (control?.querySelector("summary") || target.querySelector("input:not([type=hidden]), button"))?.focus();
 }
 
 if (location.pathname === "/" && location.hash) {

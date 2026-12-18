@@ -4,6 +4,6 @@
       hx-get="/fragments/ai-configurations/{{ configuration.id }}"
       hx-target="#configuration-{{ configuration.id }}" hx-swap="outerHTML">{{ configuration.name }}</button>
   </th>
-  <td><a href="/ai-accounts">{{ configuration.account_name }}</a><span class="model-secondary">{{ configuration.interaction_method }}</span></td>
+  <td>{{ configuration.account_name }}<span class="model-secondary">{{ configuration.interaction_method }}</span></td>
   <td><code>{{ configuration.model_id }}</code></td>
 </tr>

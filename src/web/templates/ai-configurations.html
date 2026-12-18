@@ -15,9 +15,8 @@
     <h1 class="visually-hidden">AI Model Profiles</h1>
     <main>
       <header class="models-page-heading">
-        <h2>AI Model Profiles</h2>
-        <p>Manage model settings here; connections and API keys belong to <a href="/ai-accounts">provider accounts</a>.</p>
-        <p><a href="/">Back to chat</a> · <a href="/ai-personas">Manage Personas</a></p>
+        <h2 id="config-list-heading">AI Model Profiles</h2>
+        <p>Manage model settings here; connections and API keys belong to provider accounts.</p>
       </header>
 
       <section class="models-active" aria-labelledby="active-configuration-heading">
@@ -26,7 +25,6 @@
       </section>
 
       <section class="models-list" aria-labelledby="config-list-heading">
-        <h3 id="config-list-heading">Saved model profiles</h3>
         <p>Open more than one profile to compare or edit their settings.</p>
         {% include "configuration-list.html" %}
       </section>

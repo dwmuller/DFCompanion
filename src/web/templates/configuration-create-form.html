@@ -1,18 +1,22 @@
-<tr id="new-configuration" class="model-create-row model-expanded-row">
+<tr id="new-configuration" class="model-create-row" data-editor>
   <td colspan="3">
+  <button type="button" class="row-disclosure" aria-expanded="true" data-editor-close
+    hx-get="/fragments/ai-configurations/new/closed"
+    hx-target="#new-configuration" hx-swap="outerHTML">Create new model profile</button>
   <form
-    class="model-form"
+    class="model-form persona-editor"
     data-configuration-form
+    data-editor-form{% if !error.is_empty() %} data-unsaved{% endif %}
     hx-post="/fragments/ai-configurations/new"
     hx-target="#new-configuration"
     hx-swap="outerHTML"
-    hx-disable="find button">
+    hx-disable="#new-configuration button">
 
-    <h3>New model profile</h3>
     <div class="model-form-actions">
       <button type="submit">Create model profile</button>
       <button
         type="button"
+        data-editor-close
         hx-get="/fragments/ai-configurations/new/closed"
         hx-target="#new-configuration"
         hx-swap="outerHTML">
@@ -30,7 +34,7 @@
           <option value="{{ account.id }}" data-method="{{ account.interaction_method }}" data-url="{{ account.url }}">{{ account.name }} — {{ account.interaction_label }}</option>
           {% endfor %}
         </select>
-        <a href="/ai-accounts">Manage provider accounts</a>
+        {% if accounts.is_empty() %}<p>Add an account using Settings &gt; Provider accounts.</p>{% endif %}
       </div>
     </div>
     {% include "configuration-form-fields.html" %}

@@ -74,6 +74,7 @@ struct PersonaForm {
 #[derive(Deserialize)]
 struct PersonaSelectionForm {
     id: String,
+    session_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -220,6 +221,8 @@ pub fn router(app: Arc<CompanionApp>) -> Router {
             get(navigation_fortress_personas),
         )
         .route("/fragments/persona-selector", get(persona_selector))
+        .route("/fragments/fortress-settings", get(fortress_settings))
+        .route("/api/fortress-settings", post(save_fortress_settings))
         .route("/ai-personas/fortress", post(select_fortress_persona))
         .route("/ai-personas/:id", post(update_persona).put(update_persona))
         .route(
@@ -749,11 +752,9 @@ fn navigation_personas_response(
                     &app.lifecycle(),
                     "",
                 )?;
-                let options = templates::render_global_persona_options(&personas, global_id)?;
                 Ok(format!(
-                    "{}{}{menu}",
+                    "{}{menu}",
                     as_partial(&selector, "#persona-selector", "innerHTML"),
-                    as_partial(&options, "#global-persona", "innerHTML"),
                 ))
             } else {
                 Ok(menu)
@@ -798,26 +799,32 @@ fn personas_page_response_with_open_persona(
     error: &str,
     open_persona_id: Option<&str>,
 ) -> Response {
-    let (personas, global_id) = match app.ai.configurations.list_personas() {
+    let (personas, _) = match app.ai.configurations.list_personas() {
         Ok(personas) => personas,
         Err(error) => return (StatusCode::SERVICE_UNAVAILABLE, error).into_response(),
     };
-    let lifecycle = app.lifecycle();
     fragment_response(
         status,
-        templates::render_personas_page(
-            &personas,
-            global_id.as_deref().unwrap_or("builtin-default"),
-            (lifecycle.state == crate::game_state::LifecycleState::MapLoaded)
-                .then_some(lifecycle.fortress_persona_id.as_deref())
-                .flatten(),
-            lifecycle.state == crate::game_state::LifecycleState::MapLoaded,
-            lifecycle.fortress_name.as_deref(),
-            open_persona_id,
-            error,
-        ),
+        templates::render_personas_page(&personas, open_persona_id, error),
         "Personas page",
     )
+}
+
+fn persona_create_error_response(
+    app: &CompanionApp,
+    headers: &HeaderMap,
+    status: StatusCode,
+    error: &str,
+) -> Response {
+    if is_htmx_request(headers) {
+        fragment_response(
+            status,
+            templates::render_persona_create_error(error),
+            "Persona creation error",
+        )
+    } else {
+        personas_page_response(app, status, error)
+    }
 }
 
 async fn personas_page(State(app): State<Arc<CompanionApp>>, headers: HeaderMap) -> Response {
@@ -833,14 +840,19 @@ async fn create_persona(
     Form(form): Form<PersonaForm>,
 ) -> Response {
     if let Err(status) = validate_local_origin(&headers) {
-        return personas_page_response(&app, status, "Request origin not allowed.");
+        return persona_create_error_response(
+            &app,
+            &headers,
+            status,
+            "Request origin not allowed.",
+        );
     }
     if let Err(error) = app
         .ai
         .configurations
         .create_persona(&form.name, &form.persona_text)
     {
-        return personas_page_response(&app, StatusCode::BAD_REQUEST, &error);
+        return persona_create_error_response(&app, &headers, StatusCode::BAD_REQUEST, &error);
     }
     personas_page_response(&app, StatusCode::OK, "")
 }
@@ -910,13 +922,24 @@ async fn select_fortress_persona(
     if let Err(status) = validate_local_origin(&headers) {
         return personas_page_response(&app, status, "Request origin not allowed.");
     }
-    match apply_fortress_persona(&app, &form.id).await {
+    let Some(session_id) = form.session_id.as_deref().filter(|id| !id.is_empty()) else {
+        return personas_page_response(
+            &app,
+            StatusCode::CONFLICT,
+            "The fortress session is missing. Reopen the Persona page.",
+        );
+    };
+    match apply_fortress_persona(&app, &form.id, session_id).await {
         Ok(()) => personas_page_response(&app, StatusCode::OK, ""),
         Err((status, error)) => personas_page_response(&app, status, &error),
     }
 }
 
-async fn apply_fortress_persona(app: &CompanionApp, id: &str) -> Result<(), (StatusCode, String)> {
+async fn apply_fortress_persona(
+    app: &CompanionApp,
+    id: &str,
+    session_id: &str,
+) -> Result<(), (StatusCode, String)> {
     let persona_id = (!id.is_empty()).then_some(id);
     if let Some(persona_id) = persona_id {
         let (personas, _) = app
@@ -931,13 +954,75 @@ async fn apply_fortress_persona(app: &CompanionApp, id: &str) -> Result<(), (Sta
             ));
         }
     }
-    app.set_fortress_persona(persona_id)
+    app.set_fortress_persona(persona_id, session_id)
         .await
         .map_err(|error| (StatusCode::BAD_REQUEST, error))
 }
 
 async fn navigation_fortress_personas(State(app): State<Arc<CompanionApp>>) -> Response {
     fortress_persona_menu_response(&app, StatusCode::OK, "", false)
+}
+
+async fn fortress_settings(State(app): State<Arc<CompanionApp>>) -> Response {
+    let lifecycle = app.lifecycle();
+    let settings = app.subscribe_checkin_settings().borrow().clone();
+    let Some(settings) = settings.filter(|settings| {
+        lifecycle.state == crate::game_state::LifecycleState::MapLoaded
+            && lifecycle.session_id.as_deref() == Some(settings.session_id.as_str())
+    }) else {
+        return (StatusCode::CONFLICT, "Fortress settings are unavailable.").into_response();
+    };
+    match app.ai.configurations.list_personas() {
+        Ok((personas, global_id)) => fragment_response(
+            StatusCode::OK,
+            templates::render_fortress_settings(
+                &personas,
+                global_id.as_deref(),
+                &lifecycle,
+                &settings,
+            ),
+            "fortress settings",
+        ),
+        Err(error) => render_error_response("fortress settings", RenderError::new(&error)),
+    }
+}
+
+#[derive(Deserialize)]
+struct FortressSettingsForm {
+    session_id: String,
+    persona_id: String,
+    event_turns: Option<String>,
+    periodic_turns: Option<String>,
+}
+
+async fn save_fortress_settings(
+    State(app): State<Arc<CompanionApp>>,
+    headers: HeaderMap,
+    Form(form): Form<FortressSettingsForm>,
+) -> Response {
+    if let Err(status) = validate_local_origin(&headers) {
+        return (status, "Request origin not allowed.").into_response();
+    }
+    match app
+        .save_fortress_settings(
+            &form.session_id,
+            &form.persona_id,
+            form.event_turns.is_some(),
+            form.periodic_turns.is_some(),
+        )
+        .await
+    {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => {
+            app.refresh_checkin_settings();
+            tracing::warn!(%error, "Could not save all fortress settings");
+            (
+                StatusCode::CONFLICT,
+                format!("Some settings may have been saved. {error}"),
+            )
+                .into_response()
+        }
+    }
 }
 
 async fn persona_selector(State(app): State<Arc<CompanionApp>>) -> Response {
@@ -1008,7 +1093,15 @@ async fn select_fortress_persona_fragment(
     if let Err(status) = validate_local_origin(&headers) {
         return fortress_persona_menu_response(&app, status, "Request origin not allowed.", false);
     }
-    match apply_fortress_persona(&app, &form.id).await {
+    let Some(session_id) = form.session_id.as_deref().filter(|id| !id.is_empty()) else {
+        return fortress_persona_menu_response(
+            &app,
+            StatusCode::CONFLICT,
+            "The fortress session is missing. Reopen the Persona selection.",
+            false,
+        );
+    };
+    match apply_fortress_persona(&app, &form.id, session_id).await {
         Ok(()) => fortress_persona_menu_response(&app, StatusCode::OK, "", true),
         Err((status, error)) => fortress_persona_menu_response(&app, status, &error, false),
     }
@@ -1754,6 +1847,7 @@ fn parse_cursor(value: &str) -> Option<(u64, u64)> {
 #[derive(Deserialize)]
 struct AutomaticTurnsForm {
     event_turns: Option<String>,
+    session_id: String,
 }
 
 /// Handles POST requests to configure automatic turns.
@@ -1765,8 +1859,20 @@ async fn set_automatic_turns(
     if let Err(status) = validate_local_origin(&headers) {
         return (status, "Request origin not allowed.").into_response();
     }
-    app.set_event_turns(form.event_turns.is_some());
-    StatusCode::NO_CONTENT.into_response()
+    match app
+        .set_checkin_event_turns(&form.session_id, form.event_turns.is_some())
+        .await
+    {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => {
+            app.refresh_checkin_settings();
+            app.notifier().notify(DisplayMessage::new(
+                DisplayMessageKind::Warning,
+                format!("Could not update urgent announcement responses: {error}"),
+            ));
+            (StatusCode::CONFLICT, error).into_response()
+        }
+    }
 }
 
 #[derive(Deserialize)]

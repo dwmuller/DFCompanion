@@ -5,13 +5,34 @@
   <label class="navigation-toggle-label" for="navigation-toggle">Menu</label>
   <div class="navigation-menus">
     <details class="navigation-menu" name="main-navigation">
+      <summary>Settings</summary>
+      <div class="navigation-popup navigation-ai">
+        {% if chat_navigation %}
+        <div class="navigation-fortress-settings">
+          <button id="fortress-settings-trigger" class="navigation-menu-action" type="button" disabled
+            hx-get="/fragments/fortress-settings" hx-target="#fortress-settings-content" hx-swap="innerHTML" hx-sync="#fortress-settings-content:replace">Fortress…</button>
+          <span class="model-help">
+            <button class="model-help-button" type="button" popovertarget="fortress-settings-help" aria-label="Help: fortress settings">?</button>
+            <span class="model-help-popover" id="fortress-settings-help" popover role="region" aria-label="Fortress settings help" tabindex="-1" autofocus>Fortress settings are available when a fortress and an updated plugin are loaded. They are saved with that fortress.</span>
+          </span>
+        </div>
+        {% endif %}
+        <button id="navigation-persona-trigger" class="navigation-submenu-trigger" type="button" popovertarget="navigation-persona-popover"
+          hx-get="/fragments/navigation/personas" hx-target="#navigation-persona-content" hx-swap="innerHTML" hx-sync="#navigation-persona-popover:replace">Personas (global default)</button>
+        <button id="navigation-model-trigger" class="navigation-submenu-trigger" type="button" popovertarget="navigation-model-popover"
+          hx-get="/fragments/navigation/models" hx-target="#navigation-model-content" hx-swap="innerHTML" hx-sync="#navigation-model-popover:replace">Active model (global)</button>
+        <button id="navigation-account-trigger" class="navigation-submenu-trigger" type="button" popovertarget="navigation-account-popover"
+          hx-get="/fragments/navigation/accounts" hx-target="#navigation-account-content" hx-swap="innerHTML">Provider accounts</button>
+      </div>
+    </details>
+    <details class="navigation-menu" name="main-navigation">
       <summary>Help</summary>
       <div class="navigation-popup">
         <details>
           <summary>Getting started</summary>
           <div class="navigation-section">
             <p>DFCompanion helps you understand your fortress using DFHack observations and an AI model. You remain in control of the game.</p>
-            <p>Create a provider account and model profile in AI, select a model, then ask a question in Chat. Review your provider's privacy terms and pricing: chat, game observations and notes may be sent to it, and calls can cost money.</p>
+            <p>Create a provider account and model profile in Settings, select a model, then ask a question in Chat. Review your provider's privacy terms and pricing: chat, game observations and notes may be sent to it, and calls can cost money.</p>
           </div>
         </details>
         <details>
@@ -31,43 +52,6 @@
           </div>
         </details>
         <a href="/knowledge">Game knowledge</a>
-      </div>
-    </details>
-    <details class="navigation-menu" name="main-navigation">
-      <summary>AI</summary>
-      <div class="navigation-popup navigation-ai">
-        <button id="navigation-persona-trigger" class="navigation-submenu-trigger" type="button" popovertarget="navigation-persona-popover"
-          hx-get="/fragments/navigation/personas" hx-target="#navigation-persona-content" hx-swap="innerHTML" hx-sync="#navigation-persona-popover:replace">Personas (global default)</button>
-        <button id="navigation-model-trigger" class="navigation-submenu-trigger" type="button" popovertarget="navigation-model-popover"
-          hx-get="/fragments/navigation/models" hx-target="#navigation-model-content" hx-swap="innerHTML" hx-sync="#navigation-model-popover:replace">Active model (global)</button>
-        <button id="navigation-account-trigger" class="navigation-submenu-trigger" type="button" popovertarget="navigation-account-popover"
-          hx-get="/fragments/navigation/accounts" hx-target="#navigation-account-content" hx-swap="innerHTML">Provider accounts</button>
-      </div>
-    </details>
-    <details class="navigation-menu" name="main-navigation">
-      <summary>Fortress</summary>
-      <div class="navigation-popup">
-        {% if chat_navigation %}
-        <div class="navigation-fortress" id="navigation-fortress-state">Loading fortress status...</div>
-        <details id="automatic-turns">
-          <summary>Companion check-ins</summary>
-          <div class="navigation-section">
-            <form hx-put="/api/automatic-turns" hx-trigger="load, change" hx-swap="none">
-              <p>
-                <input type="checkbox" id="event-turns" name="event_turns">
-                <label for="event-turns">Respond to urgent announcements (browser preference). Uses AI tokens.</label>
-              </p>
-            </form>
-            <div id="checkin-control">
-              Loading check-in settings...
-            </div>
-            <p>Periodic check-ins are saved with the fortress. The companion beeps when it has something to say on its own.</p>
-          </div>
-        </details>
-        {% else %}
-        <a href="/#automatic-turns">Companion check-ins</a>
-        {% endif %}
-        <a href="/#persona-selector">Fortress persona</a>
       </div>
     </details>
   </div>

@@ -15,12 +15,10 @@
     <h1 class="visually-hidden">Provider Accounts</h1>
     <main>
       <header class="models-page-heading">
-        <h2>Provider Accounts</h2>
+        <h2 id="accounts-heading">Provider Accounts</h2>
         <p>Accounts and their vault keys remain available even when no model profiles use them.</p>
-        <p><a href="/ai-configurations">Back to model profiles</a> · <a href="/">Back to chat</a></p>
       </header>
       <section class="models-list" aria-labelledby="accounts-heading">
-        <h3 id="accounts-heading">Saved provider accounts</h3>
         <p>Open more than one account to compare or edit their settings.</p>
         <div class="model-table-scroll">
           <table class="model-table account-table">
@@ -43,10 +41,10 @@
               <tr id="account-empty" class="account-empty">
                 <td colspan="4">No provider accounts yet. Add an account to get started.</td>
               </tr>
+              {% include "account-create.html" %}
             </tbody>
           </table>
         </div>
-        {% include "account-create.html" %}
       </section>
     </main>
   </body>

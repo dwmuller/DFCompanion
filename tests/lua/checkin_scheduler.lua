@@ -190,6 +190,13 @@ local function advance_frames(count)
 end
 
 local session = assert(lifecycle.current_session())
+assert(lifecycle.load_checkin_state().event_turns == nil)
+assert(not pcall(env.setCheckinEventTurns, 'stale', 'true'))
+assert(not pcall(env.setCheckinEventTurns, session, 'invalid'))
+local urgent_enabled = json.decode(env.setCheckinEventTurns(session, 'true'))
+assert(urgent_enabled.event_turns and urgent_enabled.event_revision == 1
+    and urgent_enabled.revision == 0)
+assert(lifecycle.load_checkin_state().event_turns == true)
 assert(not pcall(env.setCheckinInterval, 'stale', '1200'))
 assert(not pcall(env.setCheckinInterval, session, '0'))
 fail_ticks = true
@@ -198,7 +205,10 @@ assert(lifecycle.load_checkin_state().interval == nil)
 assert(lifecycle.load_checkin_state().revision == 0)
 fail_ticks = false
 local enabled = json.decode(env.setCheckinInterval(session, '1200'))
-assert(enabled.interval == 1200 and enabled.revision == 1)
+assert(enabled.interval == 1200 and enabled.revision == 1 and enabled.event_turns)
+local urgent_disabled = json.decode(env.setCheckinEventTurns(session, 'false'))
+assert(not urgent_disabled.event_turns and urgent_disabled.event_revision == 2
+    and urgent_disabled.revision == 1)
 advance_frames(600)
 advance_ticks(1199)
 assert(#sent == 0)
@@ -238,6 +248,8 @@ assert(#sent == 2)
 advance_ticks(1)
 assert(#sent == 3)
 assert(not pcall(env.setCheckinInterval, session, '1200'))
+assert(not pcall(env.setCheckinEventTurns, session, 'true'))
+assert(lifecycle.load_checkin_state().event_turns == false)
 
 env.setCheckinInterval(restored_session, '')
 game.cur_year_tick = 403200 - 600
@@ -278,5 +290,16 @@ assert(sent_urgent[#sent_urgent].id > 13)
 local before = #sent_urgent
 eventful.onReport.dfcompanion(status_by_id[#status_by_id].id)
 assert(#sent_urgent == before, 'status callback must not resend a directly submitted ID')
+
+env.setCheckinEventTurns(restored_session, 'true')
+lifecycle.clear_session()
+site = 2
+local other_session = assert(lifecycle.current_session())
+assert(lifecycle.load_checkin_state().event_turns == nil)
+assert(not pcall(env.setCheckinEventTurns, restored_session, 'false'))
+env.setCheckinEventTurns(other_session, 'false')
+site = 1
+lifecycle.clear_session()
+assert(lifecycle.load_checkin_state().event_turns == true)
 
 print('Check-in scheduler tests passed.')

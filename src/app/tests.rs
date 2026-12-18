@@ -10,6 +10,16 @@ pub(crate) fn new_for_test() -> Arc<CompanionApp> {
     CompanionApp::with_config_channels_and_knowledge(configurations, history, knowledge)
 }
 
+pub(crate) fn load_fortress_for_test(app: &Arc<CompanionApp>, snapshot: LifecycleSnapshot) {
+    app.update_lifecycle_snapshot(snapshot);
+}
+
+fn set_event_turns(app: &Arc<CompanionApp>, enabled: bool) {
+    if app.event_turns.swap(enabled, Ordering::Relaxed) != enabled {
+        app.dispatch(|session, context| session.automatic_turns_changed(context));
+    }
+}
+
 async fn test_recv_event(app: &CompanionApp) -> Option<ExternalEvent> {
     let mut interactive = app.interactive_event_receiver.lock().unwrap().take()?;
     let mut normal = app.normal_event_receiver.lock().unwrap().take()?;
@@ -1895,7 +1905,7 @@ fn should_not_retry_paused_announcements_when_checkin_settings_are_unchanged() {
         .unwrap();
     app.ai.configurations.set_active(Some(&config.id)).unwrap();
     app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
-    app.set_event_turns(true);
+    set_event_turns(&app, true);
     app.set_paused(true);
 
     let history = NotificationHistory::new();
@@ -1905,6 +1915,8 @@ fn should_not_retry_paused_announcements_when_checkin_settings_are_unchanged() {
         let settings = CheckinSettings {
             interval: None,
             revision: 1,
+            event_turns: false,
+            event_revision: 0,
         };
         app.apply_checkin_settings("a", settings.clone());
         app.apply_checkin_settings("a", settings);
@@ -1928,6 +1940,8 @@ fn should_reject_stale_check_ins_and_deduplicate_retries() {
         CheckinSettings {
             interval: Some(1200),
             revision: 1,
+            event_turns: false,
+            event_revision: 0,
         },
     );
     assert!(app
@@ -1945,6 +1959,8 @@ fn should_reject_stale_check_ins_and_deduplicate_retries() {
         CheckinSettings {
             interval: None,
             revision: 2,
+            event_turns: false,
+            event_revision: 0,
         },
     );
     app.apply_checkin_settings(
@@ -1952,6 +1968,8 @@ fn should_reject_stale_check_ins_and_deduplicate_retries() {
         CheckinSettings {
             interval: Some(1200),
             revision: 1,
+            event_turns: false,
+            event_revision: 0,
         },
     );
     assert!(!app.periodic_turns_enabled());
@@ -1973,6 +1991,8 @@ fn should_keep_current_checkin_settings_when_same_session_snapshot_omits_them() 
         CheckinSettings {
             interval: Some(1200),
             revision: 1,
+            event_turns: false,
+            event_revision: 0,
         },
     );
     app.update_lifecycle_snapshot(LifecycleSnapshot {
@@ -1997,6 +2017,8 @@ fn should_clear_checkin_settings_when_a_different_session_omits_them() {
         CheckinSettings {
             interval: Some(1200),
             revision: 1,
+            event_turns: false,
+            event_revision: 0,
         },
     );
     app.update_lifecycle_snapshot(LifecycleSnapshot {
@@ -2008,6 +2030,58 @@ fn should_clear_checkin_settings_when_a_different_session_omits_them() {
         checkin: None,
     });
     assert!(app.checkin_settings.borrow().is_none());
+}
+
+#[test]
+fn should_keep_newer_urgent_setting_when_an_older_snapshot_arrives() {
+    let app = new_for_test();
+    app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
+    app.apply_checkin_settings(
+        "a",
+        CheckinSettings {
+            interval: None,
+            revision: 1,
+            event_turns: true,
+            event_revision: 2,
+        },
+    );
+    app.apply_checkin_settings(
+        "a",
+        CheckinSettings {
+            interval: Some(1200),
+            revision: 2,
+            event_turns: false,
+            event_revision: 1,
+        },
+    );
+    let settings = app.checkin_settings.borrow().clone().unwrap().settings;
+    assert!(settings.event_turns);
+    assert_eq!(settings.interval, Some(1200));
+    assert!(app.event_turns_enabled());
+}
+
+#[test]
+fn should_disable_urgent_responses_when_a_new_fortress_has_no_settings() {
+    let app = new_for_test();
+    app.update_lifecycle(true, true, Some("First".into()), Some("a".into()));
+    app.apply_checkin_settings(
+        "a",
+        CheckinSettings {
+            interval: None,
+            revision: 0,
+            event_turns: true,
+            event_revision: 1,
+        },
+    );
+    app.update_lifecycle_snapshot(LifecycleSnapshot {
+        world_loaded: true,
+        map_loaded: true,
+        fortress_name: "Second".into(),
+        session_id: Some("b".into()),
+        fortress_persona_id: None,
+        checkin: None,
+    });
+    assert!(!app.event_turns_enabled());
 }
 
 #[tokio::test]
@@ -2118,9 +2192,11 @@ async fn should_batch_queued_game_signals_into_the_first_player_turn() {
         CheckinSettings {
             interval: Some(1200),
             revision: 2,
+            event_turns: false,
+            event_revision: 0,
         },
     );
-    app.set_event_turns(true);
+    set_event_turns(&app, true);
     app.queue_tx
         .try_send_normal(ExternalEvent::UrgentAnnouncement {
             session_id: "old".into(),
@@ -2173,7 +2249,7 @@ async fn should_leave_signals_after_an_orientation_out_of_the_player_batch() {
     app.ai.configurations.set_active(Some(&profile.id)).unwrap();
     app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
     app.set_paused(true);
-    app.set_event_turns(true);
+    set_event_turns(&app, true);
     app.queue_tx.try_send_normal(ExternalEvent::Orient).unwrap();
     app.submit_urgent_announcement("a", 42).unwrap();
     app.submit_user_input("Question".into()).unwrap();
@@ -2362,6 +2438,8 @@ async fn should_accept_plugin_check_ins_once_and_reject_invalid_dates() {
         CheckinSettings {
             interval: Some(1200),
             revision: 1,
+            event_turns: false,
+            event_revision: 0,
         },
     );
     for (body, expected) in [
@@ -2409,6 +2487,8 @@ async fn should_defer_an_accepted_check_in_while_the_game_is_unreachable() {
     let settings = CheckinSettings {
         interval: Some(1200),
         revision: 1,
+        event_turns: false,
+        event_revision: 0,
     };
     app.apply_checkin_settings("a", settings.clone());
     app.observe_lifecycle_unreachable().unwrap();
@@ -2478,6 +2558,8 @@ async fn should_process_queued_lifecycle_changes_before_replaying_deferred_signa
     let settings = CheckinSettings {
         interval: Some(1200),
         revision: 1,
+        event_turns: false,
+        event_revision: 0,
     };
     app.apply_checkin_settings("a", settings.clone());
     app.observe_lifecycle_unreachable().unwrap();
@@ -2539,9 +2621,9 @@ async fn should_process_queued_lifecycle_changes_before_replaying_deferred_signa
 }
 
 #[tokio::test]
-async fn automatic_turn_form_sets_event_trigger() {
+async fn automatic_turn_form_rejects_stale_fortress_session() {
     let app = crate::app::tests::new_for_test();
-    for (body, events) in [("event_turns=on", true), ("", false)] {
+    for body in ["session_id=stale&event_turns=on", "session_id=stale"] {
         let response = crate::web::router(app.clone())
             .oneshot(
                 HttpRequest::builder()
@@ -2556,8 +2638,8 @@ async fn automatic_turn_form_sets_event_trigger() {
             .await
             .unwrap();
 
-        assert_eq!(response.status(), StatusCode::NO_CONTENT, "{body}");
-        assert_eq!(app.event_turns_enabled(), events, "{body}");
+        assert_eq!(response.status(), StatusCode::CONFLICT, "{body}");
+        assert!(!app.event_turns_enabled(), "{body}");
     }
 }
 

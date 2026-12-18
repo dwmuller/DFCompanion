@@ -7,8 +7,8 @@
   fairness. Consider whether individual `ChatEffect` uses can be simplified.
 - Playtest urgent-announcement signals, including catch-up after restart,
   outage retry, save/load, fortress switches, and AI turns that do not retrieve
-  all pending announcements. Verify plugin status announcements and review
-  urgency classification in actual play.
+  all pending announcements. Verify the per-fortress response toggle, plugin
+  status announcements, and urgency classification in actual play.
 - Playtest plugin-scheduled game-time check-ins across pause, save/load, fortress
   switches, Companion outages, and overlapping AI turns. Verify the per-fortress
   toggle and retry behavior with the updated Lua modules loaded.

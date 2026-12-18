@@ -665,8 +665,9 @@ impl CompanionApp {
             }
             drop(lifecycle);
             let changed = self.periodic_turns.swap(false, Ordering::Relaxed);
+            let event_changed = self.event_turns.swap(false, Ordering::Relaxed);
             self.checkin_settings.send_replace(None);
-            if changed {
+            if changed || event_changed {
                 for effect in session.automatic_turns_changed(&self.session_context()) {
                     self.perform(effect);
                 }
@@ -677,6 +678,7 @@ impl CompanionApp {
     pub(crate) async fn set_fortress_persona(
         &self,
         persona_id: Option<&str>,
+        expected_session: &str,
     ) -> Result<(), String> {
         let lifecycle = self.lifecycle.borrow().clone();
         if lifecycle.state != LifecycleState::MapLoaded {
@@ -686,6 +688,9 @@ impl CompanionApp {
             .session_id
             .as_deref()
             .ok_or_else(|| "The loaded fortress session is unavailable.".to_owned())?;
+        if expected_session != session_id {
+            return Err("The fortress changed; reopen its Persona selection and try again.".into());
+        }
         let session_id = session_id.to_owned();
         let selected_persona_id = persona_id.map(str::to_owned);
         let rpc_persona_id = selected_persona_id.clone();
@@ -1080,16 +1085,10 @@ impl CompanionApp {
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    pub(crate) fn set_event_turns(self: &Arc<Self>, enabled: bool) {
-        if self.event_turns.swap(enabled, Ordering::Relaxed) != enabled {
-            self.dispatch(|session, context| session.automatic_turns_changed(context));
-        }
-    }
-
     fn apply_checkin_settings(
         self: &Arc<Self>,
         session_id: &str,
-        settings: CheckinSettings,
+        mut settings: CheckinSettings,
     ) -> bool {
         let mut session = self.session.lock().unwrap();
         let lifecycle = self.lifecycle.borrow();
@@ -1100,12 +1099,21 @@ impl CompanionApp {
         }
         drop(lifecycle);
         let previous = self.checkin_settings.borrow().clone();
-        if previous.as_ref().is_some_and(|active| {
-            active.session_id == session_id && active.settings.revision > settings.revision
-        }) {
-            return false;
+        if let Some(active) = previous
+            .as_ref()
+            .filter(|active| active.session_id == session_id)
+        {
+            if active.settings.revision > settings.revision {
+                settings.interval = active.settings.interval;
+                settings.revision = active.settings.revision;
+            }
+            if active.settings.event_revision > settings.event_revision {
+                settings.event_turns = active.settings.event_turns;
+                settings.event_revision = active.settings.event_revision;
+            }
         }
         let enabled = settings.interval.is_some();
+        let event_enabled = settings.event_turns;
         let active = Some(ActiveCheckinSettings {
             session_id: session_id.to_owned(),
             settings,
@@ -1113,7 +1121,10 @@ impl CompanionApp {
         if previous != active {
             self.checkin_settings.send_replace(active);
         }
-        if self.periodic_turns.swap(enabled, Ordering::Relaxed) != enabled {
+        let periodic_changed = self.periodic_turns.swap(enabled, Ordering::Relaxed) != enabled;
+        let event_changed =
+            self.event_turns.swap(event_enabled, Ordering::Relaxed) != event_enabled;
+        if periodic_changed || event_changed {
             let effects = session.automatic_turns_changed(&self.session_context());
             for effect in effects {
                 self.perform(effect);
@@ -1147,6 +1158,7 @@ impl CompanionApp {
                 "The fortress changed; refresh the check-in setting and try again.".to_owned(),
             );
         }
+
         let query_session = session_id.clone();
         let settings = self
             .game_state
@@ -1162,6 +1174,69 @@ impl CompanionApp {
         } else {
             Err("The fortress or check-in settings changed while saving. Try again.".to_owned())
         }
+    }
+
+    pub(crate) async fn set_checkin_event_turns(
+        self: &Arc<Self>,
+        expected_session: &str,
+        enabled: bool,
+    ) -> Result<(), String> {
+        let lifecycle = self.lifecycle.borrow().clone();
+        if lifecycle.state != LifecycleState::MapLoaded
+            || lifecycle.session_id.as_deref() != Some(expected_session)
+        {
+            return Err("The fortress changed; refresh the check-in setting and try again.".into());
+        }
+        let session_id = expected_session.to_owned();
+        let query_session = session_id.clone();
+        let settings = self
+            .game_state
+            .run(move |game| game.set_checkin_event_turns(&query_session, enabled))
+            .await?;
+        if self.apply_checkin_settings(&session_id, settings) {
+            Ok(())
+        } else {
+            Err("The fortress or check-in settings changed while saving. Try again.".into())
+        }
+    }
+
+    pub(crate) async fn save_fortress_settings(
+        self: &Arc<Self>,
+        expected_session: &str,
+        persona_id: &str,
+        event_enabled: bool,
+        periodic_enabled: bool,
+    ) -> Result<(), String> {
+        let lifecycle = self.lifecycle.borrow().clone();
+        let settings = self.checkin_settings.borrow().clone();
+        let settings = settings
+            .filter(|settings| {
+                lifecycle.state == LifecycleState::MapLoaded
+                    && lifecycle.session_id.as_deref() == Some(expected_session)
+                    && settings.session_id == expected_session
+            })
+            .ok_or_else(|| "The fortress changed; reopen its settings.".to_owned())?;
+        let current_persona = lifecycle.fortress_persona_id.as_deref().unwrap_or("");
+        if current_persona != persona_id {
+            let (personas, _) = self.ai.configurations.list_personas()?;
+            if !persona_id.is_empty() && !personas.iter().any(|persona| persona.id == persona_id) {
+                return Err("Choose an existing Persona.".to_owned());
+            }
+            self.set_fortress_persona(
+                (!persona_id.is_empty()).then_some(persona_id),
+                expected_session,
+            )
+            .await?;
+        }
+        if settings.settings.event_turns != event_enabled {
+            self.set_checkin_event_turns(expected_session, event_enabled)
+                .await?;
+        }
+        if settings.settings.interval.is_some() != periodic_enabled {
+            self.set_checkin_interval(expected_session, periodic_enabled.then_some(1200))
+                .await?;
+        }
+        Ok(())
     }
 
     /// Processes the queue by turning its items into session events and firing

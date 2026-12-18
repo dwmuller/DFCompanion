@@ -137,7 +137,11 @@ end
 local function validate_checkin_state(state)
     if type(state) ~= 'table' or state.version ~= 1
         or type(state.revision) ~= 'number' or state.revision < 0
-        or state.revision % 1 ~= 0 or state.revision > 2147483647 then
+        or state.revision % 1 ~= 0 or state.revision > 2147483647
+        or (state.event_turns ~= nil and type(state.event_turns) ~= 'boolean')
+        or (state.event_revision ~= nil and
+            (type(state.event_revision) ~= 'number' or state.event_revision < 0
+                or state.event_revision % 1 ~= 0 or state.event_revision > 2147483647)) then
         error('Saved check-in settings are invalid.')
     end
     if state.interval == nil then
@@ -387,7 +391,9 @@ local function lifecycle_state()
         fortress_name = name,
         session_id = map_loaded and current_session() or nil,
         fortress_persona_id = map_loaded and fortress_persona_id() or nil,
-        checkin = checkin and {interval = checkin.interval, revision = checkin.revision} or nil,
+        checkin = checkin and {interval = checkin.interval, revision = checkin.revision,
+            event_turns = checkin.event_turns == true,
+            event_revision = checkin.event_revision or 0} or nil,
     })
 end
 

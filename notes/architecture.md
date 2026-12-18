@@ -507,8 +507,11 @@ On chat restoration and plugin re-enabling, the latest retained urgent announcem
 missed work. Announcement retrieval reports a possible retention gap when a
 processed cursor predates the oldest retained report; an absent cursor or empty
 report list makes retention unknown. This is not proof of missing announcements.
-Optionally, the AI also gets automatic turns or check-ins at game-time
-intervals, and may abstain by replying
+Urgent-announcement responses are saved per fortress in DFHack site data and
+default off, including for fortresses that previously used the browser-wide
+preference. The urgent setting has its own revision so changing it does not
+invalidate a queued periodic check-in. Optionally, the AI also gets automatic
+turns or check-ins at game-time intervals, and may abstain by replying
 `NO_COMMENT`. The plugin schedules check-ins with `dfhack.timeout` against a
 fortress-specific tick interval; the browser toggle defaults to one game day.
 The first check-in is due after a full interval, and paused game time does not

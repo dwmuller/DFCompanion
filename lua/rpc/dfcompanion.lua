@@ -108,4 +108,9 @@ function set_checkin_interval(expected_session, interval)
     return reqscript('dfcompanion').setCheckinInterval(expected_session, interval)
 end
 
+function set_checkin_event_turns(expected_session, enabled)
+    modules.lifecycle.require_session(expected_session)
+    return reqscript('dfcompanion').setCheckinEventTurns(expected_session, enabled)
+end
+
 return _ENV

@@ -85,5 +85,16 @@
       <p id="management-status" role="status"></p>
       <div id="management-content"></div>
     </div>
+    <div id="fortress-settings" class="management-popover fortress-settings-popover" popover="manual" role="dialog" aria-labelledby="fortress-settings-heading">
+      <h2 id="fortress-settings-heading" tabindex="-1">Fortress settings</h2>
+      <p><strong id="fortress-settings-name"></strong> · Saved with this fortress</p>
+      <div id="fortress-settings-content" aria-live="polite">Loading fortress settings...</div>
+      <div class="fortress-settings-actions">
+        <button id="fortress-settings-cancel" type="button">Cancel</button>
+        <button id="fortress-settings-apply" type="submit" form="fortress-settings-form" name="action" value="apply" disabled>Apply</button>
+        <button id="fortress-settings-ok" type="submit" form="fortress-settings-form" name="action" value="ok" disabled>OK</button>
+      </div>
+    </div>
+    <div id="checkin-control" hidden>Loading check-in settings...</div>
   </body>
 </html>

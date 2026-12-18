@@ -306,6 +306,8 @@ function setCheckinInterval(expected_session, interval)
             revision = state.revision + 1,
             interval = interval,
             next_due = interval and (game_tick() + interval) or nil,
+            event_turns = state.event_turns == true,
+            event_revision = state.event_revision or 0,
         }
         lifecycle.save_checkin_state(state)
         local ok, err = pcall(restore_checkin_schedule)
@@ -319,7 +321,23 @@ function setCheckinInterval(expected_session, interval)
             error(err)
         end
     end
-    return json.encode({interval = state.interval, revision = state.revision}, {pretty = false})
+    return json.encode({interval = state.interval, revision = state.revision,
+        event_turns = state.event_turns == true, event_revision = state.event_revision or 0}, {pretty = false})
+end
+
+function setCheckinEventTurns(expected_session, enabled)
+    lifecycle.require_session(expected_session)
+    if enabled ~= 'true' and enabled ~= 'false' then error('Invalid urgent announcement setting.') end
+    local state = lifecycle.load_checkin_state()
+    enabled = enabled == 'true'
+    if (state.event_turns == true) ~= enabled then
+        if (state.event_revision or 0) >= 2147483647 then error('Announcement setting revision exhausted.') end
+        state.event_turns = enabled
+        state.event_revision = (state.event_revision or 0) + 1
+        lifecycle.save_checkin_state(state)
+    end
+    return json.encode({interval = state.interval, revision = state.revision,
+        event_turns = state.event_turns == true, event_revision = state.event_revision or 0}, {pretty = false})
 end
 local function is_session_mismatch(err)
     return tostring(err):find(SESSION_MISMATCH, 1, true) ~= nil

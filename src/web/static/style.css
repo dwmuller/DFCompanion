@@ -381,7 +381,8 @@ body:has(#show-tracing:not(:checked)) [data-kind="tracing"] {
 
 .navigation-popup a,
 .navigation-popup > details > summary,
-.navigation-submenu-trigger {
+.navigation-submenu-trigger,
+.navigation-menu-action {
   border-radius: 0.2rem;
   color: inherit;
   cursor: pointer;
@@ -392,6 +393,7 @@ body:has(#show-tracing:not(:checked)) [data-kind="tracing"] {
 .navigation-popup a:hover,
 .navigation-popup > details > summary:hover,
 .navigation-submenu-trigger:hover,
+.navigation-menu-action:not(:disabled):hover,
 .navigation-submenu-trigger[data-popover-active] {
   background: #f0f0f0;
 }
@@ -405,7 +407,8 @@ body:has(#show-tracing:not(:checked)) [data-kind="tracing"] {
   width: 16rem;
 }
 
-.navigation-submenu-trigger {
+.navigation-submenu-trigger,
+.navigation-menu-action {
   background: transparent;
   border: 0;
   border-left: 3px solid transparent;
@@ -415,6 +418,21 @@ body:has(#show-tracing:not(:checked)) [data-kind="tracing"] {
   position: relative;
   text-align: left;
   width: 100%;
+}
+
+.navigation-menu-action:disabled {
+  color: GrayText;
+  cursor: default;
+}
+
+.navigation-fortress-settings {
+  align-items: center;
+  display: flex;
+}
+
+.navigation-fortress-settings .navigation-menu-action {
+  flex: 1;
+  min-width: 0;
 }
 
 .navigation-submenu-trigger[data-popover-active] {
@@ -507,8 +525,29 @@ body:has(#show-tracing:not(:checked)) [data-kind="tracing"] {
   padding: 0.4rem;
 }
 
+.navigation-group-label {
+  font-weight: 600;
+  padding: 0.4rem;
+}
+
+.navigation-checkin {
+  align-items: center;
+  display: flex;
+  gap: 0.4rem;
+  padding: 0.4rem;
+}
+
+.navigation-checkin label {
+  flex: 1;
+  min-width: 0;
+}
+
 .navigation-popup input[type="checkbox"] {
   margin-right: 0.4rem;
+}
+
+.navigation-checkin input[type="checkbox"] {
+  margin: 0;
 }
 
 @media (max-width: 38rem) {
@@ -869,56 +908,35 @@ details[open] > summary.row-disclosure::before {
   margin: 0 0 0.25rem;
 }
 
-#new-account {
-  margin-top: 1rem;
-}
-
-#new-account summary {
-  cursor: pointer;
-  font-weight: 600;
-}
-
 .account-header p {
   margin: 0 0 0.75rem;
 }
 
-.persona-row > td {
+.persona-row > td,
+.model-create-row > td {
   padding: 0;
 }
 
-.persona-row summary {
+.persona-row summary,
+.model-create-row > td > .row-disclosure {
   cursor: pointer;
   display: flex;
   list-style: none;
   padding: 0.65rem 0.75rem;
 }
 
+.model-create-row > td > .row-disclosure {
+  box-sizing: border-box;
+  width: 100%;
+}
+
 .persona-row summary::-webkit-details-marker {
   display: none;
-}
-
-.persona-builtin-name {
-  padding-left: 1.1rem;
-}
-
-.persona-builtin {
-  float: right;
-  font-size: 0.875rem;
-  margin-left: 1rem;
 }
 
 .persona-editor {
   border-top: 1px solid var(--df-border);
   padding: 0.75rem;
-}
-
-.persona-create {
-  margin-top: 1rem;
-}
-
-.persona-create h3 {
-  font-size: 1rem;
-  margin: 0;
 }
 
 .account-section,
@@ -1047,7 +1065,9 @@ details[open] > summary.row-disclosure::before {
   display: inline-flex;
 }
 
-.model-table .model-help-button {
+.model-table .model-help-button,
+.navigation-fortress-settings .model-help-button,
+.fortress-settings-popover .model-help-button {
   anchor-name: --model-help;
   background: var(--df-surface);
   border: 1px solid var(--df-border);
@@ -1058,6 +1078,7 @@ details[open] > summary.row-disclosure::before {
   font-size: 0.875rem;
   font-weight: 700;
   height: 1.65rem;
+  margin: 0;
   padding: 0;
   width: 1.65rem;
 }
@@ -1223,6 +1244,27 @@ button {
   overflow: auto;
   padding: 1rem;
   width: min(60rem, calc(100vw - 1rem));
+}
+
+.fortress-settings-popover {
+  height: fit-content;
+  width: min(32rem, calc(100vw - 1rem));
+}
+
+.fortress-settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: flex-end;
+  margin-top: 1rem;
+}
+
+.fortress-settings-actions button {
+  margin: 0;
+}
+
+.fortress-settings-popover p:empty {
+  display: none;
 }
 
 .management-toolbar {

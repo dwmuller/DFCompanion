@@ -104,11 +104,6 @@ function beep() {
   }
 }
 
-// Event turns remain a browser preference; periodic check-ins belong to the fortress.
-const eventTurns = document.getElementById("event-turns");
-eventTurns.checked = localStorage.getItem("event-turns") === "true";
-eventTurns.addEventListener("change", () => localStorage.setItem("event-turns", eventTurns.checked));
-
 const chatDraftKey = "dfcompanion-chat-draft";
 const chatDraftStatus = document.getElementById("chat-draft-status");
 const chatDivider = document.getElementById("chat-divider");

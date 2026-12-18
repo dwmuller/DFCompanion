@@ -12,6 +12,12 @@ prepare underlying infrastructure.
 - Investigate non-blocking plugin-to-Companion delivery. DFHack's Lua socket
   connection is synchronous and cannot be given a timeout before connecting,
   so an unresponsive local service can delay the game.
+- Review fortress save data - keys used, etc.
+  - Currently using three distinct save keys for checkin options, persona, and chat state.
+  - Persona and checkin options should be combined and saved/loaded as a table.
+  - Reasonable to keep the much larger chat state separate.
+  - Main reason for consolidation is to allow atomic save of all settings, as
+    implied by the settings dialog in the UI.
 - Move global DFCompanion configuration to DFHack's `dfhack-config` using
   `dfhack.filesystem`. Consider migration, startup and editing without a
   running game, multiple DF installations, portability, and failure handling.
@@ -46,10 +52,6 @@ prepare underlying infrastructure.
 
 Items that are primarily about the mechanics of AI interactions.
 
-- ? Consolidate blocked/paused AI states. Is there any value in distinguishing
-  between them, or is pausing simply a side-effect of a failure which is
-  reported to the user? Perhaps display a reason for pausing, which could be
-  either an error or "User paused AI processing".
 - Review live Companion telemetry distributions and quality before tightening
   development limits. Use the [analysis workflow](../tools/analyze-telemetry.ps1)
   for estimator error, per-tool contribution, compaction savings/cache effects
@@ -384,8 +386,12 @@ fortress-management questions.
   exposing hidden legends data. Keep these constrained by the same
   player-knowledge boundary as the live game tools.
 
-## Main page UI improvements
+## UI improvements
 
+- AI Model Profiles dialog
+  - Combine Model ID and Suggested Models input elements
+- List-based management dialogs (accounts, models, personas)
+  - Consistent placement, naming, and behavior of buttons.
 - /tools output should be sorted alphabetically by tool name. After the list,
   mention the /call command and provide a brief synopsis of argument syntax.
 - Help area at bottom:
@@ -401,18 +407,9 @@ fortress-management questions.
     - /help clear -- clears the help area
 - On the Knowledge page, render articles as Markdown so that (at least) text is
   wrapped correctly.
-- Arrange the current drop-down options as a top-of-page menu bar.
-  - Sort of did this with layout, but it doesn't really act or look quite like a
-    typical menu bar yet.
-  - Drop-down menus should close when focus changes.
 - Do some styling to get away from the drear black and white.
 - Elide repetitive headers in Conversation transcript.
   - Especially for game events, but possibly others as well.
-
-## Usability improvements for AI config
-
-- Arrange mgmt lists as tables.
-  - Open forms will probably span all columns.
 - Token count limit editing
   - If possible, retrieve value. (No standard for this.)
   - Translate to/from suffixed numbers
@@ -430,13 +427,11 @@ fortress-management questions.
 
 ## Deployment
 
-- Need a LICENSE file.
 - ? Automated builds on GitHub.
 - Build a method of release and distribution.
   - ? Via winget -- easy to explain, should work on all current Windows systems.
   - Figure out an affordable method of providing a trusted image/installation.
     - Look up discussion of this topic by Steve Gibson on Security Now!.
-
-## AI configuration for development tasks
-
-None atm.
+- Rewrite README to be entirely user oriented.
+  - Include screenshots.
+- Design procedure and/or tools to help with DFHack (and DF) updates.

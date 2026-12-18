@@ -12,7 +12,6 @@
     {% let chat_navigation = false %}
     {% include "navigation.html" %}
     <h1>Game knowledge</h1>
-    <p><a href="/">Back to chat</a></p>
     <p>Articles are fallible reference material. Edit Markdown files outside DFCompanion.</p>
     {% if !live_loading %}<p>Start with <code>--research &lt;base-directory&gt;</code> to load articles from disk.</p>{% endif %}
     {% for article in articles %}
