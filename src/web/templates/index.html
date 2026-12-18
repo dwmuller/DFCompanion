@@ -20,9 +20,17 @@
       <section class="conversation-section" aria-labelledby="conversation-heading">
         <div class="conversation-heading">
           <h2 id="conversation-heading">Conversation and notifications</h2>
-          <div>
+          <div class="conversation-heading-actions">
             <button id="copy-conversation" type="button" aria-label="Copy visible conversation as Markdown">Copy visible session as Markdown</button>
             <span id="copy-conversation-status" role="status" aria-live="polite"></span>
+            <button class="conversation-filter-trigger" type="button" popovertarget="notification-filters" aria-label="Filter conversation messages" title="Filter conversation messages">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8z"></path></svg>
+            </button>
+            <div id="notification-filters" class="conversation-filter-popover" popover aria-label="Conversation message filters">
+              <p><input type="checkbox" id="show-status"><label for="show-status">Status messages</label></p>
+              <p><input type="checkbox" id="show-diagnostic"><label for="show-diagnostic">Diagnostic messages</label></p>
+              <p><input type="checkbox" id="show-tracing"><label for="show-tracing">Tracing messages</label></p>
+            </div>
           </div>
         </div>
         <div id="notifications" data-history-limit="{{ notification_history_limit }}" aria-live="polite" hx-sse:connect="/ui-events" hx-swap="beforeend" hx-config="sse.pauseOnBackground:false"></div>

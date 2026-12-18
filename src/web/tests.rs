@@ -122,9 +122,20 @@ async fn should_expose_shared_navigation_and_chat_controls_on_their_pages() {
         assert!(html.contains("href=\"/ai-accounts\""), "{path}");
         assert!(html.contains("href=\"/ai-personas\""), "{path}");
         assert!(html.contains("href=\"/knowledge\""), "{path}");
+        assert!(!html.contains("<summary>View</summary>"), "{path}");
         if path == "/" {
             assert_eq!(html.matches("hx-sse:connect=").count(), 1);
             assert!(html.contains("hx-sse:connect=\"/ui-events\""));
+            let conversation = html
+                .split("<section class=\"conversation-section\"")
+                .nth(1)
+                .unwrap();
+            let heading = conversation
+                .split("<div id=\"notifications\"")
+                .next()
+                .unwrap();
+            assert!(heading.contains("popovertarget=\"notification-filters\""));
+            assert!(heading.contains("aria-label=\"Filter conversation messages\""));
             for id in [
                 "event-turns",
                 "checkin-control",
@@ -138,7 +149,10 @@ async fn should_expose_shared_navigation_and_chat_controls_on_their_pages() {
             }
         } else {
             assert!(html.contains("href=\"/#automatic-turns\""), "{path}");
-            assert!(html.contains("href=\"/#notification-filters\""), "{path}");
+            assert!(
+                !html.contains("popovertarget=\"notification-filters\""),
+                "{path}"
+            );
             assert!(!html.contains("id=\"event-turns\""), "{path}");
         }
     }

@@ -91,6 +91,13 @@ document.addEventListener("click", (event) => {
 
 document.addEventListener("keydown", (event) => {
   if (event.key !== "Escape") return;
+  const filters = document.getElementById("notification-filters");
+  if (filters?.matches(":popover-open")) {
+    event.preventDefault();
+    filters.hidePopover();
+    document.querySelector('[popovertarget="notification-filters"]').focus();
+    return;
+  }
   const popover = document.querySelector(".navigation-popover:popover-open");
   if (popover) {
     event.preventDefault();
@@ -156,7 +163,7 @@ document.addEventListener("htmx:error", (event) => {
 
 function openChatTarget(hash) {
   const id = hash.slice(1);
-  if (!["active-configuration", "persona-selector", "automatic-turns", "notification-filters"].includes(id)) return;
+  if (!["active-configuration", "persona-selector", "automatic-turns"].includes(id)) return;
   const target = document.getElementById(id);
   if (!target) return;
   if (navigation.contains(target)) {

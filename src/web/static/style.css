@@ -1161,6 +1161,58 @@ button {
   margin: 0.83em 0;
 }
 
+.conversation-heading-actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.conversation-filter-trigger {
+  align-items: center;
+  cursor: pointer;
+  display: inline-flex;
+  justify-content: center;
+  margin: 0;
+  min-height: 2rem;
+  min-width: 2rem;
+}
+
+.conversation-filter-trigger svg {
+  fill: none;
+  height: 1rem;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+  width: 1rem;
+}
+
+.conversation-filter-popover {
+  background: var(--df-surface);
+  border: 1px solid var(--df-border);
+  color: var(--df-text);
+  max-width: calc(100vw - 1.5rem);
+  padding: 0.5rem 0.75rem;
+}
+
+.conversation-filter-popover p {
+  margin: 0.4rem 0;
+}
+
+.conversation-filter-popover input {
+  margin-right: 0.4rem;
+}
+
+@supports (position-area: bottom span-left) {
+  .conversation-filter-popover {
+    inset: auto;
+    margin: 0;
+    position-area: bottom span-left;
+    position-try-fallbacks: flip-inline, flip-block;
+  }
+}
+
 .copy-command code {
   overflow-wrap: anywhere;
 }
