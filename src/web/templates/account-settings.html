@@ -1,0 +1,17 @@
+<form id="account-settings-{{ account.id }}" class="model-form" data-editor-form
+  hx-put="/fragments/ai-accounts/{{ account.id }}/settings"
+  hx-target="#account-settings-{{ account.id }}" hx-swap="outerHTML" hx-disable="find button">
+  {% include "account-connection.html" %}
+  {% include "account-discovery.html" %}
+  <div class="account-danger">
+    <button type="button" hx-delete="/fragments/ai-accounts/{{ account.id }}" hx-swap="none"
+      hx-confirm="Delete {{ account.name }} and its saved API key? Any unsaved edits will be discarded.">Delete account</button>
+    <p id="account-error-{{ account.id }}-delete" role="alert"></p>
+  </div>
+  <p id="account-error-{{ account.id }}-settings" role="alert"></p>
+  <div class="editor-actions">
+    <button type="submit" data-editor-save disabled>Save</button>
+    <button type="button" data-editor-close hx-get="/fragments/ai-accounts/{{ account.id }}/closed"
+      hx-target="#account-{{ account.id }}" hx-swap="outerHTML">Close</button>
+  </div>
+</form>

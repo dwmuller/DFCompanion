@@ -480,6 +480,12 @@ struct AccountEditorTemplate<'a> {
 }
 
 #[derive(Template)]
+#[template(path = "account-settings-updated.html")]
+struct AccountSettingsUpdatedTemplate<'a> {
+    account: &'a AccountListItem,
+}
+
+#[derive(Template)]
 #[template(path = "account-updated.html")]
 struct AccountUpdatedTemplate<'a> {
     account: &'a AccountListItem,
@@ -776,6 +782,12 @@ pub fn render_account_summary(account: &AccountListItem) -> Result<String, Rende
 
 pub(super) fn render_account_editor(account: &AccountListItem) -> Result<String, RenderError> {
     Ok(AccountEditorTemplate { account }.render()?)
+}
+
+pub(super) fn render_account_settings_updated(
+    account: &AccountListItem,
+) -> Result<String, RenderError> {
+    Ok(AccountSettingsUpdatedTemplate { account }.render()?)
 }
 
 pub(super) fn render_account_updated(
@@ -1231,7 +1243,7 @@ mod test {
         )
         .unwrap();
 
-        assert!(rendered.contains("<details open>"));
+        assert!(rendered.contains("<details data-editor open>"));
     }
 
     #[test]

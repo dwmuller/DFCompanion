@@ -6,6 +6,7 @@
     {% include "htmx-config.html" %}
     <title>Personas — DFCompanion</title>
     <script src="/assets/htmx.min.js" defer></script>
+    <script src="/assets/ai-configurations.js" defer></script>
     <link rel="stylesheet" href="/assets/style.css">
   </head>
   <body>
@@ -88,23 +89,22 @@
                 {% else %}
                   <tr class="persona-row">
                     <td>
-                      <details{% if open_persona_id == Some(persona.id.as_str()) %} open{% endif %}>
+                      <details data-editor{% if open_persona_id == Some(persona.id.as_str()) %} open{% endif %}>
                         <summary><span class="model-profile-name">{{ persona.name }}</span> <span class="persona-action" aria-hidden="true"></span></summary>
                         <div class="persona-editor">
-                          <form class="model-form"
+                          <form class="model-form" data-editor-form id="persona-form-{{ persona.id }}"
                             method="post"
                             action="/ai-personas/{{ persona.id }}"
                             hx-put="/ai-personas/{{ persona.id }}"
                             hx-target="#personas-page"
                             hx-select="#personas-page"
                             hx-swap="outerHTML"
-                            hx-disable="find button"
+                            hx-disable="#persona-actions-{{ persona.id }} button"
                             referrerpolicy="strict-origin">
                             <label for="persona-name-{{ persona.id }}">Name</label>
                             <input type="text" id="persona-name-{{ persona.id }}" name="name" value="{{ persona.name }}" maxlength="128" required>
                             <label for="persona-text-{{ persona.id }}">Persona instructions</label>
                             <textarea id="persona-text-{{ persona.id }}" name="persona_text" maxlength="16384" required>{{ persona.persona_text }}</textarea>
-                            <button type="submit">Save Persona</button>
                           </form>
                           <form
                             method="post"
@@ -117,6 +117,10 @@
                             referrerpolicy="strict-origin">
                             <button type="submit">Delete Persona</button>
                           </form>
+                          <div class="editor-actions" id="persona-actions-{{ persona.id }}">
+                            <button type="submit" form="persona-form-{{ persona.id }}" data-editor-save disabled>Save</button>
+                            <button type="button" data-editor-close>Close</button>
+                          </div>
                         </div>
                       </details>
                     </td>

@@ -807,8 +807,8 @@ body > section {
   content: "View / edit";
 }
 
-.persona-row details[open] .persona-action::after {
-  content: "Close";
+.persona-row details[open] .persona-action {
+  display: none;
 }
 
 .persona-editor {
@@ -834,6 +834,28 @@ body > section {
 
 .account-section h4 {
   margin: 0;
+}
+
+.account-key-frame {
+  border: 1px solid var(--df-border);
+  padding: 0.75rem;
+}
+
+.account-editor > .model-form {
+  max-width: none;
+}
+
+.editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: flex-end;
+  margin-top: 1rem;
+}
+
+.account-confirm {
+  display: block;
+  margin-top: 0.75rem;
 }
 
 .account-section > p {

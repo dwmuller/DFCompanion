@@ -26,7 +26,7 @@ use futures_util::{stream::BoxStream, StreamExt as _};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 
-use crate::ai_config::{ModelSettingsInput, TokenBudget};
+use crate::ai_config::{AccountSettingsInput, ModelSettingsInput, TokenBudget};
 use crate::{
     ai_config::{
         supported_interaction_method_from_name, AiConfiguration, ConfigurationRepository,
@@ -90,6 +90,21 @@ struct AccountForm {
     original_method: Option<String>,
     original_url: Option<String>,
     confirm_connection_change: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AccountSettingsForm {
+    name: String,
+    interaction_method: String,
+    url: String,
+    original_method: String,
+    original_url: String,
+    confirm_connection_change: Option<String>,
+    discovery_url: String,
+    discovery_protocol: String,
+    confirm_external: Option<String>,
+    confirm_shared: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -227,6 +242,10 @@ pub fn router(app: Arc<CompanionApp>) -> Router {
         .route(
             "/fragments/ai-accounts/:id/closed",
             get(closed_account_fragment),
+        )
+        .route(
+            "/fragments/ai-accounts/:id/settings",
+            put(update_account_settings_fragment).layer(DefaultBodyLimit::max(8_192)),
         )
         .route(
             "/fragments/ai-accounts/:id/key",
@@ -975,6 +994,56 @@ async fn update_account_fragment(
         return account_section_error(StatusCode::BAD_REQUEST, &id, "connection", &error);
     }
     account_section_response(&app, &id, "connection", "Connection saved.")
+}
+
+async fn update_account_settings_fragment(
+    State(app): State<Arc<CompanionApp>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Form(form): Form<AccountSettingsForm>,
+) -> Response {
+    let error =
+        |message: &str| account_section_error(StatusCode::BAD_REQUEST, &id, "settings", message);
+    if let Err(status) = validate_local_origin(&headers) {
+        return account_section_error(status, &id, "settings", "Request origin not allowed.");
+    }
+    let Some(method) = supported_interaction_method_from_name(&form.interaction_method) else {
+        return error("Invalid interaction method.");
+    };
+    let Some(original_method) = supported_interaction_method_from_name(&form.original_method)
+    else {
+        return error("Reload the account form before saving.");
+    };
+    let protocol = match form.discovery_protocol.as_str() {
+        "" => None,
+        "OpenAI" => Some(genai::adapter::AdapterKind::OpenAI),
+        "Anthropic" => Some(genai::adapter::AdapterKind::Anthropic),
+        _ => return error("Choose a valid model-list protocol."),
+    };
+    if let Err(message) = app.ai.configurations.update_account_settings(
+        &id,
+        AccountSettingsInput {
+            name: &form.name,
+            interaction_method: method,
+            url: &form.url,
+            expected_connection: (original_method, &form.original_url),
+            confirm_connection_change: form.confirm_connection_change.is_some(),
+            discovery_url: &form.discovery_url,
+            discovery_protocol: protocol,
+            confirm_external: form.confirm_external.is_some(),
+            confirm_shared: form.confirm_shared.is_some(),
+        },
+    ) {
+        return error(&message);
+    }
+    match account_item(&app, &id) {
+        Ok(item) => fragment_response(
+            StatusCode::OK,
+            templates::render_account_settings_updated(&item),
+            "provider account settings",
+        ),
+        Err(response) => response,
+    }
 }
 
 async fn delete_account_fragment(

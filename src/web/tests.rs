@@ -405,6 +405,147 @@ async fn should_update_only_connection_section_when_account_is_saved() {
 }
 
 #[tokio::test]
+async fn should_save_account_connection_and_discovery_together() {
+    let app = crate::app::tests::new_for_test();
+    let id = app
+        .ai
+        .configurations
+        .create_account(
+            "Example",
+            genai::adapter::AdapterKind::OpenAI,
+            "https://example.com/",
+        )
+        .unwrap();
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder().method("PUT")
+                .uri(format!("/fragments/ai-accounts/{id}/settings"))
+                .header(header::HOST, HTTP_HOST).header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("name=Renamed&interaction_method=OpenAI&url=https%3A%2F%2Fexample.com%2F&original_method=OpenAI&original_url=https%3A%2F%2Fexample.com%2F&discovery_url=https%3A%2F%2Fexample.com%2Fv1%2Fmodels&discovery_protocol=OpenAI"))
+                .unwrap(),
+        ).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let accounts = app.ai.configurations.list_accounts().unwrap();
+    let account = accounts.iter().find(|account| account.id == id).unwrap();
+    assert_eq!(account.name, "Renamed");
+    assert_eq!(
+        account.discovery.as_ref().unwrap().url,
+        "https://example.com/v1/models"
+    );
+}
+
+#[tokio::test]
+async fn should_leave_account_unchanged_when_discovery_validation_fails() {
+    let app = crate::app::tests::new_for_test();
+    let id = app
+        .ai
+        .configurations
+        .create_account(
+            "Example",
+            genai::adapter::AdapterKind::OpenAI,
+            "https://example.com/",
+        )
+        .unwrap();
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder().method("PUT")
+                .uri(format!("/fragments/ai-accounts/{id}/settings"))
+                .header(header::HOST, HTTP_HOST).header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("name=Renamed&interaction_method=OpenAI&url=https%3A%2F%2Fexample.com%2F&original_method=OpenAI&original_url=https%3A%2F%2Fexample.com%2F&discovery_url=https%3A%2F%2Fother.example%2Fmodels&discovery_protocol=OpenAI"))
+                .unwrap(),
+        ).await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let accounts = app.ai.configurations.list_accounts().unwrap();
+    let account = accounts.iter().find(|account| account.id == id).unwrap();
+    assert_eq!(account.name, "Example");
+    assert!(account.discovery.is_none());
+}
+
+#[tokio::test]
+async fn should_keep_approved_external_discovery_when_renaming_an_account() {
+    let app = crate::app::tests::new_for_test();
+    let id = app
+        .ai
+        .configurations
+        .create_account(
+            "Example",
+            genai::adapter::AdapterKind::OpenAI,
+            "https://example.com/",
+        )
+        .unwrap();
+    app.ai
+        .configurations
+        .set_account_discovery_override(
+            &id,
+            "https://other.example/models",
+            Some(genai::adapter::AdapterKind::OpenAI),
+            true,
+            true,
+            None,
+        )
+        .unwrap();
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder().method("PUT")
+                .uri(format!("/fragments/ai-accounts/{id}/settings"))
+                .header(header::HOST, HTTP_HOST).header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("name=Renamed&interaction_method=OpenAI&url=https%3A%2F%2Fexample.com%2F&original_method=OpenAI&original_url=https%3A%2F%2Fexample.com%2F&discovery_url=https%3A%2F%2Fother.example%2Fmodels&discovery_protocol=OpenAI"))
+                .unwrap(),
+        ).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let accounts = app.ai.configurations.list_accounts().unwrap();
+    let account = accounts.iter().find(|account| account.id == id).unwrap();
+    assert_eq!(account.name, "Renamed");
+    assert_eq!(
+        account.discovery.as_ref().unwrap().url,
+        "https://other.example/models"
+    );
+}
+
+#[tokio::test]
+async fn should_reject_stale_combined_account_settings_without_saving_either_change() {
+    let app = crate::app::tests::new_for_test();
+    let id = app
+        .ai
+        .configurations
+        .create_account(
+            "Example",
+            genai::adapter::AdapterKind::OpenAI,
+            "https://example.com/",
+        )
+        .unwrap();
+    app.ai
+        .configurations
+        .update_account(
+            &id,
+            "Example",
+            genai::adapter::AdapterKind::OpenAI,
+            "https://new.example/",
+            true,
+            None,
+        )
+        .unwrap();
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder().method("PUT")
+                .uri(format!("/fragments/ai-accounts/{id}/settings"))
+                .header(header::HOST, HTTP_HOST).header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("name=Renamed&interaction_method=OpenAI&url=https%3A%2F%2Fexample.com%2F&original_method=OpenAI&original_url=https%3A%2F%2Fexample.com%2F&discovery_url=https%3A%2F%2Fexample.com%2Fmodels&discovery_protocol=OpenAI"))
+                .unwrap(),
+        ).await.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let accounts = app.ai.configurations.list_accounts().unwrap();
+    let account = accounts.iter().find(|account| account.id == id).unwrap();
+    assert_eq!(account.name, "Example");
+    assert_eq!(account.url, "https://new.example/");
+    assert!(account.discovery.is_none());
+}
+
+#[tokio::test]
 async fn should_select_a_global_persona_via_http() {
     let app = crate::app::tests::new_for_test();
     let persona_id = app
@@ -498,7 +639,7 @@ async fn should_update_a_persona_from_the_persona_text_form_field() {
             .to_vec(),
     )
     .unwrap();
-    assert!(html.contains("<details open>"));
+    assert!(html.contains("<details data-editor open>"));
     assert!(html.contains("Write in a concise style."));
     let personas = app.ai.configurations.list_personas().unwrap().0;
     assert!(personas.iter().any(|persona| {

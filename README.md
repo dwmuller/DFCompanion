@@ -75,9 +75,10 @@ Profiles can share an account, its connection, and its API key. Use **Provider
 Accounts** to create and manage accounts and keys. On the model
 profiles page, open multiple profiles to compare their settings, or duplicate a
 profile to reuse its account and settings. On the accounts page, open multiple
-accounts for comparison; saving one section leaves drafts in other sections
-untouched. Changes to a connection affect all its profiles. Deleting a profile
-retains the account and key; delete the unused account explicitly to remove both.
+accounts for comparison; account Save applies connection and discovery settings
+together, while API keys are managed separately. Changes to a connection affect
+all its profiles. Deleting a profile retains the account and key; delete the
+unused account explicitly to remove both.
 
 Use **Model discovery settings** on an account to configure a full model-list URL
 and an OpenAI- or Anthropic-compatible list protocol independently of the chat
@@ -85,8 +86,8 @@ route. The setting is shared by the account's profiles. A different origin
 requires explicit approval to send the account's key there; redirects are not
 followed. URLs cannot contain credentials, query strings, or fragments. Clear
 custom discovery on the account page before changing the chat service origin.
-If the connection changes while discovery settings are open, reload that section
-before saving it; copy any unsaved discovery edits first.
+If the connection changes while the account editor is open, close and reopen it
+before saving; copy any unsaved edits first.
 
 Each model profile also has a reasoning-effort setting. **Provider default**
 preserves the model's normal behavior; Off, Low, Medium, and High are mapped

@@ -1,8 +1,6 @@
 <section id="account-discovery-{{ account.id }}" class="account-section">
   <details>
     <summary>Model discovery settings{% if !account.discovery_url.is_empty() %} (custom){% endif %}</summary>
-    <form class="model-form" hx-put="/fragments/ai-accounts/{{ account.id }}/discovery"
-      hx-target="#account-discovery-{{ account.id }}" hx-swap="outerHTML" hx-disable="find button">
       <p>Leave both fields empty to use the chat connection's default discovery route. Discovery settings apply to all profiles and do not change chat.</p>
       <div class="model-field">
         <div class="model-field-heading">
@@ -12,27 +10,19 @@
             <span class="model-help-popover" id="{{ account.id }}-discovery-help" popover role="region" aria-label="Model-list URL help" tabindex="-1" autofocus>Use HTTPS, or HTTP on localhost. URLs cannot contain credentials, query strings, or fragments.</span>
           </span>
         </div>
-        <input id="discovery-url-{{ account.id }}" name="url" type="url" maxlength="512" value="{{ account.discovery_url }}" placeholder="https://api.example.com/v1/models" aria-describedby="account-error-{{ account.id }}-discovery">
+        <input id="discovery-url-{{ account.id }}" name="discovery_url" type="url" maxlength="512" value="{{ account.discovery_url }}" placeholder="https://api.example.com/v1/models" aria-describedby="account-error-{{ account.id }}-settings">
       </div>
       <div class="model-field">
         <label for="discovery-protocol-{{ account.id }}">Model-list protocol</label>
-        <select id="discovery-protocol-{{ account.id }}" name="protocol" aria-describedby="account-error-{{ account.id }}-discovery">
+        <select id="discovery-protocol-{{ account.id }}" name="discovery_protocol" aria-describedby="account-error-{{ account.id }}-settings">
           <option value="" {% if account.discovery_protocol == "" %}selected{% endif %}>Use default</option>
           <option value="OpenAI" {% if account.discovery_protocol == "OpenAI" %}selected{% endif %}>OpenAI-compatible</option>
           <option value="Anthropic" {% if account.discovery_protocol == "Anthropic" %}selected{% endif %}>Anthropic-compatible</option>
         </select>
       </div>
-      <input type="hidden" name="original_method" value="{{ account.interaction_method }}">
-      <input type="hidden" name="original_url" value="{{ account.url }}">
-      <label class="account-confirm"><input type="checkbox" name="confirm_external" value="yes">
+      <label class="account-confirm"><input type="checkbox" name="confirm_external" value="yes" data-ignore-dirty>
         If the model-list URL has a different origin, I approve sending this account's API key there.</label>
-      <label class="account-confirm"><input type="checkbox" name="confirm_shared" value="yes">
+      <label class="account-confirm"><input type="checkbox" name="confirm_shared" value="yes" data-ignore-dirty>
         If this account is shared, I confirm this change affects all its profiles.</label>
-      <p id="account-error-{{ account.id }}-discovery" role="alert"></p>
-      <button type="submit">Save discovery settings</button>
-      <button type="button" hx-get="/fragments/ai-accounts/{{ account.id }}/discovery"
-        hx-target="#account-discovery-{{ account.id }}" hx-swap="outerHTML"
-        hx-confirm="Reload discovery settings and discard unsaved discovery edits?">Reload discovery settings</button>
-    </form>
   </details>
 </section>

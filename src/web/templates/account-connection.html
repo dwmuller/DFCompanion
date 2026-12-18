@@ -1,15 +1,13 @@
 <section id="account-connection-{{ account.id }}" class="account-section" aria-labelledby="account-connection-heading-{{ account.id }}">
   <h4 id="account-connection-heading-{{ account.id }}">Connection</h4>
-  <form class="model-form" hx-put="/fragments/ai-accounts/{{ account.id }}"
-    hx-target="#account-connection-{{ account.id }}" hx-swap="outerHTML" hx-disable="find button">
     <div class="model-field-grid">
       <div class="model-field">
         <label for="account-name-{{ account.id }}">Account name</label>
-        <input id="account-name-{{ account.id }}" name="name" maxlength="128" value="{{ account.name }}" aria-describedby="account-error-{{ account.id }}-connection" required>
+        <input id="account-name-{{ account.id }}" name="name" maxlength="128" value="{{ account.name }}" aria-describedby="account-error-{{ account.id }}-settings" required>
       </div>
       <div class="model-field">
         <label for="account-method-{{ account.id }}">Interaction method</label>
-        <select id="account-method-{{ account.id }}" name="interaction_method" aria-describedby="account-error-{{ account.id }}-connection" required>
+        <select id="account-method-{{ account.id }}" name="interaction_method" aria-describedby="account-error-{{ account.id }}-settings" required>
           {% for method in account.interaction_methods %}
           <option value="{{ method.value }}" {% if account.interaction_method == method.value %}selected{% endif %}>{{ method.label }}</option>
           {% endfor %}
@@ -24,14 +22,11 @@
           <span class="model-help-popover" id="{{ account.id }}-url-help" popover role="region" aria-label="API base URL help" tabindex="-1" autofocus>Use HTTPS, or HTTP on localhost. Credentials cannot be included in the URL.</span>
         </span>
       </div>
-      <input id="account-url-{{ account.id }}" name="url" type="url" maxlength="512" value="{{ account.url }}" aria-describedby="account-error-{{ account.id }}-connection" required>
+      <input id="account-url-{{ account.id }}" name="url" type="url" maxlength="512" value="{{ account.url }}" aria-describedby="account-error-{{ account.id }}-settings" required>
     </div>
     <input type="hidden" name="original_method" value="{{ account.interaction_method }}">
     <input type="hidden" name="original_url" value="{{ account.url }}">
-    <label class="account-confirm"><input type="checkbox" name="confirm_connection_change" value="yes">
+    <label class="account-confirm"><input type="checkbox" name="confirm_connection_change" value="yes" data-ignore-dirty>
       I confirm any connection change affects every profile and may send this account's key to the new URL.
     </label>
-    <p id="account-error-{{ account.id }}-connection" role="alert"></p>
-    <button type="submit">Save connection</button>
-  </form>
 </section>

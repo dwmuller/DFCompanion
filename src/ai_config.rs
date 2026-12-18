@@ -114,6 +114,19 @@ pub struct ModelSettingsInput<'a> {
     pub reasoning_mode: ReasoningMode,
 }
 
+/// Account settings submitted together by the management UI.
+pub(crate) struct AccountSettingsInput<'a> {
+    pub name: &'a str,
+    pub interaction_method: AdapterKind,
+    pub url: &'a str,
+    pub expected_connection: (AdapterKind, &'a str),
+    pub confirm_connection_change: bool,
+    pub discovery_url: &'a str,
+    pub discovery_protocol: Option<AdapterKind>,
+    pub confirm_external: bool,
+    pub confirm_shared: bool,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct SupportedAdapter {
     pub kind: AdapterKind,
@@ -761,39 +774,61 @@ impl ConfigurationRepository {
         confirm_connection_change: bool,
         expected_connection: Option<(AdapterKind, &str)>,
     ) -> Result<(), String> {
-        validate_account_fields(name, interaction_method, url)?;
         let mut current = self.write()?;
-        ensure_unique_account_name(&current.accounts, name, Some(id))?;
         let mut next = current.clone();
-        let account = next
+        apply_account_connection(
+            &mut next,
+            id,
+            name,
+            interaction_method,
+            url,
+            confirm_connection_change,
+            expected_connection,
+        )?;
+        self.persist(&next)?;
+        *current = next;
+        Ok(())
+    }
+
+    /// Validates and persists connection and discovery changes as one transaction.
+    pub(crate) fn update_account_settings(
+        &self,
+        id: &str,
+        input: AccountSettingsInput<'_>,
+    ) -> Result<(), String> {
+        let mut current = self.write()?;
+        let mut next = current.clone();
+        apply_account_connection(
+            &mut next,
+            id,
+            input.name,
+            input.interaction_method,
+            input.url,
+            input.confirm_connection_change,
+            Some(input.expected_connection),
+        )?;
+        let unchanged_discovery = next
             .accounts
-            .iter_mut()
+            .iter()
             .find(|account| account.id == id)
-            .ok_or_else(|| "Provider account was not found.".to_owned())?;
-        if let Some((expected_method, expected_url)) = expected_connection {
-            if account.interaction_method != expected_method
-                || normalize_url(&account.url)? != normalize_url(expected_url)?
-            {
-                return Err("The provider connection changed while this form was open. Reload the form before saving.".to_owned());
-            }
+            .is_some_and(|account| match &account.discovery {
+                Some(discovery) => {
+                    discovery.url == input.discovery_url.trim()
+                        && Some(discovery.protocol) == input.discovery_protocol
+                }
+                None => input.discovery_url.trim().is_empty() && input.discovery_protocol.is_none(),
+            });
+        if !unchanged_discovery {
+            apply_account_discovery(
+                &mut next,
+                id,
+                input.discovery_url,
+                input.discovery_protocol,
+                input.confirm_external,
+                input.confirm_shared,
+                None,
+            )?;
         }
-        let normalized_url = normalize_url(url)?;
-        if account.discovery.is_some() && url_origin(&account.url)? != url_origin(&normalized_url)?
-        {
-            return Err(
-                "Remove the custom model-list endpoint before changing the chat service origin."
-                    .to_owned(),
-            );
-        }
-        if (account.interaction_method != interaction_method
-            || normalize_url(&account.url)? != normalized_url)
-            && !confirm_connection_change
-        {
-            return Err("Confirm that changing the connection affects its profiles and may send the saved key to the new URL.".to_owned());
-        }
-        account.name = name.trim().to_owned();
-        account.interaction_method = interaction_method;
-        account.url = normalized_url;
         self.persist(&next)?;
         *current = next;
         Ok(())
@@ -1095,65 +1130,16 @@ impl ConfigurationRepository {
         expected_connection: Option<(AdapterKind, &str)>,
     ) -> Result<(), String> {
         let mut current = self.write()?;
-        let account = current
-            .accounts
-            .iter()
-            .find(|account| account.id == account_id)
-            .ok_or_else(|| "Provider account was not found.".to_owned())?;
-        if let Some((method, url)) = expected_connection {
-            if account.interaction_method != method
-                || normalize_url(&account.url)? != normalize_url(url)?
-            {
-                return Err("The provider connection changed while this form was open. Reload the form before saving.".to_owned());
-            }
-        }
-        let discovery = if url.trim().is_empty() && protocol.is_none() {
-            None
-        } else {
-            let protocol = protocol.ok_or_else(|| {
-                "Choose a model-list protocol when specifying a model-list URL.".to_owned()
-            })?;
-            if !matches!(protocol, AdapterKind::OpenAI | AdapterKind::Anthropic) {
-                return Err("Unsupported model-list protocol.".to_owned());
-            }
-            let url = normalize_discovery_url(url)?;
-            let chat_origin = url_origin(&account.url)?;
-            let discovery_origin = url_origin(&url)?;
-            let external = discovery_origin != chat_origin;
-            if external && !confirm_external {
-                return Err(
-                    "Confirm that the account's API key may be sent to the different model-list origin."
-                        .to_owned(),
-                );
-            }
-            Some(DiscoveryOverride {
-                url,
-                protocol,
-                approved_chat_origin: external.then_some(chat_origin),
-                approved_discovery_origin: external.then_some(discovery_origin),
-            })
-        };
-        if discovery != account.discovery
-            && current
-                .configurations
-                .iter()
-                .filter(|profile| profile.account_id == account_id)
-                .count()
-                > 1
-            && !confirm_shared
-        {
-            return Err(
-                "Confirm that changing model discovery affects every profile sharing this account."
-                    .to_owned(),
-            );
-        }
         let mut next = current.clone();
-        let account = next
-            .accounts
-            .iter_mut()
-            .find(|account| account.id == account_id)
-            .ok_or_else(|| "Provider account was not found.".to_owned())?;
-        account.discovery = discovery;
+        apply_account_discovery(
+            &mut next,
+            account_id,
+            url,
+            protocol,
+            confirm_external,
+            confirm_shared,
+            expected_connection,
+        )?;
         self.persist(&next)?;
         *current = next;
         Ok(())
@@ -1459,6 +1445,114 @@ fn ensure_unique_persona_name(
     {
         return Err("A Persona with that name already exists.".to_owned());
     }
+    Ok(())
+}
+
+fn apply_account_connection(
+    file: &mut ConfigurationFile,
+    id: &str,
+    name: &str,
+    interaction_method: AdapterKind,
+    url: &str,
+    confirm_connection_change: bool,
+    expected_connection: Option<(AdapterKind, &str)>,
+) -> Result<(), String> {
+    validate_account_fields(name, interaction_method, url)?;
+    ensure_unique_account_name(&file.accounts, name, Some(id))?;
+    let account = file
+        .accounts
+        .iter_mut()
+        .find(|account| account.id == id)
+        .ok_or_else(|| "Provider account was not found.".to_owned())?;
+    if let Some((method, url)) = expected_connection {
+        if account.interaction_method != method
+            || normalize_url(&account.url)? != normalize_url(url)?
+        {
+            return Err("The provider connection changed while this form was open. Reload the form before saving.".to_owned());
+        }
+    }
+    let normalized_url = normalize_url(url)?;
+    if account.discovery.is_some() && url_origin(&account.url)? != url_origin(&normalized_url)? {
+        return Err(
+            "Remove the custom model-list endpoint before changing the chat service origin."
+                .to_owned(),
+        );
+    }
+    if (account.interaction_method != interaction_method
+        || normalize_url(&account.url)? != normalized_url)
+        && !confirm_connection_change
+    {
+        return Err("Confirm that changing the connection affects its profiles and may send the saved key to the new URL.".to_owned());
+    }
+    account.name = name.trim().to_owned();
+    account.interaction_method = interaction_method;
+    account.url = normalized_url;
+    Ok(())
+}
+
+fn apply_account_discovery(
+    file: &mut ConfigurationFile,
+    account_id: &str,
+    url: &str,
+    protocol: Option<AdapterKind>,
+    confirm_external: bool,
+    confirm_shared: bool,
+    expected_connection: Option<(AdapterKind, &str)>,
+) -> Result<(), String> {
+    let account = file
+        .accounts
+        .iter()
+        .find(|account| account.id == account_id)
+        .ok_or_else(|| "Provider account was not found.".to_owned())?;
+    if let Some((method, expected_url)) = expected_connection {
+        if account.interaction_method != method
+            || normalize_url(&account.url)? != normalize_url(expected_url)?
+        {
+            return Err("The provider connection changed while this form was open. Reload the form before saving.".to_owned());
+        }
+    }
+    let discovery = if url.trim().is_empty() && protocol.is_none() {
+        None
+    } else {
+        let protocol = protocol.ok_or_else(|| {
+            "Choose a model-list protocol when specifying a model-list URL.".to_owned()
+        })?;
+        if !matches!(protocol, AdapterKind::OpenAI | AdapterKind::Anthropic) {
+            return Err("Unsupported model-list protocol.".to_owned());
+        }
+        let url = normalize_discovery_url(url)?;
+        let chat_origin = url_origin(&account.url)?;
+        let discovery_origin = url_origin(&url)?;
+        let external = discovery_origin != chat_origin;
+        if external && !confirm_external {
+            return Err("Confirm that the account's API key may be sent to the different model-list origin.".to_owned());
+        }
+        Some(DiscoveryOverride {
+            url,
+            protocol,
+            approved_chat_origin: external.then_some(chat_origin),
+            approved_discovery_origin: external.then_some(discovery_origin),
+        })
+    };
+    if discovery != account.discovery
+        && file
+            .configurations
+            .iter()
+            .filter(|profile| profile.account_id == account_id)
+            .count()
+            > 1
+        && !confirm_shared
+    {
+        return Err(
+            "Confirm that changing model discovery affects every profile sharing this account."
+                .to_owned(),
+        );
+    }
+    file.accounts
+        .iter_mut()
+        .find(|account| account.id == account_id)
+        .ok_or_else(|| "Provider account was not found.".to_owned())?
+        .discovery = discovery;
     Ok(())
 }
 
