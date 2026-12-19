@@ -115,7 +115,10 @@ follow.
 This worked by having Windows Copilot read the associated public Github repo --
 it can't examine a workspace on your drive. But for some reason the Github MCP
 connector started breaking in some sessions, and then stopped working entirely,
-and I wasn't able to get it working again. (2026-11-10 through 13).
+and I wasn't able to get it working again. (2026-11-10 through 13). Some
+Microsoft bulletins implied, very indirectly, that the ability to read GitHub
+using the consumer Copilot may have been due to insufficient checks of licensed
+permissions, which were fixed.
 
 This problem, and the somewhat high cost of using Copilot, drove me to start
 experimenting with alternatives.
@@ -163,3 +166,12 @@ browser, and Brave search is its default search engine.)
 The built-in harness seems to work with the project files much, much more
 efficiently, using the same models I was using with Cline. (Claude Sonnet 5 for
 agentic actions. )
+
+More recently I've been using Copilot Fusion with the default Agent and just
+sucking up the cost of a subscription plus overage fees, because it's convenient
+and works well.
+
+I'm trying to set up sandboxing so the agents don't pause for permissions as
+often, with mixed results. Requires some fiddling with user-level settings to
+allow access to certain folders outside the workspace, e.g. the DFHack and DF
+installation directories. Workspace-level settings won't work for this.
