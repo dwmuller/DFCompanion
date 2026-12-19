@@ -140,6 +140,10 @@ tests that emit tracing without installing a subscriber. An explicitly set
 `RUST_TEST_THREADS` or `--test-threads` overrides the default; running test
 binaries directly bypasses Cargo's configuration.
 
+Rust unit tests use an isolated in-memory credential vault per configuration
+repository; they do not read or write OS credentials. Production builds use the
+OS vault, including application code exercised by integration tests.
+
 ### Live-game tests
 
 `tests/live_game_tests.rs` talks to a real game through DFHack's remote interface. These tests are marked `#[ignore]`, so CTest and plain `cargo test` skip them. They are read-only and do not change the game.

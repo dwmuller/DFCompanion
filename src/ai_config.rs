@@ -10,6 +10,7 @@ use std::{
 
 use directories::ProjectDirs;
 use genai::{adapter::AdapterKind, chat::ReasoningEffort};
+#[cfg(not(test))]
 use keyring::Entry;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
@@ -494,8 +495,10 @@ trait CredentialVault: Send + Sync {
     fn forget(&self, id: &str) -> Result<(), String>;
 }
 
+#[cfg(not(test))]
 struct OsCredentialVault;
 
+#[cfg(not(test))]
 impl CredentialVault for OsCredentialVault {
     fn get(&self, id: &str) -> Result<Option<String>, String> {
         match credential_entry(id)?.get_password() {
@@ -522,12 +525,22 @@ impl CredentialVault for OsCredentialVault {
     }
 }
 
+#[cfg(not(test))]
+fn default_vault() -> Box<dyn CredentialVault> {
+    Box::new(OsCredentialVault)
+}
+
+#[cfg(test)]
+fn default_vault() -> Box<dyn CredentialVault> {
+    Box::<tests::TestVault>::default()
+}
+
 impl ConfigurationRepository {
     pub fn in_memory() -> Self {
         Self {
             path: None,
             configurations: RwLock::new(ConfigurationFile::default()),
-            vault: Box::new(OsCredentialVault),
+            vault: default_vault(),
         }
     }
 
@@ -559,7 +572,7 @@ impl ConfigurationRepository {
         Ok(Self {
             path: Some(path),
             configurations: RwLock::new(configurations),
-            vault: Box::new(OsCredentialVault),
+            vault: default_vault(),
         })
     }
 
@@ -1624,6 +1637,7 @@ fn new_configuration_id() -> Result<String, String> {
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
+#[cfg(not(test))]
 fn credential_entry(id: &str) -> Result<Entry, String> {
     Entry::new("DFCompanion", &format!("ai-configuration-{id}"))
         .map_err(|_| "Could not access the operating system credential vault.".to_owned())

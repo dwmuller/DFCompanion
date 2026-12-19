@@ -86,7 +86,7 @@ fn should_allow_an_existing_custom_none_persona_to_be_edited() {
 const PERSONA_TEXT: &str = "Answer carefully.";
 
 #[derive(Default)]
-struct TestVault(Mutex<HashMap<String, String>>);
+pub(super) struct TestVault(Mutex<HashMap<String, String>>);
 
 impl CredentialVault for TestVault {
     fn get(&self, id: &str) -> Result<Option<String>, String> {
@@ -105,9 +105,39 @@ impl CredentialVault for TestVault {
 }
 
 fn test_repository() -> ConfigurationRepository {
-    let mut repository = ConfigurationRepository::in_memory();
-    repository.vault = Box::<TestVault>::default();
-    repository
+    ConfigurationRepository::in_memory()
+}
+
+#[test]
+fn should_isolate_credentials_between_in_memory_repositories() {
+    let first = ConfigurationRepository::in_memory();
+    let second = ConfigurationRepository::in_memory();
+
+    first.vault.save("account", "test-key").unwrap();
+    assert_eq!(
+        first.vault.get("account").unwrap().as_deref(),
+        Some("test-key")
+    );
+    assert_eq!(second.vault.get("account").unwrap(), None);
+    first.vault.forget("account").unwrap();
+    assert_eq!(first.vault.get("account").unwrap(), None);
+}
+
+#[test]
+fn should_isolate_credentials_between_loaded_repositories() {
+    let path = std::env::temp_dir().join(format!(
+        "dfcompanion-vault-test-{}.json",
+        new_configuration_id().unwrap()
+    ));
+    let first = ConfigurationRepository::load(path.clone()).unwrap();
+    let second = ConfigurationRepository::load(path).unwrap();
+
+    first.vault.save("account", "test-key").unwrap();
+    assert_eq!(
+        first.vault.get("account").unwrap().as_deref(),
+        Some("test-key")
+    );
+    assert_eq!(second.vault.get("account").unwrap(), None);
 }
 
 fn create(repository: &ConfigurationRepository, name: &str) -> AiConfiguration {
