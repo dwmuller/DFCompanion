@@ -1018,7 +1018,7 @@ async fn save_fortress_settings(
             tracing::warn!(%error, "Could not save all fortress settings");
             (
                 StatusCode::CONFLICT,
-                format!("Some settings may have been saved. {error}"),
+                format!("Settings may have been saved; reopen them to check. {error}"),
             )
                 .into_response()
         }

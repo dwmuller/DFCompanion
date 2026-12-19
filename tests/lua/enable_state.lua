@@ -295,12 +295,27 @@ facade_env = {
     reqscript = function(name) assert(name == 'dfcompanion'); return env end,
     require = function(name)
         if name == 'dfcompanion.internal.lifecycle' then return lifecycle end
+        if name == 'json' then return json end
         return stub_module
     end,
 }
 local facade = load_with_env(facade_path, facade_env)
 assert(json.decode(facade.lifecycle_state()).site_id == nil)
 local facade_session = assert(lifecycle.current_session())
+assert(not pcall(facade.load_settings))
+assert(not pcall(facade.save_settings))
+assert(not pcall(facade.load_settings, 'stale'))
+assert(not pcall(facade.save_settings, 'stale', 'persona'))
+assert(not pcall(facade.save_settings, facade_session, 'persona',
+    '{"version":1,"revision":2}'))
+assert(lifecycle.load_settings(facade_session).persona_id == nil)
+assert(facade.save_settings(facade_session, 'persona') == 'true')
+local fortress_settings = json.decode(facade.load_settings(facade_session))
+assert(fortress_settings.persona_id == 'persona' and fortress_settings.checkin.revision == 0)
+local saved_settings = json.decode(facade.save_settings(facade_session, 'other', 'true', 'false'))
+fortress_settings = json.decode(facade.load_settings(facade_session))
+assert(fortress_settings.persona_id == 'other' and fortress_settings.checkin.event_turns)
+assert(saved_settings.event_turns and saved_settings.interval == nil)
 assert(not pcall(facade.food_drink_summary))
 assert(not pcall(facade.pause_for_ai_block, 'stale', 'reason'))
 assert(pcall(facade.food_drink_summary, facade_session))

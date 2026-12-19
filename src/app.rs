@@ -697,7 +697,10 @@ impl CompanionApp {
         let game_session_id = session_id.clone();
         self.game_state
             .run(move |game_state| {
-                game_state.save_fortress_persona(&game_session_id, rpc_persona_id.as_deref())
+                game_state.save_settings(
+                    &game_session_id,
+                    Some(rpc_persona_id.as_deref().unwrap_or_default()),
+                )
             })
             .await?;
         let mut same_session = false;
@@ -1217,24 +1220,52 @@ impl CompanionApp {
             })
             .ok_or_else(|| "The fortress changed; reopen its settings.".to_owned())?;
         let current_persona = lifecycle.fortress_persona_id.as_deref().unwrap_or("");
-        if current_persona != persona_id {
+        let persona_changed = current_persona != persona_id;
+        if persona_changed {
             let (personas, _) = self.ai.configurations.list_personas()?;
             if !persona_id.is_empty() && !personas.iter().any(|persona| persona.id == persona_id) {
                 return Err("Choose an existing Persona.".to_owned());
             }
-            self.set_fortress_persona(
-                (!persona_id.is_empty()).then_some(persona_id),
-                expected_session,
-            )
+        }
+        if !persona_changed
+            && settings.settings.event_turns == event_enabled
+            && settings.settings.interval.is_some() == periodic_enabled
+        {
+            return Ok(());
+        }
+        let session_id = expected_session.to_owned();
+        let query_session = session_id.clone();
+        let selected_persona = (!persona_id.is_empty()).then(|| persona_id.to_owned());
+        let query_persona = persona_id.to_owned();
+        let saved = self
+            .game_state
+            .run(move |game| {
+                game.save_fortress_settings(
+                    &query_session,
+                    &query_persona,
+                    event_enabled,
+                    periodic_enabled,
+                )
+            })
             .await?;
-        }
-        if settings.settings.event_turns != event_enabled {
-            self.set_checkin_event_turns(expected_session, event_enabled)
-                .await?;
-        }
-        if settings.settings.interval.is_some() != periodic_enabled {
-            self.set_checkin_interval(expected_session, periodic_enabled.then_some(1200))
-                .await?;
+        let mut same_session = false;
+        self.lifecycle.send_if_modified(|status| {
+            if status.state != LifecycleState::MapLoaded
+                || status.session_id.as_deref() != Some(&session_id)
+            {
+                false
+            } else {
+                same_session = true;
+                if status.fortress_persona_id == selected_persona {
+                    false
+                } else {
+                    status.fortress_persona_id = selected_persona;
+                    true
+                }
+            }
+        });
+        if !same_session || !self.apply_checkin_settings(&session_id, saved) {
+            return Err("The fortress changed while saving its settings.".to_owned());
         }
         Ok(())
     }

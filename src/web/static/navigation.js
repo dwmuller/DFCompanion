@@ -134,7 +134,7 @@ if (lifecycle && fortressSettings && fortressTrigger) {
     if (!response || response.status >= 400) {
       status.textContent = "";
       const message = event.detail.ctx.text ||
-        "Could not save all settings. Some may already have been saved; review and try again.";
+        "Could not confirm the save. Reopen settings to check.";
       error.dataset.saveError = message;
       error.textContent = sessionChanged
         ? `Fortress changed. These edits cannot be saved here; cancel and reopen settings. ${message}`
@@ -155,7 +155,7 @@ if (lifecycle && fortressSettings && fortressTrigger) {
   document.addEventListener("htmx:error", (event) => {
     if (event.target.id === "fortress-settings-form") {
       event.target.querySelector("#fortress-settings-error").textContent =
-        "Could not save all settings. Some may already have been saved; review and try again.";
+        "Could not confirm the save. Reopen settings to check.";
     }
   });
 }

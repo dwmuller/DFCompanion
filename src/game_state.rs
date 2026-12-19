@@ -800,6 +800,47 @@ pub struct GameState {
 }
 
 impl GameState {
+    pub(crate) fn save_fortress_settings(
+        &self,
+        session_id: &str,
+        persona_id: &str,
+        event_turns: bool,
+        periodic_turns: bool,
+    ) -> Result<CheckinSettings, String> {
+        if persona_id.len() > 128 || persona_id.chars().any(char::is_control) {
+            return Err("Invalid fortress Persona ID.".to_owned());
+        }
+        let reply = self
+            .with_client("Could not save fortress settings", |client| {
+                client.core().run_lua(CoreRunLuaRequest {
+                    module: LUA_MODULE.to_owned(),
+                    function: "save_settings".to_owned(),
+                    arguments: vec![
+                        session_id.to_owned(),
+                        persona_id.to_owned(),
+                        event_turns.to_string(),
+                        periodic_turns.to_string(),
+                    ],
+                })
+            })?
+            .reply
+            .value
+            .concat();
+        let settings: CheckinSettings = serde_json::from_str(&reply)
+            .map_err(|error| format!("Could not parse check-in settings: {error}"))?;
+        if settings.event_turns != event_turns
+            || settings.interval.is_some() != periodic_turns
+            || settings
+                .interval
+                .is_some_and(|interval| interval == 0 || interval > i32::MAX as u32)
+            || settings.revision > i32::MAX as u32
+            || settings.event_revision > i32::MAX as u32
+        {
+            return Err("The game returned invalid fortress settings.".to_owned());
+        }
+        Ok(settings)
+    }
+
     pub(crate) fn set_checkin_event_turns(
         &self,
         session_id: &str,
@@ -939,34 +980,33 @@ impl GameState {
         Ok(Some(id))
     }
 
-    pub fn save_fortress_persona(
+    /// Updates the fortress Persona atomically with its saved settings.
+    /// `None` preserves the selection; an empty ID clears it.
+    pub(crate) fn save_settings(
         &self,
         session_id: &str,
         persona_id: Option<&str>,
     ) -> Result<(), String> {
-        if persona_id
-            .is_some_and(|id| id.is_empty() || id.len() > 128 || id.chars().any(char::is_control))
-        {
+        if persona_id.is_some_and(|id| id.len() > 128 || id.chars().any(char::is_control)) {
             return Err("Invalid fortress Persona ID.".to_owned());
         }
         let result = self
-            .with_client("Could not save the fortress Persona", |client| {
+            .with_client("Could not save fortress settings", |client| {
                 client.core().run_lua(CoreRunLuaRequest {
                     module: LUA_MODULE.to_owned(),
-                    function: "save_fortress_persona".to_owned(),
-                    arguments: vec![
-                        session_id.to_owned(),
-                        persona_id.unwrap_or_default().to_owned(),
-                    ],
+                    function: "save_settings".to_owned(),
+                    arguments: std::iter::once(session_id.to_owned())
+                        .chain(persona_id.map(str::to_owned))
+                        .collect(),
                 })
             })?
             .reply
             .value
             .concat();
-        parse_lua_boolean_result(&result, "save_fortress_persona").and_then(|saved| {
-            saved.then_some(()).ok_or_else(|| {
-                "DFHack reported that the fortress Persona was not saved.".to_owned()
-            })
+        parse_lua_boolean_result(&result, "save_settings").and_then(|saved| {
+            saved
+                .then_some(())
+                .ok_or_else(|| "DFHack reported that fortress settings were not saved.".to_owned())
         })
     }
 

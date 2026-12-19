@@ -24,7 +24,6 @@ local exports = {
     fortress_name = modules.lifecycle,
     load_chat_state = modules.lifecycle,
     save_chat_state = modules.lifecycle,
-    save_fortress_persona = modules.lifecycle,
     lifecycle_state = modules.lifecycle,
     script_enabled = modules.lifecycle,
     known_creatures = modules.creatures,
@@ -65,7 +64,6 @@ local session_exempt = {
     -- These check the session themselves.
     load_chat_state = true,
     save_chat_state = true,
-    save_fortress_persona = true,
     -- Used in-process by the plugin, not by DFC over RPC.
     game_date = true,
     fortress_name = true,
@@ -101,6 +99,20 @@ function latest_urgent_announcement_id(expected_session)
     modules.lifecycle.require_session(expected_session)
     if not reqscript('dfcompanion').isEnabled() then return '' end
     return modules.reports.latest_urgent_announcement_id()
+end
+
+function load_settings(expected_session)
+    modules.lifecycle.require_session(expected_session)
+    return require('json').encode(modules.lifecycle.load_settings(expected_session), {pretty = false})
+end
+
+function save_settings(expected_session, persona_id, event_turns, periodic_turns)
+    modules.lifecycle.require_session(expected_session)
+    if event_turns ~= nil or periodic_turns ~= nil then
+        return reqscript('dfcompanion').saveFortressSettings(
+            expected_session, persona_id, event_turns, periodic_turns)
+    end
+    return modules.lifecycle.save_settings(expected_session, persona_id)
 end
 
 function set_checkin_interval(expected_session, interval)

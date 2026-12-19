@@ -7,9 +7,11 @@ local plugin_path = installed_root
     and installed_root .. '\\hack\\scripts\\dfcompanion.lua'
     or root .. '\\lua\\plugin\\dfcompanion.lua'
 local json = require('json')
-local raw, persona_raw, checkin_raw
+local raw, persona_raw, checkin_raw, settings_raw
 local session = 'first'
 local writes = 0
+local reads = 0
+local fail_write = false
 local messages = {}
 local fake_dfhack = {
     random = {new = function() return {random = function() return 1 end} end},
@@ -23,13 +25,18 @@ local fake_dfhack = {
     translation = {translateName = function() return 'Test fortress' end},
     persistent = {
         getSiteDataString = function(key)
+            reads = reads + 1
+            if key == 'dfcompanion/settings' then return settings_raw end
             if key == 'dfcompanion/persona' then return persona_raw end
             if key == 'dfcompanion/checkin' then return checkin_raw end
             return raw
         end,
         saveSiteData = function(key, state)
+            if fail_write then error('simulated persistence failure') end
             local encoded = json.encode(state, {pretty = false})
-            if key == 'dfcompanion/persona' then
+            if key == 'dfcompanion/settings' then
+                settings_raw = encoded
+            elseif key == 'dfcompanion/persona' then
                 persona_raw = encoded
             elseif key == 'dfcompanion/checkin' then
                 checkin_raw = encoded
@@ -67,23 +74,89 @@ local lifecycle = load_with_env(lifecycle_path, {
 })
 
 local persona_session = lifecycle.current_session()
-lifecycle.save_fortress_persona(persona_session, 'persona-123')
-local saved_persona = persona_raw
+persona_raw = '{"version":1,"persona_id":"persona-123"}'
+checkin_raw = '{"version":1,"interval":1200,"next_due":2400,"revision":3,"event_turns":true}'
+local legacy_persona, legacy_checkin = persona_raw, checkin_raw
+assert(lifecycle.save_settings(persona_session, 'updated') == 'true')
+local first_save = lifecycle.load_settings(persona_session)
+assert(first_save.persona_id == 'updated' and first_save.checkin.interval == 1200
+    and writes == 1 and persona_raw == legacy_persona and checkin_raw == legacy_checkin)
+settings_raw = nil
+local before_migration = writes
+local migrated = lifecycle.load_settings(persona_session)
+assert(migrated.persona_id == 'persona-123' and migrated.checkin.interval == 1200)
+assert(writes == before_migration + 1 and persona_raw == legacy_persona
+    and checkin_raw == legacy_checkin)
+local saved_persona = settings_raw
 assert(json.decode(saved_persona).persona_id == 'persona-123')
+local before_reads = reads
+local before_writes = writes
 local lifecycle_snapshot = json.decode(lifecycle.lifecycle_state())
 assert(lifecycle_snapshot.fortress_persona_id == 'persona-123')
-persona_raw = json.encode({version = 1, persona_id = 'invalid' .. string.char(1)})
-lifecycle_snapshot = json.decode(lifecycle.lifecycle_state())
-assert(lifecycle_snapshot.fortress_persona_id == 'invalid-persona-selection')
-persona_raw = saved_persona
+assert(lifecycle_snapshot.checkin.interval == 1200 and reads == before_reads + 1)
+assert(writes == before_writes)
 local persona_writes = writes
 local ok = pcall(function()
-    lifecycle.save_fortress_persona(persona_session, 'invalid' .. string.char(1))
+    lifecycle.save_settings(persona_session, 'invalid' .. string.char(1))
 end)
-assert(not ok and writes == persona_writes and persona_raw == saved_persona)
+assert(not ok and writes == persona_writes and settings_raw == saved_persona)
+
+assert(not pcall(lifecycle.save_settings, 'stale', 'other'))
+assert(not pcall(lifecycle.load_settings, 'stale'))
+assert(settings_raw == saved_persona and writes == persona_writes)
+assert(not pcall(lifecycle.save_settings, persona_session, 'other',
+    {version = 1, revision = 0, interval = 0}))
+assert(settings_raw == saved_persona and writes == persona_writes)
+
+fail_write = true
+assert(not pcall(lifecycle.save_settings, persona_session, 'other',
+    {version = 1, revision = 4}))
+fail_write = false
+assert(settings_raw == saved_persona and writes == persona_writes)
+
+assert(lifecycle.save_settings(persona_session, 'other') == 'true')
+local updated = lifecycle.load_settings(persona_session)
+assert(updated.persona_id == 'other' and updated.checkin.interval == 1200
+    and updated.checkin.event_turns == true)
+assert(writes == persona_writes + 1)
+assert(lifecycle.save_settings(persona_session, nil, {version = 1, revision = 4}) == 'true')
+updated = lifecycle.load_settings(persona_session)
+assert(updated.persona_id == 'other' and updated.checkin.interval == nil
+    and updated.checkin.next_due == nil and updated.checkin.revision == 4)
+assert(lifecycle.save_settings(persona_session, '') == 'true')
+updated = lifecycle.load_settings(persona_session)
+assert(updated.persona_id == nil and updated.checkin.revision == 4)
+assert(lifecycle.save_settings(persona_session) == 'true')
+assert(lifecycle.load_settings(persona_session).persona_id == nil)
+
+local before_combined = writes
+assert(lifecycle.save_settings(persona_session, 'combined',
+    {version = 1, revision = 5, event_turns = false}) == 'true')
+updated = lifecycle.load_settings(persona_session)
+assert(updated.persona_id == 'combined' and updated.checkin.revision == 5
+    and updated.checkin.event_turns == false and writes == before_combined + 1)
+settings_raw = '{"version":1,"persona_id":"bad\\nvalue","checkin":{"version":1,"revision":0}}'
+local corrupt_settings, corrupt_writes = settings_raw, writes
+assert(not pcall(lifecycle.load_settings, persona_session))
+assert(not pcall(lifecycle.save_settings, persona_session, 'valid'))
+assert(settings_raw == corrupt_settings and writes == corrupt_writes)
+
+settings_raw = nil
+checkin_raw = '{"version":1,"revision":-1}'
+local migration_writes = writes
+assert(not pcall(lifecycle.load_settings, persona_session))
+assert(settings_raw == nil and writes == migration_writes and persona_raw == legacy_persona)
+checkin_raw = legacy_checkin
+fail_write = true
+assert(not pcall(lifecycle.load_settings, persona_session))
+fail_write = false
+assert(settings_raw == nil and persona_raw == legacy_persona and checkin_raw == legacy_checkin)
+persona_raw = json.encode({version = 1, persona_id = 'invalid' .. string.char(1)})
+assert(lifecycle.load_settings(persona_session).persona_id == 'invalid-persona-selection')
+assert(lifecycle.save_settings(persona_session, 'persona-123') == 'true')
+saved_persona = settings_raw
 
 local current_session = lifecycle.current_session()
-checkin_raw = '{"version":1,"interval":1200,"revision":3}'
 local saved_checkin = checkin_raw
 local knowledge = '{"reference":{"fingerprint":"sha256-v1:test"}}'
 raw = json.encode({version = 3, enabled = false, game_date = '250-01-01:0',
@@ -148,7 +221,7 @@ for _, stored in ipairs{
     prompt.accept()
     assert(writes == count + 1)
     assert(raw == nil)
-    assert(persona_raw == saved_persona)
+    assert(settings_raw == saved_persona)
     assert(checkin_raw == saved_checkin)
 end
 

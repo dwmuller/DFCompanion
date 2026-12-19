@@ -18,6 +18,8 @@ local status_by_id = {}
 local game = {cur_year = 250, cur_year_tick = 50, world = {status = {reports = status_reports}}}
 local available = true
 local fail_ticks = false
+local fail_save = false
+local writes = 0
 local sent = {}
 local sent_urgent = {}
 local errors = {}
@@ -49,8 +51,10 @@ local fake = {
     persistent = {
         getSiteDataString = function(key) return saved[site] and saved[site][key] end,
         saveSiteData = function(key, state)
+            if fail_save then error('simulated persistence failure') end
             saved[site] = saved[site] or {}
             saved[site][key] = json.encode(state, {pretty = false})
+            writes = writes + 1
         end,
         deleteSiteData = function(key)
             if saved[site] then saved[site][key] = nil end
@@ -190,19 +194,19 @@ local function advance_frames(count)
 end
 
 local session = assert(lifecycle.current_session())
-assert(lifecycle.load_checkin_state().event_turns == nil)
+assert(lifecycle.load_settings().checkin.event_turns == nil)
 assert(not pcall(env.setCheckinEventTurns, 'stale', 'true'))
 assert(not pcall(env.setCheckinEventTurns, session, 'invalid'))
 local urgent_enabled = json.decode(env.setCheckinEventTurns(session, 'true'))
 assert(urgent_enabled.event_turns and urgent_enabled.event_revision == 1
     and urgent_enabled.revision == 0)
-assert(lifecycle.load_checkin_state().event_turns == true)
+assert(lifecycle.load_settings().checkin.event_turns == true)
 assert(not pcall(env.setCheckinInterval, 'stale', '1200'))
 assert(not pcall(env.setCheckinInterval, session, '0'))
 fail_ticks = true
 assert(not pcall(env.setCheckinInterval, session, '1200'))
-assert(lifecycle.load_checkin_state().interval == nil)
-assert(lifecycle.load_checkin_state().revision == 0)
+assert(lifecycle.load_settings().checkin.interval == nil)
+assert(lifecycle.load_settings().checkin.revision == 0)
 fail_ticks = false
 local enabled = json.decode(env.setCheckinInterval(session, '1200'))
 assert(enabled.interval == 1200 and enabled.revision == 1 and enabled.event_turns)
@@ -215,29 +219,29 @@ assert(#sent == 0)
 advance_ticks(1)
 assert(#sent == 1 and sent[1].revision == 1,
     ('sent %d check-ins; %s'):format(#sent, table.concat(errors, '; ')))
-assert(lifecycle.load_checkin_state().pending_date == nil)
+assert(lifecycle.load_settings().checkin.pending_date == nil)
 
 available = false
 advance_ticks(1200)
-assert(lifecycle.load_checkin_state().pending_tick ~= nil)
+assert(lifecycle.load_settings().checkin.pending_tick ~= nil)
 advance_ticks(1200)
-local latest = lifecycle.load_checkin_state().pending_tick
+local latest = lifecycle.load_settings().checkin.pending_tick
 available = true
 advance_frames(300)
 assert(#sent == 2 and sent[2].tick == latest)
-assert(lifecycle.load_checkin_state().pending_date == nil)
+assert(lifecycle.load_settings().checkin.pending_date == nil)
 
 env.setCheckinInterval(session, '')
 advance_ticks(1200)
-assert(#sent == 2 and lifecycle.load_checkin_state().interval == nil)
+assert(#sent == 2 and lifecycle.load_settings().checkin.interval == nil)
 env.setCheckinInterval(session, '1200')
 advance_ticks(600)
-local saved_state = saved[site]['dfcompanion/checkin']
+local saved_state = saved[site]['dfcompanion/settings']
 local saved_tick = game.cur_year_tick
 advance_ticks(100)
 loaded = false
 fake.onStateChange.dfcompanion_lifecycle(env.SC_MAP_UNLOADED)
-saved[site]['dfcompanion/checkin'] = saved_state
+saved[site]['dfcompanion/settings'] = saved_state
 game.cur_year_tick = saved_tick
 loaded = true
 fake.onStateChange.dfcompanion_lifecycle(env.SC_MAP_LOADED)
@@ -249,7 +253,7 @@ advance_ticks(1)
 assert(#sent == 3)
 assert(not pcall(env.setCheckinInterval, session, '1200'))
 assert(not pcall(env.setCheckinEventTurns, session, 'true'))
-assert(lifecycle.load_checkin_state().event_turns == false)
+assert(lifecycle.load_settings().checkin.event_turns == false)
 
 env.setCheckinInterval(restored_session, '')
 game.cur_year_tick = 403200 - 600
@@ -295,11 +299,41 @@ env.setCheckinEventTurns(restored_session, 'true')
 lifecycle.clear_session()
 site = 2
 local other_session = assert(lifecycle.current_session())
-assert(lifecycle.load_checkin_state().event_turns == nil)
+assert(lifecycle.load_settings().checkin.event_turns == nil)
 assert(not pcall(env.setCheckinEventTurns, restored_session, 'false'))
 env.setCheckinEventTurns(other_session, 'false')
 site = 1
 lifecycle.clear_session()
-assert(lifecycle.load_checkin_state().event_turns == true)
+assert(lifecycle.load_settings().checkin.event_turns == true)
+
+site = 3
+lifecycle.clear_session()
+local atomic_session = assert(lifecycle.current_session())
+local original_writes = writes
+assert(not pcall(env.saveFortressSettings, 'stale', 'persona', 'true', 'true'))
+assert(not pcall(env.saveFortressSettings, atomic_session, 'persona', 'invalid', 'true'))
+fail_ticks = true
+assert(not pcall(env.saveFortressSettings, atomic_session, 'persona', 'true', 'true'))
+fail_ticks = false
+assert(writes == original_writes and not saved[site])
+
+local combined = json.decode(env.saveFortressSettings(atomic_session, 'persona', 'true', 'true'))
+local stored = lifecycle.load_settings(atomic_session)
+assert(writes == original_writes + 1 and stored.persona_id == 'persona')
+assert(combined.interval == 1200 and combined.event_turns
+    and stored.checkin.interval == 1200 and stored.checkin.event_turns)
+combined = json.decode(env.saveFortressSettings(atomic_session, 'other', 'false', 'true'))
+stored = lifecycle.load_settings(atomic_session)
+assert(writes == original_writes + 2 and stored.persona_id == 'other')
+assert(combined.interval == 1200 and combined.revision == 1
+    and not combined.event_turns and combined.event_revision == 2)
+local before_failure = saved[site]['dfcompanion/settings']
+fail_save = true
+assert(not pcall(env.saveFortressSettings, atomic_session, 'another', 'true', 'false'))
+fail_save = false
+assert(saved[site]['dfcompanion/settings'] == before_failure and writes == original_writes + 2)
+local before_delivery = #sent
+advance_ticks(1200)
+assert(#sent == before_delivery + 1, 'failed save must restore the previous timer')
 
 print('Check-in scheduler tests passed.')

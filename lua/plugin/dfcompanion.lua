@@ -248,9 +248,9 @@ local function schedule_checkin_retry(session, revision)
 end
 
 retry_checkin = function(session, revision)
-    local state = lifecycle.load_checkin_state()
-    if lifecycle.current_session() ~= session or state.revision ~= revision
-        or not state.interval or not state.pending_date then return end
+    if lifecycle.current_session() ~= session then return end
+    local state = lifecycle.load_settings(session).checkin
+    if state.revision ~= revision or not state.interval or not state.pending_date then return end
     local ok, status, result = pcall(http_post, '/api/plugin/checkin', json.encode({
         date = state.pending_date,
         tick = state.pending_tick,
@@ -259,7 +259,7 @@ retry_checkin = function(session, revision)
     if ok and result and result.status == 'accepted' then
         state.pending_date = nil
         state.pending_tick = nil
-        lifecycle.save_checkin_state(state)
+        lifecycle.save_settings(session, nil, state)
         return
     end
     dfhack.printerr(MESSAGE_PREFIX .. ' could not deliver a check-in; retrying: '
@@ -267,24 +267,72 @@ retry_checkin = function(session, revision)
     schedule_checkin_retry(session, revision)
 end
 
-local function restore_checkin_schedule()
+local function restore_checkin_schedule(session, state)
     cancel_game_event(CHECKIN_NAME)
     scheduler.retry = nil
-    local session = lifecycle.current_session()
-    local state = lifecycle.load_checkin_state()
+    session = session or lifecycle.current_session()
+    state = state or lifecycle.load_settings(session).checkin
     if not state.interval then return end
     local revision = state.revision
     schedule_game_event(CHECKIN_NAME, state.next_due, state.interval, function(now, next_due)
-        local current = lifecycle.load_checkin_state()
-        if lifecycle.current_session() ~= session or current.revision ~= revision
-            or not current.interval then return end
+        if lifecycle.current_session() ~= session then return end
+        local current = lifecycle.load_settings(session).checkin
+        if current.revision ~= revision or not current.interval then return end
         current.next_due = next_due
         current.pending_date = rpc.game_date()
         current.pending_tick = now
-        lifecycle.save_checkin_state(current)
+        lifecycle.save_settings(session, nil, current)
         retry_checkin(session, revision)
     end)
     if state.pending_date then retry_checkin(session, revision) end
+end
+
+function saveFortressSettings(expected_session, persona_id, event_turns, periodic_turns)
+    lifecycle.require_session(expected_session)
+    if type(persona_id) ~= 'string'
+        or (event_turns ~= 'true' and event_turns ~= 'false')
+        or (periodic_turns ~= 'true' and periodic_turns ~= 'false') then
+        error('Invalid fortress settings.')
+    end
+    local settings = lifecycle.load_settings(expected_session)
+    local previous = settings.checkin
+    local state = {}
+    for key, value in pairs(previous) do state[key] = value end
+    local enabled = event_turns == 'true'
+    local interval = periodic_turns == 'true' and (state.interval or 1200) or nil
+    local interval_changed = state.interval ~= interval
+    if (state.event_turns == true) ~= enabled then
+        if (state.event_revision or 0) >= 2147483647 then error('Announcement setting revision exhausted.') end
+        state.event_turns = enabled
+        state.event_revision = (state.event_revision or 0) + 1
+    end
+    if interval_changed then
+        if state.revision >= 2147483647 then error('Check-in revision exhausted.') end
+        state.revision = state.revision + 1
+        state.interval = interval
+        state.next_due = interval and (game_tick() + interval) or nil
+        state.pending_date = nil
+        state.pending_tick = nil
+    end
+
+    -- Arm the new timer before committing, so a scheduling failure cannot
+    -- leave a partially saved form. DFHack runs this call without yielding.
+    local ok, err = pcall(function()
+        if interval_changed then restore_checkin_schedule(expected_session, state) end
+        lifecycle.save_settings(expected_session, persona_id, state)
+    end)
+    if not ok then
+        if interval_changed then
+            local restored, restore_error = pcall(restore_checkin_schedule, expected_session, previous)
+            if not restored then
+                error('Could not restore the previous check-in schedule: ' .. tostring(restore_error)
+                    .. '; original error: ' .. tostring(err))
+            end
+        end
+        error(err)
+    end
+    return json.encode({interval = state.interval, revision = state.revision,
+        event_turns = state.event_turns == true, event_revision = state.event_revision or 0}, {pretty = false})
 end
 
 function setCheckinInterval(expected_session, interval)
@@ -297,7 +345,7 @@ function setCheckinInterval(expected_session, interval)
             error('Check-in interval must be a positive number of game ticks.')
         end
     end
-    local state = lifecycle.load_checkin_state()
+    local state = lifecycle.load_settings(expected_session).checkin
     if state.interval ~= interval then
         if state.revision >= 2147483647 then error('Check-in revision exhausted.') end
         local previous = state
@@ -309,10 +357,10 @@ function setCheckinInterval(expected_session, interval)
             event_turns = state.event_turns == true,
             event_revision = state.event_revision or 0,
         }
-        lifecycle.save_checkin_state(state)
+        lifecycle.save_settings(expected_session, nil, state)
         local ok, err = pcall(restore_checkin_schedule)
         if not ok then
-            lifecycle.save_checkin_state(previous)
+            lifecycle.save_settings(expected_session, nil, previous)
             local restored, restore_error = pcall(restore_checkin_schedule)
             if not restored then
                 error('Could not restore the previous check-in schedule: ' .. tostring(restore_error)
@@ -328,13 +376,13 @@ end
 function setCheckinEventTurns(expected_session, enabled)
     lifecycle.require_session(expected_session)
     if enabled ~= 'true' and enabled ~= 'false' then error('Invalid urgent announcement setting.') end
-    local state = lifecycle.load_checkin_state()
+    local state = lifecycle.load_settings(expected_session).checkin
     enabled = enabled == 'true'
     if (state.event_turns == true) ~= enabled then
         if (state.event_revision or 0) >= 2147483647 then error('Announcement setting revision exhausted.') end
         state.event_turns = enabled
         state.event_revision = (state.event_revision or 0) + 1
-        lifecycle.save_checkin_state(state)
+        lifecycle.save_settings(expected_session, nil, state)
     end
     return json.encode({interval = state.interval, revision = state.revision,
         event_turns = state.event_turns == true, event_revision = state.event_revision or 0}, {pretty = false})

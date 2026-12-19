@@ -45,6 +45,29 @@ stores the local DFHack installation path in the git-ignored
 `.dfcompanion.local.json` and generates the Lua language-server configuration.
 The Lua install and DFHack command helpers read that same setting.
 
+### Fortress settings persistence
+
+The site key `dfcompanion/settings` holds a versioned table containing
+`persona_id` and the complete `checkin` scheduler state. Lifecycle snapshots
+derive both from one `load_settings` call. `save_settings` validates updates
+before committing the combined table with one site-data write. Nil arguments
+preserve saved sections; an empty Persona ID clears the selection, and a
+supplied check-in table replaces that section, including pending work.
+Session-guarded calls cannot access a different fortress activation. RPC
+check-in changes go through the plugin's scheduler rather than writing its
+state directly, so saved deadlines and active timers remain synchronized. A
+fortress-settings form submission sends all selections in one RPC and commits
+them together. When its interval changes, the scheduler is prepared before the
+write and restored if preparation or persistence fails.
+
+On first load, legacy `dfcompanion/persona` and `dfcompanion/checkin` records
+are validated and committed together to the new key. A first save instead
+merges its updates with legacy data and writes once. Old keys remain untouched
+for recovery but are ignored once the new record exists. Invalid legacy
+Persona selections retain the existing invalid-selection marker; invalid
+check-in data or persistence failures are errors, not default settings.
+The larger chat state remains separate under `dfcompanion/chat`.
+
 ## Major components
 
 DFCompanion runs as a single asynchronous process with an embedded HTTP service,

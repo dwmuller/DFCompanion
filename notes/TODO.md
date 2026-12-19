@@ -12,12 +12,6 @@ prepare underlying infrastructure.
 - Investigate non-blocking plugin-to-Companion delivery. DFHack's Lua socket
   connection is synchronous and cannot be given a timeout before connecting,
   so an unresponsive local service can delay the game.
-- Review fortress save data - keys used, etc.
-  - Currently using three distinct save keys for checkin options, persona, and chat state.
-  - Persona and checkin options should be combined and saved/loaded as a table.
-  - Reasonable to keep the much larger chat state separate.
-  - Main reason for consolidation is to allow atomic save of all settings, as
-    implied by the settings dialog in the UI.
 - Move global DFCompanion configuration to DFHack's `dfhack-config` using
   `dfhack.filesystem`. Consider migration, startup and editing without a
   running game, multiple DF installations, portability, and failure handling.

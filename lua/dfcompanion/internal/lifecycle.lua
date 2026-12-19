@@ -8,8 +8,9 @@ dfhack.dfcompanion_session_state = dfhack.dfcompanion_session_state
     or {rng = dfhack.random.new()}
 local session_state = dfhack.dfcompanion_session_state
 local CHAT_STATE_KEY = 'dfcompanion/chat'
-local FORTRESS_PERSONA_KEY = 'dfcompanion/persona'
-local CHECKIN_STATE_KEY = 'dfcompanion/checkin'
+local SETTINGS_KEY = 'dfcompanion/settings'
+local LEGACY_PERSONA_KEY = 'dfcompanion/persona'
+local LEGACY_CHECKIN_KEY = 'dfcompanion/checkin'
 local INVALID_PERSONA_ID = 'invalid-persona-selection'
 -- Version 4 adds an uncompressed knowledge_versions entry. Version 3 split
 -- history and notes; versions 1 and 2 stored them together.
@@ -103,37 +104,6 @@ local function require_session(expected_session)
     end
 end
 
-local function fortress_persona_id()
-    local raw = dfhack.persistent.getSiteDataString(FORTRESS_PERSONA_KEY)
-    if not raw then return nil end
-    local ok, state = pcall(json.decode, raw)
-    if not ok or type(state) ~= 'table' or state.version ~= 1
-        or type(state.persona_id) ~= 'string' or state.persona_id == '' then
-        return INVALID_PERSONA_ID
-    end
-    if #state.persona_id > 128 or state.persona_id:find('%c') then
-        return INVALID_PERSONA_ID
-    end
-    return state.persona_id
-end
-
-local function save_fortress_persona(expected_session, persona_id)
-    require_session(expected_session)
-    if type(persona_id) ~= 'string' or #persona_id > 128
-        or persona_id:find('%c') then
-        error('Fortress Persona ID is invalid.')
-    end
-    if persona_id == '' then
-        dfhack.persistent.deleteSiteData(FORTRESS_PERSONA_KEY)
-    else
-        dfhack.persistent.saveSiteData(FORTRESS_PERSONA_KEY, {
-            version = 1,
-            persona_id = persona_id,
-        })
-    end
-    return 'true'
-end
-
 local function validate_checkin_state(state)
     if type(state) ~= 'table' or state.version ~= 1
         or type(state.revision) ~= 'number' or state.revision < 0
@@ -162,19 +132,61 @@ local function validate_checkin_state(state)
     end
 end
 
-local function load_checkin_state()
-    require_chat_site()
-    local raw = dfhack.persistent.getSiteDataString(CHECKIN_STATE_KEY)
-    if not raw then return {version = 1, revision = 0} end
-    local state = json.decode(raw)
-    validate_checkin_state(state)
+local function valid_persona_id(persona_id)
+    return type(persona_id) == 'string' and persona_id ~= ''
+        and #persona_id <= 128 and not persona_id:find('%c')
+end
+
+-- Legacy keys are read only until a complete, validated settings record can be
+-- committed. They remain untouched so a failed migration never loses data.
+local function read_settings()
+    local raw = dfhack.persistent.getSiteDataString(SETTINGS_KEY)
+    if raw then
+        local state = json.decode(raw)
+        if type(state) ~= 'table' or state.version ~= 1
+            or (state.persona_id ~= nil and not valid_persona_id(state.persona_id)) then
+            error('Saved fortress settings are invalid.')
+        end
+        validate_checkin_state(state.checkin)
+        return state, false
+    end
+    local persona_raw = dfhack.persistent.getSiteDataString(LEGACY_PERSONA_KEY)
+    local checkin_raw = dfhack.persistent.getSiteDataString(LEGACY_CHECKIN_KEY)
+    local state = {version = 1, checkin = {version = 1, revision = 0}}
+    if persona_raw then
+        local ok, persona = pcall(json.decode, persona_raw)
+        state.persona_id = ok and type(persona) == 'table' and persona.version == 1
+            and valid_persona_id(persona.persona_id) and persona.persona_id
+            or INVALID_PERSONA_ID
+    end
+    if checkin_raw then
+        state.checkin = json.decode(checkin_raw)
+        validate_checkin_state(state.checkin)
+    end
+    return state, persona_raw ~= nil or checkin_raw ~= nil
+end
+
+local function load_settings(expected_session)
+    require_chat_site(expected_session)
+    local state, migrate = read_settings()
+    if migrate then dfhack.persistent.saveSiteData(SETTINGS_KEY, state) end
     return state
 end
 
-local function save_checkin_state(state)
-    require_chat_site()
-    validate_checkin_state(state)
-    dfhack.persistent.saveSiteData(CHECKIN_STATE_KEY, state)
+-- Nil arguments preserve saved values; an empty Persona ID clears the
+-- selection. A supplied check-in table replaces that entire section, allowing
+-- pending work and the interval to be cleared with nil fields.
+local function save_settings(expected_session, persona_id, checkin)
+    require_chat_site(expected_session)
+    if persona_id ~= nil and persona_id ~= '' and not valid_persona_id(persona_id) then
+        error('Fortress Persona ID is invalid.')
+    end
+    if checkin ~= nil then validate_checkin_state(checkin) end
+    local state = read_settings()
+    if persona_id ~= nil then state.persona_id = persona_id ~= '' and persona_id or nil end
+    if checkin ~= nil then state.checkin = checkin end
+    dfhack.persistent.saveSiteData(SETTINGS_KEY, state)
+    return 'true'
 end
 -- Probe for the session guard in rpc.dfcompanion: once the facade has verified
 -- the caller's session, this just succeeds. AI tools call it first so that
@@ -384,13 +396,14 @@ local function lifecycle_state()
     if map_loaded then
         name = fortress_name()
     end
-    local checkin = map_loaded and load_checkin_state() or nil
+    local settings = map_loaded and load_settings() or nil
+    local checkin = settings and settings.checkin
     return json.encode({
         world_loaded = dfhack.isWorldLoaded(),
         map_loaded = map_loaded,
         fortress_name = name,
         session_id = map_loaded and current_session() or nil,
-        fortress_persona_id = map_loaded and fortress_persona_id() or nil,
+        fortress_persona_id = settings and settings.persona_id or nil,
         checkin = checkin and {interval = checkin.interval, revision = checkin.revision,
             event_turns = checkin.event_turns == true,
             event_revision = checkin.event_revision or 0} or nil,
@@ -416,9 +429,8 @@ return {
     fortress_name = fortress_name,
     load_chat_state = load_chat_state,
     save_chat_state = save_chat_state,
-    save_fortress_persona = save_fortress_persona,
-    load_checkin_state = load_checkin_state,
-    save_checkin_state = save_checkin_state,
+    load_settings = load_settings,
+    save_settings = save_settings,
     chat_data_summary = chat_data_summary,
     clear_chat_data = clear_chat_data,
     load_enabled_state = load_enabled_state,
