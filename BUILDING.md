@@ -1,22 +1,63 @@
 # Building DFCompanion
 
-This guide covers developer setup and local builds. User-oriented setup, Lua usage, AI-provider plans, and model suggestions are in [README.md](./README.md).
+This guide covers developer setup and local builds. User-oriented setup, Lua
+usage, AI-provider plans, and model suggestions are in [README.md](./README.md).
 
 ## Windows prerequisites
 
-The companion service is written in Rust, with CMake as the build entry point and Cargo managing Rust dependencies. The tested setup uses the MSVC Rust target.
+The companion service is written in Rust, with CMake as the build entry point and Cargo managing Rust dependencies.
 
 Install:
 
 - Git
 - CMake 3.24 or later
-- Rust stable through [rustup](https://rustup.rs/) with the `x86_64-pc-windows-msvc` target
-- MSVC linker and Windows SDK, available through Visual Studio Build Tools
+- Rust stable through [rustup](https://rustup.rs/), with either the MSVC or GNU
+  Windows toolchain described below
 - Dwarf Fortress and DFHack (tested with Dwarf Fortress 53.16 and DFHack 53.16-r2)
 
-Optional: [pnpm](https://pnpm.io/) (for example `winget install pnpm.pnpm`), only to update the vendored web UI libraries; see [Web UI libraries](#web-ui-libraries).
+Optional: [pnpm](https://pnpm.io/) (for example `winget install pnpm.pnpm`),
+only to update the vendored web UI libraries; see [Web UI
+libraries](#web-ui-libraries).
 
-Run commands from a Visual Studio Developer PowerShell or another shell where the MSVC build tools are available.
+### Rust toolchain choice
+
+Both `x86_64-pc-windows-msvc` and `x86_64-pc-windows-gnu` work on 64-bit
+Windows. Rust's [Windows toolchain
+guide](https://rust-lang.github.io/rustup/installation/windows.html) explains
+their ABI and native dependency requirements.
+
+- **MSVC** is the default and is preferable for interoperability with native
+  libraries built by Visual Studio. It uses Microsoft's linker and libraries,
+  so install the C++ build tools and Windows SDK through Visual Studio Build
+  Tools. Run builds from a Visual Studio Developer PowerShell or another
+  environment where those tools can be found.
+- **GNU** is an alternative if you do not need Visual Studio library
+  interoperability and want a lighter basic setup without MSVC. It is the
+  natural choice for native libraries built with MinGW. Rust provides enough
+  for basic use, but dependencies that compile native code may still require
+  a complete [MSYS2/MinGW-w64](https://www.msys2.org/) C toolchain.
+
+Because of current (as of December 2026) limitations in VSCode's still-evolving
+agent framework, it is *much* easier to use the GNU tools if you want to use
+agent sandboxing. The MSVC tools break in the sandboxed environment, and the
+workaround is ugly.
+
+To select the GNU toolchain as your default, or switch back to MSVC:
+
+```powershell
+rustup default stable-x86_64-pc-windows-gnu
+# Or:
+rustup default stable-x86_64-pc-windows-msvc
+rustup show active-toolchain
+```
+
+Changing the default affects other Rust projects too; a directory override or
+`rust-toolchain.toml` can select a different toolchain. Existing CMake build
+directories may still reference an old generator or compiler setup; configure
+a separate build directory if needed. VS Code, MCP servers, and terminals
+inherit their own environments, so restart them after changing PATH. If the
+GNU linker reports missing startup objects or libraries, check for an incomplete
+or conflicting GCC earlier on PATH before installing or selecting MinGW-w64.
 
 ## Configure and build
 
