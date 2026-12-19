@@ -3,6 +3,7 @@
 /build
 /build-*
 /deps.svg
-# Generated from .luarc.json.in by CMake.
+# Local development configuration and generated Lua language-server settings.
+/.dfcompanion.local.json
 /.luarc.json
 *.log

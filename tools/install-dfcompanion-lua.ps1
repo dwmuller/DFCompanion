@@ -3,11 +3,8 @@
 Installs the DFCompanion Lua files into DFHack without building the Rust binary.
 
 .DESCRIPTION
-Runs cmake/InstallDfhackScript.cmake directly, using DFHACK_INSTALL_DIR from
-the workspace's CMake cache. This avoids the install-dfhack-script build
-target, which fails while a running dfcompanion.exe locks its build output.
-Then reloads the modules in the running DFHack instance unless -NoReload is
-given.
+Copies Lua files using DFHACK_INSTALL_DIR from .dfcompanion.local.json.
+Reloads the modules in the running DFHack instance unless -NoReload is given.
 
 .PARAMETER NoReload
 Skip reloading the installed modules in DFHack.
@@ -18,25 +15,39 @@ Skip reloading the installed modules in DFHack.
 param([switch]$NoReload)
 
 $ErrorActionPreference = 'Stop'
-
+Import-Module (Join-Path $PSScriptRoot 'dfhack.psm1') -ErrorAction Stop
+$installDir = Get-DfHackInstallDir
 $workspaceRoot = Split-Path -Parent $PSScriptRoot
-$cacheFile = Join-Path $workspaceRoot 'build\CMakeCache.txt'
-if (-not (Test-Path -LiteralPath $cacheFile)) {
-    throw "CMake cache not found at '$cacheFile'. Configure the build first."
+$sourceRoot = Join-Path $workspaceRoot 'lua'
+$scriptsDir = Join-Path $installDir 'hack\scripts'
+$modulesDir = Join-Path $installDir 'hack\lua'
+if (-not (Test-Path -LiteralPath $scriptsDir -PathType Container)) {
+    throw "DFHack scripts directory not found at '$scriptsDir'. Check DFHACK_INSTALL_DIR."
 }
 
-$match = Select-String -LiteralPath $cacheFile -Pattern '^DFHACK_INSTALL_DIR:[^=]+=(.+)$' | Select-Object -First 1
-if (-not $match) {
-    throw "DFHACK_INSTALL_DIR is not set in '$cacheFile'."
+function Install-LuaTree([string]$Source, [string]$Destination, [string]$Exclude) {
+    Get-ChildItem -LiteralPath $Source -Recurse -File -Filter '*.lua' | ForEach-Object {
+        $relative = [IO.Path]::GetRelativePath($Source, $_.FullName)
+        if ($Exclude -and ($relative -eq $Exclude -or $relative.StartsWith("$Exclude\", [StringComparison]::OrdinalIgnoreCase))) {
+            return
+        }
+        $target = Join-Path $Destination $relative
+        $parent = Split-Path -Parent $target
+        [void](New-Item -ItemType Directory -Path $parent -Force)
+        if (-not (Test-Path -LiteralPath $target -PathType Leaf) -or
+            (Get-FileHash -LiteralPath $_.FullName).Hash -ne (Get-FileHash -LiteralPath $target).Hash) {
+            Copy-Item -LiteralPath $_.FullName -Destination $target -Force
+        }
+        Write-Host "Installed $relative to $Destination"
+    }
 }
-$installDir = $match.Matches[0].Groups[1].Value.Trim()
-$luaSourceDir = (Join-Path $workspaceRoot 'lua') -replace '\\', '/'
 
-& cmake "-DDFHACK_INSTALL_DIR=$installDir" "-DLUA_SOURCE_DIR=$luaSourceDir" `
-    -P (Join-Path $workspaceRoot 'cmake\InstallDfhackScript.cmake')
-if ($LASTEXITCODE -ne 0) {
-    throw "cmake install failed with exit code $LASTEXITCODE."
+Install-LuaTree (Join-Path $sourceRoot 'plugin') $scriptsDir ''
+$obsolete = Join-Path $modulesDir 'rpc\dfcompanion'
+if (Test-Path -LiteralPath $obsolete -PathType Container) {
+    Remove-Item -LiteralPath $obsolete -Recurse -Force
 }
+Install-LuaTree $sourceRoot $modulesDir 'plugin'
 
 if (-not $NoReload) {
     & (Join-Path $PSScriptRoot 'reload-dfcompanion.ps1')

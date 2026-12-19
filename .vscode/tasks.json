@@ -3,22 +3,31 @@
   "tasks": [
     {
       "label": "Build and Install DFCompanion (Debug)",
-      "type": "shell",
-      "command": "cmake",
-      "args": [
-        "--build",
-        "${workspaceFolder}/build",
-        "--config",
-        "Debug",
-        "--target",
-        "install-dfhack-script"
-      ],
-      "options": {
-        "cwd": "${workspaceFolder}"
-      },
+      "dependsOn": ["Build DFCompanion", "Install DFCompanion Lua"],
+      "dependsOrder": "sequence",
+      "problemMatcher": [],
       "group": {
         "kind": "build",
         "isDefault": true
+      }
+    },
+    {
+      "label": "Build DFCompanion",
+      "type": "process",
+      "command": "cargo",
+      "args": ["build"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Install DFCompanion Lua",
+      "type": "process",
+      "command": "pwsh",
+      "args": ["-NoProfile", "-File", "${workspaceFolder}/tools/install-dfcompanion-lua.ps1", "-NoReload"],
+      "options": {
+        "cwd": "${workspaceFolder}"
       },
       "problemMatcher": []
     },

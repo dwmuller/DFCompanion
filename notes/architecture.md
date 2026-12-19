@@ -38,6 +38,13 @@ the UI for the convenience of the AI.
 
 Direct player/game interaction is outside the companion's scope.
 
+### Development workspace
+
+Cargo builds and tests the Rust service directly. PowerShell workspace setup
+stores the local DFHack installation path in the git-ignored
+`.dfcompanion.local.json` and generates the Lua language-server configuration.
+The Lua install and DFHack command helpers read that same setting.
+
 ## Major components
 
 DFCompanion runs as a single asynchronous process with an embedded HTTP service,

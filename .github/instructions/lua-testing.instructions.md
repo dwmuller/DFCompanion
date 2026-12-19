@@ -87,13 +87,14 @@ packaged version behaves identically.
 # Installing updated Lua files
 
 The Lua sources under `lua/` are installed into the DFHack directory by the
-`install-dfhack-script` CMake target. After any change to a Lua file, run:
+installation script. After any change to a Lua file, run:
 
 ```text
-cmake --build build --config Debug --target install-dfhack-script
+.\tools\install-dfcompanion-lua.ps1
 ```
 
-This copies the files into the DFHack install tree. 
+This copies the files into the DFHack install tree and reloads them. Use
+`-NoReload` to install without contacting a running game.
 
 Editing the source files alone changes nothing in the running game. Always
 install after editing before testing.
@@ -129,8 +130,8 @@ Reloading discards module-local state, so account for any state still in use.
 # Verification order
 
 1. Edit the Lua source.
-2. Run `cmake --build build --config Debug --target install-dfhack-script`.
-3. Reload the changed file using the methods described earlier.
+2. Run `.\tools\install-dfcompanion-lua.ps1`.
+3. If reload was skipped, reload the changed file using the methods described earlier.
 4. Probe the installed module through `dfhack-run`.
 5. Run live Rust tests from the repository root with the game running and a
    fortress loaded. `cargo test --test live_game_tests -- --ignored`.

@@ -5,12 +5,14 @@ usage, AI-provider plans, and model suggestions are in [README.md](./README.md).
 
 ## Windows prerequisites
 
-The companion service is written in Rust, with CMake as the build entry point and Cargo managing Rust dependencies.
+The companion service is written in Rust and built with Cargo. PowerShell 7
+scripts configure the workspace and install the DFHack Lua files. Some native
+Cargo dependencies can require CMake in certain build configurations.
 
 Install:
 
 - Git
-- CMake 3.24 or later
+- PowerShell 7
 - Rust stable through [rustup](https://rustup.rs/), with either the MSVC or GNU
   Windows toolchain described below
 - Dwarf Fortress and DFHack (tested with Dwarf Fortress 53.16 and DFHack 53.16-r2)
@@ -52,44 +54,59 @@ rustup show active-toolchain
 ```
 
 Changing the default affects other Rust projects too; a directory override or
-`rust-toolchain.toml` can select a different toolchain. Existing CMake build
-directories may still reference an old generator or compiler setup; configure
-a separate build directory if needed. VS Code, MCP servers, and terminals
+`rust-toolchain.toml` can select a different toolchain. VS Code, MCP servers, and terminals
 inherit their own environments, so restart them after changing PATH. If the
 GNU linker reports missing startup objects or libraries, check for an incomplete
 or conflicting GCC earlier on PATH before installing or selecting MinGW-w64.
 
 ## Configure and build
 
-Configure CMake with the path to the DFHack installation root—the directory containing `hack\scripts`:
+Set up the workspace with the DFHack installation root — the directory
+containing `hack\scripts`:
 
 ```powershell
-cmake -S . -B build -DDFHACK_INSTALL_DIR="E:/SteamLibrary/steamapps/common/DFHack"
+.\tools\setup-workspace.ps1 -DfhackInstallDir 'E:\SteamLibrary\steamapps\common\DFHack'
 ```
 
-CMake stores the directory in the local `build` cache, so it need not be repeated. To change installations, rerun configuration with a new path.
+This stores `DFHACK_INSTALL_DIR` in the git-ignored `.dfcompanion.local.json`
+and generates `.luarc.json`. To change installations, rerun setup with the new
+path. This file is for local development paths, not credentials.
 
 ### Lua language server configuration
 
-The Lua scripts run inside DFHack and use its globals (`dfhack`, `df`, `mkmodule`, and so on) and its Lua libraries. Configuring CMake with `DFHACK_INSTALL_DIR` also generates `.luarc.json` in the repository root from the template `.luarc.json.in`. This configures [Lua Language Server](https://luals.github.io/) (for example the VS Code Lua extension) to use Lua 5.3, declare the DFHack globals, and resolve `require()` calls against `${DFHACK_INSTALL_DIR}/hack/lua` and `${DFHACK_INSTALL_DIR}/hack/scripts`.
+The Lua scripts run inside DFHack and use its globals (`dfhack`, `df`,
+`mkmodule`, and so on) and its Lua libraries. Setup generates `.luarc.json` from
+`.luarc.json.in`. This configures [Lua Language
+Server](https://luals.github.io/) (for example the VS Code Lua extension) to use
+Lua 5.3, declare the DFHack globals, and resolve `require()` calls against
+`hack\lua` and `hack\scripts` in the installation.
 
-`.luarc.json` contains a machine-specific path and is ignored by git. Edit `.luarc.json.in` to change the shared settings, then rerun the CMake configure step to regenerate the file. If `DFHACK_INSTALL_DIR` is empty, configuration prints a warning and skips generating the file, and the language server will report DFHack globals and modules as undefined.
+`.luarc.json` contains a machine-specific path and is ignored by git. Edit
+`.luarc.json.in` to change the shared settings, then run
+`.\tools\generate-luarc.ps1` to regenerate the file from local settings.
 
 The language server has no type information for `dfhack.*` or `df.*`, so it does not check those fields.
 
 Build the service:
 
 ```powershell
-cmake --build build --config Debug
+cargo build
 ```
 
-Build the service and install/update the Lua script in DFHack:
+Install/update the Lua files in DFHack:
 
 ```powershell
-cmake --build build --config Debug --target install-dfhack-script
+.\tools\install-dfcompanion-lua.ps1
 ```
 
-The install target builds DFCompanion and copies `lua/plugin/*.lua` to `${DFHACK_INSTALL_DIR}/hack/scripts` and the remaining `lua/**/*.lua` files to `${DFHACK_INSTALL_DIR}/hack/lua`, only when the contents differ. The latter holds `rpc.dfcompanion`, the module the service calls through DFHack's `RunLua` RPC (DFHack only permits modules named `rpc.*`), plus private `dfcompanion.internal.*` domain modules. The target fails with a configuration hint if the setting is empty or the expected scripts directory does not exist. A running game caches modules it has already loaded, so after changing a `lua/` file, restart the game or clear the facade and all its internal modules in the DFHack console:
+The install script copies `lua/plugin/*.lua` to `hack\scripts` and the remaining
+`lua/**/*.lua` files to `hack\lua`, only when the contents differ. The latter
+holds `rpc.dfcompanion`, the module the service calls through DFHack's `RunLua`
+RPC (DFHack only permits modules named `rpc.*`), plus private
+`dfcompanion.internal.*` domain modules. The script reloads the modules in a
+running DFHack instance; pass `-NoReload` to install without reloading. If
+reloading was skipped, restart the game or clear the facade and all its internal
+modules in the DFHack console:
 
 ```lua
 for name in pairs(package.loaded) do
@@ -120,17 +137,19 @@ The push is registered when the script runs, independently of the `enable dfcomp
 For a release build:
 
 ```powershell
-cmake --build build --config Release
+cargo build --release
 ```
 
-The first Cargo build downloads dependencies, so network access is required. CMake places Cargo outputs under `build/cargo`. `Cargo.lock` is committed for reproducible application dependency resolution.
+The first Cargo build downloads dependencies, so network access is required.
+Cargo places outputs under `target`. `Cargo.lock` is committed for reproducible
+application dependency resolution.
 
 ## Tests
 
-Run the Rust tests through CTest:
+Run the Rust tests:
 
 ```powershell
-ctest --test-dir build -C Debug --output-on-failure
+cargo test
 ```
 
 When Cargo is run from the repository root or a subdirectory, its configuration
@@ -146,9 +165,14 @@ OS vault, including application code exercised by integration tests.
 
 ### Live-game tests
 
-`tests/live_game_tests.rs` talks to a real game through DFHack's remote interface. These tests are marked `#[ignore]`, so CTest and plain `cargo test` skip them. They are read-only and do not change the game.
+`tests/live_game_tests.rs` talks to a real game through DFHack's remote
+interface. These tests are marked `#[ignore]`, so plain `cargo test` skips them.
+They are read-only and do not change the game.
 
-Before running them, start Dwarf Fortress with DFHack, load a fortress (a game with no fort loaded may make some tests fail), and make sure DFHack's remote server is listening on its default port. Then run them with Cargo from the repository root:
+Before running them, start Dwarf Fortress with DFHack, load a fortress (a game
+with no fort loaded may make some tests fail), and make sure DFHack's remote
+server is listening on its default port. Then run them with Cargo from the
+repository root:
 
 ```powershell
 # All live tests
@@ -193,7 +217,7 @@ The web UI renders conversation text as Markdown with [marked](https://github.co
 After a Debug build:
 
 ```powershell
-.\build\cargo\debug\dfcompanion.exe
+.\target\debug\dfcompanion.exe
 ```
 
 The HTTP UI and Lua event endpoint listen on `127.0.0.1:3000`.
@@ -212,7 +236,7 @@ specify `--trace-to-conversation`. Both optional destinations use `RUST_LOG`
 
 ```powershell
 $env:RUST_LOG = "info,dfcompanion::ai=debug"
-.\build\cargo\debug\dfcompanion.exe --trace-to-file .\dfcompanion-trace.log --trace-to-conversation
+.\target\debug\dfcompanion.exe --trace-to-file .\dfcompanion-trace.log --trace-to-conversation
 ```
 
 Matching tracing events appear in the conversation as Tracing messages prefixed
@@ -224,7 +248,7 @@ the delay:
 
 ```powershell
 $env:RUST_LOG = "warn,dfcompanion::account_timing=debug"
-.\build\cargo\debug\dfcompanion.exe --trace-to-file .\account-timing.log
+.\target\debug\dfcompanion.exe --trace-to-file .\account-timing.log
 ```
 
 The trace records total page and account-listing times, configuration read-lock
@@ -260,7 +284,10 @@ Trace output may contain sensitive diagnostic information; review it before shar
 
 ## VS Code
 
-The workspace includes a **Build and Install DFCompanion (Debug)** task. After configuring CMake with `DFHACK_INSTALL_DIR`, press **F5** with **Debug DFCompanion** selected. The pre-launch task builds the service and installs the Lua script; the debugger then starts the service and VS Code opens the web UI in the default browser when it detects the ready message.
+The workspace includes a **Build and Install DFCompanion (Debug)** task. After
+running workspace setup, press **F5** with **Debug DFCompanion** selected. The
+pre-launch task builds the service and installs the Lua files without reloading
+them; the debugger then starts the service.
 
 The launch configuration uses the CodeLLDB debugger. Rust Analyzer alone provides language support but does not provide native debugging.
 
@@ -269,7 +296,9 @@ bounded, memory-only tool argument/result capture for eavesdrop reviews in both
 debug and Run Without Debugging sessions. Standalone launches still require
 opting in explicitly.
 
-For the Lua scripts, install a Lua language server extension (such as the Lua extension by sumneko). It reads the `.luarc.json` generated by CMake; see [Lua language server configuration](#lua-language-server-configuration).
+For the Lua scripts, install a Lua language server extension (such as the Lua
+extension by sumneko). It reads the generated `.luarc.json`; see [Lua language
+server configuration](#lua-language-server-configuration).
 
 ## Project development MCP server
 
@@ -279,7 +308,7 @@ the old project `dfhack` server; restart/reload the project MCP configuration in
 your client after updating. Existing client tool-approval controls still apply.
 
 - `dfhack_run` retains DFHack command execution and separate argument support.
-  The executable is resolved from the CMake cache or `PATH` on each game call.
+  The executable is resolved from local workspace settings or `PATH` on each game call.
 - `list_telemetry_logs` returns filenames, byte sizes and UTC modification times,
   newest first, in pages from the application's local-data `telemetry` directory. A missing
   directory is reported explicitly with an empty list.

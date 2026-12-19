@@ -1,39 +1,36 @@
 <#
 .SYNOPSIS
-Resolves the path to dfhack-run.exe.
-
-.DESCRIPTION
-Reads DFHACK_INSTALL_DIR from the workspace's CMake cache and returns the
-installed executable path when it exists. Otherwise, returns dfhack-run.exe
-so PowerShell can resolve it from PATH.
-
-.EXAMPLE
-Resolve-DfHackExe
+Reads local DFHack development settings and resolves dfhack-run.exe.
 #>
-function Resolve-DfHackExe {
-    # Resolve relative to the workspace containing this tools directory.
-    $workspaceRoot = Split-Path -Parent $PSScriptRoot
-    $cacheCandidates = @(
-        (Join-Path $workspaceRoot "build\CMakeCache.txt"),
-        (Join-Path $workspaceRoot "build\CmakeCache.txt")
-    )
+function Get-DfHackInstallDir {
+    param([switch]$Optional)
 
-    foreach ($cacheFile in $cacheCandidates) {
-        if (Test-Path -LiteralPath $cacheFile) {
-            # Match: DFHACK_INSTALL_DIR:PATH=E:/SteamLibrary/steamapps/common/DFHack
-            $match = Select-String -LiteralPath $cacheFile -Pattern '^DFHACK_INSTALL_DIR:[^=]+=(.+)$' | Select-Object -First 1
-            if ($match) {
-                $installDir = $match.Matches[0].Groups[1].Value.Trim()
-                $exePath = Join-Path $installDir "hack\dfhack-run.exe"
-                if (Test-Path -LiteralPath $exePath) {
-                    return $exePath
-                }
-            }
-        }
+    $settingsFile = Join-Path (Split-Path -Parent $PSScriptRoot) '.dfcompanion.local.json'
+    if (-not (Test-Path -LiteralPath $settingsFile -PathType Leaf)) {
+        if ($Optional) { return }
+        throw "DFHack settings not found at '$settingsFile'. Run tools\setup-workspace.ps1 first."
     }
-
-    # Fallback to PATH if CMakeCache.txt doesn't exist yet.
-    return "dfhack-run.exe"
+    try {
+        $settings = Get-Content -LiteralPath $settingsFile -Raw | ConvertFrom-Json -ErrorAction Stop
+    } catch {
+        throw "Could not read DFHack settings from '$settingsFile': $_"
+    }
+    $installDir = $settings.DFHACK_INSTALL_DIR
+    if ($installDir -isnot [string] -or [string]::IsNullOrWhiteSpace($installDir) -or
+        -not [IO.Path]::IsPathFullyQualified($installDir)) {
+        throw "DFHACK_INSTALL_DIR in '$settingsFile' must be an absolute path. Run tools\setup-workspace.ps1."
+    }
+    return $installDir
 }
 
-Export-ModuleMember -Function Resolve-DfHackExe
+function Resolve-DfHackExe {
+    $installDir = Get-DfHackInstallDir -Optional
+    if (-not $installDir) { return 'dfhack-run.exe' }
+    $exePath = Join-Path $installDir 'hack\dfhack-run.exe'
+    if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) {
+        throw "DFHack executable not found at '$exePath'. Check DFHACK_INSTALL_DIR in .dfcompanion.local.json."
+    }
+    return $exePath
+}
+
+Export-ModuleMember -Function Get-DfHackInstallDir, Resolve-DfHackExe
