@@ -3,6 +3,41 @@ use crate::notifications::NotificationHistory;
 use super::*;
 
 #[test]
+fn should_accept_an_empty_signal_page_after_the_cursor() {
+    let signals: PolledSignals = serde_json::from_value(serde_json::json!({
+        "ids": [], "has_more": false, "retention_gap": false,
+        "game_tick": 100800000, "game_date": "250-01-01:0", "paused": true,
+        "checkin": {"revision": 0}
+    }))
+    .unwrap();
+    assert!(signals.validate(Some(42)).is_ok());
+}
+
+#[test]
+fn should_reject_signal_pages_that_repeat_an_announcement() {
+    let signals: PolledSignals = serde_json::from_value(serde_json::json!({
+        "ids": [42], "last_scanned_id": 42, "has_more": false,
+        "retention_gap": false, "game_tick": 100800000,
+        "game_date": "250-01-01:0", "paused": false,
+        "checkin": {"revision": 0}
+    }))
+    .unwrap();
+    assert!(signals.validate(Some(42)).is_err());
+}
+
+#[test]
+fn should_reject_checkin_with_a_pending_tick_but_no_date() {
+    let signals: PolledSignals = serde_json::from_value(serde_json::json!({
+        "ids": [], "has_more": false, "retention_gap": false,
+        "game_tick": 100800000, "game_date": "250-01-01:0", "paused": false,
+        "checkin": {"revision": 1, "interval": 1200, "next_due": 100801200,
+                    "pending_tick": 100800000}
+    }))
+    .unwrap();
+    assert!(signals.validate(None).is_err());
+}
+
+#[test]
 fn should_round_trip_chat_state_when_compressed_for_rpc() {
     let state = "{\"message\":\"Dwarves: \u{00e5}, \u{2603}, \\u0000\"}".repeat(64);
     let encoded = encode_chat_state(&state).unwrap();

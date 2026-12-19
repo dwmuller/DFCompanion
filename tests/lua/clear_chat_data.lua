@@ -163,7 +163,7 @@ raw = json.encode({version = 3, enabled = false, game_date = '250-01-01:0',
     chat_history = 'old-history', chat_notes = 'old-notes'})
 assert(lifecycle.save_chat_state(current_session, '250-01-02:0', 'history', 'notes', knowledge) == 'true')
 local saved = json.decode(raw)
-assert(saved.version == 4 and saved.enabled == false)
+assert(saved.version == 4 and saved.enabled == nil)
 assert(saved.knowledge_versions == knowledge)
 local loaded = json.decode(lifecycle.load_chat_state(current_session):sub(7))
 assert(loaded.knowledge_versions == knowledge and loaded.chat_history == 'history')

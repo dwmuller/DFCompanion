@@ -753,6 +753,68 @@ pub(crate) struct CheckinSettings {
     pub event_revision: u32,
 }
 
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PolledCheckin {
+    pub interval: Option<u32>,
+    pub revision: u32,
+    pub next_due: Option<u64>,
+    pub pending_tick: Option<u64>,
+    pub pending_date: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PolledSignals {
+    pub ids: Vec<i64>,
+    pub last_scanned_id: Option<i64>,
+    pub newest_id: Option<i64>,
+    pub oldest_id: Option<i64>,
+    pub has_more: bool,
+    pub retention_gap: bool,
+    pub game_tick: u64,
+    pub game_date: String,
+    pub paused: bool,
+    pub checkin: PolledCheckin,
+}
+
+impl PolledSignals {
+    fn validate(&self, cursor: Option<i64>) -> Result<(), String> {
+        if self.ids.len() > 50
+            || self.ids.iter().any(|id| *id < 0)
+            || self.ids.windows(2).any(|pair| pair[0] >= pair[1])
+            || self
+                .ids
+                .first()
+                .is_some_and(|id| cursor.is_some_and(|c| *id <= c))
+            || self.last_scanned_id.is_some_and(|id| id < 0)
+            || self.newest_id.is_some_and(|id| id < 0)
+            || self.oldest_id.is_some_and(|id| id < 0)
+            || self
+                .ids
+                .last()
+                .is_some_and(|id| self.last_scanned_id.is_none_or(|last| *id > last))
+            || self
+                .last_scanned_id
+                .is_some_and(|last| cursor.is_some_and(|c| last <= c))
+            || self.has_more && self.last_scanned_id.is_none()
+            || self.checkin.interval.is_some() != self.checkin.next_due.is_some()
+            || self.checkin.interval == Some(0)
+            || self.checkin.pending_tick.is_some() != self.checkin.pending_date.is_some()
+            || self.checkin.pending_tick.is_some() && self.checkin.interval.is_none()
+            || validate_game_date(&self.game_date).is_err()
+            || self
+                .checkin
+                .pending_date
+                .as_ref()
+                .is_some_and(|date| validate_game_date(date).is_err())
+        {
+            return Err("Invalid game signals returned by DFHack.".into());
+        }
+        Ok(())
+    }
+}
+
 impl LifecycleSnapshot {
     pub(crate) fn validate(&self) -> Result<(), String> {
         let valid_session = self.session_id.as_ref().is_some_and(|session| {
@@ -932,6 +994,64 @@ impl GameState {
         Ok(snapshot)
     }
 
+    pub(crate) fn poll_signals(
+        &self,
+        session_id: &str,
+        cursor: Option<i64>,
+    ) -> Result<PolledSignals, String> {
+        let reply = self
+            .with_client("Could not poll game signals", |client| {
+                client.core().run_lua(CoreRunLuaRequest {
+                    module: LUA_MODULE.to_owned(),
+                    function: "poll_signals".to_owned(),
+                    arguments: vec![
+                        session_id.to_owned(),
+                        cursor.map(|id| id.to_string()).unwrap_or_default(),
+                    ],
+                })
+            })?
+            .reply
+            .value
+            .concat();
+        let signals: PolledSignals = serde_json::from_str(&reply)
+            .map_err(|error| format!("Could not parse game signals: {error}"))?;
+        signals.validate(cursor)?;
+        Ok(signals)
+    }
+
+    pub(crate) fn advance_checkin(
+        &self,
+        session_id: &str,
+        revision: u32,
+        previous_due: u64,
+        previous_pending: Option<u64>,
+        next_due: u64,
+    ) -> Result<(), String> {
+        let reply = self
+            .with_client("Could not advance the check-in deadline", |client| {
+                client.core().run_lua(CoreRunLuaRequest {
+                    module: LUA_MODULE.to_owned(),
+                    function: "advance_checkin".to_owned(),
+                    arguments: vec![
+                        session_id.to_owned(),
+                        revision.to_string(),
+                        previous_due.to_string(),
+                        previous_pending
+                            .map(|tick| tick.to_string())
+                            .unwrap_or_default(),
+                        next_due.to_string(),
+                    ],
+                })
+            })?
+            .reply
+            .value
+            .concat();
+        if reply != "true" {
+            return Err("DFHack did not confirm the check-in deadline update.".into());
+        }
+        Ok(())
+    }
+
     /// Loads the raw DFCompanion chat state of the fortress session `session_id`.
     /// Lua fails the call if that session is no longer the loaded one.
     #[tracing::instrument(level = "trace", skip(self), err)]
@@ -948,36 +1068,6 @@ impl GameState {
             .value
             .concat();
         decode_chat_state(&reply)
-    }
-
-    pub(crate) fn latest_urgent_announcement_id(
-        &self,
-        session_id: &str,
-    ) -> Result<Option<i64>, String> {
-        let reply = self
-            .with_client(
-                "Could not check for missed urgent announcements",
-                |client| {
-                    client.core().run_lua(CoreRunLuaRequest {
-                        module: LUA_MODULE.to_owned(),
-                        function: "latest_urgent_announcement_id".to_owned(),
-                        arguments: vec![session_id.to_owned()],
-                    })
-                },
-            )?
-            .reply
-            .value
-            .concat();
-        if reply.is_empty() {
-            return Ok(None);
-        }
-        let id = reply
-            .parse::<i64>()
-            .map_err(|error| format!("Invalid urgent announcement ID from DFHack: {error}"))?;
-        if id < 0 {
-            return Err("Invalid negative urgent announcement ID from DFHack.".to_owned());
-        }
-        Ok(Some(id))
     }
 
     /// Updates the fortress Persona atomically with its saved settings.

@@ -54,11 +54,9 @@ before committing the combined table with one site-data write. Nil arguments
 preserve saved sections; an empty Persona ID clears the selection, and a
 supplied check-in table replaces that section, including pending work.
 Session-guarded calls cannot access a different fortress activation. RPC
-check-in changes go through the plugin's scheduler rather than writing its
-state directly, so saved deadlines and active timers remain synchronized. A
+check-in changes update the saved deadline along with the other settings. A
 fortress-settings form submission sends all selections in one RPC and commits
-them together. When its interval changes, the scheduler is prepared before the
-write and restored if preparation or persistence fails.
+them together.
 
 On first load, legacy `dfcompanion/persona` and `dfcompanion/checkin` records
 are validated and committed together to the new key. A first save instead
@@ -71,10 +69,9 @@ The larger chat state remains separate under `dfcompanion/chat`.
 ## Major components
 
 DFCompanion runs as a single asynchronous process with an embedded HTTP service,
-a companion worker, and a lifecycle poller. The service binds to
-`127.0.0.1:3000`, serves the HTMX-based UI, accepts user input, and provides
-separate endpoints for the DFHack `dfcompanion` plugin's reports and lifecycle
-updates.
+a companion worker, and a game-state poller. The service binds to
+`127.0.0.1:3000`, serves the HTMX-based UI and accepts user input. The passive
+DFHack bridge does not initiate connections.
 
 `CompanionApp` owns the shared application state and event ingress. Player
 messages and game signals use separate bounded FIFO queues (capacity 50 each),
@@ -87,8 +84,8 @@ check-in settings. Commands are handled separately. A newly loaded fortress
 preempts and clears both input queues, resets fortress-scoped state, and pauses
 input consumption until saved chat state has been loaded. Queued lifecycle and
 control events also take precedence over game signals deferred during an outage.
-The DFHack plugin pauses the game and alerts the player if a report cannot be
-delivered, rather than silently losing it.
+The poller retries when the bounded queue cannot accept a signal; absence of
+the Companion does not pause the game.
 
 `ChatSession` is the conversation state machine. It contains pending inputs,
 conversation history, the in-flight turn or compaction, automatic-turn settings,
@@ -102,7 +99,7 @@ hold the worker loop or Dwarf Fortress.
 turn or one history-compaction request from the supplied configuration, history,
 and prompt. Game tools are application-owned rather than provider-owned and may
 use both DFHack RemoteFortressReader queries and the companion's `rpc.dfcompanion`
-Lua module. The latter is distinct from the event-forwarding
+Lua module. The latter is distinct from the passive
 `dfcompanion` plugin.
 
 The `rpc.dfcompanion` file is a narrow RunLua-facing facade over private
@@ -418,35 +415,30 @@ coordinate, timeout, output, and locality controls; discovered MCP tools are not
 forwarded directly to the model. Optional MCP availability must not replace
 the Companion's own lifecycle gate.
 
-The current lifecycle state is maintained by pushes from the DFHack plugin and
-by a 20-second polling fallback. Both paths enter through the worker. Lifecycle
+The current lifecycle state is maintained by two-second RPC polling. Lifecycle
 snapshots carry the session ID (below), the name and loaded flags, and the
 selected fortress Persona ID; they do not report the site ID. States
 distinguish DFHack unreachable, no world, world loaded, and fortress map loaded.
-Both sources share the same readiness check: a loaded map, fortress mode, and a
+The readiness check requires a loaded map, fortress mode, and a
 loaded site are all required before reporting a loaded fortress.
 Fortress-data tools are gated until a fortress is loaded; ordinary conversation
 remains available at every loading state.
 
 The Lua lifecycle module also creates an ephemeral session ID for each loaded
-fortress activation. Plugin HTTP requests and responses carry this ID in the
-`X-DFCompanion-Session` header; `none` represents no loaded fortress. A
-mismatch rejects the request and starts a DFHack lifecycle resynchronization
-after responding, avoiding a deadlock with the plugin's synchronous HTTP calls.
-The plugin retries mismatches on later frames, preserving and pausing for a
-failed game report. Queued reports are checked again against the current
-session before processing. The ID is not a credential and is not saved with
+fortress activation. Polls and deadline updates are guarded by this ID, and
+queued reports are checked again against the current session before processing.
+The ID is not a credential and is not saved with
 the fortress. Chat persistence RPC calls (`load_chat_state`, `save_chat_state`)
 take the session ID instead of a site ID, and Lua rejects a call whose session
 is no longer current, so a late save cannot reach a reloaded fortress. Game
 query and action RPCs (everything DFC calls except the lifecycle bootstrap and
 the functions the plugin uses in-process: `game_date`, `fortress_name`,
-`z_offset`, `script_enabled`, `report_entry`, `take_ai_block_pause_reason`)
+`z_offset`, `report_entry`, `take_ai_block_pause_reason`)
 take the session as their first argument. `GameState` prepends its cached
 session, or an empty one when no fortress is loaded, and the `rpc.dfcompanion`
 facade rejects a mismatch before running the function. DFHack's `RunLua` reports
 such a rejection only as a generic RPC failure, so the tool sees an error
-without the reason; the lifecycle push or poll then corrects the cached
+without the reason; the lifecycle poll then corrects the cached
 session.
 Every AI tool first calls the guarded `check_session` RPC, so tools that read
 only DFHack's native fortress reader (such as `floor_plan`) are covered too.
@@ -524,17 +516,17 @@ Google Gemini is intentionally unsupported because the limitations on age and
 application purpose in its [terms](https://aistudio.google.com/docs/terms) do
 not permit the project's intended use.
 
-Player messages trigger sequential AI turns. The plugin pushes only IDs of
+Player messages trigger sequential AI turns. The Companion polls IDs of
 urgent announcements, using the same classification as the retrieval tool;
 the Companion logs receipt at DEBUG level and keeps the highest observed ID
 separate from its successfully processed cursor. A signal can trigger an
 immediate automatic turn when event turns are enabled; otherwise it waits for
 another turn. The AI retrieves announcement text through its tool, not the
-conversation UI. Non-urgent announcements are not pushed; the AI discovers
+conversation UI. Non-urgent announcements are not signalled; the AI discovers
 them through its tools when needed. Unretrieved urgent work remains eligible for
 a later user request, check-in, or new signal without an automatic retry loop.
-On chat restoration and plugin re-enabling, the latest retained urgent announcement is checked for
-missed work. Announcement retrieval reports a possible retention gap when a
+After chat restoration polling starts at the saved processed cursor, or at the
+oldest retained announcement when no cursor is available. Announcement retrieval reports a possible retention gap when a
 processed cursor predates the oldest retained report; an absent cursor or empty
 report list makes retention unknown. This is not proof of missing announcements.
 Urgent-announcement responses are saved per fortress in DFHack site data and
@@ -542,16 +534,16 @@ default off, including for fortresses that previously used the browser-wide
 preference. The urgent setting has its own revision so changing it does not
 invalidate a queued periodic check-in. Optionally, the AI also gets automatic
 turns or check-ins at game-time intervals, and may abstain by replying
-`NO_COMMENT`. The plugin schedules check-ins with `dfhack.timeout` against a
+`NO_COMMENT`. The Companion checks the saved deadline on each poll against a
 fortress-specific tick interval; the browser toggle defaults to one game day.
 The first check-in is due after a full interval, and paused game time does not
 count. The stored deadline preserves cadence across saves and loads, independently
 of AI latency. Disabling clears pending periodic work; re-enabling starts a
 fresh interval.
 
-The plugin coalesces missed intervals and retries failed delivery without
-pausing the game. A session- and revision-guarded notification is acknowledged
-when the bounded Companion queue accepts it, not when AI work completes.
+The Companion coalesces missed intervals and retries failed queue admission without
+pausing the game. A session- and revision-guarded deadline is advanced after
+the bounded Companion queue accepts a check-in, not when AI work completes.
 Companion coalesces pending check-ins, including when no AI configuration is
 available, without losing a newer one when an older turn finishes. A check-in
 includes the game date and may run without reports. Site data is only durable
@@ -803,21 +795,9 @@ Restored history is conversation data, not system text; its
 saved and current game dates are inserted once in the next prompt so the model
 knows the context may be stale.
 
-The plugin's enabled state is stored in the same site data table as an
-`enabled` boolean, so it is per fortress and survives reloads and restarts. The
-plugin's state is nil ("unconfigured or no fortress loaded"), true, or false;
-`isEnabled()` is true only for true. Map load restores it: missing site data
-leaves it nil, and site data without an `enabled` field means true. While nil
-the plugin still forwards urgent announcements (failures are logged, not paused) and enables
-itself and persists that on contact with DFCompanion in either direction (an
-event or lifecycle POST accepted, or an RPC poll). Map unload resets it to nil
-and discards any undelivered event rather than forwarding it into another
-fortress. Every transition to enabled or disabled, including restoring a saved
-state on load, creates a DFHack announcement and sends its ID over the urgent
-path. Retrieval labels these announcements `DFCOMPANION_STATUS`, distinct from
-game events. Delivery failures are logged, except explicit enable pauses and
-retains the ID for retry. The `enabled` field is stripped before chat state is returned to
-Rust, whose snapshot type rejects unknown fields.
+The bridge no longer has an enabled state. Legacy chat snapshots may contain an
+`enabled` field; it is stripped before restoration, and new saves omit it.
+Old status announcements remain distinguishable from game announcements.
 
 ## Learning goals
 

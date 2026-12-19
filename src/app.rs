@@ -25,7 +25,7 @@ const EVENT_QUEUE_CAPACITY: usize = 50;
 const INTERACTIVE_BURST_LIMIT: usize = 8;
 /// How often to re-check the game's loading state when no state-change push
 /// arrives, so the state stays current even if the companion starts mid-game.
-const LIFECYCLE_POLL_INTERVAL: Duration = Duration::from_secs(20);
+const LIFECYCLE_POLL_INTERVAL: Duration = Duration::from_secs(2);
 const CHAT_RESTORE_RETRY_INTERVAL: Duration = Duration::from_secs(5);
 const KNOWLEDGE_REPORT_ARTICLES: usize = 2;
 
@@ -89,7 +89,6 @@ struct LoadedChatState {
     pub state: String,
     pub current_game_date: String,
     pub newly_initialized: bool,
-    pub latest_urgent_announcement_id: Option<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -212,6 +211,14 @@ struct PendingChatRestore {
     warned: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SignalCursor {
+    session_id: String,
+    last_read: Option<i64>,
+    warned_gap: bool,
+    paused: Option<bool>,
+}
+
 fn prepare_knowledge_baseline(
     saved: Option<String>,
     current_game_date: &str,
@@ -242,7 +249,6 @@ fn prepare_knowledge_baseline(
             state,
             current_game_date: current_game_date.to_owned(),
             newly_initialized,
-            latest_urgent_announcement_id: None,
         },
         needs_save,
     ))
@@ -273,6 +279,7 @@ pub struct CompanionApp {
     periodic_turns: std::sync::atomic::AtomicBool,
     checkin_settings: watch::Sender<Option<ActiveCheckinSettings>>,
     last_checkin_received: Mutex<Option<(String, u32, u64)>>,
+    signal_cursor: Mutex<Option<SignalCursor>>,
     game_state: GameState,
     chat_state: watch::Sender<ChatState>,
     rollback_floor: watch::Sender<Option<NotificationId>>,
@@ -328,6 +335,7 @@ impl CompanionApp {
             periodic_turns: Default::default(),
             checkin_settings: watch::channel(None).0,
             last_checkin_received: Mutex::new(None),
+            signal_cursor: Mutex::new(None),
             game_state,
             chat_state: watch::channel(ChatState::Idle).0,
             rollback_floor: watch::channel(None).0,
@@ -816,22 +824,122 @@ impl CompanionApp {
         }
     }
 
-    /// Polls DFHack for the game's loading state so tools can be gated even when
-    /// no state-change push arrives, for example when the companion starts while
-    /// a fortress is already loaded, or after a missed push. Runs until aborted.
+    /// Polls DFHack for lifecycle, announcement, and check-in state until aborted.
     pub async fn run_lifecycle_poller(self: Arc<CompanionApp>) {
+        let mut last_snapshot = None;
+        let mut unreachable = false;
         loop {
             match self.game_state.run(|game| game.query_lifecycle()).await {
                 Ok(snapshot) => {
-                    let _ = self.observe_lifecycle(snapshot);
+                    if unreachable || last_snapshot.as_ref() != Some(&snapshot) {
+                        if let Err(error) = self.observe_lifecycle(snapshot.clone()) {
+                            tracing::warn!(%error, "Could not queue lifecycle observation");
+                        } else {
+                            last_snapshot = Some(snapshot.clone());
+                            unreachable = false;
+                        }
+                    }
+                    if let Some(session_id) = snapshot.session_id.as_deref() {
+                        if let Err(error) = self.poll_game_signals(session_id).await {
+                            tracing::warn!(%error, "Could not poll game signals");
+                        }
+                    }
                 }
-
                 Err(_) => {
-                    let _ = self.observe_lifecycle_unreachable();
+                    if !unreachable {
+                        if let Err(error) = self.observe_lifecycle_unreachable() {
+                            tracing::warn!(%error, "Could not queue unreachable lifecycle");
+                        } else {
+                            unreachable = true;
+                        }
+                    }
                 }
             }
             tokio::time::sleep(LIFECYCLE_POLL_INTERVAL).await;
         }
+    }
+
+    async fn poll_game_signals(self: &Arc<Self>, session_id: &str) -> Result<(), String> {
+        let cursor = self.signal_cursor.lock().unwrap().clone();
+        let Some(cursor) = cursor.filter(|cursor| cursor.session_id == session_id) else {
+            return Ok(());
+        };
+        let query_session = session_id.to_owned();
+        let last_read = cursor.last_read;
+        let signals = self
+            .game_state
+            .run(move |game| game.poll_signals(&query_session, last_read))
+            .await?;
+        if self.lifecycle.borrow().state != LifecycleState::MapLoaded
+            || self.lifecycle.borrow().session_id.as_deref() != Some(session_id)
+        {
+            return Ok(());
+        }
+        if signals.retention_gap && !cursor.warned_gap {
+            self.notifier.notify(DisplayMessage::new(
+                DisplayMessageKind::Warning,
+                "Some game announcements may no longer be retained by Dwarf Fortress.",
+            ));
+        }
+        if cursor.paused != Some(signals.paused) {
+            tracing::debug!(paused = signals.paused, "Game pause state observed");
+        }
+        if let Some(&id) = signals.ids.last() {
+            self.submit_urgent_announcement(session_id, id)?;
+        }
+        {
+            let mut active = self.signal_cursor.lock().unwrap();
+            if active.as_ref() != Some(&cursor) {
+                return Ok(());
+            }
+            if let Some(active) = active.as_mut() {
+                active.last_read = signals.last_scanned_id.or(active.last_read);
+                active.warned_gap |= signals.retention_gap;
+                active.paused = Some(signals.paused);
+            }
+        }
+
+        let checkin = &signals.checkin;
+        if let (Some(interval), Some(due)) = (checkin.interval, checkin.next_due) {
+            if checkin.pending_tick.is_some() || signals.game_tick >= due {
+                let next_due = if signals.game_tick >= due {
+                    let elapsed = ((signals.game_tick - due) / u64::from(interval))
+                        .checked_add(1)
+                        .ok_or_else(|| "The check-in deadline overflowed.".to_owned())?;
+                    elapsed
+                        .checked_mul(u64::from(interval))
+                        .and_then(|ticks| due.checked_add(ticks))
+                        .ok_or_else(|| "The check-in deadline overflowed.".to_owned())?
+                } else {
+                    due
+                };
+                let tick = if signals.game_tick >= due {
+                    due
+                } else {
+                    checkin
+                        .pending_tick
+                        .expect("a pending check-in was checked")
+                };
+                let date = if signals.game_tick >= due {
+                    signals.game_date.clone()
+                } else {
+                    checkin
+                        .pending_date
+                        .clone()
+                        .expect("pending check-in date was validated")
+                };
+                self.submit_checkin(session_id, checkin.revision, tick, date)?;
+                let query_session = session_id.to_owned();
+                let revision = checkin.revision;
+                let pending = checkin.pending_tick;
+                self.game_state
+                    .run(move |game| {
+                        game.advance_checkin(&query_session, revision, due, pending, next_due)
+                    })
+                    .await?;
+            }
+        }
+        Ok(())
     }
 
     /// Reconcile a mismatched plugin session after the HTTP response is sent.
@@ -1808,13 +1916,11 @@ impl CompanionApp {
                     let result = (|| {
                         let saved = game.load_chat_state(&query_session_id)?;
                         let current_game_date = game.game_date()?;
-                        let (mut state, needs_save) =
+                        let (state, needs_save) =
                             prepare_knowledge_baseline(saved, &current_game_date, &knowledge)?;
                         if needs_save {
                             game.save_chat_state(&query_session_id, &state.state)?;
                         }
-                        state.latest_urgent_announcement_id =
-                            game.latest_urgent_announcement_id(&query_session_id)?;
                         Ok(Some(state))
                     })();
                     let lifecycle = result.is_err().then(|| game.query_lifecycle());
@@ -1904,7 +2010,7 @@ impl CompanionApp {
             return false;
         }
 
-        let mut latest_urgent_announcement_id = None;
+        let mut initial_urgent_cursor = None;
         let result = match result {
             Ok(None) => {
                 tracing::info!(
@@ -1925,8 +2031,8 @@ impl CompanionApp {
             }
             Ok(Some(saved)) => match ai::PersistedChatState::from_snapshot_json(&saved.state) {
                 Ok((state, saved_game_date)) => {
-                    latest_urgent_announcement_id = saved.latest_urgent_announcement_id;
                     let newest_urgent = state.newest_processed_urgent_announcement_id;
+                    initial_urgent_cursor = newest_urgent;
                     let newest_mundane = state.newest_processed_mundane_announcement_id;
                     tracing::info!(
                         generation,
@@ -1995,9 +2101,12 @@ impl CompanionApp {
         }
         self.deliver_pending_knowledge();
         self.perform_orient();
-        if let Some(id) = latest_urgent_announcement_id {
-            self.dispatch(|session, context| session.urgent_announcement(context, id));
-        }
+        *self.signal_cursor.lock().unwrap() = Some(SignalCursor {
+            session_id: session_id.to_owned(),
+            last_read: initial_urgent_cursor,
+            warned_gap: false,
+            paused: None,
+        });
         true
     }
 

@@ -118,21 +118,21 @@ end
 
 ### Game-state reporting
 
-The service tracks how far the game has loaded—DFHack reachable, world loaded, fortress loaded, and the fortress name—so its AI game tools stay inert until a fortress is ready; this avoids querying fort data while a fortress is loading, which can crash the game. The state is kept current two ways. `lua/plugin/dfcompanion.lua` pushes it to the service on DFHack's world/map load and unload events, and the service also polls DFHack for it (about every 20 seconds), so the state converges even if no push arrives, such as when the service starts while a fortress is already loaded.
+The service polls DFHack every two seconds for loading state. Once the fortress
+is ready and its chat state is restored, session-guarded polls retrieve bounded
+urgent-announcement IDs, game time, and pause state. The saved processed
+announcement ID starts catch-up; later polls use the last read ID. If old
+reports may have expired, the service warns the player. A full event queue
+leaves the cursor unchanged for retry.
 
-Plugin HTTP requests and responses carry an ephemeral fortress session ID. On a
-mismatch, the request is rejected, the service queries DFHack to resynchronize,
-and the plugin retries on a later frame. A failed urgent announcement ID is retained and
-the game is paused; the player can unpause after delivery. Game RPCs are
-session-guarded.
+Periodic check-ins use game-time deadlines stored with fortress settings. The
+Companion compares each observed time with the saved deadline, coalesces missed
+intervals, and advances the deadline after admitting the check-in. The setting
+is off by default; the browser toggle enables a 1,200-tick interval. Site
+settings and deadlines become durable when the game is saved.
 
-Periodic check-ins use the plugin's game-tick scheduler, independently of
-announcement forwarding. The fortress-specific setting is off by default; the
-browser toggle enables a 1,200-tick interval. A missed check-in is retained and
-retried without pausing the game. Site settings and deadlines become durable
-when the game is saved, while the service acknowledges delivery in memory.
-
-The push is registered when the script runs, independently of the `enable dfcompanion` event-forwarding toggle. Once loaded, the script restores the forwarding setting from fortress site data on map load. A fortress with no companion site data remains unconfigured until it contacts the service, then enables forwarding and saves the setting; older site data without an enabled field defaults to enabled. Failed announcements while unconfigured are logged and skipped without pausing. `enable dfcompanion` and `disable dfcompanion` save the setting for the current fortress. The service's lifecycle poll loads the script; to load it at DFHack startup, add `dfcompanion status` to a `dfhack-config/init/dfhack*.init` file (it works with no fortress loaded). When forwarding is enabled, only urgent announcement IDs are pushed. A delivery failure retains the highest undelivered ID and pauses the game; restarting the service and unpausing retries it. Pending IDs are discarded with a warning on fortress unload rather than sent to a different fortress. On restoration or re-enabling, the latest retained urgent announcement is checked for missed work.
+The bridge is loaded by the lifecycle poll; it does not push events or require
+enabling. Its map callbacks invalidate fortress session IDs on unload.
 
 For a release build:
 

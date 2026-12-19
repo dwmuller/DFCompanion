@@ -231,6 +231,45 @@ function M.latest_urgent_announcement_id()
     return ''
 end
 
+-- Scans a bounded number of reports, returning IDs rather than report text.
+function M.poll_urgent_announcements(since_id)
+    if since_id == '' then since_id = nil end
+    if since_id ~= nil then
+        since_id = tonumber(since_id)
+        if not since_id or since_id < 0 or since_id % 1 ~= 0 then
+            error('Invalid announcement cursor.')
+        end
+    end
+    local reports = df.global.world.status.reports
+    local count = #reports
+    local newest_id = count > 0 and reports[count - 1].id or nil
+    local oldest_id = count > 0 and reports[0].id or nil
+    local first = 0
+    if since_id then
+        local _, found, index = utils.binsearch(reports, since_id, 'id')
+        first = found and index + 1 or index
+    end
+
+    local ids, scanned, last_scanned = {}, 0, nil
+    local i = first
+    while i < count do
+        local report = reports[i]
+        scanned = scanned + 1
+        last_scanned = report.id
+        if M.is_urgent_announcement(report) then table.insert(ids, report.id) end
+        i = i + 1
+        if scanned >= 256 or #ids >= 50 then break end
+    end
+    return {
+        ids = ids,
+        last_scanned_id = last_scanned,
+        newest_id = newest_id,
+        oldest_id = oldest_id,
+        has_more = i < count,
+        retention_gap = since_id ~= nil and oldest_id ~= nil and since_id < oldest_id,
+    }
+end
+
 local function announcement_reports(limit, from, to, category, since_id, until_id, before_id,
                                     urgent, oldest_first)
     limit = tonumber(limit)

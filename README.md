@@ -27,39 +27,15 @@ DFCompanion and DFHack accept connections from localhost only; there is no share
 
 ## Using the DFHack script
 
-When enabled, `dfcompanion.lua` listens for DFHack `REPORT` events and forwards
-only urgent announcement IDs to DFCompanion. Forwarding is synchronous;
-announcement text is retrieved separately by the AI and is not shown in the
-conversation. Non-urgent announcements are not pushed; the AI can retrieve them
-using its tools when needed. Received IDs are logged at DEBUG level. If sending
-fails, the script retains the highest undelivered ID, stays enabled, pauses the
-game, and writes the reason to the DFHack log. Fix or
-restart DFCompanion and unpause; the plugin retries that ID and resumes
-forwarding, or pauses again if the service is still unavailable. Run `disable
-dfcompanion` to stop forwarding. If AI processing becomes blocked while the game
-is running, DFCompanion pauses it and the script logs the reason without opening
-a dialog.
+DFCompanion loads the bridge automatically and polls DFHack for game state,
+game time, and urgent announcements. Announcement text is retrieved separately
+by the AI. The bridge does not need enabling and does not pause the game when
+DFCompanion is absent. If AI processing becomes blocked while the game is
+running, DFCompanion can still pause the game and log the reason.
 
-- `disable dfcompanion` stops forwarding announcements.
-- `enable dfcompanion` re-enables it for the current fortress.
-- `dfcompanion status` displays its current in-memory state.
-
-The enabled state is saved per fortress and restored when the script is loaded.
-A fortress with no companion site data stays unconfigured until it contacts the
-service, then automatically enables forwarding. Failed announcements while
-unconfigured are logged and skipped without pausing. Older site data without
-an enabled setting defaults to enabled. Each change to enabled or disabled
-(including an enabled or disabled state restored on fortress load, or automatic
-enabling) creates a game announcement and sends its ID through the urgent path.
-Status-announcement delivery failures are logged, except that an explicit
-enable pauses the game if delivery fails. The service loads the script when it
-polls DFHack; to load it at DFHack startup instead, add `dfcompanion status`
-to a `dfhack-config/init/dfhack*.init` file. On fortress unload, an undelivered
-ID is discarded with a warning rather than forwarded to another fortress.
-On restoration or re-enabling, retained urgent announcements are checked for
-missed work; announcements already removed from the game cannot be recovered.
-If the bounded event queue fills, the script retains the ID, remains
-enabled, pauses the game, and reports the condition.
+On startup, DFCompanion resumes after the last processed announcement saved with
+the fortress. Older announcements removed by the game cannot be recovered.
+The `dfcompanion status` command displays saved chat-data sizes.
 
 ## AI providers and privacy
 

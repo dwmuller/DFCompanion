@@ -53,11 +53,28 @@ assert(urgent.retention_gap == 'unknown' and urgent.oldest_retained_id == 10)
 assert(json.decode(module.next_urgent_announcements('10', '9')).retention_gap == 'possible')
 assert(json.decode(module.next_urgent_announcements('10', '10')).retention_gap == 'not_detected')
 assert(json.decode(module.next_urgent_announcements('10', '99')).retention_gap == 'not_detected')
-local enabled = true
+local recent = module.poll_urgent_announcements('')
+assert(#recent.ids == 3 and recent.ids[1] == 10 and recent.ids[3] == 14)
+assert(recent.last_scanned_id == 15 and not recent.has_more)
+local forward = module.poll_urgent_announcements('10')
+assert(#forward.ids == 2 and forward.ids[1] == 13 and forward.ids[2] == 14)
+assert(forward.last_scanned_id == 15 and not forward.has_more and not forward.retention_gap)
+assert(module.poll_urgent_announcements('9').retention_gap)
+assert(not pcall(module.poll_urgent_announcements, '-1'))
+
+for i = 16, 320 do
+    table.insert(entries, {id = i, type = 2, flags = {announcement = true},
+        year = 250, time = i, text = 'Cancelled'})
+end
+local bounded = module.poll_urgent_announcements('15')
+assert(#bounded.ids == 0 and bounded.last_scanned_id == 271 and bounded.has_more)
+local remainder = module.poll_urgent_announcements(tostring(bounded.last_scanned_id))
+assert(remainder.last_scanned_id == 320 and not remainder.has_more)
+for i = #entries, 7, -1 do entries[i] = nil end
 local facade_env
 facade_env = {
     mkmodule = function() return setmetatable({}, {__index = facade_env}) end,
-    reqscript = function() return {isEnabled = function() return enabled end} end,
+    reqscript = function() return {} end,
     require = function(name)
         if name == 'dfcompanion.internal.reports' then return module end
         if name == 'dfcompanion.internal.lifecycle' then
@@ -75,8 +92,7 @@ local facade = assert(loadfile(facade_path, 't',
     setmetatable(facade_env, {__index = _G})))()
 assert(facade.latest_urgent_announcement_id('current') == '14')
 assert(not pcall(facade.latest_urgent_announcement_id, 'stale'))
-enabled = false
-assert(facade.latest_urgent_announcement_id('current') == '')
+assert(facade.latest_urgent_announcement_id('current') == '14')
 for index = #entries, 1, -1 do entries[index] = nil end
 assert(module.latest_urgent_announcement_id() == '')
 assert(json.decode(module.next_urgent_announcements('10', '10')).retention_gap == 'unknown')

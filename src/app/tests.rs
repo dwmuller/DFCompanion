@@ -151,15 +151,21 @@ fn should_initialize_a_new_fortress_with_the_current_knowledge_baseline() {
 }
 
 #[test]
-fn should_queue_latest_urgent_announcement_when_restoring_chat() {
+fn should_start_polling_from_the_beginning_when_no_cursor_was_saved() {
     let app = new_for_test();
     app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
     app.lifecycle_generation.store(1, Ordering::Relaxed);
-    let (mut saved, _) =
-        prepare_knowledge_baseline(None, "250-01-01:0", &app.ai.knowledge).unwrap();
-    saved.latest_urgent_announcement_id = Some(42);
+    let (saved, _) = prepare_knowledge_baseline(None, "250-01-01:0", &app.ai.knowledge).unwrap();
     assert!(app.finish_chat_restore(1, "a", Ok(Some(saved)), true));
-    assert_eq!(app.pending_report_count(), 1);
+    assert_eq!(
+        app.signal_cursor
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .last_read,
+        None
+    );
 }
 
 #[test]
@@ -173,11 +179,19 @@ fn should_not_queue_an_urgent_announcement_already_processed_before_restore() {
     }
     .to_snapshot_json("250-01-01:0")
     .unwrap();
-    let (mut saved, _) =
+    let (saved, _) =
         prepare_knowledge_baseline(Some(state), "250-01-01:0", &app.ai.knowledge).unwrap();
-    saved.latest_urgent_announcement_id = Some(42);
     assert!(app.finish_chat_restore(1, "a", Ok(Some(saved)), true));
     assert_eq!(app.pending_report_count(), 0);
+    assert_eq!(
+        app.signal_cursor
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .last_read,
+        Some(42)
+    );
 }
 
 #[tokio::test]
@@ -371,7 +385,6 @@ async fn should_defer_live_knowledge_changes_until_a_fortress_is_loaded() {
                 state,
                 current_game_date: "250-01-01:0".into(),
                 newly_initialized: false,
-                latest_urgent_announcement_id: None,
             })),
         )
         .unwrap();
@@ -440,7 +453,6 @@ async fn should_requeue_pending_knowledge_after_fortress_changes() {
                 state,
                 current_game_date: "250-01-01:0".into(),
                 newly_initialized: false,
-                latest_urgent_announcement_id: None,
             })),
         )
         .unwrap();
@@ -823,7 +835,6 @@ fn a_chat_restore_installs_valid_history_for_the_current_session() {
             state: saved,
             current_game_date: "250-02-03:400".to_owned(),
             newly_initialized: false,
-            latest_urgent_announcement_id: None,
         })),
         true,
     );
@@ -892,7 +903,6 @@ async fn should_send_restored_orientation_when_resuming_a_paused_companion() {
             state,
             current_game_date: "250-02-03:400".into(),
             newly_initialized: false,
-            latest_urgent_announcement_id: None,
         })),
         true
     ));
@@ -961,7 +971,6 @@ fn a_stale_chat_restore_cannot_replace_the_current_sessions_history() {
             state: saved,
             current_game_date: "250-02-03:400".to_owned(),
             newly_initialized: false,
-            latest_urgent_announcement_id: None,
         })),
         true,
     );
@@ -1036,7 +1045,6 @@ async fn should_keep_inputs_queued_when_chat_restore_fails_until_retry_succeeds(
                 state: saved,
                 current_game_date: "250-02-03:400".to_owned(),
                 newly_initialized: false,
-                latest_urgent_announcement_id: None,
             })),
         )
         .unwrap();
@@ -1207,7 +1215,6 @@ fn should_reject_invalid_saved_history_without_starting_a_fresh_session() {
             state: "invalid".to_owned(),
             current_game_date: "250-02-03:400".to_owned(),
             newly_initialized: false,
-            latest_urgent_announcement_id: None,
         })),
         true,
     );
@@ -2673,7 +2680,7 @@ async fn main_page_prevents_caching_and_offers_the_event_toggle() {
         .await
         .unwrap();
     let html = String::from_utf8(body.to_vec()).unwrap();
-    assert!(html.contains("enable dfcompanion"));
+    assert!(html.contains("dfcompanion status"));
     assert!(!html.contains("show-game-events"));
     assert!(!html.contains("show-ai-usage"));
     assert!(html.contains("show-status"));

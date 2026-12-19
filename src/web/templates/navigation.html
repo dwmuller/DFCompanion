@@ -38,12 +38,12 @@
         <details>
           <summary>DFHack connection</summary>
           <div class="navigation-section">
-            <p>DFCompanion loads the DFHack plugin while polling the game. It reports game state and forwards urgent announcements so the companion can respond. Forwarding is enabled automatically for a new fortress after it contacts the service and is saved per fortress.</p>
-            <p>In the DFHack console, use <code>dfcompanion status</code> to inspect it, <code>enable dfcompanion</code> to enable forwarding, or <code>disable dfcompanion</code> to stop forwarding. If delivery fails, the plugin pauses the game; restore the service and unpause to retry.</p>
+            <p>DFCompanion loads its DFHack bridge and checks game state and urgent announcements while it is running. Closing DFCompanion does not pause the game.</p>
+            <p>Use <code>dfcompanion status</code> in the DFHack console to inspect saved chat data.</p>
             {% if chat_navigation %}
             <p class="copy-command">
-              <code id="dfhack-command">enable dfcompanion</code>
-              <button id="copy-dfhack-command" type="button" aria-label="Copy enable DFHack command" title="Copy command">
+              <code id="dfhack-command">dfcompanion status</code>
+              <button id="copy-dfhack-command" type="button" aria-label="Copy DFHack status command" title="Copy command">
                 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M8 4V2h12v14h-2M4 6h12v16H4z"></path></svg>
               </button>
               <span id="copy-status" role="status" aria-live="polite"></span>

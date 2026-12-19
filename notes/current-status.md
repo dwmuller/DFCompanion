@@ -5,13 +5,10 @@
 - Playtest deferred-signal replay after reconnection. Review starvation and
   memory growth under sustained priority traffic before changing lifecycle/control
   fairness. Consider whether individual `ChatEffect` uses can be simplified.
-- Playtest urgent-announcement signals, including catch-up after restart,
-  outage retry, save/load, fortress switches, and AI turns that do not retrieve
-  all pending announcements. Verify the per-fortress response toggle, plugin
-  status announcements, and urgency classification in actual play.
-- Playtest plugin-scheduled game-time check-ins across pause, save/load, fortress
-  switches, Companion outages, and overlapping AI turns. Verify the per-fortress
-  toggle and retry behavior with the updated Lua modules loaded.
+- Finish and playtest the passive polling migration. Update the old Lua
+  enable-state and timer fixtures; verify urgent catch-up, queue saturation,
+  retention gaps, and session changes. Test polled check-ins across pause,
+  save/load, outages, failed acknowledgments and overlapping AI turns.
 - Playtest full-output-allowance compaction and its single shared recovery for
   output exhaustion or oversized summaries. Compare first-attempt versus
   recovered success, summary coherence/compression and latency across models;
@@ -87,10 +84,8 @@
   model-list override with a live provider when convenient. Legacy
   configuration conversion is implemented for existing profile system text;
   broader compatibility is not a priority.
-- Fortress session IDs now guard HTTP plugin interactions, chat persistence,
-  and all game query and action RPCs. Revisit lifecycle polling next. A future
-  foreign MCP client bypasses `rpc.dfcompanion` and will need its own session
-  check.
+- A future foreign MCP client bypasses `rpc.dfcompanion` and will need its own
+  fortress session check.
 - Review trace output for save overhead. Verify automatic retry after an initial
   restore failure during
   a fortress transition, including an unload while a restore is in flight.

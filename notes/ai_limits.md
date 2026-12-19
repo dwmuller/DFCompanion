@@ -152,7 +152,7 @@ Sources: `tool schemas and defaults`, `notebook/knowledge tools`, `Lua query imp
 |---|---|---|
 | **Concurrent chat operations** | **One turn or compaction at a time** | Avoids competing history/notebook commits and duplicate consumption of pending inputs. |
 | **Report batching delay** | **Five seconds** | Collects nearby reports instead of immediately starting a request for each. Not a guaranteed processing deadline when busy or blocked. |
-| **Optional periodic check** | **1,200 game ticks by default** | The plugin schedules fortress-scoped check-ins, coalesces missed intervals, and does not advance them while the game is paused. |
+| **Optional periodic check** | **1,200 game ticks by default** | The Companion polls the fortress-scoped deadline and coalesces missed intervals; paused game time does not advance it. |
 | **Normal application event channel** | **50 events** | Applies explicit backpressure instead of blocking gameplay indefinitely. This does **not** cap the separate pending AI-input queue. |
 | **Player message / unsolicited event text** | **8,000 bytes each** | Bounds incoming text before prompt construction. |
 | **Event category/type** | **128 bytes each** | Bounds sender-controlled metadata. |

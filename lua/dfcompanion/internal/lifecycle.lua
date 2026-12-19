@@ -193,8 +193,7 @@ end
 -- every tool is session-checked, including those that use only DFHack's native
 -- fortress reader and make no other guarded call. It is preferred over
 -- `lifecycle_state` because it compares the session in Lua like every other
--- guard, builds no snapshot, and skips that function's companion-contact side
--- effect.
+-- guard and builds no snapshot.
 local function check_session()
     return 'true'
 end
@@ -280,24 +279,6 @@ local function load_chat_state(expected_session)
     }, {pretty = false})
 end
 
-local function load_enabled_state()
-    require_chat_site()
-    local saved = read_saved_state()
-    if not saved then return nil end
-    if saved.enabled == nil then return true end
-    return saved.enabled
-end
-
-local function save_enabled_state(enabled)
-    require_chat_site()
-    if type(enabled) ~= 'boolean' then
-        error('Companion enabled state must be a boolean.')
-    end
-    local saved = read_saved_state() or {version = SAVED_STATE_VERSION}
-    saved.enabled = enabled
-    dfhack.persistent.saveSiteData(CHAT_STATE_KEY, saved)
-end
-
 local function parse_announcement_id(value, field)
     if value == nil or value == '' then return nil end
     local number = tonumber(value)
@@ -329,10 +310,9 @@ local function save_chat_state(expected_session, game_date, history, notes, know
     if type(knowledge_versions) ~= 'string' or #knowledge_versions > MAX_ENCODED_CHAT_BYTES then
         error('Knowledge baseline is invalid or exceeds the supported size limit.')
     end
-    local saved = read_saved_state()
-    saved = {
+    read_saved_state()
+    local saved = {
         version = SAVED_STATE_VERSION,
-        enabled = saved and saved.enabled,
         game_date = game_date,
         chat_history = history,
         chat_notes = notes,
@@ -381,7 +361,7 @@ local function chat_data_summary()
         .. 'separately on the next save).'):format(describe_size(combined))
 end
 
--- Deletes chat state and the plugin's enabled flag, but not the Persona.
+-- Deletes chat state without changing fortress settings.
 local function clear_chat_data()
     require_chat_site()
     dfhack.persistent.deleteSiteData(CHAT_STATE_KEY)
@@ -410,12 +390,6 @@ local function lifecycle_state()
     })
 end
 
-local function script_enabled()
-    local output = dfhack.run_command_silent('enable')
-    local state = output:match('dfcompanion:%s+(%S+)')
-    return tostring(state == 'on')
-end
-
 return {
     start_session = start_session,
     clear_session = clear_session,
@@ -433,8 +407,5 @@ return {
     save_settings = save_settings,
     chat_data_summary = chat_data_summary,
     clear_chat_data = clear_chat_data,
-    load_enabled_state = load_enabled_state,
-    save_enabled_state = save_enabled_state,
     lifecycle_state = lifecycle_state,
-    script_enabled = script_enabled,
 }
