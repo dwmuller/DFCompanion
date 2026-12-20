@@ -230,9 +230,6 @@ fortress-management questions.
     shortlists without treating race or a profession label as appointment
     eligibility. Combine proficiency and native labor coverage efficiently,
     and leave unobserved job/role eligibility unknown.
-- Add edge-case tests for the `relations` part in unit details, including units
-  with no guild, religion, or deity links and units for which relation data is
-  unavailable. Live use has confirmed populated affiliations and deity links.
 - Add a player-visible entity readout for guilds and religions, including names,
   types, member counts, worshipped deities, and associated locations where
   known. This would join unit affiliations to the correct halls and avoid

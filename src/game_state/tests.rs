@@ -407,6 +407,20 @@ fn empty_detail_lists_are_restored() {
 }
 
 #[test]
+fn should_preserve_relation_error_when_data_is_unavailable() {
+    let mut details = json!({
+        "relations": {"error": "This unit has no historical figure data."}
+    });
+
+    restore_empty_lists(&mut details);
+
+    assert_eq!(
+        details["relations"],
+        json!({"error": "This unit has no historical figure data."})
+    );
+}
+
+#[test]
 fn inventory_is_a_supported_detail_part_and_unknown_parts_are_rejected() {
     assert!(validate_detail_parts(&["inventory".to_owned()]).is_ok());
     let error = validate_detail_parts(&["unknown".to_owned()]).unwrap_err();
