@@ -1748,7 +1748,8 @@ async fn should_require_local_origin_and_update_control_stream_when_toggling_pau
     );
     let html = next_event_containing(&mut events, "Resume companion").await;
     assert!(html.contains("Resume companion"));
-    assert!(html.contains("disabled"));
+    assert!(html.contains("id=\"chat-send\""));
+    assert!(!html.contains("title=\"Send message\" disabled"));
 }
 
 #[tokio::test]
@@ -1836,9 +1837,9 @@ async fn should_show_tool_listings_as_help_output_without_queueing() {
     let app = crate::app::tests::new_for_test();
     let service = router(app.clone());
     for (message, expected) in [
-        ("%2Ftools", "Available tools"),
-        ("%2Ftool+tool_help", "Get detailed semantics"),
-        ("%2Ftool+nonexistent", "Unknown tool"),
+        ("%2Fhelp+tools", "Available tools"),
+        ("%2Fhelp+tool+tool_help", "Get detailed semantics"),
+        ("%2Fhelp+tool+nonexistent", "Unknown tool"),
     ] {
         let response = service
             .clone()
@@ -1864,6 +1865,84 @@ async fn should_show_tool_listings_as_help_output_without_queueing() {
         assert!(html.contains(expected), "{message}: {html}");
     }
     assert_eq!(crate::app::tests::test_pending_event_count(&app), 0);
+}
+
+#[tokio::test]
+async fn should_accept_help_and_queue_commands_while_paused() {
+    let app = crate::app::tests::new_for_test();
+    app.set_paused(true);
+    let service = router(app.clone());
+    for (message, expected) in [
+        ("%2Fhelp", "Command output"),
+        ("%2Fnotes", "Message queued."),
+    ] {
+        let response = service
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/chat")
+                    .header(header::HOST, HTTP_HOST)
+                    .header(header::ORIGIN, HTTP_ORIGIN)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from(format!("message={message}")))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let html = String::from_utf8(
+            to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(html.contains(expected), "{html}");
+    }
+    assert_eq!(crate::app::tests::test_pending_event_count(&app), 1);
+}
+
+#[tokio::test]
+async fn should_preserve_help_for_other_chat_and_clear_only_on_help_clear() {
+    let service = router(crate::app::tests::new_for_test());
+    for (message, should_clear) in [
+        ("%2Fhelp", false),
+        ("hello", false),
+        ("%2Fnotes", false),
+        ("%2Fhelp+clear", true),
+    ] {
+        let response = service
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/chat")
+                    .header(header::HOST, HTTP_HOST)
+                    .header(header::ORIGIN, HTTP_ORIGIN)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from(format!("message={message}")))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let html = String::from_utf8(
+            to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert_eq!(
+            html.contains("<div id=\"command-output\" hx-swap-oob=\"outerHTML\"></div>"),
+            should_clear,
+            "{message}: {html}"
+        );
+        if message == "hello" || message == "%2Fnotes" {
+            assert!(!html.contains("id=\"command-output\""), "{message}: {html}");
+        }
+    }
 }
 
 #[tokio::test]

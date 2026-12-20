@@ -1211,11 +1211,13 @@ fn is_required(spec: &ToolSpec, argument: &str) -> bool {
         .is_some_and(|required| required.iter().any(|n| n.as_str() == Some(argument)))
 }
 
-/// Concise tool list for the `/tools` command: names with their argument names,
+/// Concise tool list for `/help tools`: names with their argument names,
 /// optional arguments in brackets.
 pub fn describe_tools() -> String {
-    let mut text =
-        String::from("Available tools (optional arguments in brackets; /tool <name> for details):");
+    let mut text = String::from(
+        "Available tools (optional arguments in brackets; /help tool <name> for details):",
+    );
+    let mut entries = Vec::new();
     for spec in registry() {
         let arguments = spec.schema["properties"]
             .as_object()
@@ -1230,9 +1232,15 @@ pub fn describe_tools() -> String {
             })
             .collect::<Vec<_>>()
             .join(", ");
-        text.push_str(&format!("\n{}({arguments})", spec.name));
+        entries.push(format!("{}({arguments})", spec.name));
     }
-    text.push_str("\ntool_help(name)");
+    entries.push("tool_help(name)".to_owned());
+    entries.sort_unstable();
+    for entry in entries {
+        text.push('\n');
+        text.push_str(&entry);
+    }
+    text.push_str("\n\nCall a tool with /call <tool> [key=value ... | {\"key\": \"value\"}]. Quote values containing spaces.");
     text
 }
 
@@ -1280,7 +1288,7 @@ pub(crate) fn is_inspection_tool(name: &str) -> bool {
     )
 }
 
-/// Full description of one tool for the `/tool` command.
+/// Full description of one tool for `/help tool`.
 pub fn describe_tool(name: &str) -> Result<String, String> {
     if name == "tool_help" {
         return Ok("tool_help\nGet detailed semantics, caveats, examples, and argument guidance for a tool.\nArguments:\n  name (string, required): Exact tool name.".to_owned());
@@ -1288,7 +1296,7 @@ pub fn describe_tool(name: &str) -> Result<String, String> {
     let spec = registry()
         .iter()
         .find(|spec| spec.name == name)
-        .ok_or_else(|| format!("Unknown tool: {name}. Use /tools to list the tools."))?;
+        .ok_or_else(|| format!("Unknown tool: {name}. Use /help tools to list the tools."))?;
     let mut text = format!("{}\n{}", spec.name, spec.description);
     match spec.schema["properties"]
         .as_object()

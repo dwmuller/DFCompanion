@@ -373,19 +373,6 @@ fortress-management questions.
   - Combine Model ID and Suggested Models input elements
 - List-based management dialogs (accounts, models, personas)
   - Consistent placement, naming, and behavior of buttons.
-- /tools output should be sorted alphabetically by tool name. After the list,
-  mention the /call command and provide a brief synopsis of argument syntax.
-- Help area at bottom:
-  - Wrap paragraphs, e.g. in tool descriptions.
-    - This could be achieved by simply wrapping the text in the Rust code, but
-      it might be better to wrap it dynamically based on browser tab sizing.
-  - Don't clear on next chat request, since it may be showing useful reference
-    information for whatever the user is doing.
-  - Make its usage more predictable by restructuring commands to tie it to /help
-    output:
-    - /tools => /help tools
-    - /tool => /help tool <tool-name>
-    - /help clear -- clears the help area
 - On the Knowledge page, render articles as Markdown so that (at least) text is
   wrapped correctly.
 - Do some styling to get away from the drear black and white.

@@ -1,6 +1,10 @@
 Command completed.
+{% if clear %}
+<div id="command-output" hx-swap-oob="outerHTML"></div>
+{% else %}
 <details id="command-output" class="command-output" open hx-swap-oob="outerHTML">
   <summary>Command output: <code>{{ command }}</code></summary>
   <pre>{{ help }}</pre>
 </details>
+{% endif %}
 {% include "chat-message.html" %}

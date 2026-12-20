@@ -725,7 +725,10 @@ notes separately without a knowledge baseline. `clear-all` requires confirmation
 and cannot be undone; stop Companion first so it cannot overwrite the cleared
 data with its in-memory state, then restart it. The fortress Persona override is
 stored under a separate site-data key and is not removed by `clear-all`.
-`/help` and `/?` list chat commands.
+`/help` and `/?` list chat commands. `/help tools` lists tools, `/help tool
+<name>` describes one, and `/help clear` clears the persistent help area.
+Commands remain available while AI processing is paused. `/call` accepts JSON
+objects or key-value arguments and displays tool results as YAML.
 The snapshot JSON itself is version 2, which contains the save-time game date, rolling
 summary, retained recent user/assistant messages, the player notebook, and its
 next note ID. Version-1 history snapshots migrate to version 2 with an empty

@@ -253,6 +253,7 @@ struct ChatSentTemplate<'a> {
 struct ChatHelpTemplate<'a> {
     help: &'a str,
     command: &'a str,
+    clear: bool,
     oob: bool,
     value: &'a str,
 }
@@ -262,6 +263,18 @@ pub fn render_chat_help(command: &str, help: &str) -> Result<String, RenderError
     Ok(ChatHelpTemplate {
         help,
         command,
+        clear: false,
+        oob: true,
+        value: "",
+    }
+    .render()?)
+}
+
+pub fn render_chat_help_clear() -> Result<String, RenderError> {
+    Ok(ChatHelpTemplate {
+        help: "",
+        command: "",
+        clear: true,
         oob: true,
         value: "",
     }

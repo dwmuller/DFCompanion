@@ -1821,13 +1821,6 @@ async fn chat(
         return (status, "Request origin not allowed.").into_response();
     }
 
-    if app.is_paused() {
-        return (
-            StatusCode::CONFLICT,
-            "The companion is paused. Resume it before sending.",
-        )
-            .into_response();
-    }
     let message = form.message.trim();
     if message.is_empty() {
         return (StatusCode::BAD_REQUEST, "Enter a message.").into_response();
@@ -1840,12 +1833,27 @@ async fn chat(
             .into_response();
     }
 
-    match app.is_chat_message(message) {
-        Ok(_) => {}
-        Err(error) => return (StatusCode::BAD_REQUEST, error).into_response(),
-    };
-
     let command = crate::chat_commands::ChatCommand::parse(message);
+    if let Some(Err(error)) = &command {
+        return (StatusCode::BAD_REQUEST, error.clone()).into_response();
+    }
+    if command.is_none() && app.is_paused() {
+        return (
+            StatusCode::CONFLICT,
+            "The companion is paused. Resume it before sending.",
+        )
+            .into_response();
+    }
+    if matches!(
+        command,
+        Some(Ok(crate::chat_commands::ChatCommand::ClearHelp))
+    ) {
+        return fragment_response(
+            StatusCode::OK,
+            templates::render_chat_help_clear(),
+            "chat help",
+        );
+    }
     let help_text = match &command {
         Some(Ok(crate::chat_commands::ChatCommand::Help)) => {
             Some(crate::chat_commands::HELP.to_owned())

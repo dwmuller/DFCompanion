@@ -2127,16 +2127,6 @@ impl CompanionApp {
     ) -> Result<String, String> {
         self.update_session(|session, context| session.rollback(context, target, editor_text))
     }
-
-    /// Classifies a chat message as an ordinary user message or a slash
-    /// command, and returns a syntax error for malformed commands.
-    pub(crate) fn is_chat_message(&self, message: &str) -> Result<bool, String> {
-        match chat_commands::ChatCommand::parse(message) {
-            None => Ok(false),
-            Some(Ok(_)) => Ok(true),
-            Some(Err(error)) => Err(error),
-        }
-    }
 }
 
 fn blocked_warning_message(reason: &str, pause_result: Result<bool, String>) -> String {
@@ -2164,18 +2154,18 @@ async fn run_chat_command(
                 chat_commands::HELP,
             ));
         }
+        Ok(chat_commands::ChatCommand::ClearHelp) => {}
         Ok(chat_commands::ChatCommand::CallTool { name, arguments }) => {
             let result = state.ai.call_tool(&name, arguments).await;
-            state.notifier.notify(DisplayMessage::new(
-                DisplayMessageKind::Diagnostic,
-                format!(
-                    "Tool {name} result:\n{}",
-                    format_tool_result(&result).unwrap_or_else(|error| {
-                        eprintln!("Error formatting tool result: {error}");
-                        result
-                    })
+            let text = match format_tool_result(&result) {
+                Ok(yaml) => format!("Tool {name} result:\n{yaml}"),
+                Err(error) => format!(
+                    "Could not format tool {name} result as YAML: {error}\nRaw result:\n{result}"
                 ),
-            ));
+            };
+            state
+                .notifier
+                .notify(DisplayMessage::new(DisplayMessageKind::Diagnostic, text));
         }
         Ok(chat_commands::ChatCommand::ListTools) => {
             state.notifier.notify(DisplayMessage::new(
@@ -2287,10 +2277,9 @@ impl CompanionApp {
 
 /// Lays out tool output for reading.
 fn format_tool_result(result: &str) -> Result<String, String> {
-    match serde_json::from_str::<serde_json::Value>(result) {
-        Ok(value) => Ok(serde_json_pretty::to_string(&value).unwrap()),
-        Err(error) => Err(format!("Failed to parse JSON: {error}")),
-    }
+    let value: serde_json::Value =
+        serde_json::from_str(result).map_err(|error| format!("invalid JSON: {error}"))?;
+    serde_yaml_ng::to_string(&value).map_err(|error| format!("YAML serialization failed: {error}"))
 }
 
 #[cfg(test)]

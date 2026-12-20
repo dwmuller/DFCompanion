@@ -8,6 +8,8 @@ use serde_json::Value;
 pub enum ChatCommand {
     /// Lists the available chat commands.
     Help,
+    /// Clears the displayed help.
+    ClearHelp,
     /// Runs an AI tool directly, for manual testing.
     CallTool { name: String, arguments: Value },
     /// Lists the AI tools and their arguments.
@@ -26,8 +28,9 @@ pub enum ChatCommand {
 
 pub const HELP: &str = "\
 /help, /? - list chat commands
-/tools - list AI tools
-/tool <name> - describe an AI tool
+/help tools - list AI tools
+/help tool <name> - describe an AI tool
+/help clear - clear the help area
 /call <tool> [arguments] - call an AI tool
 /notes - list notes
 /note <id> - show a note
@@ -50,17 +53,20 @@ impl ChatCommand {
         }
         let (command, rest) = split_word(rest);
         Some(match command {
-            "help" | "?" if rest.is_empty() => Ok(ChatCommand::Help),
-            "help" | "?" => Err("Usage: /help or /?".to_owned()),
+            "help" if rest.is_empty() => Ok(ChatCommand::Help),
+            "help" => match split_word(rest) {
+                ("clear", "") => Ok(ChatCommand::ClearHelp),
+                ("tools", "") => Ok(ChatCommand::ListTools),
+                ("tool", name) if !name.is_empty() && !name.contains(char::is_whitespace) => {
+                    Ok(ChatCommand::DescribeTool {
+                        name: name.to_owned(),
+                    })
+                }
+                _ => Err("Usage: /help [tools | tool <name> | clear]".to_owned()),
+            },
+            "?" if rest.is_empty() => Ok(ChatCommand::Help),
+            "?" => Err("Usage: /?".to_owned()),
             "call" => parse_call(rest),
-            "tools" if rest.is_empty() => Ok(ChatCommand::ListTools),
-            "tools" => Err("Usage: /tools".to_owned()),
-            "tool" if !rest.is_empty() && !rest.contains(char::is_whitespace) => {
-                Ok(ChatCommand::DescribeTool {
-                    name: rest.to_owned(),
-                })
-            }
-            "tool" => Err("Usage: /tool <tool name>".to_owned()),
             "notes" if rest.is_empty() => Ok(ChatCommand::ListNotes),
             "notes" => Err("Usage: /notes".to_owned()),
             "note" if !rest.is_empty() && !rest.contains(char::is_whitespace) => {
@@ -232,20 +238,31 @@ mod tests {
     }
 
     #[test]
-    fn tools_command_takes_no_arguments() {
+    fn help_subcommands_validate_arguments() {
         assert_eq!(
-            ChatCommand::parse("/tools"),
+            ChatCommand::parse("/help tools"),
             Some(Ok(ChatCommand::ListTools))
         );
-        assert!(ChatCommand::parse("/tools x").unwrap().is_err());
+        assert!(ChatCommand::parse("/help tools x").unwrap().is_err());
         assert_eq!(
-            ChatCommand::parse("/tool get_unit_details"),
+            ChatCommand::parse("/help tool get_unit_details"),
             Some(Ok(ChatCommand::DescribeTool {
                 name: "get_unit_details".to_owned()
             }))
         );
-        assert!(ChatCommand::parse("/tool").unwrap().is_err());
-        assert!(ChatCommand::parse("/tool a b").unwrap().is_err());
+        assert_eq!(
+            ChatCommand::parse("/help clear"),
+            Some(Ok(ChatCommand::ClearHelp))
+        );
+        for text in [
+            "/help tool",
+            "/help tool a b",
+            "/help clear now",
+            "/tools",
+            "/tool x",
+        ] {
+            assert!(ChatCommand::parse(text).unwrap().is_err(), "{text}");
+        }
     }
 
     #[test]

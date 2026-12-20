@@ -2,6 +2,51 @@ use super::*;
 use crate::notifications::{HistoryEvent, NotificationId};
 use tokio::sync::broadcast;
 
+#[test]
+fn should_format_nested_tool_results_as_yaml() {
+    let json = r#"{"nested":{"values":[1,true,null,"true"]},"text":"a: b"}"#;
+    let yaml = format_tool_result(json).unwrap();
+    assert!(!yaml.trim_start().starts_with('{'));
+    let actual: serde_json::Value = serde_yaml_ng::from_str(&yaml).unwrap();
+    assert_eq!(
+        actual,
+        serde_json::from_str::<serde_json::Value>(json).unwrap()
+    );
+}
+
+#[test]
+fn should_report_invalid_json_when_formatting_tool_results() {
+    assert!(format_tool_result("{invalid")
+        .unwrap_err()
+        .contains("invalid JSON"));
+}
+
+#[tokio::test]
+async fn should_display_tool_call_output_as_yaml_while_paused() {
+    let app = new_for_test();
+    app.set_paused(true);
+    app.submit_user_input("/call nonexistent".into()).unwrap();
+    let worker = tokio::spawn(app.clone().run_companion_worker());
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if app
+                .history
+                .subscribe_from(None)
+                .backlog
+                .iter()
+                .any(|(_, message)| message.text.starts_with("Tool nonexistent result:\nerror:"))
+            {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("tool result should be displayed while paused");
+    worker.abort();
+    assert_eq!(app.pending_user_message_count(), 0);
+}
+
 pub(crate) fn new_for_test() -> Arc<CompanionApp> {
     let history = NotificationHistory::new();
     let configurations = ai_config::ConfigurationRepository::in_memory();

@@ -547,6 +547,22 @@ async fn should_preserve_fortress_gate_for_valid_boundary_arguments() {
 }
 
 #[test]
+fn should_sort_tool_list_and_explain_call_syntax() {
+    let list = describe_tools();
+    let (tools, instructions) = list.split_once("\n\n").unwrap();
+    let names: Vec<_> = tools
+        .lines()
+        .skip(1)
+        .map(|line| line.split('(').next().unwrap())
+        .collect();
+    assert!(names.windows(2).all(|pair| pair[0] < pair[1]));
+    assert!(names.contains(&"tool_help"));
+    assert!(instructions.contains("/call <tool>"));
+    assert!(instructions.contains("key=value"));
+    assert!(instructions.contains("{\"key\": \"value\"}"));
+}
+
+#[test]
 fn tool_descriptions_list_arguments() {
     let list = describe_tools();
     for spec in registry() {
