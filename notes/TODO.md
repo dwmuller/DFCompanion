@@ -234,10 +234,6 @@ fortress-management questions.
   types, member counts, worshipped deities, and associated locations where
   known. This would join unit affiliations to the correct halls and avoid
   claiming an entity has no members based only on a sample of residents.
-- Include a resident's strongest deity affiliation and raw link strength in
-  compact resident summaries where useful, so models can shortlist relevant
-  residents without many `get_unit_details` calls. Do not label strength as
-  devotion unless the game's thresholds are verified.
 - Add burrow inspection, including names, active state, bounds, and assigned
   residents. The live transcript identified an active "Indoors" burrow as the
   cause of animal-handling and hauling access failures that had looked like

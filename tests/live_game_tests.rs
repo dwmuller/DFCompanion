@@ -60,6 +60,95 @@ fn version_info() {
     );
 }
 
+#[tokio::test]
+#[ignore = "requires a running game with updated DFCompanion Lua modules"]
+async fn should_list_deities_with_worshippers_matching_unit_relations() {
+    use dfcompanion::ai_tools::execute_named;
+    use dfcompanion::game_state::{GameState, LifecycleState, LifecycleStatus};
+    use serde_json::{json, Value};
+
+    let snapshot = connect()
+        .core()
+        .run_lua(dfhack_remote::CoreRunLuaRequest {
+            module: "rpc.dfcompanion".to_owned(),
+            function: "lifecycle_state_read_only".to_owned(),
+            arguments: Vec::new(),
+        })
+        .expect("Could not query read-only lifecycle")
+        .reply
+        .value
+        .concat();
+    let snapshot: Value = serde_json::from_str(&snapshot).unwrap();
+    let session_id = snapshot["session_id"].as_str().expect("No loaded fortress");
+    let lifecycle = tokio::sync::watch::channel(LifecycleStatus {
+        state: LifecycleState::MapLoaded,
+        fortress_name: None,
+        session_id: Some(session_id.to_owned()),
+        fortress_persona_id: None,
+    })
+    .1;
+    let game = GameState::new(Notifier::new(NotificationHistory::new()), lifecycle);
+    let index: Value =
+        serde_json::from_str(&execute_named(&game, "list_deities", json!({"limit": 1})).await)
+            .unwrap();
+    assert!(index.get("error").is_none(), "{index}");
+    let deities = index["deities"]
+        .as_array()
+        .expect("Deities must be an array");
+    let Some(deity) = deities.first() else {
+        println!("No recorded deity relationships in this fortress; roster comparison skipped.");
+        return;
+    };
+    assert!(deity.get("worshippers").is_none(), "{deity}");
+    let deity_id = &deity["historical_figure_id"];
+    let selected: Value = serde_json::from_str(
+        &execute_named(
+            &game,
+            "list_deities",
+            json!({"deity_id": deity_id, "worshippers_limit": 1}),
+        )
+        .await,
+    )
+    .unwrap();
+    assert!(selected.get("error").is_none(), "{selected}");
+    assert!(selected.to_string().len() <= 12 * 1024);
+    let worshipper = &selected["deities"][0]["worshippers"][0];
+    assert!(worshipper["name"].is_string(), "{selected}");
+    let unit_id = &worshipper["unit_id"];
+    let details: Value = serde_json::from_str(
+        &execute_named(
+            &game,
+            "get_unit_details",
+            json!({"unit_ids": [unit_id], "include": ["relations"]}),
+        )
+        .await,
+    )
+    .unwrap();
+    assert!(details.get("error").is_none(), "{details}");
+    let relations = details["units"][0]["relations"]["worshipped_deities"]
+        .as_array()
+        .expect("Missing unit deity relationships");
+    assert!(
+        relations
+            .iter()
+            .any(|link| link["historical_figure_id"] == *deity_id
+                && link["link_strength"] == worshipper["link_strength"]),
+        "{details} {selected}"
+    );
+    let filtered: Value = serde_json::from_str(
+        &execute_named(
+            &game,
+            "list_deities",
+            json!({"deity_id": deity_id, "unit_id": unit_id}),
+        )
+        .await,
+    )
+    .unwrap();
+    assert!(filtered.get("error").is_none(), "{filtered}");
+    assert_eq!(filtered["deities"][0]["matching_worshipper_count"], 1);
+    assert_eq!(filtered["deities"][0]["worshippers"][0], *worshipper);
+}
+
 #[test]
 #[ignore = "requires a running game"]
 fn should_load_saved_chat_history_from_the_current_fortress() {

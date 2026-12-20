@@ -17,6 +17,24 @@ local inventory_item_wear = common.inventory_item_wear
 local labor_name = common.labor_name
 local automation = require('dfcompanion.internal.automation')
 
+local function historical_figure_of(unit)
+    local id = unit.hist_figure_id
+    return id and id >= 0 and df.historical_figure.find(id) or nil
+end
+
+local function deity_link_row(link)
+    local deity = df.historical_figure.find(link.target_hf)
+    local entry = {
+        historical_figure_id = link.target_hf,
+        link_strength = link.link_strength,
+    }
+    if deity then
+        local name = text(dfhack.translation.translateName(U.getVisibleName(deity), false))
+        if name ~= '' then entry.name = name end
+    end
+    return entry
+end
+
 local function base_row(unit)
     return {
         id = unit.id,
@@ -61,6 +79,118 @@ local function resident_row(unit)
     end
     row.noble_positions = positions
     return row
+end
+
+local function contains_name(name, filter)
+    return not filter or filter == '' or (name or ''):lower():find(filter:lower(), 1, true) ~= nil
+end
+
+-- Discovery is compact; only an exact deity selection includes a roster.
+-- Both cursors reflect returned rows after enforcing the encoded reply budget.
+local function list_deities(options_json)
+    local options = options_json and options_json ~= '' and json.decode(options_json) or {}
+    local integer = common.optional_integer
+    local deity_id = integer(options.deity_id, 'deity_id', 0)
+    local unit_id = integer(options.unit_id, 'unit_id', 0)
+    local min_strength = integer(options.min_link_strength, 'min_link_strength', 0)
+    local min_worshippers = integer(options.min_worshippers, 'min_worshippers', 0, 5000) or 1
+    local offset = integer(options.offset, 'offset', 0, 5000) or 0
+    local limit = integer(options.limit, 'limit', 1, 50) or 10
+    local worshippers_offset = integer(options.worshippers_offset, 'worshippers_offset', 0, 5000) or 0
+    local worshippers_limit = integer(options.worshippers_limit, 'worshippers_limit', 1, 50) or 25
+    if not deity_id and (options.worshippers_offset ~= nil or options.worshippers_limit ~= nil) then
+        error('Worshipper paging requires deity_id.')
+    end
+    local by_id = {}
+    local total_residents, missing_figures = 0, 0
+    for _, unit in ipairs(df.global.world.units.active) do
+        if not U.isDead(unit) and (U.isCitizen(unit) or U.isResident(unit)) then
+            total_residents = total_residents + 1
+            local figure = historical_figure_of(unit)
+            if not figure then
+                missing_figures = missing_figures + 1
+            else
+                local name = name_of(unit)
+                for _, link in ipairs(figure.histfig_links) do
+                    if df.histfig_hf_link_deityst:is_instance(link) and link.target_hf ~= nil
+                        and (not deity_id or link.target_hf == deity_id) then
+                        local deity = by_id[link.target_hf]
+                        if not deity then
+                            local info = deity_link_row(link)
+                            deity = {historical_figure_id = info.historical_figure_id,
+                                name = info.name, worshipper_count = 0, matching = {}}
+                            if not df.historical_figure.find(link.target_hf) then
+                                deity.deity_data_unavailable = true
+                            end
+                            by_id[link.target_hf] = deity
+                        end
+                        deity.worshipper_count = deity.worshipper_count + 1
+                        if (not unit_id or unit.id == unit_id)
+                            and contains_name(name, options.worshipper_name)
+                            and (not min_strength or link.link_strength >= min_strength) then
+                            table.insert(deity.matching, {unit_id = unit.id, name = name,
+                                link_strength = link.link_strength})
+                        end
+                    end
+                end
+            end
+        end
+    end
+    local deities = {}
+    for _, deity in pairs(by_id) do
+        if contains_name(deity.name, options.deity_name) and #deity.matching >= min_worshippers then
+            table.sort(deity.matching, function(a, b)
+                if a.link_strength ~= b.link_strength then return a.link_strength > b.link_strength end
+                if a.name ~= b.name then return a.name < b.name end
+                return a.unit_id < b.unit_id
+            end)
+            deity.matching_worshipper_count = #deity.matching
+            if deity_id then
+                deity.worshippers = {}
+                for i = worshippers_offset + 1,
+                    math.min(worshippers_offset + worshippers_limit, #deity.matching) do
+                    table.insert(deity.worshippers, deity.matching[i])
+                end
+                deity.worshippers_offset = worshippers_offset
+            end
+            deity.matching = nil
+            table.insert(deities, deity)
+        end
+    end
+    table.sort(deities, function(a, b)
+        if a.name ~= b.name then return (a.name or '') < (b.name or '') end
+        return a.historical_figure_id < b.historical_figure_id
+    end)
+    local result = common.paged({
+        scope = 'Known living fortress citizens and residents.',
+        total_residents = total_residents,
+        residents_without_historical_figure = missing_figures,
+    }, 'deities', deities, offset, limit)
+    if missing_figures > 0 then
+        result.warning = 'Some residents lack historical figure data; their deity relationships are unknown.'
+    end
+    while true do
+        result.returned = #result.deities
+        result.next_offset = offset + result.returned < #deities and offset + result.returned or nil
+        for _, deity in ipairs(result.deities) do
+            if deity.worshippers then
+                deity.returned_worshippers = #deity.worshippers
+                local next_offset = worshippers_offset + #deity.worshippers
+                deity.next_worshippers_offset = next_offset < deity.matching_worshipper_count
+                    and next_offset or nil
+            end
+        end
+        local encoded = json.encode(result, {pretty = false})
+        if #encoded <= 12 * 1024 then return encoded end
+        local last = result.deities[#result.deities]
+        if last and last.worshippers and #last.worshippers > 1 then
+            table.remove(last.worshippers)
+        elseif #result.deities > 1 then
+            table.remove(result.deities)
+        else
+            error('A deity-list response exceeded the 12 KiB size limit; narrow the filters.')
+        end
+    end
 end
 
 local function pet_row(unit)
@@ -387,8 +517,7 @@ local function relations_of(unit)
     if U.isDead(unit) or not (U.isCitizen(unit) or U.isResident(unit)) then
         return {error = 'Only living citizens and residents have relation data.'}
     end
-    local histfig_id = unit.hist_figure_id
-    local figure = histfig_id and histfig_id >= 0 and df.historical_figure.find(histfig_id)
+    local figure = historical_figure_of(unit)
     if not figure then
         return {error = 'This unit has no historical figure data.'}
     end
@@ -421,19 +550,7 @@ local function relations_of(unit)
     local worshipped_deities = {}
     for _, link in ipairs(figure.histfig_links) do
         if df.histfig_hf_link_deityst:is_instance(link) and link.target_hf ~= nil then
-            local deity = df.historical_figure.find(link.target_hf)
-            local entry = {
-                historical_figure_id = link.target_hf,
-                link_strength = link.link_strength,
-            }
-            if deity then
-                local name = text(dfhack.translation.translateName(
-                    dfhack.units.getVisibleName(deity), false))
-                if name ~= '' then
-                    entry.name = name
-                end
-            end
-            table.insert(worshipped_deities, entry)
+            table.insert(worshipped_deities, deity_link_row(link))
         end
     end
     table.sort(worshipped_deities, function(a, b)
@@ -818,6 +935,7 @@ end
 
 local M = {}
 M.known_creatures = known_creatures
+M.list_deities = list_deities
 M.find_candidates = find_candidates
 M.known_residents_by_id = known_residents_by_id
 M.work_details_vector = work_details_vector

@@ -326,6 +326,53 @@ fn should_disclose_unprepared_fish_in_exposed_food_summary() {
 }
 
 #[test]
+fn should_explain_deity_roster_scope_and_paging_in_tool_guidance() {
+    let definitions = definitions();
+    let definition = definitions
+        .iter()
+        .find(|definition| definition.name == ToolName::Custom("list_deities".to_owned()))
+        .unwrap();
+    let description = definition.description.as_deref().unwrap();
+    assert!(description.contains("selected deity's worshipper roster"));
+    let help = describe_tool("list_deities").unwrap();
+    assert!(help.contains("residents can worship multiple deities"));
+    assert!(help.contains("not a devotion category"));
+    assert!(help.contains("next_worshippers_offset"));
+    assert!(is_inspection_tool("list_deities"));
+}
+
+#[tokio::test]
+async fn should_reject_invalid_deity_filters_before_contacting_the_game() {
+    let game = game_state_with(LifecycleState::Unreachable);
+    for arguments in [
+        json!({"worshippers_offset": 0}),
+        json!({"worshippers_limit": 1}),
+        json!({"deity_id": -1}),
+        json!({"unit_id": -1}),
+        json!({"min_link_strength": -1}),
+        json!({"limit": 0}),
+        json!({"limit": 51}),
+        json!({"offset": 5001}),
+        json!({"deity_id": 200, "worshippers_offset": 5001}),
+        json!({"deity_id": 200, "worshippers_limit": 51}),
+        json!({"min_worshippers": 5001}),
+        json!({"unexpected": true}),
+    ] {
+        let output = execute_classified(&game, "list_deities", arguments.clone()).await;
+        assert_eq!(
+            output.error_category,
+            Some(ToolFailureCategory::InvalidArguments),
+            "{arguments}"
+        );
+    }
+    let output = execute_classified(&game, "list_deities", json!({})).await;
+    assert_eq!(
+        output.error_category,
+        Some(ToolFailureCategory::FortressUnavailable)
+    );
+}
+
+#[test]
 fn should_expose_candidate_skill_coverage_and_eligibility_limits() {
     let definitions = definitions();
     let definition = definitions

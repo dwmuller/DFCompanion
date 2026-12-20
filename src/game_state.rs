@@ -41,6 +41,62 @@ const MAX_WORK_DETAIL_OFFSET: usize = 5_000;
 const MAX_WORK_ORDER_OFFSET: usize = 5_000;
 const MAX_ENCODED_CHAT_BYTES: usize = 2 * 1024 * 1024;
 const MAX_GEOMETRY_REPLY_BYTES: usize = 24 * 1024;
+const MAX_DEITY_OFFSET: usize = 5_000;
+
+/// Filters and independent cursors for deity discovery and a selected deity's roster.
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DeityQuery {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deity_id: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deity_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unit_id: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worshipper_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_link_strength: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_worshippers: Option<usize>,
+    #[serde(default)]
+    pub offset: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worshippers_offset: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub worshippers_limit: Option<usize>,
+}
+
+impl DeityQuery {
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        check_list_id(self.deity_id)?;
+        if self.unit_id.is_some_and(|id| id < 0)
+            || self.min_link_strength.is_some_and(|strength| strength < 0)
+        {
+            return Err("unit_id and min_link_strength must be non-negative.".to_owned());
+        }
+        check_page(self.limit.unwrap_or(10))?;
+        check_page(self.worshippers_limit.unwrap_or(25))?;
+        if self.offset > MAX_DEITY_OFFSET
+            || self
+                .worshippers_offset
+                .is_some_and(|offset| offset > MAX_DEITY_OFFSET)
+            || self
+                .min_worshippers
+                .is_some_and(|count| count > MAX_DEITY_OFFSET)
+        {
+            return Err("Deity offsets and min_worshippers must not exceed 5000.".to_owned());
+        }
+        if self.deity_id.is_none()
+            && (self.worshippers_offset.is_some() || self.worshippers_limit.is_some())
+        {
+            return Err("Worshipper paging requires deity_id.".to_owned());
+        }
+        Ok(())
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -1951,6 +2007,23 @@ impl GameState {
     /// Named locations such as temples and hospitals.
     pub fn list_locations(&self) -> Result<Value, String> {
         self.call_lua_json("list locations", "list_locations", Vec::new())
+    }
+
+    /// Lists every recorded deity relationship of known living fortress residents.
+    pub(crate) fn list_deities(&self, query: &DeityQuery) -> Result<Value, String> {
+        query.validate()?;
+        let arguments = serde_json::to_string(query)
+            .map_err(|error| format!("Could not encode deity filters: {error}"))?;
+        let mut result = self.call_lua_json("list deities", "list_deities", vec![arguments])?;
+        restore_empty_list(&mut result["deities"]);
+        if let Some(deities) = result["deities"].as_array_mut() {
+            for deity in deities {
+                if let Some(worshippers) = deity.get_mut("worshippers") {
+                    restore_empty_list(worshippers);
+                }
+            }
+        }
+        Ok(result)
     }
 
     /// Work-detail assignment configuration, optionally filtered by name/labor

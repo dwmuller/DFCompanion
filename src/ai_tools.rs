@@ -21,8 +21,8 @@ use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
 
 use crate::game_state::{
-    CandidateQuery, CreatureGroup, GameState, ListDetail, MAX_CREATURE_PAGE_SIZE, MAX_DETAIL_UNITS,
-    MAX_ITEM_PAGE_SIZE, MAX_REPORTS,
+    CandidateQuery, CreatureGroup, DeityQuery, GameState, ListDetail, MAX_CREATURE_PAGE_SIZE,
+    MAX_DETAIL_UNITS, MAX_ITEM_PAGE_SIZE, MAX_REPORTS,
 };
 use crate::geometry::{DEFAULT_PLAN_HEIGHT, DEFAULT_PLAN_WIDTH, MAX_PLAN_HEIGHT, MAX_PLAN_WIDTH};
 use crate::knowledge::KnowledgeBase;
@@ -737,6 +737,24 @@ fn registry() -> &'static [ToolSpec] {
                 },
             )
             .required(&["unit_ids"]),
+            tool_with_validation(
+                "list_deities",
+                "List deities worshipped by known living fortress residents, with counts or a selected deity's worshipper roster. Includes citizens and residents, not visitors, dead units or world-wide followers. All recorded deity links count: residents can worship multiple deities. link_strength is raw relationship strength, not a devotion category, exclusive affiliation or proof of current prayer. Default output is a paged deity index with historical_figure_id, name and worshipper_count, ordered by name then ID. Select deity_id to include a paged worshippers list with name, unit_id and link_strength, ordered by descending strength then name and ID. matching_worshipper_count reflects unit/name/strength filters; worshipper_count is the unfiltered resident count for that deity. min_worshippers applies to the matching count. Missing resident historical figures are reported explicitly; unresolved deity historical figures retain their IDs with deity_data_unavailable. Use next_offset for deity paging and next_worshippers_offset for a selected roster, preserving filters. Pages describe current state, not a stable snapshot. This is read-only.",
+                json!({
+                    "deity_id": {"type": "integer", "minimum": 0, "description": "Exact deity historical-figure ID; includes its worshipper roster."},
+                    "deity_name": {"type": "string", "description": "Case-insensitive substring of the deity's name."},
+                    "unit_id": {"type": "integer", "minimum": 0, "description": "Only relationships of this known living resident."},
+                    "worshipper_name": {"type": "string", "description": "Case-insensitive substring of the worshipper's name."},
+                    "min_link_strength": {"type": "integer", "minimum": 0, "description": "Only recorded relationships at or above this raw strength."},
+                    "min_worshippers": {"type": "integer", "minimum": 0, "maximum": MAX_CREATURE_OFFSET, "description": "Minimum matching worshipper count per deity (default: 1)."},
+                    "offset": {"type": "integer", "minimum": 0, "maximum": MAX_CREATURE_OFFSET, "description": "Deity page offset (default: 0)."},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": MAX_CREATURE_PAGE_SIZE, "description": "Maximum deities to return (default: 10)."},
+                    "worshippers_offset": {"type": "integer", "minimum": 0, "maximum": MAX_CREATURE_OFFSET, "description": "Selected deity's roster offset (default: 0); requires deity_id."},
+                    "worshippers_limit": {"type": "integer", "minimum": 1, "maximum": MAX_CREATURE_PAGE_SIZE, "description": "Maximum worshippers to return (default: 25); requires deity_id."}
+                }),
+                DeityQuery::validate,
+                |game, args: DeityQuery| game.list_deities(&args),
+            ),
             tool(
                 "list_work_details",
                 "List fortress work details, covered labors, and explicitly assigned known residents. assignment_mode distinguishes everybody, nobody, selected_workers, or default; assigned_units lists explicit membership only and includes each listed resident's global specialized toggle. Use labor for an exact normalized DF labor name, such as furnace_operate, rather than a substring search. For a particular resident, get_unit_details with work is authoritative, including when a detail is in everybody mode. This is configuration, not current jobs, skills, or inferred effective labor permissions; native enabled toggles are available through get_unit_details with work. This is read-only.",
@@ -1266,6 +1284,7 @@ pub(crate) fn is_inspection_tool(name: &str) -> bool {
             | "list_other_creatures"
             | "list_dead_missing"
             | "get_unit_details"
+            | "list_deities"
             | "list_work_details"
             | "get_labor_coverage"
             | "get_reaction"

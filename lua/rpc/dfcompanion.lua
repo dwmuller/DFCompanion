@@ -24,6 +24,7 @@ local exports = {
     save_chat_state = modules.lifecycle,
     lifecycle_state = modules.lifecycle,
     known_creatures = modules.creatures,
+    list_deities = modules.creatures,
     find_candidates = modules.creatures,
     mind_of = modules.creatures,
     list_work_details = modules.work,

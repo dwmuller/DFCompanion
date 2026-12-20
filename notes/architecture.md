@@ -143,6 +143,19 @@ description does not establish a condition's absence. It is treated as
 player-visible, consistent with the game's resident listing; report any
 observed hidden-identity leak as a bug.
 
+`list_deities` groups all recorded deity links of known living fortress citizens
+and residents, without selecting a strongest or exclusive affiliation. Default
+pages show deity identities and worshipper counts; selecting a deity ID adds
+an independently paged roster with resident names, unit IDs and raw relationship
+strengths. Deity/name, resident/name, strength and matching-count filters narrow
+the result without changing the unfiltered worshipper counts. Missing resident
+historical figures are disclosed as unknown coverage, and unresolved deity
+figures retain their IDs. Both cursors reflect returned rows after enforcing the
+12 KiB response budget; continuations query current state, not a stored snapshot.
+Strength does not imply a devotion category or current prayer. Unit relation
+details still expose all recorded deities; resident summaries do not add deity
+fields.
+
 Labor observations distinguish native current state from configuration:
 `get_unit_details` reports enabled `unit.status.labors` bits, matching work
 details, specialization, and active DFHack automation as contextual information.

@@ -2,6 +2,9 @@
 
 ## Current Focus
 
+- Playtest `list_deities` discovery and filtered worshipper rosters with the AI.
+  Rebuild/restart DFCompanion for the updated tool guidance; verify that it
+  retains multiple deity relationships rather than assuming exclusive worship.
 - Playtest deferred-signal replay after reconnection. Review starvation and
   memory growth under sustained priority traffic before changing lifecycle/control
   fairness. Consider whether individual `ChatEffect` uses can be simplified.
