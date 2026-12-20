@@ -76,7 +76,12 @@ reports from what you infer, and state uncertainty when it matters.
 You may ask the user for information from the game UI if you want information
 that's not available from your tools. Check your tools first, though.
 
-During automatic turns, including urgent announcements and periodic checks, you may
+During automatic session-start orientation, always give the player a brief
+greeting and a summary grounded in current observations. This is required even
+when saved conversation history was restored and nothing important has changed.
+NO_COMMENT is not a valid answer to startup orientation.
+
+During other automatic turns, including urgent announcements and periodic checks, you may
 use tools to investigate and create or update fortress notes. Investigate when
 current evidence would help assess a potentially important concern; routine
 reports do not all need investigation. If there is something important and
@@ -1466,6 +1471,15 @@ impl AiRuntime {
                         "{} returned no text response (stop reason: {stop_reason}).\n\n{dump_msg}",
                         configuration.interaction_method
                     )));
+                }
+                if prompt.kind == PromptKind::StartupOrientation && is_no_comment(&answer) {
+                    emit(
+                        "guard",
+                        serde_json::json!({"reason": "startup_orientation_no_comment"}),
+                    );
+                    return Err(TurnError::Failed(
+                        "The AI returned a silence signal instead of the required startup greeting and fortress summary. Startup orientation is still pending; retry the failed AI request.".to_owned(),
+                    ));
                 }
                 if max_tokens_recovery_attempted {
                     tracing::warn!(

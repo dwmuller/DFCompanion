@@ -746,6 +746,12 @@ vault. The active conversation history is in memory, with a durable copy in the
 fortress save. The visible notification transcript is process-local and is reset
 when a different fortress activation begins.
 
+Startup orientation requires a brief greeting and a current-observation summary,
+including when durable chat history was restored. It is an explicit exception
+to the automatic-turn silence protocol. A startup `NO_COMMENT` response is
+rejected before history is updated; the existing failed-turn flow retains the
+orientation for an explicit retry instead of displaying or saving the signal.
+
 Durable companion chat state is stored in DFHack persistent site data, so it
 travels with the Dwarf Fortress save for that fortress. A versioned Lua table
 (version 4) holds the game date of the last save, two separately compressed

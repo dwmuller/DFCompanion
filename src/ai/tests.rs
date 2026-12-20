@@ -652,6 +652,71 @@ fn no_comment_is_recognized_only_as_the_whole_answer() {
 }
 
 #[tokio::test]
+async fn should_reject_startup_silence_when_saved_conversation_is_present() {
+    let runtime = make_test_runtime();
+    let history = History::default().with_turn(
+        "Keep the entrance safe.".to_owned(),
+        "We planned a controlled entry corridor.".to_owned(),
+    );
+    for signal in ["NO_COMMENT", "  `no_comment`.\n"] {
+        let (url, _, server) = start_mock_provider(vec![summary_response(signal)]).await;
+        let configuration = compaction_configuration(url);
+        let result = run_turn_with_key(
+            &runtime,
+            &configuration,
+            "test-secret",
+            &history,
+            &test_prompt(PromptKind::StartupOrientation, "Orient after restore"),
+            &CancellationToken::new(),
+        )
+        .await;
+        server.abort();
+        assert!(
+            matches!(result, Err(TurnError::Failed(ref error)) if error.contains("required startup greeting") && error.contains("still pending")),
+            "{signal:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn should_require_and_accept_a_startup_greeting_with_restored_history() {
+    let runtime = make_test_runtime();
+    let history = History::default().with_turn(
+        "Keep the entrance safe.".to_owned(),
+        "We planned a controlled entry corridor.".to_owned(),
+    );
+    let (url, mut requests, server) = start_mock_provider(vec![summary_response(
+        "Welcome back. The fortress is ready.",
+    )])
+    .await;
+    let configuration = compaction_configuration(url);
+    let result = run_turn_with_key(
+        &runtime,
+        &configuration,
+        "test-secret",
+        &history,
+        &test_prompt(PromptKind::StartupOrientation, "Orient after restore"),
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let (_, _, _, request) = requests.recv().await.unwrap();
+    server.abort();
+    let system = request["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|message| message["role"] == "system")
+        .unwrap()["content"]
+        .as_str()
+        .unwrap();
+    assert!(system.contains("NO_COMMENT is not a valid answer to startup orientation."));
+    assert!(system.contains("saved conversation history was restored"));
+    assert_eq!(result.answer, "Welcome back. The fortress is ready.");
+    assert_eq!(result.history.len(), history.len() + 2);
+}
+
+#[tokio::test]
 async fn should_send_silence_protocol_when_running_an_automatic_turn() {
     let runtime = make_test_runtime();
     let (url, mut requests, server) =
