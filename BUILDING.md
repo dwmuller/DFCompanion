@@ -59,6 +59,62 @@ inherit their own environments, so restart them after changing PATH. If the
 GNU linker reports missing startup objects or libraries, check for an incomplete
 or conflicting GCC earlier on PATH before installing or selecting MinGW-w64.
 
+### GNU build tools
+
+With Rust 1.100.1, a clean GNU build can fail with `dlltool.exe: program not
+found`. Rust's bundled `dlltool.exe` is not sufficient: it also needs an
+assembler, which the bundled tools do not include. Native dependencies such as
+`zstd-sys` also require a working C compiler; Rust's bundled GCC is only a
+linker. Install a compatible toolchain from [MSYS2](https://www.msys2.org/):
+
+1. Install MSYS2 and follow its [update
+   instructions](https://www.msys2.org/docs/updating/), including restarting
+   its terminal if prompted.
+2. In an **MSYS2** terminal, install the MINGW64 GCC package and its
+   dependencies, including binutils:
+
+   ```sh
+   pacman -S mingw-w64-x86_64-gcc
+   ```
+
+   MINGW64 uses MSVCRT, matching the Rust GNU target's default C runtime.
+   MSYS2 has deprecated this environment, but its UCRT64 compiler uses a
+   different C runtime; avoid mixing objects and static libraries built
+   against the two runtimes.
+3. Add `C:\msys64\mingw64\bin` to your user PATH in Windows environment
+   settings, adjusting the path if you installed MSYS2 elsewhere. Put it
+   before any conflicting GNU tools. Restart VS Code, its terminals and MCP
+   servers so they inherit the updated PATH. GCC's compiler subprocess also
+   needs this directory on PATH to find its DLLs; setting only an absolute
+   compiler path in Cargo is not enough.
+4. In a new PowerShell terminal, verify the tools and try the playtest build:
+
+   ```powershell
+   Get-Command gcc.exe, g++.exe, ar.exe, dlltool.exe, as.exe -CommandType Application
+   cargo build --target-dir target\playtest
+   ```
+
+All five commands should resolve to the MINGW64 directory. For a single
+PowerShell session, instead of changing the user PATH, run
+`$env:PATH = "C:\msys64\mingw64\bin;$env:PATH"` before building.
+
+**Future migration:** [rust-lang/rust#157712](https://github.com/rust-lang/rust/pull/157712)
+proposes removing the external `dlltool` requirement and `-C dlltool`; it is
+still open as of December 20, 2026, with no release version established. Once
+a Rust release containing that change is available, check its release notes
+before updating. Native dependencies such as `zstd-sys` will still need a C
+toolchain and its DLLs available.
+
+### Agent sandbox configuration
+
+For sandboxed GNU builds, the agent needs read and execute access to the
+MSYS2 installation (for example, `C:\msys64` in the sandbox's read-only
+paths) and write access to the workspace build directory. The agent's
+environment must also contain `C:\msys64\mingw64\bin` on PATH; sandbox path
+permissions do not modify PATH. Restart the agent or MCP server if necessary
+to pick up environment or policy changes. Other toolchain and Cargo cache
+paths must also be accessible under the sandbox's normal Rust configuration.
+
 ## Configure and build
 
 Set up the workspace with the DFHack installation root — the directory
@@ -221,6 +277,17 @@ these modules change, reload `dfcompanion.internal.common`,
 `rpc.dfcompanion` facade with Companion paused or stopped.
 
 To check whether the game is running first: `Get-Process -Name "Dwarf Fortress"`.
+
+After installing and reloading the creature module and RPC facade, run
+`tests\lua\unit_relations.lua` with the repository root as its first argument
+and optionally the DFHack installation root as its second argument. The
+synthetic fixture checks complete deity relationships, filtering, both paging
+cursors, missing data and the 12 KiB response budget without changing the game.
+The focused live dispatcher check is:
+
+```powershell
+cargo test --test live_game_tests should_list_deities_with_worshippers_matching_unit_relations -- --ignored --nocapture
+```
 
 ## Web UI libraries
 
