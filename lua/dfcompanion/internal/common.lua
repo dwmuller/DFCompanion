@@ -68,6 +68,17 @@ local function labor_name(id)
         :gsub('[^%w]+', '_'):gsub('^_+', ''):gsub('_+$', ''):lower()
 end
 
+local function normalize_labor_filter(labor)
+    return (labor or ''):lower():gsub('[^%w]+', '_')
+        :gsub('^_+', ''):gsub('_+$', '')
+end
+
+local function find_labor_id(name)
+    for id = math.max(0, df.unit_labor._first_item), df.unit_labor._last_item do
+        if labor_name(id) == name then return id end
+    end
+end
+
 local function unit_name_by_id(id)
     local unit = id and id >= 0 and df.unit.find(id)
     return unit and name_of(unit) or nil
@@ -177,6 +188,8 @@ return {
     snake = snake,
     enum_key = enum_key,
     labor_name = labor_name,
+    normalize_labor_filter = normalize_labor_filter,
+    find_labor_id = find_labor_id,
     unit_name_by_id = unit_name_by_id,
     format_date = format_date,
     is_finished = is_finished,

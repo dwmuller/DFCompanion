@@ -949,21 +949,38 @@ fn registry() -> &'static [ToolSpec] {
             },
             tool_with_validation(
                 "find_candidates",
-                "Search living fortress residents matching ALL filters; skill proficiency does not establish job eligibility. Returns total_matching and up to limit candidates, ranked best first, with compact evidence per match. Skill and skill_class must match the same stored skill record; the default minimum is level 1, and level 0 still requires a matching record. Missing skills or an empty result do not prove inability or ineligibility. To consider potential trainees, omit skill and skill_class; check labor permissions and other job requirements separately. Use get_unit_details for more on the shortlist. This is read-only.",
+                "Search living fortress residents matching ALL filters; skill proficiency does not establish job eligibility. Returns total_matching and up to limit candidates, ranked best first, with compact evidence per match. Skill, skill_key and skill_class must match the same stored skill record; the default minimum is level 1, and level 0 still requires a matching record. Missing skills or an empty result do not prove inability or ineligibility. To consider potential trainees, omit skill, skill_key and skill_class; check labor permissions and other job requirements separately. Optionally request coverage_labor and coverage_skill_key to compare each candidate with other known workers, regardless of shortlist filters. Labor toggles and recorded skills do not establish availability, eligibility or essentiality. Race, residency, profession and noble positions are descriptive, not proof of appointment eligibility. Use get_unit_details for more on the shortlist. This is read-only.",
                 json!({
                     "skill_class": {
                         "type": "string",
                         "enum": ["normal", "medical", "personal", "social", "cultural", "military_weapon", "military_unarmed", "military_attack", "military_defense", "military_misc"],
-                        "description": "Has a stored skill of this DFHack class, also matching skill if supplied. Omit skill and skill_class to include potential trainees without a matching record."
+                        "description": "Has a stored skill of this DFHack class, also matching skill if supplied. Omit skill and skill_class and skill_key to include potential trainees without a matching record."
                     },
                     "skill": {
                         "type": "string",
                         "description": "Has a stored skill whose name contains this text, e.g. \"mining\", also matching skill_class if supplied. Missing skill evidence does not prove job ineligibility."
                     },
+                    "skill_key": {
+                        "type": "string",
+                        "description": "Exact case-insensitive DF job-skill key, as returned by matching_skills or get_unit_details skills. Combine with skill or skill_class to match the same record; use skill substring to discover keys."
+                    },
                     "min_skill_level": {
                         "type": "integer",
                         "minimum": 0,
-                        "description": "With skill or skill_class, matching stored skill must be at least this level; default 1. Level 0 still requires a matching stored record, so it does not include every potential trainee."
+                        "description": "With skill, skill_key or skill_class, matching stored skill must be at least this level; default 1. Level 0 still requires a matching stored record, so it does not include every potential trainee."
+                    },
+                    "coverage_labor": {
+                        "type": "string",
+                        "description": "Exact normalized labor name from list_work_details or get_unit_details work, e.g. mining. Report each candidate's native toggle and count other known living citizens/residents with that toggle; does not filter candidates."
+                    },
+                    "coverage_skill_key": {
+                        "type": "string",
+                        "description": "With coverage_labor, exact skill key to count other labor-enabled workers with a stored matching skill. Reports the candidate's skill or whether it is unrecorded or unavailable, and counts other workers without souls. Does not assume skill maps to labor or prove eligibility."
+                    },
+                    "coverage_min_skill_level": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "With coverage_skill_key, minimum stored skill level for the coverage count; default 1. Level 0 still requires a record."
                     },
                     "unassigned_to_squad": {"type": "boolean", "description": "Only residents not in a squad."},
                     "adults_only": {"type": "boolean", "description": "Exclude children."},
@@ -998,8 +1015,23 @@ fn registry() -> &'static [ToolSpec] {
                     if args.sort_by.as_deref() == Some("skill")
                         && args.skill_class.is_none()
                         && args.skill.is_none()
+                        && args.skill_key.is_none()
                     {
-                        return Err("sort_by skill needs skill_class or skill.".to_owned());
+                        return Err("sort_by skill needs skill_class, skill or skill_key.".to_owned());
+                    }
+                    if args.coverage_skill_key.is_some() && args.coverage_labor.is_none() {
+                        return Err("coverage_skill_key requires coverage_labor.".to_owned());
+                    }
+                    if args.coverage_min_skill_level.is_some() && args.coverage_skill_key.is_none() {
+                        return Err("coverage_min_skill_level requires coverage_skill_key.".to_owned());
+                    }
+                    if args.coverage_min_skill_level.is_some_and(|level| level < 0) {
+                        return Err("coverage_min_skill_level must be nonnegative.".to_owned());
+                    }
+                    if [args.skill_key.as_deref(), args.coverage_labor.as_deref(), args.coverage_skill_key.as_deref()]
+                        .into_iter().flatten().any(|value| value.trim().is_empty())
+                    {
+                        return Err("skill_key, coverage_labor and coverage_skill_key must not be empty.".to_owned());
                     }
                     Ok(())
                 },

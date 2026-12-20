@@ -879,6 +879,17 @@ async fn ai_tools_end_to_end() {
                 >= coverage["residents"].as_array().unwrap().len(),
             "{coverage}"
         );
+        let candidates = call(
+            "find_candidates",
+            serde_json::json!({"coverage_labor": labor, "limit": 5}),
+        )
+        .await;
+        assert!(candidates.get("error").is_none(), "{candidates}");
+        for candidate in candidates["candidates"].as_array().unwrap() {
+            let observed = candidate["coverage"]["other_enabled"].as_u64().unwrap();
+            let own = u64::from(candidate["coverage"]["labor_enabled"].as_bool().unwrap());
+            assert_eq!(observed + own, coverage["enabled_count"].as_u64().unwrap());
+        }
     }
     let bad_labor = call(
         "list_work_details",
@@ -1249,6 +1260,11 @@ async fn ai_tools_end_to_end() {
             !candidate["matching_skills"].as_array().unwrap().is_empty(),
             "{candidate}"
         );
+        assert!(
+            candidate["matching_skills"][0]["key"].is_string(),
+            "{candidate}"
+        );
+        assert!(candidate["citizen"].is_boolean() && candidate["resident"].is_boolean());
     }
     let by_name = call(
         "find_candidates",

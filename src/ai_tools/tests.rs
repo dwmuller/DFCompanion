@@ -402,6 +402,15 @@ fn should_expose_candidate_skill_coverage_and_eligibility_limits() {
         help.contains("Missing skills or an empty result do not prove inability or ineligibility")
     );
     assert!(help.contains("check labor permissions and other job requirements separately"));
+    assert!(help.contains("do not establish availability, eligibility or essentiality"));
+    assert!(properties["skill_key"]["description"]
+        .as_str()
+        .unwrap()
+        .contains("Exact"));
+    assert!(properties["coverage_labor"]["description"]
+        .as_str()
+        .unwrap()
+        .contains("does not filter"));
 }
 
 #[test]
@@ -544,6 +553,16 @@ async fn bad_arguments_are_rejected_before_touching_the_game() {
         ("find_candidates", json!({"limit": 26})),
         ("find_candidates", json!({"skill_class": "combat"})),
         ("find_candidates", json!({"sort_by": "skill"})),
+        ("find_candidates", json!({"coverage_skill_key": "mining"})),
+        (
+            "find_candidates",
+            json!({"coverage_labor": "mining", "coverage_min_skill_level": 1}),
+        ),
+        (
+            "find_candidates",
+            json!({"coverage_labor": "mining", "coverage_skill_key": "mining", "coverage_min_skill_level": -1}),
+        ),
+        ("find_candidates", json!({"skill_key": " "})),
         ("find_candidates", json!({"unknown": true})),
         ("get_fortress_overview", json!({"x": 1})),
         ("get_next_urgent_announcements", json!({"limit": 0})),

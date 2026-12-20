@@ -277,6 +277,7 @@ local function skills_of(unit)
         for _, skill in ipairs(soul.skills) do
             local attrs = df.job_skill.attrs[skill.id]
             table.insert(skills, {
+                key = df.job_skill[skill.id] and df.job_skill[skill.id]:lower() or nil,
                 name = attrs and attrs.caption and attrs.caption:lower()
                     or words(df.job_skill[skill.id] or tostring(skill.id)),
                 class = snake(df.job_skill_class[attrs and attrs.type or 0] or 'Normal'),
@@ -724,6 +725,7 @@ local function matching_skills(unit, options)
     for _, skill in ipairs(skills_of(unit)) do
         if skill.level >= minimum
             and (not options.skill_class or skill.class == options.skill_class)
+            and (not options.skill_key or skill.key == options.skill_key)
             and (not wanted or skill.name:find(wanted, 1, true)) then
             table.insert(result, skill)
         end
@@ -733,13 +735,45 @@ end
 
 -- Living citizens and residents that satisfy all the given filters, as JSON:
 -- {total_matching, candidates = [...]}. Options (all optional, combined with
--- AND): skill_class, skill (name substring), min_skill_level (with either of
--- those, at least one skill must match; default 1), unassigned_to_squad,
+-- AND): skill_class, skill (name substring), skill_key (exact), min_skill_level
+-- (with a skill filter, at least one skill must match; default 1), unassigned_to_squad,
 -- adults_only, healthy, min_mood (a mood name), profession (substring),
--- attribute with min_attribute_value, sort_by, limit.
+-- attribute with min_attribute_value, sort_by, limit. Optional coverage_labor
+-- and coverage_skill_key add evidence without filtering or ranking.
 local function find_candidates(options_json)
     local options = json.decode(options_json)
-    local filtering_skills = options.skill_class or options.skill
+    for _, field in ipairs({'skill_key', 'coverage_skill_key'}) do
+        if options[field] then
+            options[field] = options[field]:lower()
+            local id = df.job_skill[options[field]:upper()]
+            if type(id) ~= 'number' or id < 0 then
+                return json.encode({error = 'Unknown ' .. field .. ' "' .. options[field] ..
+                    '". Use a skill key returned in matching_skills or unit details.'})
+            end
+        end
+    end
+    if options.coverage_skill_key and not options.coverage_labor then
+        return json.encode({error = 'coverage_skill_key requires coverage_labor.'})
+    end
+    if options.coverage_min_skill_level ~= nil and not options.coverage_skill_key then
+        return json.encode({error = 'coverage_min_skill_level requires coverage_skill_key.'})
+    end
+    if options.coverage_min_skill_level ~= nil
+        and (type(options.coverage_min_skill_level) ~= 'number'
+            or options.coverage_min_skill_level < 0
+            or options.coverage_min_skill_level % 1 ~= 0) then
+        return json.encode({error = 'coverage_min_skill_level must be a nonnegative integer.'})
+    end
+    local labor_id, labor
+    if options.coverage_labor then
+        labor = common.normalize_labor_filter(options.coverage_labor)
+        labor_id = common.find_labor_id(labor)
+        if not labor_id then
+            return json.encode({error = 'Unknown labor "' .. labor ..
+                '". Use a normalized DF labor name such as furnace_operate or stone_cutting.'})
+        end
+    end
+    local filtering_skills = options.skill_class or options.skill or options.skill_key
     if filtering_skills and not options.min_skill_level then
         options.min_skill_level = 1
     end
@@ -764,12 +798,28 @@ local function find_candidates(options_json)
         end
     end
     if sort_by == 'skill' and not filtering_skills then
-        return json.encode({error = 'sort_by skill needs skill_class or skill.'})
+        return json.encode({error = 'sort_by skill needs skill_class, skill or skill_key.'})
     end
     local profession = options.profession and options.profession:lower()
 
     local found = {}
+    local coverage_count, coverage_skilled_count, coverage_missing_soul = 0, 0, 0
     for _, unit in ipairs(df.global.world.units.active) do
+        if labor_id and not U.isDead(unit) and (U.isCitizen(unit) or U.isResident(unit))
+            and unit.status.labors[labor_id] then
+            coverage_count = coverage_count + 1
+            if options.coverage_skill_key then
+                if not unit.status.current_soul then
+                    coverage_missing_soul = coverage_missing_soul + 1
+                else
+                    local coverage_skills = matching_skills(unit, {
+                        skill_key = options.coverage_skill_key,
+                        min_skill_level = options.coverage_min_skill_level or 1,
+                    })
+                    if #coverage_skills > 0 then coverage_skilled_count = coverage_skilled_count + 1 end
+                end
+            end
+        end
         if not U.isDead(unit) and (U.isCitizen(unit) or U.isResident(unit))
             and (not options.adults_only or U.isAdult(unit))
             and (not options.unassigned_to_squad or unit.military.squad_id < 0)
@@ -819,9 +869,11 @@ local function find_candidates(options_json)
         local entry = found[i]
         local row = resident_row(entry.unit)
         local candidate = {
-            id = row.id, name = row.name, profession = row.profession, age = row.age,
+            id = row.id, name = row.name, race = row.race, profession = row.profession, age = row.age,
             mood = row.mood, squad = row.squad, status = row.status,
+            citizen = U.isCitizen(entry.unit), resident = U.isResident(entry.unit),
         }
+        if #row.noble_positions > 0 then candidate.noble_positions = row.noble_positions end
         if entry.skills then
             candidate.matching_skills = {table.unpack(entry.skills, 1, 3)}
         end
@@ -834,9 +886,34 @@ local function find_candidates(options_json)
             candidate.impaired_parts = health.impaired_parts
             candidate.infected_wounds = health.infected_wounds
         end
+        if labor_id then
+            local enabled = entry.unit.status.labors[labor_id]
+            local coverage = {labor_enabled = enabled, specialized = is_specialized(entry.unit),
+                other_enabled = coverage_count - (enabled and 1 or 0)}
+            if options.coverage_skill_key then
+                local soul = entry.unit.status.current_soul
+                local skill = soul and matching_skills(entry.unit, {
+                    skill_key = options.coverage_skill_key, min_skill_level = 0,
+                })[1] or nil
+                local skilled = skill and skill.level >= (options.coverage_min_skill_level or 1)
+                coverage.skill_status = not soul and 'unavailable' or (skill and 'recorded' or 'unrecorded')
+                coverage.skill = skill
+                coverage.other_with_recorded_skill = coverage_skilled_count - (enabled and skilled and 1 or 0)
+                coverage.other_without_soul = coverage_missing_soul - (enabled and not soul and 1 or 0)
+            end
+            candidate.coverage = coverage
+        end
         table.insert(candidates, candidate)
     end
-    return json.encode({total_matching = #found, candidates = candidates}, {pretty = false})
+    local result = {total_matching = #found, candidates = candidates}
+    if labor_id then
+        result.coverage = {
+            labor = labor, skill_key = options.coverage_skill_key,
+            min_skill_level = options.coverage_skill_key and (options.coverage_min_skill_level or 1) or nil,
+            notes = 'Counts cover other known living citizens and residents with the native labor toggle enabled, regardless of shortlist filters. Recorded skill counts require a matching stored skill; other_without_soul counts enabled workers whose skill data is unavailable. Toggles and skills do not establish eligibility, availability, workload, or essentiality.',
+        }
+    end
+    return json.encode(result, {pretty = false})
 end
 
 local function format_date(year, tick_in_year)

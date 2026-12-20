@@ -38,6 +38,12 @@ the UI for the convenience of the AI.
 
 Direct player/game interaction is outside the companion's scope.
 
+Candidate shortlists can combine a stored skill search with evidence for a
+separately selected native labor and optional skill. Replacement counts cover
+other known living citizens and residents, not only the shortlist; they do not
+establish eligibility, availability, workload or essentiality. Missing skill
+records and missing souls remain distinguishable from recorded proficiency.
+
 ### Development workspace
 
 Cargo builds and tests the Rust service directly. PowerShell workspace setup

@@ -278,11 +278,14 @@ these modules change, reload `dfcompanion.internal.common`,
 
 To check whether the game is running first: `Get-Process -Name "Dwarf Fortress"`.
 
-After installing and reloading the creature module and RPC facade, run
-`tests\lua\unit_relations.lua` with the repository root as its first argument
+Run `tests\lua\unit_relations.lua` with the repository root as its first argument
 and optionally the DFHack installation root as its second argument. The
 synthetic fixture checks complete deity relationships, filtering, both paging
 cursors, missing data and the 12 KiB response budget without changing the game.
+`tests\lua\candidate_coverage.lua` checks candidate skill matching and
+labor-coverage evidence using mock units; run it with the repository root as its
+first argument. These source fixtures do not require a loaded fortress or
+installing the modules.
 The focused live dispatcher check is:
 
 ```powershell

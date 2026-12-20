@@ -320,7 +320,11 @@ fn decode_zstd_base64(encoded: &str) -> Result<String, String> {
 pub struct CandidateQuery {
     pub skill_class: Option<String>,
     pub skill: Option<String>,
+    pub skill_key: Option<String>,
     pub min_skill_level: Option<i64>,
+    pub coverage_labor: Option<String>,
+    pub coverage_skill_key: Option<String>,
+    pub coverage_min_skill_level: Option<i64>,
     pub unassigned_to_squad: Option<bool>,
     pub adults_only: Option<bool>,
     pub healthy: Option<bool>,

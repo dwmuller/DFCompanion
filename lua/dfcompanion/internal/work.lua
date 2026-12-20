@@ -605,8 +605,7 @@ local function list_work_details(search_filter, unit_id, labor_filter, offset, l
             return reply({error = 'unit_id must identify a known living resident.'})
         end
     end
-    labor_filter = (labor_filter or ''):lower()
-        :gsub('[^%w]+', '_'):gsub('^_+', ''):gsub('_+$', '')
+    labor_filter = common.normalize_labor_filter(labor_filter)
     if labor_filter ~= '' then
         local known_labor = false
         for id = math.max(0, df.unit_labor._first_item), df.unit_labor._last_item do
@@ -658,23 +657,10 @@ local function list_work_details(search_filter, unit_id, labor_filter, offset, l
     }, 'work_details', rows, offset, limit))
 end
 
-local function find_labor_id(name)
-    for id = math.max(0, df.unit_labor._first_item), df.unit_labor._last_item do
-        if labor_name(id) == name then
-            return id
-        end
-    end
-end
-
-local function normalize_labor_filter(labor)
-    return (labor or ''):lower():gsub('[^%w]+', '_')
-        :gsub('^_+', ''):gsub('_+$', '')
-end
-
 -- Bounded roster of known residents with one exact native labor enabled.
 local function labor_coverage(labor_filter, idle_only, offset, limit)
-    local labor = normalize_labor_filter(labor_filter)
-    local labor_id = find_labor_id(labor)
+    local labor = common.normalize_labor_filter(labor_filter)
+    local labor_id = common.find_labor_id(labor)
     if not labor_id then
         return reply({error = 'Unknown labor "' .. labor ..
             '". Use a normalized DF labor name such as furnace_operate or stone_cutting.'})

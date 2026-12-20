@@ -217,19 +217,10 @@ fortress-management questions.
 
 ### P1 — high-value joins and compact diagnostics
 
-- Review `find_candidates`, `list_residents` and `get_unit_details` for
-  efficient, targeted searches combining "who is good at tasks X?" with
-  "who is not essential for tasks Y?". Consider compact skill/assignment
-  summaries and the availability of replacement workers, rather than
-  full-roster detail dumps and repeated model round trips. Treat essentiality
-  as an evidence-backed judgment with explicit uncertainty; assess feasibility
-  before choosing filtering or ranking behavior.
-  - Support precise skill/labor selection alongside substring discovery.
-    Searching `armor` mixed defensive armor-user skill with armorsmithing.
-    Expose useful race and citizenship/residency/occupation distinctions for
-    shortlists without treating race or a profession label as appointment
-    eligibility. Combine proficiency and native labor coverage efficiently,
-    and leave unobserved job/role eligibility unknown.
+- Assess whether candidate shortlists need additional compact assignment or
+  replacement-availability evidence beyond native labor toggles and recorded
+  skills. Do not infer job/role eligibility or essentiality from those counts;
+  validate any future ranking or filtering against observable game evidence.
 - Add a player-visible entity readout for guilds and religions, including names,
   types, member counts, worshipped deities, and associated locations where
   known. This would join unit affiliations to the correct halls and avoid

@@ -2,6 +2,10 @@
 
 ## Current Focus
 
+- Playtest candidate searches with exact skill keys and labor-coverage evidence.
+  Verify that the AI distinguishes enabled labor and recorded skills from
+  actual replacement availability or appointment eligibility. Install/reload
+  the Lua modules and restart the service before live testing.
 - Playtest `list_deities` discovery and filtered worshipper rosters with the AI.
   Rebuild/restart DFCompanion for the updated tool guidance; verify that it
   retains multiple deity relationships rather than assuming exclusive worship.
