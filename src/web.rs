@@ -271,6 +271,7 @@ pub fn router(app: Arc<CompanionApp>, port: u16) -> Router {
         .route("/assets/htmx.min.js", get(htmx_script))
         .route("/assets/ai-configurations.js", get(configuration_script))
         .route("/assets/style.css", get(stylesheet))
+        .route("/assets/dfcompanion-logo.svg", get(logo))
         .layer(middleware::from_fn_with_state(
             format!("127.0.0.1:{port}"),
             validate_local_request,
@@ -1590,6 +1591,13 @@ async fn stylesheet() -> impl IntoResponse {
     )
 }
 
+async fn logo() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "image/svg+xml")],
+        include_str!("web/static/dfcompanion-logo.svg"),
+    )
+}
+
 /// Turns a recorded notification into the HTML list item the page appends.
 /// `live` is false while replaying history, so replays never beep. The SSE
 /// event id is `epoch:id`, so a reconnecting browser's `Last-Event-ID` always
@@ -2072,7 +2080,7 @@ async fn validate_local_request(
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
-            "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+            "default-src 'none'; img-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
         ),
     );
     headers.insert(

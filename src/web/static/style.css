@@ -55,7 +55,7 @@ body {
   height: 100dvh;
 }
 
-.chat-page > .site-navigation {
+.chat-page > .site-header {
   flex: none;
 }
 
@@ -311,13 +311,27 @@ body:has(#show-tracing:not(:checked)) [data-kind="tracing"] {
   display: none;
 }
 
+.site-header {
+  align-items: flex-start;
+  display: flex;
+  gap: 0.75rem;
+  margin-bottom: 1.5rem;
+}
+
+.site-logo {
+  flex: none;
+  height: auto;
+  width: 4.5rem;
+}
+
 .site-navigation {
   align-items: center;
   background: #f4f4f4;
   border: 1px solid #bbb;
   display: flex;
+  flex: 1;
   gap: 1rem;
-  margin-bottom: 1.5rem;
+  min-width: 0;
   padding: 0.4rem 0.7rem;
 }
 
@@ -558,6 +572,10 @@ body:has(#show-tracing:not(:checked)) [data-kind="tracing"] {
   .site-navigation {
     flex-wrap: wrap;
     justify-content: space-between;
+  }
+
+  .site-logo {
+    width: 3.5rem;
   }
 
   .navigation-toggle {

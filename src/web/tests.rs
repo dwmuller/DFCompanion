@@ -382,6 +382,10 @@ async fn should_expose_shared_navigation_and_chat_controls_on_their_pages() {
         )
         .unwrap();
         assert!(html.contains("aria-label=\"Main navigation\""), "{path}");
+        assert!(
+            html.contains("src=\"/assets/dfcompanion-logo.svg\" alt=\"\""),
+            "{path}"
+        );
         assert!(html.contains("href=\"/ai-configurations\""), "{path}");
         assert!(html.contains("href=\"/ai-accounts\""), "{path}");
         assert!(html.contains("href=\"/ai-personas\""), "{path}");
@@ -433,6 +437,52 @@ async fn should_expose_shared_navigation_and_chat_controls_on_their_pages() {
         }
         assert!(!html.contains("Back to chat"), "{path}");
     }
+}
+
+#[tokio::test]
+async fn should_allow_only_same_origin_images_in_the_page_security_policy() {
+    let response = router(crate::app::tests::new_for_test())
+        .oneshot(
+            Request::builder()
+                .uri("/")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let policy = response.headers()[header::CONTENT_SECURITY_POLICY]
+        .to_str()
+        .unwrap();
+    let directives: Vec<_> = policy.split(';').map(str::trim).collect();
+    assert!(directives.contains(&"default-src 'none'"));
+    assert!(directives.contains(&"img-src 'self'"));
+    assert_eq!(
+        directives
+            .iter()
+            .filter(|directive| directive.starts_with("img-src "))
+            .count(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn should_serve_the_logo_as_an_svg_image() {
+    let response = router(crate::app::tests::new_for_test())
+        .oneshot(
+            Request::builder()
+                .uri("/assets/dfcompanion-logo.svg")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CONTENT_TYPE], "image/svg+xml");
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert!(body.starts_with(b"<svg"));
 }
 
 #[tokio::test]
