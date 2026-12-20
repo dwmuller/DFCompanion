@@ -22,6 +22,22 @@
       "problemMatcher": []
     },
     {
+      "label": "Build and Install DFCompanion (Playtest)",
+      "dependsOn": ["Build DFCompanion (Playtest)", "Install DFCompanion Lua"],
+      "dependsOrder": "sequence",
+      "problemMatcher": []
+    },
+    {
+      "label": "Build DFCompanion (Playtest)",
+      "type": "process",
+      "command": "cargo",
+      "args": ["build", "--target-dir", "target\\playtest"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    },
+    {
       "label": "Install DFCompanion Lua",
       "type": "process",
       "command": "pwsh",
@@ -30,6 +46,27 @@
         "cwd": "${workspaceFolder}"
       },
       "problemMatcher": []
+    },
+    {
+      "label": "Run DFCompanion Server (Playtest)",
+      "type": "process",
+      "command": "cargo",
+      "args": ["run", "--target-dir", "target\\playtest"],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "isBackground": true,
+      "problemMatcher": {
+        "owner": "rust",
+        "pattern": {
+          "regexp": "^$"
+        },
+        "background": {
+          "activeOnStart": true,
+          "beginsPattern": "Compiling|Running",
+          "endsPattern": "listening on http://127\\.0\\.0\\.1:3000"
+        }
+      }
     },
     {
       "label": "Run DFCompanion Server",

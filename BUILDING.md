@@ -93,6 +93,12 @@ Build the service:
 cargo build
 ```
 
+For playtesting while other builds and tests use the default `target`
+directory, use the VS Code **Run DFCompanion Server (Playtest)** task or
+**Debug DFCompanion (Playtest)** configuration. Both build into
+`target\playtest`; stop the playtest process before rebuilding that copy.
+The debug configuration also installs the Lua files without reloading them.
+
 Install/update the Lua files in DFHack:
 
 ```powershell

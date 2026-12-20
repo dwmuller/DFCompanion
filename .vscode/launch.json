@@ -14,6 +14,20 @@
         "RUST_LOG": "dfcompanion=debug",
         "RUST_BACKTRACE": "1"
       }
+    },
+    {
+      "name": "Debug DFCompanion (Playtest)",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${workspaceFolder}\\target\\playtest\\debug\\dfcompanion.exe",
+      "cwd": "${workspaceFolder}",
+      "args": ["--start-paused", "--capture-tool-evidence", "--trace-to-file", "trace.log", "--trace-to-conversation", "--research", "kb"],
+      "preLaunchTask": "Build and Install DFCompanion (Playtest)",
+      "terminal": "integrated",
+      "env": {
+        "RUST_LOG": "dfcompanion=debug",
+        "RUST_BACKTRACE": "1"
+      }
     }
   ]
 }
