@@ -1,1 +1,1 @@
-<textarea id="message" name="message" maxlength="8000" required{% if oob %} hx-swap-oob="true"{% endif %}>{{ value }}</textarea>
+<textarea id="message" name="message" maxlength="8000" required{% if oob %} hx-swap-oob="true"{% else if chat_autofocus %} autofocus{% endif %}>{{ value }}</textarea>

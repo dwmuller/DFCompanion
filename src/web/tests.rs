@@ -3,6 +3,57 @@ use crate::app::{ChatState, CompanionApp};
 use axum::body::to_bytes;
 use tower::ServiceExt;
 
+#[tokio::test]
+async fn should_share_chat_focus_preference_between_page_requests() {
+    let app = crate::app::tests::new_for_test();
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/settings/chat-focus")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header("HX-Request", "true")
+                .body(Body::from("enabled=false"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert!(std::str::from_utf8(&body)
+        .unwrap()
+        .contains("data-enabled=\"false\""));
+
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .uri("/")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let document = scraper::Html::parse_document(std::str::from_utf8(&body).unwrap());
+    assert_eq!(
+        document
+            .select(&scraper::Selector::parse("#message[autofocus]").unwrap())
+            .count(),
+        0
+    );
+    assert_eq!(
+        document
+            .select(
+                &scraper::Selector::parse("#chat-autofocus option[value=false][selected]").unwrap()
+            )
+            .count(),
+        1
+    );
+}
+
 async fn next_event_containing(
     stream: &mut (impl tokio_stream::Stream<Item = Result<axum::body::Bytes, axum::Error>> + Unpin),
     expected: &str,

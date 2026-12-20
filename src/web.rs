@@ -47,6 +47,11 @@ struct ChatForm {
 }
 
 #[derive(Deserialize)]
+struct ChatFocusForm {
+    enabled: bool,
+}
+
+#[derive(Deserialize)]
 struct RollbackForm {
     /// The current contents of the chat editor, from `hx-include`.
     message: String,
@@ -218,6 +223,7 @@ pub fn router(app: Arc<CompanionApp>) -> Router {
                 .layer(DefaultBodyLimit::max(8_192)),
         )
         .route("/chat", post(chat))
+        .route("/settings/chat-focus", post(save_chat_focus))
         .route("/chat/resume", post(resume_chat))
         .route("/api/companion-pause", put(set_companion_pause))
         .route(
@@ -307,21 +313,46 @@ async fn index(State(app): State<Arc<CompanionApp>>) -> Response {
     match (
         configuration_items(&app.ai.configurations),
         app.ai.configurations.list_personas(),
+        app.settings.chat_autofocus(),
     ) {
-        (Ok((items, active_id)), Ok((personas, global_id))) => fragment_response(
-            StatusCode::OK,
-            templates::render_index(
-                &items,
-                active_id.as_deref(),
-                app.chat_state(),
-                &app.lifecycle(),
-                &personas,
-                global_id.as_deref(),
-            ),
-            "page",
-        ),
-        (Err(err), _) => render_error_response("index", err),
-        (_, Err(err)) => render_error_response("index", RenderError::new(&err)),
+        (Ok((items, active_id)), Ok((personas, global_id)), Ok(chat_autofocus)) => {
+            fragment_response(
+                StatusCode::OK,
+                templates::render_index(
+                    &items,
+                    active_id.as_deref(),
+                    app.chat_state(),
+                    &app.lifecycle(),
+                    &personas,
+                    global_id.as_deref(),
+                    chat_autofocus,
+                ),
+                "page",
+            )
+        }
+        (Err(err), _, _) => render_error_response("index", err),
+        (_, Err(err), _) | (_, _, Err(err)) => {
+            render_error_response("index", RenderError::new(&err))
+        }
+    }
+}
+
+async fn save_chat_focus(
+    State(app): State<Arc<CompanionApp>>,
+    headers: HeaderMap,
+    Form(form): Form<ChatFocusForm>,
+) -> Response {
+    match app.settings.set_chat_autofocus(form.enabled) {
+        Ok(()) if !is_htmx_request(&headers) => Redirect::to("/").into_response(),
+        Ok(()) => Html(format!(
+            "Saved. Other open pages use this setting after refresh.<span id=\"chat-focus-preference\" data-enabled=\"{}\" hx-swap-oob=\"outerHTML\" hidden></span>",
+            form.enabled
+        ))
+        .into_response(),
+        Err(error) => {
+            eprintln!("Could not save chat focus setting: {error}");
+            (StatusCode::INTERNAL_SERVER_ERROR, "Could not save the chat focus setting. Your previous setting is still active.").into_response()
+        }
     }
 }
 

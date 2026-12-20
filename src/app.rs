@@ -263,6 +263,7 @@ pub struct CompanionApp {
     notifier: Notifier,
     pub(crate) history: NotificationHistory,
     pub(crate) ai: ai::AiRuntime,
+    pub(crate) settings: crate::settings::SettingsRepository,
     pub(crate) inspection: Arc<crate::inspection::Inspection>,
     /// The state of the AI conversation. All changes go through [`Self::dispatch`].
     session: Mutex<ChatSession>,
@@ -291,6 +292,7 @@ impl CompanionApp {
     /// Load a companion application instance from the default configuration and the given research base.
     pub fn load(research_base: Option<std::path::PathBuf>) -> Result<Arc<Self>, String> {
         let configurations = ai_config::ConfigurationRepository::load_default()?;
+        let settings = crate::settings::SettingsRepository::load_default()?;
         // Build a fresh NotificationHistory for the loaded configuration.
         let history = NotificationHistory::new();
         let knowledge = Arc::new(crate::knowledge::KnowledgeBase::load(research_base)?);
@@ -298,6 +300,7 @@ impl CompanionApp {
             configurations,
             history,
             knowledge,
+            settings,
         ))
     }
 
@@ -305,6 +308,7 @@ impl CompanionApp {
         configurations: ai_config::ConfigurationRepository,
         history: NotificationHistory,
         knowledge: Arc<crate::knowledge::KnowledgeBase>,
+        settings: crate::settings::SettingsRepository,
     ) -> Arc<Self> {
         let (interactive_tx, interactive_rx) = mpsc::channel(EVENT_QUEUE_CAPACITY);
         let (queue_tx, queue_rx) = mpsc::channel(EVENT_QUEUE_CAPACITY);
@@ -323,6 +327,7 @@ impl CompanionApp {
             notifier,
             history,
             ai,
+            settings,
             inspection: crate::inspection::Inspection::new(),
             session: Mutex::new(ChatSession::new()),
             next_note_id: Mutex::new(Arc::new(AtomicU64::new(1))),

@@ -15,8 +15,9 @@ function storage(values = new Map()) {
   };
 }
 
-function page(sessionStorage) {
+function page(sessionStorage, autofocus = true) {
   const handlers = new Map();
+  let document;
   const element = () => {
     const listeners = new Map();
     return {
@@ -30,15 +31,18 @@ function page(sessionStorage) {
       style: {},
       getBoundingClientRect: () => ({ height: 80 }),
       setAttribute() {},
+      focus() { document.activeElement = this; },
     };
   };
   const elements = Object.fromEntries([
     "notifications", "show-game-events", "show-status", "show-diagnostic",
     "show-tracing", "event-turns", "periodic-turns", "message",
-    "chat-draft-status", "chat-divider", "command-output",
-    "copy-dfhack-command", "copy-conversation",
+    "chat-draft-status", "chat-divider", "command-output", "chat-form", "chat-send",
+    "copy-dfhack-command", "copy-conversation", "chat-focus-preference",
+    "chat-focus-setting-status",
   ].map((id) => [id, element()]));
   elements.message.value = "";
+  elements["chat-focus-preference"].dataset.enabled = String(autofocus);
   elements.notifications.dataset.historyLimit = "100";
   const conversation = { clientHeight: 328 };
   const windowHandlers = new Map();
@@ -46,8 +50,9 @@ function page(sessionStorage) {
     innerHeight: 1000,
     addEventListener: (name, callback) => windowHandlers.set(name, callback),
   };
-  const document = {
+  document = {
     getElementById: (id) => elements[id] ?? null,
+    body: {},
     documentElement: { scrollHeight: 1000 },
     querySelector: () => conversation,
     addEventListener: (name, callback) => {
@@ -55,10 +60,13 @@ function page(sessionStorage) {
       handlers.get(name).push(callback);
     },
   };
+  document.activeElement = document.body;
+  elements["chat-send"].id = "chat-send";
   vm.runInNewContext(script, {
     document, window, sessionStorage, localStorage: storage(),
     getComputedStyle: () => ({ minHeight: "128px" }),
     ResizeObserver: class { observe() {} unobserve() {} },
+    queueMicrotask,
   });
   return {
     elements, document, window, conversation,
@@ -69,6 +77,56 @@ function page(sessionStorage) {
   };
 }
 
+test("should focus the replacement editor after a successful chat request", async () => {
+  const current = page(storage());
+  const replacement = current.elements.message = {
+    value: "", style: {}, focus() { current.document.activeElement = this; },
+  };
+  current.emit("htmx:after:swap");
+  current.elements["chat-form"].dispatch("htmx:finally:request");
+  await new Promise(queueMicrotask);
+  assert.equal(current.document.activeElement, replacement);
+});
+
+test("should restore focus after a failed chat request without clearing the draft", async () => {
+  const current = page(storage(new Map([[key, "/bad"]])));
+  current.elements["chat-form"].dispatch("htmx:finally:request");
+  await new Promise(queueMicrotask);
+  assert.equal(current.document.activeElement, current.elements.message);
+  assert.equal(current.elements.message.value, "/bad");
+});
+
+test("should return focus to the editor after using the send button", async () => {
+  const current = page(storage());
+  current.document.activeElement = current.elements["chat-send"];
+  current.elements["chat-form"].dispatch("htmx:finally:request");
+  await new Promise(queueMicrotask);
+  assert.equal(current.document.activeElement, current.elements.message);
+});
+
+test("should not steal focus from another control after a chat request", async () => {
+  const current = page(storage());
+  const other = {};
+  current.document.activeElement = other;
+  current.elements["chat-form"].dispatch("htmx:finally:request");
+  await new Promise(queueMicrotask);
+  assert.equal(current.document.activeElement, other);
+});
+
+test("should not restore focus when automatic chat focus is disabled", async () => {
+  const current = page(storage(), false);
+  current.elements["chat-form"].dispatch("htmx:finally:request");
+  await new Promise(queueMicrotask);
+  assert.equal(current.document.activeElement, current.document.body);
+});
+
+test("should use the latest focus setting after it changes", async () => {
+  const current = page(storage());
+  current.elements["chat-focus-preference"].dataset.enabled = "false";
+  current.elements["chat-form"].dispatch("htmx:finally:request");
+  await new Promise(queueMicrotask);
+  assert.equal(current.document.activeElement, current.document.body);
+});
 test("should restore an unfinished draft when the chat page is reopened", () => {
   const saved = storage();
   const first = page(saved);
@@ -77,6 +135,12 @@ test("should restore an unfinished draft when the chat page is reopened", () => 
 
   const reopened = page(saved);
   assert.equal(reopened.elements.message.value, "A question\nwith two lines");
+});
+
+test("should report when a focus setting request cannot be confirmed", () => {
+  const current = page(storage());
+  current.emit("htmx:error", { target: { id: "chat-focus-form" }, detail: { ctx: {} } });
+  assert.match(current.elements["chat-focus-setting-status"].textContent, /could not confirm/i);
 });
 
 test("should clear the saved draft when a successful send replaces the editor", () => {

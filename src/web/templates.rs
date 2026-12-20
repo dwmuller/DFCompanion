@@ -246,6 +246,7 @@ struct NotificationStateTemplate<'a> {
 struct ChatSentTemplate<'a> {
     oob: bool,
     value: &'a str,
+    chat_autofocus: bool,
 }
 
 #[derive(Template)]
@@ -256,6 +257,7 @@ struct ChatHelpTemplate<'a> {
     clear: bool,
     oob: bool,
     value: &'a str,
+    chat_autofocus: bool,
 }
 
 /// Renders help-style command output shown below the conversation.
@@ -266,6 +268,7 @@ pub fn render_chat_help(command: &str, help: &str) -> Result<String, RenderError
         clear: false,
         oob: true,
         value: "",
+        chat_autofocus: false,
     }
     .render()?)
 }
@@ -277,6 +280,7 @@ pub fn render_chat_help_clear() -> Result<String, RenderError> {
         clear: true,
         oob: true,
         value: "",
+        chat_autofocus: false,
     }
     .render()?)
 }
@@ -286,6 +290,7 @@ pub fn render_chat_help_clear() -> Result<String, RenderError> {
 struct RollbackReplyTemplate<'a> {
     oob: bool,
     value: &'a str,
+    chat_autofocus: bool,
 }
 
 #[derive(Template)]
@@ -300,6 +305,7 @@ struct IndexTemplate<'a> {
     lifecycle: LifecycleStateView,
     oob: bool,
     value: &'a str,
+    chat_autofocus: bool,
     notification_history_limit: usize,
 }
 
@@ -699,6 +705,7 @@ pub fn render_chat_sent() -> Result<String, RenderError> {
     Ok(ChatSentTemplate {
         oob: true,
         value: "",
+        chat_autofocus: false,
     }
     .render()?)
 }
@@ -706,7 +713,12 @@ pub fn render_chat_sent() -> Result<String, RenderError> {
 /// The status line for a rollback, plus an out-of-band replacement of the
 /// message box with the combined dropped text and whatever was already typed.
 pub fn render_rollback_reply(value: &str) -> Result<String, RenderError> {
-    Ok(RollbackReplyTemplate { oob: true, value }.render()?)
+    Ok(RollbackReplyTemplate {
+        oob: true,
+        value,
+        chat_autofocus: false,
+    }
+    .render()?)
 }
 
 /// Renders the main page with the configuration selector already in place.
@@ -717,6 +729,7 @@ pub fn render_index(
     lifecycle: &LifecycleStatus,
     personas: &[PersonaSummary],
     global_persona_id: Option<&str>,
+    chat_autofocus: bool,
 ) -> Result<String, RenderError> {
     let (chat_state_message, chat_state_blocked) = chat_state_content(chat_state);
     Ok(IndexTemplate {
@@ -730,6 +743,7 @@ pub fn render_index(
         lifecycle: LifecycleStateView::new(lifecycle),
         oob: false,
         value: "",
+        chat_autofocus,
     }
     .render()?)
 }
@@ -1212,6 +1226,7 @@ mod test {
         assert!(rendered.contains("Message queued."));
         assert!(rendered.contains("id=\"message\""));
         assert!(rendered.contains("hx-swap-oob=\"true\""));
+        assert!(!rendered.contains("autofocus"));
     }
 
     #[test]
@@ -1221,6 +1236,14 @@ mod test {
 
         assert!(rendered.contains("/tool &#60;name&#62;"));
         assert!(rendered.contains("Result: &#60;unknown&#62;"));
+        assert!(rendered.contains("Command output is below the chat."));
+    }
+
+    #[test]
+    fn should_announce_when_command_output_is_cleared() {
+        let rendered = render_chat_help_clear().expect("fragment should render");
+        assert!(rendered.contains("Command output cleared."));
+        assert!(!rendered.contains("below the chat"));
     }
 
     #[test]
@@ -1248,12 +1271,14 @@ mod test {
             &LifecycleStatus::default(),
             &[],
             None,
+            true,
         )
         .expect("index should render");
         assert!(index.contains("id=\"active-configuration\""));
         assert!(index.contains("Model: First</button>"));
         assert!(index.contains("htmx-config"));
         assert!(index.contains("name=\"message\""));
+        assert!(index.contains("required autofocus"));
         assert!(index.contains(&format!(
             "<div id=\"notifications\" data-history-limit=\"{NOTIFICATION_HISTORY_LIMIT}\""
         )));

@@ -13,6 +13,7 @@ pub mod inspection;
 pub mod knowledge;
 pub mod notes;
 pub mod notifications;
+mod settings;
 pub mod telemetry;
 mod text;
 pub mod user_events;

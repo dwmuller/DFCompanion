@@ -45,6 +45,12 @@ stores the local DFHack installation path in the git-ignored
 `.dfcompanion.local.json` and generates the Lua language-server configuration.
 The Lua install and DFHack command helpers read that same setting.
 
+### Application preferences
+
+The local `settings.json` stores browser-independent UI preferences. Automatic
+chat focus defaults to on and can be disabled in Settings; the choice takes
+effect in other open pages after they refresh.
+
 ### Fortress settings persistence
 
 The site key `dfcompanion/settings` holds a versioned table containing

@@ -209,6 +209,19 @@ document.addEventListener("input", (event) => {
   }
 });
 
+document.addEventListener("change", (event) => {
+  if (event.target.id === "chat-autofocus") {
+    document.getElementById("chat-focus-setting-status").textContent = "";
+  }
+});
+
+document.addEventListener("htmx:error", (event) => {
+  if (event.target.id === "chat-focus-form" && !event.detail.ctx?.response) {
+    document.getElementById("chat-focus-setting-status").textContent =
+      "Could not confirm the chat focus setting. Reload the page to check.";
+  }
+});
+
 document.addEventListener("htmx:after:swap", () => {
   const currentOutput = document.getElementById("command-output");
   if (currentOutput !== commandOutput) {
@@ -223,6 +236,17 @@ document.addEventListener("htmx:after:swap", () => {
     chatMessage.style.height = `${editorHeight}px`;
     saveChatDraft();
   }
+});
+
+document.getElementById("chat-form").addEventListener("htmx:finally:request", () => {
+  // HTMX reenables the original textarea after this event, including on errors.
+  queueMicrotask(() => {
+    if (document.getElementById("chat-focus-preference").dataset.enabled !== "true") return;
+    const active = document.activeElement;
+    if (active === document.body || active === chatMessage || active?.id === "chat-send") {
+      document.getElementById("message").focus({ preventScroll: true });
+    }
+  });
 });
 
 // Sending clears the box through an out-of-band swap in the server's reply.

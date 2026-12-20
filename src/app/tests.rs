@@ -52,7 +52,12 @@ pub(crate) fn new_for_test() -> Arc<CompanionApp> {
     let configurations = ai_config::ConfigurationRepository::in_memory();
     let knowledge =
         Arc::new(crate::knowledge::KnowledgeBase::load(None).expect("Invalid bundled knowledge"));
-    CompanionApp::with_config_channels_and_knowledge(configurations, history, knowledge)
+    CompanionApp::with_config_channels_and_knowledge(
+        configurations,
+        history,
+        knowledge,
+        crate::settings::SettingsRepository::in_memory(),
+    )
 }
 
 pub(crate) fn load_fortress_for_test(app: &Arc<CompanionApp>, snapshot: LifecycleSnapshot) {
