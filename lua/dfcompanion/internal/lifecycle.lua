@@ -166,10 +166,10 @@ local function read_settings()
     return state, persona_raw ~= nil or checkin_raw ~= nil
 end
 
-local function load_settings(expected_session)
+local function load_settings(expected_session, read_only)
     require_chat_site(expected_session)
     local state, migrate = read_settings()
-    if migrate then dfhack.persistent.saveSiteData(SETTINGS_KEY, state) end
+    if migrate and not read_only then dfhack.persistent.saveSiteData(SETTINGS_KEY, state) end
     return state
 end
 
@@ -368,7 +368,7 @@ local function clear_chat_data()
     return 'Deleted all DFCompanion chat data.'
 end
 
-local function lifecycle_state()
+local function lifecycle_state(read_only)
     local map_loaded = dfhack.isMapLoaded()
         and dfhack.world.isFortressMode()
         and dfhack.isSiteLoaded()
@@ -376,7 +376,7 @@ local function lifecycle_state()
     if map_loaded then
         name = fortress_name()
     end
-    local settings = map_loaded and load_settings() or nil
+    local settings = map_loaded and load_settings(nil, read_only) or nil
     local checkin = settings and settings.checkin
     return json.encode({
         world_loaded = dfhack.isWorldLoaded(),

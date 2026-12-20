@@ -85,10 +85,15 @@ function lifecycle_state()
     return modules.lifecycle.lifecycle_state()
 end
 
-function poll_signals(expected_session, since_id)
+function lifecycle_state_read_only()
+    reqscript('dfcompanion')
+    return modules.lifecycle.lifecycle_state(true)
+end
+
+local function poll_signals_impl(expected_session, since_id, read_only)
     modules.lifecycle.require_session(expected_session)
     local result = modules.reports.poll_urgent_announcements(since_id)
-    local state = modules.lifecycle.load_settings(expected_session).checkin
+    local state = modules.lifecycle.load_settings(expected_session, read_only).checkin
     result.game_tick = df.global.cur_year * 403200 + df.global.cur_year_tick
     result.game_date = modules.lifecycle.game_date()
     result.paused = df.global.pause_state
@@ -100,6 +105,14 @@ function poll_signals(expected_session, since_id)
         pending_date = state.pending_date,
     }
     return require('json').encode(result, {pretty = false})
+end
+
+function poll_signals(expected_session, since_id)
+    return poll_signals_impl(expected_session, since_id, false)
+end
+
+function poll_signals_read_only(expected_session, since_id)
+    return poll_signals_impl(expected_session, since_id, true)
 end
 
 function advance_checkin(expected_session, revision, previous_due, previous_pending, next_due)

@@ -859,6 +859,7 @@ pub struct GameState {
     connection: Arc<Mutex<Connection>>,
     notifier: Notifier,
     lifecycle: watch::Receiver<LifecycleStatus>,
+    read_only: bool,
 }
 
 impl GameState {
@@ -869,6 +870,7 @@ impl GameState {
         event_turns: bool,
         periodic_turns: bool,
     ) -> Result<CheckinSettings, String> {
+        self.require_writable()?;
         if persona_id.len() > 128 || persona_id.chars().any(char::is_control) {
             return Err("Invalid fortress Persona ID.".to_owned());
         }
@@ -908,6 +910,7 @@ impl GameState {
         session_id: &str,
         enabled: bool,
     ) -> Result<CheckinSettings, String> {
+        self.require_writable()?;
         let reply = self
             .with_client("Could not save urgent announcement setting", |client| {
                 client.core().run_lua(CoreRunLuaRequest {
@@ -935,6 +938,7 @@ impl GameState {
         session_id: &str,
         interval: Option<u32>,
     ) -> Result<CheckinSettings, String> {
+        self.require_writable()?;
         let reply = self
             .with_client("Could not save check-in settings", |client| {
                 client.core().run_lua(CoreRunLuaRequest {
@@ -961,10 +965,27 @@ impl GameState {
     }
 
     pub fn new(notifier: Notifier, lifecycle: watch::Receiver<LifecycleStatus>) -> Self {
+        Self::new_with_mode(notifier, lifecycle, false)
+    }
+
+    pub(crate) fn new_with_mode(
+        notifier: Notifier,
+        lifecycle: watch::Receiver<LifecycleStatus>,
+        read_only: bool,
+    ) -> Self {
         Self {
             connection: Arc::default(),
             notifier,
             lifecycle,
+            read_only,
+        }
+    }
+
+    fn require_writable(&self) -> Result<(), String> {
+        if self.read_only {
+            Err("Fortress changes are disabled in read-only mode.".to_owned())
+        } else {
+            Ok(())
         }
     }
 
@@ -982,7 +1003,12 @@ impl GameState {
             .with_client("Could not query the game's loading state", |client| {
                 client.core().run_lua(CoreRunLuaRequest {
                     module: LUA_MODULE.to_owned(),
-                    function: "lifecycle_state".to_owned(),
+                    function: if self.read_only {
+                        "lifecycle_state_read_only"
+                    } else {
+                        "lifecycle_state"
+                    }
+                    .to_owned(),
                     arguments: Vec::new(),
                 })
             })?
@@ -1003,7 +1029,12 @@ impl GameState {
             .with_client("Could not poll game signals", |client| {
                 client.core().run_lua(CoreRunLuaRequest {
                     module: LUA_MODULE.to_owned(),
-                    function: "poll_signals".to_owned(),
+                    function: if self.read_only {
+                        "poll_signals_read_only"
+                    } else {
+                        "poll_signals"
+                    }
+                    .to_owned(),
                     arguments: vec![
                         session_id.to_owned(),
                         cursor.map(|id| id.to_string()).unwrap_or_default(),
@@ -1027,6 +1058,7 @@ impl GameState {
         previous_pending: Option<u64>,
         next_due: u64,
     ) -> Result<(), String> {
+        self.require_writable()?;
         let reply = self
             .with_client("Could not advance the check-in deadline", |client| {
                 client.core().run_lua(CoreRunLuaRequest {
@@ -1077,6 +1109,7 @@ impl GameState {
         session_id: &str,
         persona_id: Option<&str>,
     ) -> Result<(), String> {
+        self.require_writable()?;
         if persona_id.is_some_and(|id| id.len() > 128 || id.chars().any(char::is_control)) {
             return Err("Invalid fortress Persona ID.".to_owned());
         }
@@ -1113,6 +1146,7 @@ impl GameState {
         err
     )]
     pub fn save_chat_state(&self, session_id: &str, state: &str) -> Result<(), String> {
+        self.require_writable()?;
         if state.len() > crate::ai::MAX_SNAPSHOT_BYTES {
             return Err("Chat history snapshot exceeds the supported size limit.".to_owned());
         }
@@ -1290,6 +1324,7 @@ impl GameState {
     /// Pauses a loaded, running fortress and records why so the Lua plugin can
     /// notify the player. Returns false if the fortress was already paused.
     pub fn pause_for_ai_block(&self, reason: &str) -> Result<bool, String> {
+        self.require_writable()?;
         let result = self
             .with_client(
                 "Could not pause Dwarf Fortress for blocked AI processing",

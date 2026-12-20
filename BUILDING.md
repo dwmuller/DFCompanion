@@ -99,6 +99,14 @@ directory, use the VS Code **Run DFCompanion Server (Playtest)** task or
 `target\playtest`; stop the playtest process before rebuilding that copy.
 The debug configuration also installs the Lua files without reloading them.
 
+To run a second instance without interfering with the writable one, use a
+different port and read-only mode, for example
+`target\debug\dfcompanion.exe --read-only --port 3001`. Restart any older
+writable instance first so it participates in the writer lock. Read-only game
+access requires the updated Lua bridge to be installed and reloaded as below.
+Pass `-CompanionPort 3001` to `tools\dfcompanion-mcp.ps1` when connecting the
+developer MCP server to that instance. See `dfcompanion --help` for all options.
+
 Install/update the Lua files in DFHack:
 
 ```powershell

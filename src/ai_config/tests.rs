@@ -109,6 +109,26 @@ fn test_repository() -> ConfigurationRepository {
 }
 
 #[test]
+fn should_reject_configuration_and_vault_changes_in_read_only_mode() {
+    let mut repository = test_repository();
+    let profile = create(&repository, "First");
+    let account_id = account_id(&repository, &profile);
+    repository
+        .save_account_api_key(&account_id, "original-key")
+        .unwrap();
+    repository.set_read_only();
+    assert!(repository.set_active(Some(&profile.id)).is_err());
+    assert!(repository
+        .save_account_api_key(&account_id, "replacement")
+        .is_err());
+    assert!(repository.forget_account_api_key(&account_id).is_err());
+    assert_eq!(
+        repository.vault.get(&account_id).unwrap().as_deref(),
+        Some("original-key")
+    );
+}
+
+#[test]
 fn should_isolate_credentials_between_in_memory_repositories() {
     let first = ConfigurationRepository::in_memory();
     let second = ConfigurationRepository::in_memory();

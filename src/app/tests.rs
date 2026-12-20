@@ -48,16 +48,48 @@ async fn should_display_tool_call_output_as_yaml_while_paused() {
 }
 
 pub(crate) fn new_for_test() -> Arc<CompanionApp> {
+    new_for_test_with_mode(false)
+}
+
+pub(crate) fn new_for_test_with_mode(read_only: bool) -> Arc<CompanionApp> {
     let history = NotificationHistory::new();
-    let configurations = ai_config::ConfigurationRepository::in_memory();
+    let mut configurations = ai_config::ConfigurationRepository::in_memory();
+    let mut settings = crate::settings::SettingsRepository::in_memory();
+    if read_only {
+        configurations.set_read_only();
+        settings.set_read_only();
+    }
     let knowledge =
         Arc::new(crate::knowledge::KnowledgeBase::load(None).expect("Invalid bundled knowledge"));
     CompanionApp::with_config_channels_and_knowledge(
         configurations,
         history,
         knowledge,
-        crate::settings::SettingsRepository::in_memory(),
+        settings,
+        read_only,
     )
+}
+
+#[tokio::test]
+async fn should_disable_automatic_turns_and_note_commands_in_read_only_mode() {
+    let app = new_for_test_with_mode(true);
+    app.event_turns.store(true, Ordering::Relaxed);
+    app.periodic_turns.store(true, Ordering::Relaxed);
+    assert!(!app.event_turns_enabled());
+    assert!(!app.periodic_turns_enabled());
+    run_chat_command(
+        &app,
+        chat_commands::ChatCommand::parse("/remember test").unwrap(),
+    )
+    .await;
+    assert!(app
+        .history
+        .subscribe_from(None)
+        .backlog
+        .iter()
+        .any(|(_, message)| message
+            .text
+            .contains("Notes cannot be saved in read-only mode.")));
 }
 
 pub(crate) fn load_fortress_for_test(app: &Arc<CompanionApp>, snapshot: LifecycleSnapshot) {
@@ -1320,7 +1352,7 @@ use tower::ServiceExt;
 #[tokio::test]
 async fn web_chat_input_is_enqueued_as_user_input() {
     let app = crate::app::tests::new_for_test();
-    let response = crate::web::router(app.clone())
+    let response = crate::web::router(app.clone(), 3000)
         .oneshot(
             HttpRequest::builder()
                 .method("POST")
@@ -1554,7 +1586,7 @@ async fn a_failed_turn_returns_its_inputs_to_pending() {
 #[tokio::test]
 async fn web_chat_rejects_cross_origin_request() {
     let app = crate::app::tests::new_for_test();
-    let response = crate::web::router(app.clone())
+    let response = crate::web::router(app.clone(), 3000)
         .oneshot(
             HttpRequest::builder()
                 .method("POST")
@@ -1575,7 +1607,7 @@ async fn web_chat_rejects_cross_origin_request() {
 #[tokio::test]
 async fn configuration_routes_reject_cross_origin_requests() {
     let app = crate::app::tests::new_for_test();
-    let router = crate::web::router(app.clone());
+    let router = crate::web::router(app.clone(), 3000);
     let settings_response = router
         .oneshot(
             HttpRequest::builder()
@@ -1599,7 +1631,7 @@ async fn configuration_routes_reject_cross_origin_requests() {
 #[tokio::test]
 async fn rollback_route_rejects_cross_origin_requests() {
     let app = crate::app::tests::new_for_test();
-    let router = crate::web::router(app.clone());
+    let router = crate::web::router(app.clone(), 3000);
     let response = router
         .oneshot(
             HttpRequest::builder()
@@ -1646,7 +1678,7 @@ async fn rollback_recovers_a_queued_request_then_rejects_the_same_target() {
 #[tokio::test]
 async fn configuration_api_supports_rename_and_delete() {
     let app = crate::app::tests::new_for_test();
-    let router = crate::web::router(app.clone());
+    let router = crate::web::router(app.clone(), 3000);
     let configurations = &app.ai.configurations;
     let create_body = |name: &str| {
         format!(
@@ -1703,7 +1735,7 @@ async fn configuration_api_supports_rename_and_delete() {
 #[tokio::test]
 async fn configuration_management_is_available_as_an_htmx_response() {
     let app = crate::app::tests::new_for_test();
-    let response = crate::web::router(app.clone())
+    let response = crate::web::router(app.clone(), 3000)
         .oneshot(
             HttpRequest::builder()
                 .uri("/ai-configurations")
@@ -1725,7 +1757,7 @@ async fn configuration_management_is_available_as_an_htmx_response() {
 #[tokio::test]
 async fn provider_catalog_route_returns_setup_presets_without_configuration_ids() {
     let app = crate::app::tests::new_for_test();
-    let response = crate::web::router(app.clone())
+    let response = crate::web::router(app.clone(), 3000)
         .oneshot(
             HttpRequest::builder()
                 .uri("/api/ai-providers")
@@ -1779,7 +1811,7 @@ async fn model_discovery_should_merge_live_models_into_form_suggestions() {
         .create_account("Local", genai::adapter::AdapterKind::OpenAI, &url)
         .unwrap();
 
-    let response = crate::web::router(app.clone())
+    let response = crate::web::router(app.clone(), 3000)
         .oneshot(
             HttpRequest::builder()
                 .method("POST")
@@ -2570,7 +2602,7 @@ async fn should_process_queued_lifecycle_changes_before_replaying_deferred_signa
 async fn automatic_turn_form_rejects_stale_fortress_session() {
     let app = crate::app::tests::new_for_test();
     for body in ["session_id=stale&event_turns=on", "session_id=stale"] {
-        let response = crate::web::router(app.clone())
+        let response = crate::web::router(app.clone(), 3000)
             .oneshot(
                 HttpRequest::builder()
                     .method("PUT")
@@ -2592,7 +2624,7 @@ async fn automatic_turn_form_rejects_stale_fortress_session() {
 #[tokio::test]
 async fn main_page_prevents_caching_and_offers_the_event_toggle() {
     let app = crate::app::tests::new_for_test();
-    let response = crate::web::router(app.clone())
+    let response = crate::web::router(app.clone(), 3000)
         .oneshot(
             HttpRequest::builder()
                 .uri("/")
@@ -2635,7 +2667,7 @@ async fn main_page_prevents_caching_and_offers_the_event_toggle() {
 async fn htmx_scripts_are_served() {
     let app = crate::app::tests::new_for_test();
     for path in ["/assets/htmx.min.js", "/assets/hx-sse.min.js"] {
-        let response = crate::web::router(app.clone())
+        let response = crate::web::router(app.clone(), 3000)
             .oneshot(
                 HttpRequest::builder()
                     .uri(path)
@@ -2658,7 +2690,7 @@ async fn should_not_expose_legacy_plugin_endpoints() {
         "/api/plugin/checkin",
         "/api/plugin/lifecycle",
     ] {
-        let response = crate::web::router(app.clone())
+        let response = crate::web::router(app.clone(), 3000)
             .oneshot(
                 HttpRequest::builder()
                     .method("POST")

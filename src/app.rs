@@ -265,6 +265,7 @@ pub struct CompanionApp {
     pub(crate) ai: ai::AiRuntime,
     pub(crate) settings: crate::settings::SettingsRepository,
     pub(crate) inspection: Arc<crate::inspection::Inspection>,
+    read_only: bool,
     /// The state of the AI conversation. All changes go through [`Self::dispatch`].
     session: Mutex<ChatSession>,
     /// Fortress-scoped next note ID. Rollback never restores this counter.
@@ -290,17 +291,29 @@ pub struct CompanionApp {
 
 impl CompanionApp {
     /// Load a companion application instance from the default configuration and the given research base.
-    pub fn load(research_base: Option<std::path::PathBuf>) -> Result<Arc<Self>, String> {
-        let configurations = ai_config::ConfigurationRepository::load_default()?;
-        let settings = crate::settings::SettingsRepository::load_default()?;
+    pub fn load(
+        research_base: Option<std::path::PathBuf>,
+        read_only: bool,
+    ) -> Result<Arc<Self>, String> {
+        let mut configurations = ai_config::ConfigurationRepository::load_default()?;
+        let mut settings = crate::settings::SettingsRepository::load_default()?;
+        if read_only {
+            configurations.set_read_only();
+            settings.set_read_only();
+        }
         // Build a fresh NotificationHistory for the loaded configuration.
         let history = NotificationHistory::new();
-        let knowledge = Arc::new(crate::knowledge::KnowledgeBase::load(research_base)?);
+        let knowledge = Arc::new(if read_only {
+            crate::knowledge::KnowledgeBase::load_read_only(research_base)?
+        } else {
+            crate::knowledge::KnowledgeBase::load(research_base)?
+        });
         Ok(Self::with_config_channels_and_knowledge(
             configurations,
             history,
             knowledge,
             settings,
+            read_only,
         ))
     }
 
@@ -309,6 +322,7 @@ impl CompanionApp {
         history: NotificationHistory,
         knowledge: Arc<crate::knowledge::KnowledgeBase>,
         settings: crate::settings::SettingsRepository,
+        read_only: bool,
     ) -> Arc<Self> {
         let (interactive_tx, interactive_rx) = mpsc::channel(EVENT_QUEUE_CAPACITY);
         let (queue_tx, queue_rx) = mpsc::channel(EVENT_QUEUE_CAPACITY);
@@ -316,8 +330,15 @@ impl CompanionApp {
         let event_queue = EventQueue::new(interactive_tx, queue_tx, lifecycle_tx);
         // `history` is passed in directly.
         let notifier = Notifier::new(history.clone());
+        if read_only {
+            notifier.notify(DisplayMessage::new(
+                DisplayMessageKind::Warning,
+                "Read-only mode: fortress and configuration changes are disabled. Chat and AI note changes are temporary; automatic announcement responses, periodic check-ins and telemetry are disabled.",
+            ));
+        }
         let lifecycle = watch::channel(LifecycleStatus::default()).0;
-        let game_state = GameState::new(notifier.clone(), lifecycle.subscribe());
+        let game_state =
+            GameState::new_with_mode(notifier.clone(), lifecycle.subscribe(), read_only);
         let ai = ai::AiRuntime::with_knowledge(configurations, game_state.clone(), knowledge);
         Arc::new(Self {
             queue_tx: event_queue.clone(),
@@ -329,6 +350,7 @@ impl CompanionApp {
             ai,
             settings,
             inspection: crate::inspection::Inspection::new(),
+            read_only,
             session: Mutex::new(ChatSession::new()),
             next_note_id: Mutex::new(Arc::new(AtomicU64::new(1))),
             lifecycle_generation: AtomicU64::new(0),
@@ -348,6 +370,10 @@ impl CompanionApp {
 
     pub fn notifier(&self) -> &Notifier {
         &self.notifier
+    }
+
+    pub(crate) fn is_read_only(&self) -> bool {
+        self.read_only
     }
 
     pub fn enable_tool_evidence(&self) {
@@ -897,6 +923,9 @@ impl CompanionApp {
             }
         }
 
+        if self.read_only {
+            return Ok(());
+        }
         let checkin = &signals.checkin;
         if let (Some(interval), Some(due)) = (checkin.interval, checkin.next_due) {
             if checkin.pending_tick.is_some() || signals.game_tick >= due {
@@ -1006,6 +1035,10 @@ impl CompanionApp {
                 self.history.truncate_from(from);
             }
             ChatEffect::PersistChatState(state) => {
+                if self.read_only {
+                    debug!("Chat state is temporary in read-only mode.");
+                    return;
+                }
                 let lifecycle = self.lifecycle.borrow();
                 let Some(session_id) = lifecycle
                     .session_id
@@ -1152,6 +1185,9 @@ impl CompanionApp {
         // another way to simulate AI blocking.
         debug!(%reason, "Pausing for AI block");
         let reason = reason.to_owned();
+        if self.read_only {
+            return Err("The fortress cannot be paused in read-only mode.".to_owned());
+        }
         if cfg!(test) {
             return Ok(false);
         }
@@ -1166,12 +1202,14 @@ impl CompanionApp {
     }
 
     fn event_turns_enabled(&self) -> bool {
-        self.event_turns.load(std::sync::atomic::Ordering::Relaxed)
+        !self.read_only && self.event_turns.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     fn periodic_turns_enabled(&self) -> bool {
-        self.periodic_turns
-            .load(std::sync::atomic::Ordering::Relaxed)
+        !self.read_only
+            && self
+                .periodic_turns
+                .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     fn apply_checkin_settings(
@@ -1887,6 +1925,7 @@ impl CompanionApp {
         let this = self.clone();
         let knowledge = self.ai.knowledge.clone();
         let query_session_id = session_id.clone();
+        let read_only = self.read_only;
         tokio::spawn(async move {
             let outcome = this
                 .game_state
@@ -1896,7 +1935,7 @@ impl CompanionApp {
                         let current_game_date = game.game_date()?;
                         let (state, needs_save) =
                             prepare_knowledge_baseline(saved, &current_game_date, &knowledge)?;
-                        if needs_save {
+                        if needs_save && !read_only {
                             game.save_chat_state(&query_session_id, &state.state)?;
                         }
                         Ok(Some(state))
@@ -2230,7 +2269,12 @@ async fn run_chat_command(
                 .notify(DisplayMessage::new(DisplayMessageKind::Diagnostic, text));
         }
         Ok(chat_commands::ChatCommand::Remember { text }) => {
-            if state.lifecycle.borrow().state != LifecycleState::MapLoaded {
+            if state.read_only {
+                state.notifier.notify(DisplayMessage::new(
+                    DisplayMessageKind::Warning,
+                    "Notes cannot be saved in read-only mode.",
+                ));
+            } else if state.lifecycle.borrow().state != LifecycleState::MapLoaded {
                 state.notifier.notify(DisplayMessage::new(
                     DisplayMessageKind::Warning,
                     "Notes can only be changed while a fortress is loaded.",
@@ -2249,7 +2293,12 @@ async fn run_chat_command(
             }
         }
         Ok(chat_commands::ChatCommand::Forget { id }) => {
-            if state.lifecycle.borrow().state != LifecycleState::MapLoaded {
+            if state.read_only {
+                state.notifier.notify(DisplayMessage::new(
+                    DisplayMessageKind::Warning,
+                    "Notes cannot be changed in read-only mode.",
+                ));
+            } else if state.lifecycle.borrow().state != LifecycleState::MapLoaded {
                 state.notifier.notify(DisplayMessage::new(
                     DisplayMessageKind::Warning,
                     "Notes can only be changed while a fortress is loaded.",

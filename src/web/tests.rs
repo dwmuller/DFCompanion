@@ -3,6 +3,92 @@ use crate::app::{ChatState, CompanionApp};
 use axum::body::to_bytes;
 use tower::ServiceExt;
 
+fn router(app: Arc<CompanionApp>) -> Router {
+    super::router(app, 3000)
+}
+
+#[tokio::test]
+async fn should_reject_focus_setting_changes_in_read_only_mode() {
+    let app = crate::app::tests::new_for_test_with_mode(true);
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/settings/chat-focus")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header("HX-Request", "true")
+                .body(Body::from("enabled=false"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert!(app.settings.chat_autofocus().unwrap());
+}
+
+#[tokio::test]
+async fn should_require_matching_origin_for_focus_setting_changes() {
+    let response = router(crate::app::tests::new_for_test())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/settings/chat-focus")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, "http://example.org")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("enabled=false"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn should_enforce_host_and_origin_on_selected_port() {
+    let service = super::router(crate::app::tests::new_for_test(), 3001);
+    for (host, origin, expected) in [
+        (
+            "127.0.0.1:3001",
+            "http://127.0.0.1:3001",
+            StatusCode::NO_CONTENT,
+        ),
+        (
+            "127.0.0.1:3001",
+            "http://127.0.0.1:3000",
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "127.0.0.1:3000",
+            "http://127.0.0.1:3000",
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            "localhost:3001",
+            "http://localhost:3001",
+            StatusCode::FORBIDDEN,
+        ),
+    ] {
+        let response = service
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri("/api/companion-pause")
+                    .header(header::HOST, host)
+                    .header(header::ORIGIN, origin)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("paused=true"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), expected, "{host} {origin}");
+    }
+}
+
 #[tokio::test]
 async fn should_share_chat_focus_preference_between_page_requests() {
     let app = crate::app::tests::new_for_test();

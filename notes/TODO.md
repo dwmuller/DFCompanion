@@ -9,9 +9,6 @@ improving maintainability or comprehension of the code. As other items get
 accepted and thought through, they may get broken down into items here to
 prepare underlying infrastructure.
 
-- Add a command line argument to choose the HTTP listening port.
-  - Helps with independent testing by user and coding AI.
-  - Provides a remedy for the rare port conflict on a user system.
 - ? Move global DFCompanion configuration to DFHack's `dfhack-config` using
   `dfhack.filesystem`. Consider migration, startup and editing without a
   running game, multiple DF installations, portability, and failure handling.

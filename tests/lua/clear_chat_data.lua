@@ -83,6 +83,10 @@ assert(first_save.persona_id == 'updated' and first_save.checkin.interval == 120
     and writes == 1 and persona_raw == legacy_persona and checkin_raw == legacy_checkin)
 settings_raw = nil
 local before_migration = writes
+local readonly_settings = lifecycle.load_settings(persona_session, true)
+assert(readonly_settings.persona_id == 'persona-123' and writes == before_migration)
+local readonly_snapshot = json.decode(lifecycle.lifecycle_state(true))
+assert(readonly_snapshot.fortress_persona_id == 'persona-123' and writes == before_migration)
 local migrated = lifecycle.load_settings(persona_session)
 assert(migrated.persona_id == 'persona-123' and migrated.checkin.interval == 1200)
 assert(writes == before_migration + 1 and persona_raw == legacy_persona

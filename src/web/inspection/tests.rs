@@ -2,6 +2,10 @@ use super::*;
 use axum::body::to_bytes;
 use tower::ServiceExt;
 
+fn router(app: Arc<CompanionApp>) -> Router {
+    crate::web::router(app, 3000)
+}
+
 async fn send(app: Arc<CompanionApp>, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
     let request = Request::builder()
         .method(if body.is_some() { "POST" } else { "GET" })

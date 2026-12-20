@@ -38,7 +38,9 @@ use crate::{
     web::templates::{render_configuration_form_error, ConfigurationListItem, RenderError},
 };
 
+#[cfg(test)]
 const HTTP_ORIGIN: &str = "http://127.0.0.1:3000";
+#[cfg(test)]
 const HTTP_HOST: &str = "127.0.0.1:3000";
 
 #[derive(Deserialize)]
@@ -156,7 +158,8 @@ pub fn with_request_tracing(router: Router) -> Router {
     )
 }
 
-pub fn router(app: Arc<CompanionApp>) -> Router {
+/// Builds the local-only HTTP router for the listener's selected port.
+pub fn router(app: Arc<CompanionApp>, port: u16) -> Router {
     Router::new()
         .nest(
             "/api/inspect",
@@ -268,7 +271,10 @@ pub fn router(app: Arc<CompanionApp>) -> Router {
         .route("/assets/htmx.min.js", get(htmx_script))
         .route("/assets/ai-configurations.js", get(configuration_script))
         .route("/assets/style.css", get(stylesheet))
-        .layer(middleware::from_fn(validate_local_request))
+        .layer(middleware::from_fn_with_state(
+            format!("127.0.0.1:{port}"),
+            validate_local_request,
+        ))
         .with_state(app)
 }
 
@@ -342,6 +348,9 @@ async fn save_chat_focus(
     headers: HeaderMap,
     Form(form): Form<ChatFocusForm>,
 ) -> Response {
+    if let Err(status) = validate_local_origin(&headers) {
+        return (status, "Request origin not allowed.").into_response();
+    }
     match app.settings.set_chat_autofocus(form.enabled) {
         Ok(()) if !is_htmx_request(&headers) => Redirect::to("/").into_response(),
         Ok(()) => Html(format!(
@@ -351,7 +360,11 @@ async fn save_chat_focus(
         .into_response(),
         Err(error) => {
             eprintln!("Could not save chat focus setting: {error}");
-            (StatusCode::INTERNAL_SERVER_ERROR, "Could not save the chat focus setting. Your previous setting is still active.").into_response()
+            if app.is_read_only() {
+                (StatusCode::FORBIDDEN, "The chat focus setting cannot be changed in read-only mode.").into_response()
+            } else {
+                (StatusCode::INTERNAL_SERVER_ERROR, "Could not save the chat focus setting. Your previous setting is still active.").into_response()
+            }
         }
     }
 }
@@ -2040,12 +2053,16 @@ fn rollback_floor_stream(
     )
 }
 
-async fn validate_local_request(request: Request<Body>, next: Next) -> Response {
+async fn validate_local_request(
+    State(expected_host): State<String>,
+    request: Request<Body>,
+    next: Next,
+) -> Response {
     let host = request
         .headers()
         .get(header::HOST)
         .and_then(|value| value.to_str().ok());
-    if host != Some(HTTP_HOST) {
+    if host != Some(expected_host.as_str()) {
         eprintln!("Host not allowed: {:?}", host);
         return (StatusCode::FORBIDDEN, "Host not allowed.").into_response();
     }
@@ -2078,7 +2095,11 @@ fn validate_local_origin(headers: &HeaderMap) -> Result<(), StatusCode> {
         .and_then(|value| value.to_str().ok())
         .ok_or(StatusCode::FORBIDDEN)?;
 
-    if origin != HTTP_ORIGIN {
+    let host = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .ok_or(StatusCode::FORBIDDEN)?;
+    if origin.strip_prefix("http://") != Some(host) {
         return Err(StatusCode::FORBIDDEN);
     }
     Ok(())

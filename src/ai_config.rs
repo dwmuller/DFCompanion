@@ -487,6 +487,7 @@ pub struct ConfigurationRepository {
     path: Option<PathBuf>,
     configurations: RwLock<ConfigurationFile>,
     vault: Box<dyn CredentialVault>,
+    read_only: bool,
 }
 
 trait CredentialVault: Send + Sync {
@@ -541,6 +542,7 @@ impl ConfigurationRepository {
             path: None,
             configurations: RwLock::new(ConfigurationFile::default()),
             vault: default_vault(),
+            read_only: false,
         }
     }
 
@@ -573,7 +575,12 @@ impl ConfigurationRepository {
             path: Some(path),
             configurations: RwLock::new(configurations),
             vault: default_vault(),
+            read_only: false,
         })
+    }
+
+    pub(crate) fn set_read_only(&mut self) {
+        self.read_only = true;
     }
 
     pub fn list(&self) -> Result<(Vec<AiConfiguration>, Option<String>), String> {
@@ -1223,6 +1230,9 @@ impl ConfigurationRepository {
     }
 
     fn write(&self) -> Result<RwLockWriteGuard<'_, ConfigurationFile>, String> {
+        if self.read_only {
+            return Err("AI configuration cannot be changed in read-only mode.".to_owned());
+        }
         self.configurations
             .write()
             .map_err(|_| "AI configurations are unavailable.".to_owned())

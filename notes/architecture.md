@@ -74,10 +74,22 @@ The larger chat state remains separate under `dfcompanion/chat`.
 
 ## Major components
 
-DFCompanion runs as a single asynchronous process with an embedded HTTP service,
-a companion worker, and a game-state poller. The service binds to
-`127.0.0.1:3000`, serves the HTMX-based UI and accepts user input. The passive
-DFHack bridge does not initiate connections.
+Each DFCompanion instance runs as an asynchronous process with an embedded HTTP
+service, a companion worker, and a game-state poller. The service binds to
+`127.0.0.1` on the selected port (3000 by default), serves the HTMX-based UI and
+accepts user input. Host and Origin checks use that port. The passive DFHack
+bridge does not initiate connections.
+
+An exclusive file lock in the local configuration directory limits cooperating
+versions to one writable process. Read-only instances do not take the lock:
+they reject fortress, configuration, credential and preference writes, suppress
+chat persistence, game pauses, automatic announcement responses, periodic
+check-ins and telemetry, and keep chat and AI notebook changes in memory only.
+They load configuration at startup rather
+than synchronizing changes from the writable process. Their separate Lua
+lifecycle and polling endpoints read legacy settings without migrating them;
+the updated bridge must be loaded in DFHack. Older Companion versions do not
+honor the lock and must be stopped before relying on this safeguard.
 
 `CompanionApp` owns the shared application state and event ingress. Player
 messages and game signals use separate bounded FIFO queues (capacity 50 each),

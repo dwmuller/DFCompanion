@@ -25,6 +25,26 @@ Browsers may retain session storage when restoring a closed tab.
 
 DFCompanion and DFHack accept connections from localhost only; there is no shared secret.
 
+### Running multiple instances
+
+Run `dfcompanion --help` for all command-line options. The default web port is
+3000; use `--port 3001` to choose another port on `127.0.0.1`. To run a second
+instance alongside your normal one, start it with `--read-only --port 3001` and
+open <http://127.0.0.1:3001/>.
+
+Only one writable instance can run at a time. Restart any instance built before
+this safeguard before relying on it, since older versions do not take the
+writer lock. Read-only instances cannot change fortress settings, configuration,
+credentials or UI preferences, or pause the game. Their chat and AI notebook
+changes are temporary; automatic announcement responses, periodic check-ins
+and disk telemetry are disabled. Startup orientation and AI calls you initiate
+can still use provider quota. `--capture-ai-failures` and
+`--trace-to-file` cannot be combined with `--read-only`. Configuration is loaded
+when each instance starts, so restart an instance to see changes made elsewhere.
+If `--research` is also used, its `articles` directory must already exist.
+Read-only game access requires the matching updated Lua bridge to be installed
+and reloaded in DFHack.
+
 ## Using the DFHack script
 
 DFCompanion loads the bridge automatically and polls DFHack for game state,

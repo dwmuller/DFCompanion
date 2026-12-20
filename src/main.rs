@@ -1,7 +1,8 @@
 use std::{
     ffi::OsString,
-    fs::File,
-    net::SocketAddr,
+    fs::{self, File, OpenOptions},
+    net::{Ipv4Addr, SocketAddr},
+    num::NonZeroU16,
     path::{Path, PathBuf},
     sync::Mutex,
 };
@@ -30,13 +31,50 @@ struct Options {
     capture_ai_failures: bool,
     capture_tool_evidence: bool,
     start_paused: bool,
+    read_only: bool,
+    port: Option<NonZeroU16>,
+    help: bool,
 }
+
+const HELP: &str = "\
+Usage: dfcompanion [OPTIONS]
+
+  --port <PORT>             HTTP port on 127.0.0.1 (default: 3000)
+  --read-only               Do not save fortress or configuration changes; disable telemetry
+  --start-paused            Start with AI processing paused
+  --research <DIRECTORY>    Load and watch articles (read-only requires existing articles directory)
+  --no-telemetry            Disable disk telemetry
+  --capture-ai-failures     Save diagnostic AI failure captures (not with --read-only)
+  --capture-tool-evidence   Retain bounded tool evidence in memory
+  --trace-http              Enable HTTP request tracing
+  --trace-to-conversation   Show tracing in the conversation
+  --trace-to-file <PATH>    Overwrite a trace file (not with --read-only)
+  --help                    Show this help
+";
 
 fn parse_options(args: impl IntoIterator<Item = OsString>) -> anyhow::Result<Options> {
     let mut options = Options::default();
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
-        if arg == "--trace-http" {
+        if arg == "--help" {
+            options.help = true;
+        } else if arg == "--read-only" {
+            options.read_only = true;
+        } else if arg == "--port" {
+            if options.port.is_some() {
+                return Err(anyhow!("--port may only be specified once"));
+            }
+            let value = args
+                .next()
+                .ok_or_else(|| anyhow!("--port requires a number from 1 to 65535"))?;
+            options.port = Some(
+                value
+                    .to_str()
+                    .ok_or_else(|| anyhow!("--port requires a number from 1 to 65535"))?
+                    .parse::<NonZeroU16>()
+                    .map_err(|_| anyhow!("--port requires a number from 1 to 65535"))?,
+            );
+        } else if arg == "--trace-http" {
             options.http_tracing = true;
         } else if arg == "--start-paused" {
             options.start_paused = true;
@@ -70,7 +108,36 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> anyhow::Result<Opt
             return Err(anyhow!("Invalid argument: {}", arg.to_string_lossy()));
         }
     }
+    if options.read_only && options.capture_ai_failures {
+        return Err(anyhow!(
+            "--capture-ai-failures cannot be used with --read-only"
+        ));
+    }
+    if options.read_only && options.trace_file.is_some() {
+        return Err(anyhow!("--trace-to-file cannot be used with --read-only"));
+    }
     Ok(options)
+}
+
+fn acquire_writer_lock() -> anyhow::Result<File> {
+    let directory = dfcompanion::ai_config::project_dir()
+        .config_local_dir()
+        .to_owned();
+    fs::create_dir_all(&directory).context("Could not create the configuration directory")?;
+    acquire_writer_lock_at(&directory.join("writer.lock"))
+}
+
+fn acquire_writer_lock_at(path: &Path) -> anyhow::Result<File> {
+    let lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .context("Could not open the writer lock")?;
+    lock.try_lock()
+        .context("Another writable DFCompanion instance may be running")?;
+    Ok(lock)
 }
 
 fn open_trace_file(path: &Path) -> anyhow::Result<File> {
@@ -118,16 +185,28 @@ where
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     let options = parse_options(std::env::args_os().skip(1))?;
+    if options.help {
+        print!("{HELP}");
+        return Ok(());
+    }
+    let _writer_lock = if options.read_only {
+        None
+    } else {
+        Some(acquire_writer_lock()?)
+    };
     if options.capture_ai_failures {
         dfcompanion::diagnostics::enable_ai_failure_captures();
     }
-    let http_address: SocketAddr = "127.0.0.1:3000".parse()?;
-    // Reserve the single-instance endpoint before opening/pruning telemetry files.
+    let http_address = SocketAddr::from((
+        Ipv4Addr::LOCALHOST,
+        options.port.map_or(3000, NonZeroU16::get),
+    ));
     let http_listener = TcpListener::bind(http_address)
         .await
         .with_context(|| format!("Could not bind the localhost HTTP listener at {http_address}"))?;
 
-    let app = CompanionApp::load(options.research).map_err(std::io::Error::other)?;
+    let app =
+        CompanionApp::load(options.research, options.read_only).map_err(std::io::Error::other)?;
     if options.capture_tool_evidence {
         app.enable_tool_evidence();
     }
@@ -152,7 +231,7 @@ async fn main() -> anyhow::Result<()> {
         eprintln!("{message}");
         notifier.notify(DisplayMessage::new(DisplayMessageKind::Warning, message));
     });
-    let (telemetry_layer, _telemetry_guard) = if options.no_telemetry {
+    let (telemetry_layer, _telemetry_guard) = if options.no_telemetry || options.read_only {
         (None, None)
     } else {
         let directory = dfcompanion::ai_config::project_dir()
@@ -183,9 +262,9 @@ async fn main() -> anyhow::Result<()> {
     let lifecycle_poller = tokio::spawn(app.clone().run_lifecycle_poller());
     let knowledge_watcher = tokio::spawn(app.clone().run_knowledge_watcher());
     let http_service = if options.http_tracing {
-        web::with_request_tracing(web::router(app.clone()))
+        web::with_request_tracing(web::router(app.clone(), http_address.port()))
     } else {
-        web::router(app.clone())
+        web::router(app.clone(), http_address.port())
     };
     let http_server = axum::serve(http_listener, http_service);
 
@@ -268,8 +347,61 @@ mod tests {
                 capture_ai_failures: false,
                 capture_tool_evidence: false,
                 start_paused: false,
+                read_only: false,
+                port: None,
+                help: false,
             }
         );
+    }
+
+    #[test]
+    fn should_parse_read_only_and_nondefault_port() {
+        let options = parse_options(
+            ["--read-only", "--port", "3001"]
+                .into_iter()
+                .map(OsString::from),
+        )
+        .unwrap();
+        assert!(options.read_only);
+        assert_eq!(options.port.unwrap().get(), 3001);
+    }
+
+    #[test]
+    fn should_accept_port_boundaries_and_help() {
+        for port in ["1", "65535"] {
+            let options =
+                parse_options(["--port", port, "--help"].into_iter().map(OsString::from)).unwrap();
+            assert!(options.help);
+            assert_eq!(options.port.unwrap().get().to_string(), port);
+        }
+    }
+
+    #[test]
+    fn should_reject_invalid_ports_and_conflicting_read_only_options() {
+        for args in [
+            vec!["--port"],
+            vec!["--port", "0"],
+            vec!["--port", "65536"],
+            vec!["--port", "abc"],
+            vec!["--port", "1", "--port", "2"],
+            vec!["--read-only", "--capture-ai-failures"],
+            vec!["--capture-ai-failures", "--read-only"],
+            vec!["--read-only", "--trace-to-file", "trace.log"],
+            vec!["--trace-to-file", "trace.log", "--read-only"],
+        ] {
+            assert!(parse_options(args.into_iter().map(OsString::from)).is_err());
+        }
+    }
+
+    #[test]
+    fn should_allow_only_one_writer_and_release_lock_on_drop() {
+        let path =
+            std::env::temp_dir().join(format!("dfcompanion-writer-{}.lock", rand::random::<u64>()));
+        let lock = acquire_writer_lock_at(&path).unwrap();
+        assert!(acquire_writer_lock_at(&path).is_err());
+        drop(lock);
+        drop(acquire_writer_lock_at(&path).unwrap());
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

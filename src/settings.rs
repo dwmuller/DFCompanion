@@ -26,6 +26,7 @@ impl Default for Settings {
 pub(crate) struct SettingsRepository {
     path: Option<PathBuf>,
     settings: Mutex<Settings>,
+    read_only: bool,
 }
 
 impl SettingsRepository {
@@ -47,6 +48,7 @@ impl SettingsRepository {
         Ok(Self {
             path: Some(path),
             settings: Mutex::new(settings),
+            read_only: false,
         })
     }
 
@@ -55,7 +57,12 @@ impl SettingsRepository {
         Self {
             path: None,
             settings: Mutex::new(Settings::default()),
+            read_only: false,
         }
+    }
+
+    pub(crate) fn set_read_only(&mut self) {
+        self.read_only = true;
     }
 
     pub(crate) fn chat_autofocus(&self) -> Result<bool, String> {
@@ -66,6 +73,9 @@ impl SettingsRepository {
     }
 
     pub(crate) fn set_chat_autofocus(&self, enabled: bool) -> Result<(), String> {
+        if self.read_only {
+            return Err("Settings cannot be changed in read-only mode.".to_owned());
+        }
         let mut current = self
             .settings
             .lock()
@@ -122,9 +132,18 @@ mod tests {
         let settings = SettingsRepository {
             path: Some(path.join("settings.json")),
             settings: Mutex::new(Settings::default()),
+            read_only: false,
         };
         assert!(settings.set_chat_autofocus(false).is_err());
         assert!(settings.chat_autofocus().unwrap());
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn should_reject_focus_changes_in_read_only_mode() {
+        let mut settings = SettingsRepository::in_memory();
+        settings.set_read_only();
+        assert!(settings.set_chat_autofocus(false).is_err());
+        assert!(settings.chat_autofocus().unwrap());
     }
 }

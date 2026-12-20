@@ -3,6 +3,24 @@ use crate::notifications::NotificationHistory;
 use super::*;
 
 #[test]
+fn should_reject_all_fortress_writes_before_connecting_in_read_only_mode() {
+    let history = NotificationHistory::new();
+    let lifecycle = watch::channel(LifecycleStatus::default()).1;
+    let game = GameState::new_with_mode(Notifier::new(history), lifecycle, true);
+    assert!(game
+        .save_fortress_settings("session", "", false, false)
+        .is_err());
+    assert!(game.set_checkin_event_turns("session", true).is_err());
+    assert!(game.set_checkin_interval("session", Some(1200)).is_err());
+    assert!(game
+        .advance_checkin("session", 1, 1200, None, 2400)
+        .is_err());
+    assert!(game.save_settings("session", None).is_err());
+    assert!(game.save_chat_state("session", "{}").is_err());
+    assert!(game.pause_for_ai_block("blocked").is_err());
+}
+
+#[test]
 fn should_accept_an_empty_signal_page_after_the_cursor() {
     let signals: PolledSignals = serde_json::from_value(serde_json::json!({
         "ids": [], "has_more": false, "retention_gap": false,

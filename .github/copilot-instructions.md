@@ -31,6 +31,25 @@ UI), and with the game through Lua RPC and plugin scripts.
 - HTTP client tools for testing the web interface.
 - Git for version control and collaboration.
 
+### Agent test instances
+
+- For parallel testing, launch an agent-owned instance with
+  `--read-only --start-paused --port <unused-port>`. Verify readiness and stop
+  only that instance when finished.
+- Keep the user's playtest executable in a separate build directory. Different
+  ports do not prevent executable-file locks.
+- Read-only mode protects saved state, not provider quota. Do not resume AI
+  processing or submit provider requests without authorization.
+- Test persistence and settings mutations separately in a writable instance,
+  with approval. Read-only chat and notebook changes are temporary.
+- Point the developer MCP server at the intended instance using
+  `-CompanionPort`. Do not mix its runtime observations with another instance's
+  telemetry; read-only instances produce no disk telemetry.
+- Lua installation and reloading affect the shared game, even when the
+  Companion is read-only. Obtain approval first.
+- A writer-lock conflict means use read-only mode or coordinate shutdown, not
+  delete the lock file.
+
 ### On-demand Companion review ("eavesdrop")
 
 - When asked to eavesdrop or review recent Companion behavior, use the

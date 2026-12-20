@@ -40,6 +40,18 @@ fn should_create_only_articles_directory_when_research_base_does_not_exist() {
 }
 
 #[test]
+fn should_not_create_research_directory_in_read_only_mode() {
+    let path = directory();
+    assert!(KnowledgeBase::load_read_only(Some(path.clone())).is_err());
+    assert!(!path.exists());
+    fs::create_dir_all(path.join("articles")).unwrap();
+    assert!(KnowledgeBase::load_read_only(Some(path.clone()))
+        .unwrap()
+        .live_loading_enabled());
+    fs::remove_dir_all(path).unwrap();
+}
+
+#[test]
 fn should_parse_markdown_metadata_and_body() {
     let value = article();
     assert_eq!(

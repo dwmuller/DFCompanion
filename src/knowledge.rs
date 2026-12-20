@@ -319,18 +319,28 @@ struct LoadedArticles {
 impl KnowledgeBase {
     /// Loads bundled articles and, when enabled, the base's articles directory.
     pub fn load(base: Option<PathBuf>) -> Result<Self, String> {
+        Self::load_with_mode(base, false)
+    }
+
+    pub(crate) fn load_read_only(base: Option<PathBuf>) -> Result<Self, String> {
+        Self::load_with_mode(base, true)
+    }
+
+    fn load_with_mode(base: Option<PathBuf>, read_only: bool) -> Result<Self, String> {
         let directory = base.map(|path| path.join("articles"));
         let bundled = BUNDLED
             .iter()
             .map(|(name, text)| Article::from_markdown(Path::new(name), text))
             .collect::<Result<Vec<_>, _>>()?;
-        if let Some(path) = &directory {
-            fs::create_dir_all(path).map_err(|error| {
-                format!(
-                    "Could not create knowledge directory {}: {error}",
-                    path.display()
-                )
-            })?;
+        if !read_only {
+            if let Some(path) = &directory {
+                fs::create_dir_all(path).map_err(|error| {
+                    format!(
+                        "Could not create knowledge directory {}: {error}",
+                        path.display()
+                    )
+                })?;
+            }
         }
         let base = Self {
             bundled,

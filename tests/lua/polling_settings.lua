@@ -64,6 +64,12 @@ env = {
 }
 local facade = load_with_env(facade_path, env)
 local session = assert(lifecycle.current_session())
+data['dfcompanion/persona'] = '{"version":1,"persona_id":"legacy"}'
+local before_readonly = writes
+assert(json.decode(facade.lifecycle_state_read_only()).fortress_persona_id == 'legacy')
+assert(json.decode(facade.poll_signals_read_only(session, '4')).ids[1] == 5)
+assert(writes == before_readonly and data['dfcompanion/settings'] == nil)
+data['dfcompanion/persona'] = nil
 assert(not pcall(facade.save_settings, 'stale', 'persona', 'true', 'true'))
 assert(not pcall(facade.set_checkin_interval, session, '0'))
 local initial_writes = writes
