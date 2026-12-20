@@ -9,14 +9,6 @@ improving maintainability or comprehension of the code. As other items get
 accepted and thought through, they may get broken down into items here to
 prepare underlying infrastructure.
 
-- Investigate a passive DFHack bridge with Companion-initiated RPC polling
-  instead of synchronous plugin HTTP delivery. Consider bounded,
-  session-guarded announcement queries using the game's retained reports,
-  with explicit retention-gap handling and backpressure; check-ins need their
-  own pending/acknowledgment handling. Preserve fortress-session isolation.
-  Avoid pausing the game merely because the Companion is absent or not
-  responding. Decide startup catch-up, polling cadence and failure behavior
-  before implementation.
 - Move global DFCompanion configuration to DFHack's `dfhack-config` using
   `dfhack.filesystem`. Consider migration, startup and editing without a
   running game, multiple DF installations, portability, and failure handling.

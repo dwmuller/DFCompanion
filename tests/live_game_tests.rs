@@ -126,69 +126,6 @@ fn should_retrieve_strange_mood_details_when_names_contain_df_encoded_text() {
     }
 }
 
-#[tokio::test]
-#[ignore = "requires a running game"]
-async fn should_resynchronize_http_when_the_fortress_session_differs() {
-    use axum::{body::Body, http::Request, http::StatusCode};
-    use dfcompanion::app::CompanionApp;
-    use dfcompanion::game_state::{GameState, LifecycleStatus};
-    use tower::ServiceExt;
-
-    let lifecycle = tokio::sync::watch::channel(LifecycleStatus::default()).1;
-    let game = GameState::new(Notifier::new(NotificationHistory::new()), lifecycle);
-    let snapshot = game
-        .run(|game| game.query_lifecycle())
-        .await
-        .expect("Could not query the fortress");
-    let session_id = snapshot.session_id.expect("No fortress session is loaded");
-    let stale_session = if session_id == "a" { "b" } else { "a" };
-
-    let app = CompanionApp::load(None).unwrap();
-    app.update_lifecycle(
-        true,
-        true,
-        Some(snapshot.fortress_name),
-        Some(stale_session.to_owned()),
-    );
-    let mut lifecycle = app.subscribe_lifecycle();
-    let worker = tokio::spawn(app.clone().run_companion_worker());
-    let request = || {
-        Request::builder()
-            .method("POST")
-            .uri("/api/plugin/events")
-            .header("host", "127.0.0.1:3000")
-            .header("content-type", "application/json")
-            .header("x-dfcompanion-session", &session_id)
-            .body(Body::from(
-                r#"{"date":"254-07-05:0","category":"test","text":"Session test"}"#,
-            ))
-            .unwrap()
-    };
-
-    let response = dfcompanion::web::router(app.clone())
-        .oneshot(request())
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::CONFLICT);
-    tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        loop {
-            if lifecycle.borrow_and_update().session_id.as_deref() == Some(&session_id) {
-                break;
-            }
-            lifecycle.changed().await.unwrap();
-        }
-    })
-    .await
-    .expect("Fortress session was not resynchronized");
-    let response = dfcompanion::web::router(app)
-        .oneshot(request())
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(response.headers()["x-dfcompanion-session"], session_id);
-    worker.abort();
-}
-
 #[test]
 #[ignore = "requires a running game"]
 fn creature_raws() {

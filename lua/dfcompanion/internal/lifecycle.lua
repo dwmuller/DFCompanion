@@ -400,7 +400,6 @@ return {
     take_ai_block_pause_reason = take_ai_block_pause_reason,
     z_offset = z_offset,
     game_date = game_date,
-    fortress_name = fortress_name,
     load_chat_state = load_chat_state,
     save_chat_state = save_chat_state,
     load_settings = load_settings,

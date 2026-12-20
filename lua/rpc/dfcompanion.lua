@@ -18,10 +18,8 @@ local modules = {
 local exports = {
     pause_for_ai_block = modules.lifecycle,
     check_session = modules.lifecycle,
-    take_ai_block_pause_reason = modules.lifecycle,
     z_offset = modules.lifecycle,
     game_date = modules.lifecycle,
-    fortress_name = modules.lifecycle,
     load_chat_state = modules.lifecycle,
     save_chat_state = modules.lifecycle,
     lifecycle_state = modules.lifecycle,
@@ -32,8 +30,6 @@ local exports = {
     labor_coverage = modules.work,
     list_work_orders = modules.work,
     get_reaction = modules.work,
-    report_entry = modules.reports,
-    recent_reports = modules.reports,
     next_urgent_announcements = modules.reports,
     next_mundane_announcements = modules.reports,
     recent_announcements = modules.reports,
@@ -63,12 +59,9 @@ local session_exempt = {
     -- These check the session themselves.
     load_chat_state = true,
     save_chat_state = true,
-    -- Used in-process by the plugin, not by DFC over RPC.
+    -- Calls which don't require an active fortress session.
     game_date = true,
-    fortress_name = true,
     z_offset = true,
-    report_entry = true,
-    take_ai_block_pause_reason = true,
 }
 
 for name, module in pairs(exports) do
@@ -90,11 +83,6 @@ end
 function lifecycle_state()
     reqscript('dfcompanion')
     return modules.lifecycle.lifecycle_state()
-end
-
-function latest_urgent_announcement_id(expected_session)
-    modules.lifecycle.require_session(expected_session)
-    return modules.reports.latest_urgent_announcement_id()
 end
 
 function poll_signals(expected_session, since_id)
@@ -140,11 +128,6 @@ function advance_checkin(expected_session, revision, previous_due, previous_pend
     state.pending_date = nil
     modules.lifecycle.save_settings(expected_session, nil, state)
     return 'true'
-end
-
-function load_settings(expected_session)
-    modules.lifecycle.require_session(expected_session)
-    return require('json').encode(modules.lifecycle.load_settings(expected_session), {pretty = false})
 end
 
 local function encode_checkin(state)

@@ -7,7 +7,7 @@ APIs and for which you have an API key.
 
 ## Getting started
 
-The current Lua event prototype has been tested with Dwarf Fortress 53.16 and DFHack 53.16-r2 on Windows. You need a local DFHack installation and a DFCompanion build. See [BUILDING.md](./BUILDING.md) for developer setup and instructions to build and install the Lua script.
+The Lua bridge targets Dwarf Fortress 53.16 and DFHack 53.16-r2 on Windows. You need a local DFHack installation and a DFCompanion build. See [BUILDING.md](./BUILDING.md) for developer setup and instructions to build and install the Lua script.
 
 1. Start DFCompanion. The local web app is at <http://127.0.0.1:3000/>.
 2. Start Dwarf Fortress with DFHack and load a fortress. DFCompanion loads the plugin while polling DFHack; use **Help → DFHack connection** for status and troubleshooting.

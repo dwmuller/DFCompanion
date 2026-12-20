@@ -1,5 +1,5 @@
 use std::sync::{
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicU64, Ordering},
     Arc, Mutex,
 };
 use std::time::Duration;
@@ -23,8 +23,7 @@ pub(crate) use crate::chat_session::ChatState;
 
 const EVENT_QUEUE_CAPACITY: usize = 50;
 const INTERACTIVE_BURST_LIMIT: usize = 8;
-/// How often to re-check the game's loading state when no state-change push
-/// arrives, so the state stays current even if the companion starts mid-game.
+/// How often to check the game's state and signals.
 const LIFECYCLE_POLL_INTERVAL: Duration = Duration::from_secs(2);
 const CHAT_RESTORE_RETRY_INTERVAL: Duration = Duration::from_secs(5);
 const KNOWLEDGE_REPORT_ARTICLES: usize = 2;
@@ -271,7 +270,6 @@ pub struct CompanionApp {
     next_note_id: Mutex<Arc<AtomicU64>>,
     /// Distinguishes restore completions from later fortress activations.
     lifecycle_generation: AtomicU64,
-    lifecycle_resync_in_flight: AtomicBool,
     /// Whether urgent announcements and knowledge updates can start a turn. Off by
     /// default because automatic turns spend tokens without the player asking.
     event_turns: std::sync::atomic::AtomicBool,
@@ -285,8 +283,7 @@ pub struct CompanionApp {
     rollback_floor: watch::Sender<Option<NotificationId>>,
     knowledge_problem: Mutex<Option<String>>,
     knowledge_changed: watch::Sender<()>,
-    /// How far the game has loaded, kept current by the Lua push and the
-    /// lifecycle poller. Read by tools to gate fort queries.
+    /// How far the game has loaded, kept current by the lifecycle poller.
     lifecycle: watch::Sender<LifecycleStatus>,
 }
 
@@ -330,7 +327,6 @@ impl CompanionApp {
             session: Mutex::new(ChatSession::new()),
             next_note_id: Mutex::new(Arc::new(AtomicU64::new(1))),
             lifecycle_generation: AtomicU64::new(0),
-            lifecycle_resync_in_flight: AtomicBool::new(false),
             event_turns: Default::default(),
             periodic_turns: Default::default(),
             checkin_settings: watch::channel(None).0,
@@ -463,7 +459,7 @@ impl CompanionApp {
         self.queue_tx.try_send_normal(ExternalEvent::Orient)
     }
 
-    pub(crate) fn observe_lifecycle(&self, snapshot: LifecycleSnapshot) -> Result<(), String> {
+    fn observe_lifecycle(&self, snapshot: LifecycleSnapshot) -> Result<(), String> {
         self.queue_tx
             .try_send_lifecycle(LifecycleEvent::Snapshot(snapshot))
     }
@@ -473,11 +469,7 @@ impl CompanionApp {
             .try_send_lifecycle(LifecycleEvent::Unreachable)
     }
 
-    pub(crate) fn submit_urgent_announcement(
-        &self,
-        session_id: &str,
-        id: i64,
-    ) -> Result<(), String> {
+    fn submit_urgent_announcement(&self, session_id: &str, id: i64) -> Result<(), String> {
         let lifecycle = self.lifecycle.borrow();
         if lifecycle.state != LifecycleState::MapLoaded
             || lifecycle.session_id.as_deref() != Some(session_id)
@@ -492,7 +484,7 @@ impl CompanionApp {
             })
     }
 
-    pub(crate) fn submit_checkin(
+    fn submit_checkin(
         &self,
         session_id: &str,
         revision: u32,
@@ -620,7 +612,8 @@ impl CompanionApp {
 
     /// Records the game's loading state from a boolean reading, notifying the
     /// player when the state actually changes.
-    pub fn update_lifecycle(
+    #[cfg(test)]
+    pub(crate) fn update_lifecycle(
         &self,
         world_loaded: bool,
         map_loaded: bool,
@@ -940,26 +933,6 @@ impl CompanionApp {
             }
         }
         Ok(())
-    }
-
-    /// Reconcile a mismatched plugin session after the HTTP response is sent.
-    pub(crate) fn request_lifecycle_resync(self: &Arc<Self>) {
-        if self.lifecycle_resync_in_flight.swap(true, Ordering::AcqRel) {
-            return;
-        }
-        let this = self.clone();
-        tokio::spawn(async move {
-            match this.game_state.run(|game| game.query_lifecycle()).await {
-                Ok(snapshot) => {
-                    if let Err(error) = this.observe_lifecycle(snapshot) {
-                        tracing::warn!(error = %error, "Could not report resynchronized lifecycle");
-                    }
-                }
-                Err(error) => tracing::warn!(error = %error, "Could not resynchronize lifecycle"),
-            }
-            this.lifecycle_resync_in_flight
-                .store(false, Ordering::Release);
-        });
     }
 
     /// What the session needs to know about the world to handle an event.
@@ -1381,7 +1354,7 @@ impl CompanionApp {
     /// Processes the queue by turning its items into session events and firing
     /// the session's work. The session decides when the AI gets a turn: right
     /// away for player input or urgent announcements (if event turns are on),
-    /// and on plugin-scheduled game-time check-ins (if periodic turns are on). After an AI
+    /// and on polled game-time check-ins (if periodic turns are on). After an AI
     /// failure, automatic turns stop until the player resumes and sends a
     /// message, so a broken configuration cannot flood the chat or burn
     /// requests.

@@ -160,7 +160,7 @@ Sources: `tool schemas and defaults`, `notebook/knowledge tools`, `Lua query imp
 | **Plugin session-resynchronization retries** | **10**, spaced **30 game frames** apart | Bounds repeated attempts to synchronize fortress identity. |
 | **Rollback checkpoints** | **50 completed turns** | Bounds undo-state memory. Independent of model conversation history. |
 
-Sources: `chat scheduling`, `event channel`, `incoming text validation`, `plugin transport`.
+Sources: `chat scheduling`, `event channel`, `incoming text validation`, `signal polling`.
 
 ## 8. Secondary content and diagnostic limits
 

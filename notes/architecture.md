@@ -431,9 +431,8 @@ The ID is not a credential and is not saved with
 the fortress. Chat persistence RPC calls (`load_chat_state`, `save_chat_state`)
 take the session ID instead of a site ID, and Lua rejects a call whose session
 is no longer current, so a late save cannot reach a reloaded fortress. Game
-query and action RPCs (everything DFC calls except the lifecycle bootstrap and
-the functions the plugin uses in-process: `game_date`, `fortress_name`,
-`z_offset`, `report_entry`, `take_ai_block_pause_reason`)
+query and action RPCs (everything DFC calls except the lifecycle bootstrap,
+`game_date`, and `z_offset`)
 take the session as their first argument. `GameState` prepends its cached
 session, or an empty one when no fortress is loaded, and the `rpc.dfcompanion`
 facade rejects a mismatch before running the function. DFHack's `RunLua` reports
@@ -463,8 +462,7 @@ information unavailable from native events.
   origin/host, protect state-changing endpoints against cross-site requests,
   avoid permissive CORS, and do not put credentials in URLs or logs.
 - The service validates the exact local host. Browser state changes require the
-  expected `Origin`; plugin endpoints reject browser-originated requests
-  instead.
+  expected `Origin`.
 - Store AI credentials in the operating system credential vault; never in the
   app settings file, a game save, logs, or URLs.
 - Local traffic is unencrypted and unauthenticated. A shared-secret mechanism

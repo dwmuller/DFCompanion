@@ -38,16 +38,10 @@ local env = setmetatable({
     end,
 }, {__index = _G})
 local module = assert(loadfile(path, 't', env))()
-assert(module.is_urgent_announcement(entries[1]))
-assert(not module.is_urgent_announcement(entries[2]))
-assert(not module.is_urgent_announcement(entries[3]))
-assert(module.is_urgent_announcement(entries[4]) and module.is_urgent_announcement(entries[5]))
-assert(not module.is_urgent_announcement(entries[6]))
-assert(module.report_entry(entries[4]).type == 'DFCOMPANION_STATUS')
-assert(module.latest_urgent_announcement_id() == '14')
 local urgent = json.decode(module.next_urgent_announcements('10', ''))
 local mundane = json.decode(module.next_mundane_announcements('10', ''))
 assert(#urgent.reports == 3 and urgent.reports[1].id == 10 and urgent.reports[3].id == 14)
+assert(urgent.reports[2].type == 'DFCOMPANION_STATUS')
 assert(#mundane.reports == 2 and mundane.reports[1].id == 11 and mundane.reports[2].id == 15)
 assert(urgent.retention_gap == 'unknown' and urgent.oldest_retained_id == 10)
 assert(json.decode(module.next_urgent_announcements('10', '9')).retention_gap == 'possible')
@@ -71,29 +65,7 @@ assert(#bounded.ids == 0 and bounded.last_scanned_id == 271 and bounded.has_more
 local remainder = module.poll_urgent_announcements(tostring(bounded.last_scanned_id))
 assert(remainder.last_scanned_id == 320 and not remainder.has_more)
 for i = #entries, 7, -1 do entries[i] = nil end
-local facade_env
-facade_env = {
-    mkmodule = function() return setmetatable({}, {__index = facade_env}) end,
-    reqscript = function() return {} end,
-    require = function(name)
-        if name == 'dfcompanion.internal.reports' then return module end
-        if name == 'dfcompanion.internal.lifecycle' then
-            return setmetatable({require_session = function(session)
-                assert(session == 'current')
-            end}, {__index = function() return function() end end})
-        end
-        return setmetatable({}, {__index = function() return function() end end})
-    end,
-}
-local facade_path = installed_root
-    and installed_root .. '\\hack\\lua\\rpc\\dfcompanion.lua'
-    or root .. '\\lua\\rpc\\dfcompanion.lua'
-local facade = assert(loadfile(facade_path, 't',
-    setmetatable(facade_env, {__index = _G})))()
-assert(facade.latest_urgent_announcement_id('current') == '14')
-assert(not pcall(facade.latest_urgent_announcement_id, 'stale'))
-assert(facade.latest_urgent_announcement_id('current') == '14')
 for index = #entries, 1, -1 do entries[index] = nil end
-assert(module.latest_urgent_announcement_id() == '')
+assert(#module.poll_urgent_announcements('').ids == 0)
 assert(json.decode(module.next_urgent_announcements('10', '10')).retention_gap == 'unknown')
 print('Announcement urgency tests passed.')

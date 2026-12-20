@@ -23,7 +23,7 @@ use axum::{
     Router,
 };
 use futures_util::{stream::BoxStream, StreamExt as _};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use tokio::sync::broadcast::error::RecvError;
 
 use crate::ai_config::{AccountSettingsInput, ModelSettingsInput, TokenBudget};
@@ -40,8 +40,6 @@ use crate::{
 
 const HTTP_ORIGIN: &str = "http://127.0.0.1:3000";
 const HTTP_HOST: &str = "127.0.0.1:3000";
-const PLUGIN_SESSION_HEADER: &str = "x-dfcompanion-session";
-const NO_PLUGIN_SESSION: &str = "none";
 
 #[derive(Deserialize)]
 struct ChatForm {
@@ -138,40 +136,6 @@ struct ApiKeyForm {
 #[serde(deny_unknown_fields)]
 struct SelectConfigurationForm {
     id: String,
-}
-
-#[derive(Serialize)]
-struct PluginEventResult {
-    status: &'static str,
-    message: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PluginUrgentAnnouncement {
-    id: i64,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PluginCheckin {
-    date: String,
-    tick: u64,
-    revision: u32,
-}
-
-/// A game loading-state push from the DFHack plugin.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PluginLifecycle {
-    world_loaded: bool,
-    map_loaded: bool,
-    fortress_name: String,
-    session_id: Option<String>,
-    #[serde(default)]
-    fortress_persona_id: Option<String>,
-    #[serde(default)]
-    checkin: Option<crate::game_state::CheckinSettings>,
 }
 
 /// Emits INFO tracing for HTTP requests and responses when enabled by `--trace-http`.
@@ -289,33 +253,6 @@ pub fn router(app: Arc<CompanionApp>) -> Router {
             "/fragments/ai-configurations/:id/models",
             post(discover_configuration_models),
         )
-        .route(
-            "/api/plugin/checkin",
-            post(plugin_checkin)
-                .layer(DefaultBodyLimit::max(2_048))
-                .layer(middleware::from_fn_with_state(
-                    app.clone(),
-                    validate_plugin_session,
-                )),
-        )
-        .route(
-            "/api/plugin/urgent-announcement",
-            post(plugin_urgent_announcement)
-                .layer(DefaultBodyLimit::max(2_048))
-                .layer(middleware::from_fn_with_state(
-                    app.clone(),
-                    validate_plugin_session,
-                )),
-        )
-        .route(
-            "/api/plugin/lifecycle",
-            post(plugin_lifecycle)
-                .layer(DefaultBodyLimit::max(4_096))
-                .layer(middleware::from_fn_with_state(
-                    app.clone(),
-                    validate_plugin_session,
-                )),
-        )
         .route("/ui-events", get(ui_events))
         .route("/api/automatic-turns", put(set_automatic_turns))
         .route("/api/checkin", put(set_checkin))
@@ -329,188 +266,6 @@ pub fn router(app: Arc<CompanionApp>) -> Router {
         .with_state(app)
 }
 
-async fn plugin_urgent_announcement(
-    State(app): State<Arc<CompanionApp>>,
-    headers: HeaderMap,
-    axum::Json(announcement): axum::Json<PluginUrgentAnnouncement>,
-) -> Response {
-    if let Some(error) = reject_browser_requests(&headers) {
-        return error;
-    }
-    let Some(session_id) = plugin_session(&headers).filter(|id| *id != NO_PLUGIN_SESSION) else {
-        return plugin_event_response(
-            StatusCode::BAD_REQUEST,
-            "rejected",
-            "A fortress session is required.",
-        );
-    };
-    if announcement.id < 0 {
-        return plugin_event_response(
-            StatusCode::BAD_REQUEST,
-            "rejected",
-            "Invalid announcement ID.",
-        );
-    }
-    match app.submit_urgent_announcement(session_id, announcement.id) {
-        Ok(()) => plugin_event_response(StatusCode::OK, "accepted", "Announcement accepted."),
-        Err(error) => plugin_event_response(StatusCode::SERVICE_UNAVAILABLE, "unavailable", &error),
-    }
-}
-
-async fn plugin_checkin(
-    State(app): State<Arc<CompanionApp>>,
-    headers: HeaderMap,
-    axum::Json(checkin): axum::Json<PluginCheckin>,
-) -> Response {
-    if let Some(error) = reject_browser_requests(&headers) {
-        return error;
-    }
-    let Some(session_id) = plugin_session(&headers).filter(|id| *id != NO_PLUGIN_SESSION) else {
-        return plugin_event_response(
-            StatusCode::BAD_REQUEST,
-            "rejected",
-            "A fortress session is required.",
-        );
-    };
-    if checkin.date.len() > 32
-        || !checkin.date.contains(':')
-        || crate::game_state::validate_game_date(&checkin.date).is_err()
-    {
-        return plugin_event_response(
-            StatusCode::BAD_REQUEST,
-            "rejected",
-            "Invalid check-in date.",
-        );
-    }
-    match app.submit_checkin(session_id, checkin.revision, checkin.tick, checkin.date) {
-        Ok(()) => plugin_event_response(StatusCode::OK, "accepted", "Check-in accepted."),
-        Err(error) => plugin_event_response(StatusCode::SERVICE_UNAVAILABLE, "unavailable", &error),
-    }
-}
-
-fn plugin_session(headers: &HeaderMap) -> Option<&str> {
-    let mut values = headers.get_all(PLUGIN_SESSION_HEADER).iter();
-    let value = values.next()?.to_str().ok()?;
-    if values.next().is_some()
-        || value.len() > 64
-        || value.is_empty()
-        || !value
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit() || byte == b'-')
-            && value != NO_PLUGIN_SESSION
-    {
-        return None;
-    }
-    Some(value)
-}
-
-async fn validate_plugin_session(
-    State(app): State<Arc<CompanionApp>>,
-    request: Request<Body>,
-    next: Next,
-) -> Response {
-    if let Some(error) = reject_browser_requests(request.headers()) {
-        return error;
-    }
-    let status = app.lifecycle();
-    let expected = if status.state == crate::game_state::LifecycleState::MapLoaded {
-        let Some(session_id) = status.session_id.as_deref() else {
-            app.request_lifecycle_resync();
-            return plugin_event_response(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "unavailable",
-                "The loaded fortress has no session; resynchronization was requested.",
-            );
-        };
-        session_id
-    } else {
-        NO_PLUGIN_SESSION
-    };
-    let mut response = match plugin_session(request.headers()) {
-        None => plugin_event_response(
-            StatusCode::BAD_REQUEST,
-            "rejected",
-            "A valid DFCompanion session header is required.",
-        ),
-        Some(actual) if actual != expected => {
-            app.request_lifecycle_resync();
-            tracing::warn!(
-                actual_session_id = actual,
-                expected_session_id = expected,
-                "DFHack plugin session mismatch"
-            );
-            plugin_event_response(
-                StatusCode::CONFLICT,
-                "session_mismatch",
-                "The fortress session is being resynchronized; retry this request.",
-            )
-        }
-        Some(_) => next.run(request).await,
-    };
-    match HeaderValue::from_str(expected) {
-        Ok(value) => {
-            response.headers_mut().insert(PLUGIN_SESSION_HEADER, value);
-        }
-        Err(error) => {
-            tracing::error!(error = %error, "Invalid current plugin session header");
-            return plugin_event_response(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "unavailable",
-                "The current fortress session is invalid.",
-            );
-        }
-    }
-    response
-}
-
-fn plugin_event_response(status_code: StatusCode, status: &'static str, message: &str) -> Response {
-    (
-        status_code,
-        axum::Json(PluginEventResult {
-            status,
-            message: message.to_owned(),
-        }),
-    )
-        .into_response()
-}
-
-/// Handles game loading-state pushes from the DFHack plugin.
-async fn plugin_lifecycle(
-    State(app): State<Arc<CompanionApp>>,
-    headers: HeaderMap,
-    axum::Json(payload): axum::Json<PluginLifecycle>,
-) -> impl IntoResponse {
-    if let Some(error) = reject_browser_requests(&headers) {
-        return error;
-    }
-    let Some(session) = plugin_session(&headers) else {
-        return plugin_event_response(StatusCode::BAD_REQUEST, "rejected", "Invalid session.");
-    };
-    let session_id = (session != NO_PLUGIN_SESSION).then(|| session.to_owned());
-    let snapshot = crate::game_state::LifecycleSnapshot {
-        world_loaded: payload.world_loaded,
-        map_loaded: payload.map_loaded,
-        fortress_name: payload.fortress_name,
-        session_id: session_id.clone(),
-        fortress_persona_id: payload.fortress_persona_id,
-        checkin: payload.checkin,
-    };
-    if payload.map_loaded != session_id.is_some()
-        || payload.session_id != session_id
-        || payload.map_loaded && !payload.world_loaded
-        || snapshot.validate().is_err()
-    {
-        return plugin_event_response(
-            StatusCode::BAD_REQUEST,
-            "rejected",
-            "Lifecycle state does not match the fortress session.",
-        );
-    }
-    match app.observe_lifecycle(snapshot) {
-        Ok(()) => plugin_event_response(StatusCode::OK, "accepted", "Game state accepted."),
-        Err(error) => plugin_event_response(StatusCode::SERVICE_UNAVAILABLE, "unavailable", &error),
-    }
-}
 fn render_error_response(what: &str, error: RenderError) -> Response {
     eprintln!("Could not render {what}: {error}");
     (
@@ -2273,21 +2028,6 @@ async fn validate_local_request(request: Request<Body>, next: Next) -> Response 
         HeaderValue::from_static("no-referrer"),
     );
     response
-}
-
-/// Rejects requests that appear to originate from a browser by checking for an ORIGIN header.
-/// Plugin and CLI requests (which don't send ORIGIN) are allowed.
-/// Returns an error response if the request appears browser-originated.
-fn reject_browser_requests(headers: &HeaderMap) -> Option<Response> {
-    if headers.contains_key(header::ORIGIN) {
-        Some(plugin_event_response(
-            StatusCode::FORBIDDEN,
-            "rejected",
-            "Browser-originated requests are not accepted.",
-        ))
-    } else {
-        None
-    }
 }
 
 /// Requires an Origin header that matches the expected local origin.

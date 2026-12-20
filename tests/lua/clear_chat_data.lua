@@ -178,7 +178,6 @@ local plugin_lifecycle = setmetatable({
     require_session = function(expected)
         assert(expected == session, 'session mismatch')
     end,
-    save_enabled_state = function() end,
 }, {__index = lifecycle})
 local eventful = {onReport = {}, eventType = {REPORT = 1}, enableEvent = function() end}
 local env = {

@@ -1,6 +1,5 @@
 use super::*;
 use crate::app::{ChatState, CompanionApp};
-use crate::game_state::LifecycleState;
 use axum::body::to_bytes;
 use tower::ServiceExt;
 
@@ -2256,90 +2255,6 @@ async fn rollback_floor_events_streams_the_floor_as_a_named_event() {
     let mut stream = response.into_body().into_data_stream();
     let event = next_event_containing(&mut stream, "event: rollback-floor").await;
     assert!(event.contains("data: "));
-}
-
-#[tokio::test]
-async fn lifecycle_pushes_update_the_state_and_reject_browser_origins() {
-    let app = crate::app::tests::new_for_test();
-    let worker = tokio::spawn(app.clone().run_companion_worker());
-    assert_eq!(app.lifecycle().state, LifecycleState::Unreachable);
-    app.update_lifecycle(
-        true,
-        true,
-        Some("Bridgedmine".to_owned()),
-        Some("a".to_owned()),
-    );
-
-    let accepted = router(app.clone())
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/api/plugin/lifecycle")
-                .header(header::HOST, HTTP_HOST)
-                .header(header::CONTENT_TYPE, "application/json")
-                .header("x-dfcompanion-session", "a")
-                .body(Body::from(
-                    r#"{"world_loaded":true,"map_loaded":true,"fortress_name":"Bridgedmine","session_id":"a"}"#,
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(accepted.status(), StatusCode::OK);
-    for _ in 0..100 {
-        if app.lifecycle().state == LifecycleState::MapLoaded {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-    assert_eq!(app.lifecycle().state, LifecycleState::MapLoaded);
-    assert_eq!(
-        app.lifecycle().fortress_name.as_deref(),
-        Some("Bridgedmine")
-    );
-    assert_eq!(app.lifecycle().session_id.as_deref(), Some("a"));
-
-    let rejected = router(app.clone())
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/api/plugin/lifecycle")
-                .header(header::HOST, HTTP_HOST)
-                .header(header::ORIGIN, HTTP_ORIGIN)
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(
-                    r#"{"world_loaded":false,"map_loaded":false,"fortress_name":"","session_id":null}"#,
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(rejected.status(), StatusCode::FORBIDDEN);
-    assert_eq!(app.lifecycle().state, LifecycleState::MapLoaded);
-    worker.abort();
-}
-
-#[tokio::test]
-async fn should_reject_lifecycle_when_body_and_header_sessions_differ() {
-    let app = crate::app::tests::new_for_test();
-    app.update_lifecycle(true, true, None, Some("a".to_owned()));
-    let response = router(app.clone())
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/api/plugin/lifecycle")
-                .header(header::HOST, HTTP_HOST)
-                .header(header::CONTENT_TYPE, "application/json")
-                .header("x-dfcompanion-session", "a")
-                .body(Body::from(
-                    r#"{"world_loaded":true,"map_loaded":true,"fortress_name":"Bridgedmine","session_id":"b"}"#,
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    assert_eq!(crate::app::tests::test_pending_event_count(&app), 0);
 }
 
 async fn get_events_body(app: &Arc<CompanionApp>, last_event_id: Option<&str>) -> String {

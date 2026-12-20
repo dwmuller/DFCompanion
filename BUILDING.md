@@ -220,7 +220,7 @@ After a Debug build:
 .\target\debug\dfcompanion.exe
 ```
 
-The HTTP UI and Lua event endpoint listen on `127.0.0.1:3000`.
+The HTTP UI listens on `127.0.0.1:3000`.
 The conversation window and Markdown copy retain the latest 500 notifications,
 including hidden categories. The copy reflects the selected visibility filters
 and groups consecutive visible messages of the same kind.
@@ -414,4 +414,4 @@ contacting a live game.
 
 ## Architecture note
 
-The `dfhack-remote` crate is used separately for queries to DFHack's remote API; it is not the Lua-to-Companion event transport. Plugin/Lua events and web chat share a bounded queue of 50 items. Reports are buffered for the next player-triggered AI turn; they do not trigger API calls on their own. Provider adapters use HTTPS directly, while provider/model settings are stored in per-user local application data and API keys use the operating system credential vault.
+The `dfhack-remote` crate queries DFHack's remote API, including the passive Lua bridge. Player input and polled game signals use separate bounded queues of 50 items each. Automatic announcement responses and periodic check-ins are independently configurable. Provider adapters use HTTPS directly, while provider/model settings are stored in per-user local application data and API keys use the operating system credential vault.

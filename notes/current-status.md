@@ -5,9 +5,8 @@
 - Playtest deferred-signal replay after reconnection. Review starvation and
   memory growth under sustained priority traffic before changing lifecycle/control
   fairness. Consider whether individual `ChatEffect` uses can be simplified.
-- Finish and playtest the passive polling migration. Update the old Lua
-  enable-state and timer fixtures; verify urgent catch-up, queue saturation,
-  retention gaps, and session changes. Test polled check-ins across pause,
+- Finish and playtest the passive polling migration. Verify urgent catch-up,
+  queue saturation, retention gaps, and session changes. Test polled check-ins across pause,
   save/load, outages, failed acknowledgments and overlapping AI turns.
 - Playtest full-output-allowance compaction and its single shared recovery for
   output exhaustion or oversized summaries. Compare first-attempt versus

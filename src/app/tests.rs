@@ -2357,134 +2357,23 @@ fn should_accept_player_input_when_the_game_signal_queue_is_full() {
     assert!(app.submit_user_input("question".into()).is_ok());
 }
 
-#[tokio::test]
-async fn should_validate_and_enqueue_urgent_announcement_signals() {
-    let app = crate::app::tests::new_for_test();
-    app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
-    for (body, expected) in [
-        (r#"{"id":42}"#, StatusCode::OK),
-        (r#"{"id":-1}"#, StatusCode::BAD_REQUEST),
-        (
-            r#"{"id":43,"text":"unexpected"}"#,
-            StatusCode::UNPROCESSABLE_ENTITY,
-        ),
-    ] {
-        let response = crate::web::router(app.clone())
-            .oneshot(
-                HttpRequest::builder()
-                    .method("POST")
-                    .uri("/api/plugin/urgent-announcement")
-                    .header(header::HOST, "127.0.0.1:3000")
-                    .header(header::CONTENT_TYPE, "application/json")
-                    .header("x-dfcompanion-session", "a")
-                    .body(Body::from(body))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), expected);
-    }
-    assert!(matches!(
-        test_try_recv_event(&app),
-        Ok(ExternalEvent::UrgentAnnouncement { id: 42, .. })
-    ));
-    assert!(test_try_recv_event(&app).is_err());
-}
-
-#[tokio::test]
-async fn should_reject_urgent_announcement_from_an_obsolete_session() {
+#[test]
+fn should_reject_urgent_announcement_from_an_obsolete_session() {
     let app = new_for_test();
     app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
-    let response = crate::web::router(app.clone())
-        .oneshot(
-            HttpRequest::builder()
-                .method("POST")
-                .uri("/api/plugin/urgent-announcement")
-                .header(header::HOST, "127.0.0.1:3000")
-                .header(header::CONTENT_TYPE, "application/json")
-                .header("x-dfcompanion-session", "b")
-                .body(Body::from(r#"{"id":42}"#))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert!(app.submit_urgent_announcement("b", 42).is_err());
     assert_eq!(test_pending_event_count(&app), 0);
 }
 
-#[tokio::test]
-async fn should_reject_urgent_announcement_when_the_queue_is_full() {
+#[test]
+fn should_reject_urgent_announcement_when_the_queue_is_full() {
     let app = new_for_test();
     app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
     for _ in 0..EVENT_QUEUE_CAPACITY {
         app.queue_tx.try_send_normal(sample_event()).unwrap();
     }
-    let response = crate::web::router(app.clone())
-        .oneshot(
-            HttpRequest::builder()
-                .method("POST")
-                .uri("/api/plugin/urgent-announcement")
-                .header(header::HOST, "127.0.0.1:3000")
-                .header(header::CONTENT_TYPE, "application/json")
-                .header("x-dfcompanion-session", "a")
-                .body(Body::from(r#"{"id":42}"#))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(app.submit_urgent_announcement("a", 42).is_err());
     assert_eq!(test_pending_event_count(&app), EVENT_QUEUE_CAPACITY);
-}
-
-#[tokio::test]
-async fn should_accept_plugin_check_ins_once_and_reject_invalid_dates() {
-    let app = crate::app::tests::new_for_test();
-    app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
-    app.apply_checkin_settings(
-        "a",
-        CheckinSettings {
-            interval: Some(1200),
-            revision: 1,
-            event_turns: false,
-            event_revision: 0,
-        },
-    );
-    for (body, expected) in [
-        (
-            r#"{"date":"250-01-01:100","tick":100,"revision":1}"#,
-            StatusCode::OK,
-        ),
-        (
-            r#"{"date":"250-01-01:100","tick":100,"revision":1}"#,
-            StatusCode::OK,
-        ),
-        (
-            r#"{"date":"bad","tick":101,"revision":1}"#,
-            StatusCode::BAD_REQUEST,
-        ),
-        (
-            r#"{"date":"250-01-01:101","tick":101,"revision":2}"#,
-            StatusCode::SERVICE_UNAVAILABLE,
-        ),
-    ] {
-        let response = crate::web::router(app.clone())
-            .oneshot(
-                HttpRequest::builder()
-                    .method("POST")
-                    .uri("/api/plugin/checkin")
-                    .header(header::HOST, "127.0.0.1:3000")
-                    .header(header::CONTENT_TYPE, "application/json")
-                    .header("x-dfcompanion-session", "a")
-                    .body(Body::from(body))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), expected);
-    }
-    let mut receiver = app.normal_event_receiver.lock().unwrap();
-    assert!(receiver.as_mut().unwrap().try_recv().is_ok());
-    assert!(receiver.as_mut().unwrap().try_recv().is_err());
 }
 
 #[tokio::test]
@@ -2711,80 +2600,25 @@ async fn htmx_scripts_are_served() {
 }
 
 #[tokio::test]
-async fn should_not_expose_the_legacy_general_event_endpoint() {
+async fn should_not_expose_legacy_plugin_endpoints() {
     let app = crate::app::tests::new_for_test();
-    let response = crate::web::router(app)
-        .oneshot(
-            HttpRequest::builder()
-                .method("POST")
-                .uri("/api/plugin/events")
-                .header(header::HOST, "127.0.0.1:3000")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
-}
-
-#[tokio::test]
-async fn urgent_announcement_rejects_browser_requests() {
-    let app = crate::app::tests::new_for_test();
-    let response = crate::web::router(app.clone())
-        .oneshot(
-            HttpRequest::builder()
-                .method("POST")
-                .uri("/api/plugin/urgent-announcement")
-                .header(header::HOST, "127.0.0.1:3000")
-                .header(header::ORIGIN, "http://127.0.0.1:3000")
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(r#"{"id":42}"#))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
-    assert!(test_try_recv_event(&app).is_err());
-}
-
-#[tokio::test]
-async fn should_reject_an_urgent_announcement_when_its_session_differs() {
-    let app = crate::app::tests::new_for_test();
-    app.update_lifecycle(true, true, None, Some("a".to_owned()));
-    let response = crate::web::router(app.clone())
-        .oneshot(
-            HttpRequest::builder()
-                .method("POST")
-                .uri("/api/plugin/urgent-announcement")
-                .header(header::HOST, "127.0.0.1:3000")
-                .header(header::CONTENT_TYPE, "application/json")
-                .header("x-dfcompanion-session", "b")
-                .body(Body::from(r#"{"id":42}"#))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::CONFLICT);
-    assert_eq!(response.headers()["x-dfcompanion-session"], "a");
-    assert!(test_try_recv_event(&app).is_err());
-}
-
-#[tokio::test]
-async fn should_reject_an_urgent_announcement_when_its_session_header_is_missing() {
-    let app = crate::app::tests::new_for_test();
-    let response = crate::web::router(app.clone())
-        .oneshot(
-            HttpRequest::builder()
-                .method("POST")
-                .uri("/api/plugin/urgent-announcement")
-                .header(header::HOST, "127.0.0.1:3000")
-                .header(header::CONTENT_TYPE, "application/json")
-                .body(Body::from(r#"{"id":42}"#))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    assert!(test_try_recv_event(&app).is_err());
+    for path in [
+        "/api/plugin/events",
+        "/api/plugin/urgent-announcement",
+        "/api/plugin/checkin",
+        "/api/plugin/lifecycle",
+    ] {
+        let response = crate::web::router(app.clone())
+            .oneshot(
+                HttpRequest::builder()
+                    .method("POST")
+                    .uri(path)
+                    .header(header::HOST, "127.0.0.1:3000")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{path}");
+    }
 }

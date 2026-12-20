@@ -150,85 +150,12 @@ local function report_entry(r)
     }
 end
 
--- Announcements, oldest first, as JSON: {total_matching, latest_id, reports =
--- [{id, date, type, category, text}]}. Arguments: limit, from, to, category,
--- since_id, until_id (strings; "" means unbounded/any). Selects announcements
--- within the inclusive from/to range, the category, and the report ids
--- since_id < id <= until_id. Returns the newest `limit` matches, or, when
--- since_id is given, the oldest `limit` matches so that repeated calls using
--- the last returned id as since_id page forward without gaps. latest_id is the
--- id of the newest report of any kind.
-local function recent_reports(limit, from, to, category, since_id, until_id)
-    limit = tonumber(limit)
-    if category == '' then
-        category = nil
-    end
-    if category and not CATEGORY_NAMES[category] then
-        error('Unknown category "' .. category .. '".')
-    end
-    local low = (from and from ~= '') and parse_date(from, false) or nil
-    local high = (to and to ~= '') and parse_date(to, true) or nil
-    since_id = (since_id and since_id ~= '') and tonumber(since_id) or nil
-    until_id = (until_id and until_id ~= '') and tonumber(until_id) or nil
-    local reports = df.global.world.status.reports
-    local picked, total = {}, 0
-    local forward = since_id ~= nil
-    local first, last, step = #reports - 1, 0, -1
-    if forward then
-        first, last, step = 0, #reports - 1, 1
-    end
-    for i = first, last, step do
-        local r = reports[i]
-        if r.flags.announcement then
-            local when = r.year * 403200 + r.time
-            if (not low or when >= low) and (not high or when <= high)
-                and (not since_id or r.id > since_id) and (not until_id or r.id <= until_id) then
-                local entry = report_entry(r)
-                if not category or entry.category == category then
-                    total = total + 1
-                    if #picked < limit then
-                        table.insert(picked, entry)
-                    end
-                end
-            end
-        end
-    end
-    local ordered = picked
-    if not forward then
-        ordered = {}
-        for i = #picked, 1, -1 do
-            table.insert(ordered, picked[i])
-        end
-    end
-    local latest_id = #reports > 0 and reports[#reports - 1].id or nil
-    return json.encode({total_matching = total, latest_id = latest_id, reports = ordered},
-        {pretty = false})
-end
-
 local M = {}
-M.report_entry = report_entry
-M.recent_reports = recent_reports
-M.is_companion_status = is_companion_status
-
-function M.companion_status_text(enabled)
-    return enabled and STATUS_ENABLED or STATUS_DISABLED
-end
-
-function M.is_urgent_announcement(report)
+local function is_urgent_announcement(report)
     if not report.flags.announcement then return false end
     if is_companion_status(report) then return true end
     local type_name = df.announcement_type[report.type] or tostring(report.type)
     return URGENT_ANNOUNCEMENT_TYPES[type_name] == true
-end
-
-function M.latest_urgent_announcement_id()
-    local reports = df.global.world.status.reports
-    for i = #reports - 1, 0, -1 do
-        if M.is_urgent_announcement(reports[i]) then
-            return tostring(reports[i].id)
-        end
-    end
-    return ''
 end
 
 -- Scans a bounded number of reports, returning IDs rather than report text.
@@ -256,7 +183,7 @@ function M.poll_urgent_announcements(since_id)
         local report = reports[i]
         scanned = scanned + 1
         last_scanned = report.id
-        if M.is_urgent_announcement(report) then table.insert(ids, report.id) end
+        if is_urgent_announcement(report) then table.insert(ids, report.id) end
         i = i + 1
         if scanned >= 256 or #ids >= 50 then break end
     end
@@ -328,7 +255,7 @@ local function announcement_reports(limit, from, to, category, since_id, until_i
     for i = start_index, end_index, step do
         local r = reports[i]
         if r.flags.announcement then
-            local is_urgent = M.is_urgent_announcement(r)
+            local is_urgent = is_urgent_announcement(r)
             if urgent == nil or is_urgent == urgent then
                 local when = r.year * 403200 + r.time
                 if (not low or when >= low) and (not high or when <= high)
