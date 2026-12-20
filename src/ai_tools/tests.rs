@@ -326,6 +326,38 @@ fn should_disclose_unprepared_fish_in_exposed_food_summary() {
 }
 
 #[test]
+fn should_expose_candidate_skill_coverage_and_eligibility_limits() {
+    let definitions = definitions();
+    let definition = definitions
+        .iter()
+        .find(|definition| definition.name == ToolName::Custom("find_candidates".to_owned()))
+        .unwrap();
+    let description = definition.description.as_deref().unwrap();
+    assert!(description.contains("ALL filters"));
+    assert!(description.contains("does not establish job eligibility"));
+    let properties = &definition.schema.as_ref().unwrap()["properties"];
+    let minimum = properties["min_skill_level"]["description"]
+        .as_str()
+        .unwrap();
+    assert!(minimum.contains("default 1"));
+    assert!(minimum.contains("Level 0 still requires a matching stored record"));
+    assert!(properties["skill_class"]["description"]
+        .as_str()
+        .unwrap()
+        .contains("Omit skill and skill_class"));
+    assert!(properties["skill"]["description"]
+        .as_str()
+        .unwrap()
+        .contains("also matching skill_class"));
+
+    let help = describe_tool("find_candidates").unwrap();
+    assert!(
+        help.contains("Missing skills or an empty result do not prove inability or ineligibility")
+    );
+    assert!(help.contains("check labor permissions and other job requirements separately"));
+}
+
+#[test]
 fn should_keep_every_short_description_untruncated() {
     let violations: Vec<String> = definitions()
         .iter()

@@ -931,21 +931,21 @@ fn registry() -> &'static [ToolSpec] {
             },
             tool_with_validation(
                 "find_candidates",
-                "Search the fortress's living residents for those matching ALL the given filters, ranked best first, with compact evidence per match (matching skills, mood, squad, current status). Use it instead of checking residents one by one, e.g. squad candidates: skill_class military_weapon, min_skill_level 1, unassigned_to_squad, adults_only, healthy. Returns total_matching and up to limit candidates. Skill filters need at least one skill to qualify (default min level 1). Use get_unit_details for more on the shortlist. This is read-only.",
+                "Search living fortress residents matching ALL filters; skill proficiency does not establish job eligibility. Returns total_matching and up to limit candidates, ranked best first, with compact evidence per match. Skill and skill_class must match the same stored skill record; the default minimum is level 1, and level 0 still requires a matching record. Missing skills or an empty result do not prove inability or ineligibility. To consider potential trainees, omit skill and skill_class; check labor permissions and other job requirements separately. Use get_unit_details for more on the shortlist. This is read-only.",
                 json!({
                     "skill_class": {
                         "type": "string",
                         "enum": ["normal", "medical", "personal", "social", "cultural", "military_weapon", "military_unarmed", "military_attack", "military_defense", "military_misc"],
-                        "description": "Has a skill of this DFHack class."
+                        "description": "Has a stored skill of this DFHack class, also matching skill if supplied. Omit skill and skill_class to include potential trainees without a matching record."
                     },
                     "skill": {
                         "type": "string",
-                        "description": "Has a skill whose name contains this text, e.g. \"mining\"."
+                        "description": "Has a stored skill whose name contains this text, e.g. \"mining\", also matching skill_class if supplied. Missing skill evidence does not prove job ineligibility."
                     },
                     "min_skill_level": {
                         "type": "integer",
                         "minimum": 0,
-                        "description": "Matching skill must be at least this level. Default 1 when a skill filter is used."
+                        "description": "With skill or skill_class, matching stored skill must be at least this level; default 1. Level 0 still requires a matching stored record, so it does not include every potential trainee."
                     },
                     "unassigned_to_squad": {"type": "boolean", "description": "Only residents not in a squad."},
                     "adults_only": {"type": "boolean", "description": "Exclude children."},

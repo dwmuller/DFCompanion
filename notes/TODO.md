@@ -224,13 +224,6 @@ fortress-management questions.
   full-roster detail dumps and repeated model round trips. Treat essentiality
   as an evidence-backed judgment with explicit uncertainty; assess feasibility
   before choosing filtering or ranking behavior.
-  - Put skill-filter limitations in the result/near-tool guidance, not only in
-    a KB article. Operation 38 in the 2026-12-04/05 capture found a level-10
-    armorsmith but still claimed zero weaponsmithing prevented forging blades;
-    the existing eligibility article appeared in search results but was not
-    read. Return explicit filter/coverage semantics: all filters are ANDed,
-    skill filtering defaults to level 1, and level 0 still requires a matching
-    stored record rather than including every possible trainee.
   - Support precise skill/labor selection alongside substring discovery.
     Searching `armor` mixed defensive armor-user skill with armorsmithing.
     Expose useful race and citizenship/residency/occupation distinctions for
