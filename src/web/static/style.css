@@ -3,6 +3,11 @@
   --df-surface: #fff;
   --df-border: #888;
   --df-text: #182025;
+  --df-surface-2: #eaeff1;
+  --df-text-muted: #4d5d66;
+  --df-gem: #0b7a91;
+  --df-accent: #b87400;
+  --df-warn: #8a6d00;
   --df-radius-panel: 0.625rem;
   --df-shadow: black;
   background: var(--df-bg);
@@ -160,10 +165,40 @@ body {
 }
 
 .notification {
+  box-sizing: border-box;
   flex: none;
   margin: 0.5rem 0;
-  white-space: pre-wrap;
+  min-width: 0;
   overflow-wrap: anywhere;
+}
+
+.notification:is([data-kind="user"], [data-kind="companion"]) {
+  border: 1px solid var(--df-border);
+  border-radius: var(--df-radius-panel);
+  padding: 0.75rem;
+  width: fit-content;
+}
+
+.notification[data-kind="user"] {
+  align-self: flex-end;
+  background: color-mix(in srgb, var(--df-surface-2) 60%, var(--df-surface));
+  max-width: 80%;
+}
+
+.notification[data-kind="companion"] {
+  align-self: flex-start;
+  background: color-mix(in srgb, var(--df-gem) 4%, var(--df-surface));
+  border-left: 3px solid var(--df-gem);
+  max-width: 92%;
+}
+
+.notification-toolbar {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem 0.5rem;
+  margin-bottom: 0.25rem;
+  min-width: 0;
 }
 
 .notification-header {
@@ -171,49 +206,79 @@ body {
   font-weight: 600;
 }
 
-.notification-header.repeated {
-  display: none;
+.notification[data-kind="companion"] .notification-header {
+  color: var(--df-gem);
+}
+
+.notification:is([data-kind="status"], [data-kind="diagnostic"], [data-kind="tracing"]) {
+  display: grid;
+  grid-template-columns: 1rem minmax(0, 1fr);
+  gap: 0.5rem;
+}
+
+.notification-marker {
+  align-items: center;
+  display: flex;
+  gap: 0.375rem;
+}
+
+.notification-icon {
+  fill: none;
+  flex: none;
+  height: 1rem;
+  stroke: currentColor;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+  stroke-width: 1.5;
+  width: 1rem;
+}
+
+.notification[data-kind="warning"] {
+  border-left: 3px solid var(--df-warn);
+  padding: 0.25rem 0.5rem;
+}
+
+.notification[data-kind="warning"] .notification-marker {
+  color: var(--df-warn);
 }
 
 .notification-body {
-  margin-left: 1rem;
+  min-width: 0;
 }
 
-[data-kind="user"] .notification-body,
-[data-kind="companion"] .notification-body {
-  white-space: normal;
+.plaintext-body {
+  white-space: pre-wrap;
 }
 
 /* A small badge showing where an AI input stands in the queue. Empty spans
    with no `data-input-state` (not an AI input) render nothing. */
 .input-state {
+  border: 1px solid var(--df-border);
   border-radius: 0.75rem;
-  float: right;
   font-size: 0.75rem;
   font-weight: 600;
   padding: 0.05rem 0.5rem;
-  text-transform: uppercase;
 }
 
 .input-state[data-input-state="pending"] {
-  background: #555;
-  color: #fff;
+  background: var(--df-surface-2);
+  color: var(--df-text);
 }
 .input-state[data-input-state="pending"]::after {
   content: "Pending";
 }
 
 .input-state[data-input-state="processing"] {
-  background: #2f6fed;
-  color: #fff;
+  background: color-mix(in srgb, var(--df-gem) 15%, var(--df-surface));
+  color: var(--df-text);
 }
 .input-state[data-input-state="processing"]::after {
   content: "Processing";
 }
 
 .input-state[data-input-state="done"] {
-  background: #2f8f4e;
-  color: #fff;
+  background: var(--df-surface-2);
+  color: var(--df-text-muted);
 }
 .input-state[data-input-state="done"]::after {
   content: "Done";
@@ -222,14 +287,19 @@ body {
 /* A small button on user inputs that rolls the conversation back to just
    before them. Removed from the DOM by app.js once it is too old. */
 .rollback-form {
-  float: right;
-  margin: 0;
+  margin: 0 0 0 auto;
 }
 
 .rollback-form button {
   font-size: 0.75rem;
   margin: 0;
+  min-height: 1.5rem;
   padding: 0.05rem 0.5rem;
+}
+
+.notification :focus-visible {
+  outline: 2px solid var(--df-accent);
+  outline-offset: 2px;
 }
 
 /* Compact Markdown: tight margins within each conversation entry. */
@@ -265,13 +335,13 @@ body {
 }
 
 .markdown-body pre {
-  background: #f3f3f3;
+  background: var(--df-surface-2);
   overflow-x: auto;
   padding: 0.4rem;
 }
 
 .markdown-body code {
-  background: #f3f3f3;
+  background: var(--df-surface-2);
   padding: 0 0.2em;
 }
 
@@ -280,8 +350,8 @@ body {
 }
 
 .markdown-body blockquote {
-  border-left: 3px solid #bbb;
-  color: #555;
+  border-left: 3px solid var(--df-border);
+  color: var(--df-text-muted);
   padding-left: 0.6rem;
 }
 
@@ -294,14 +364,52 @@ body {
 
 .markdown-body th,
 .markdown-body td {
-  border: 1px solid #bbb;
+  border: 1px solid var(--df-border);
   padding: 0.1rem 0.4rem;
 }
 
 [data-kind="status"],
 [data-kind="diagnostic"],
 [data-kind="tracing"] {
-  color: #666;
+  color: var(--df-text-muted);
+}
+
+@media (max-width: 40rem) {
+  .notification[data-kind="user"] {
+    max-width: 95%;
+  }
+
+  .notification[data-kind="companion"] {
+    max-width: 98%;
+  }
+}
+
+@media (prefers-color-scheme: dark) {
+  #notifications {
+    --df-surface: #1f262b;
+    --df-surface-2: #2a3238;
+    --df-border: #9fb0b8;
+    --df-text: #e8edf0;
+    --df-text-muted: #9fb0b8;
+    --df-gem: #5fd0e0;
+    --df-accent: #f0a830;
+    --df-warn: #f2c94c;
+    color: var(--df-text);
+    color-scheme: dark;
+  }
+}
+
+@media (forced-colors: active) {
+  .notification[data-kind="companion"],
+  .notification[data-kind="warning"] {
+    border-color: CanvasText;
+  }
+}
+
+@media (prefers-contrast: more) {
+  .notification:is([data-kind="user"], [data-kind="companion"]) {
+    border-width: 2px;
+  }
 }
 
 /* The filter checkboxes live in a popup; the list follows their state. */

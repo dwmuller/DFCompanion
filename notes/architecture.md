@@ -414,8 +414,14 @@ evaluation remain future work.
 
 The conversation window retains the same maximum of 500 notifications as the
 service history, including hidden notifications. Browser-local filters hide
-categories and group consecutive visible messages by kind; the Markdown copy
-request passes those filters to the service, which applies the same grouping.
+categories. Player requests are right-aligned framed cards with left-aligned
+text; Companion replies are left-aligned cards with a gem-cyan edge.
+Informational rows use original angular, tile-like icons with accessible type
+labels; warnings retain a visible label and an amber edge. Conversation surfaces
+follow the OS color scheme, using the logo's stone, amber and cyan palette.
+The Markdown copy request passes the filters to the service, which retains
+textual type labels and groups consecutive messages by kind independently of
+the browser presentation.
 
 Console tracing on stdout is restricted to WARN and ERROR. To capture more
 diagnostics, set `RUST_LOG=dfcompanion=debug` and enable a tracing destination.

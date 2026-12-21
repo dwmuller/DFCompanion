@@ -1,0 +1,11 @@
+<svg class="notification-icon" aria-hidden="true" viewBox="0 0 16 16" width="16" height="16">
+  {% if kind == "status" %}
+  <path d="M4 1h8l3 3v8l-3 3H4l-3-3V4z M7 7h1v5h2 M7 4h2"></path>
+  {% else if kind == "warning" %}
+  <path d="M7 2h2l6 11v1H1v-1z M8 6v3 M8 11v1"></path>
+  {% else if kind == "diagnostic" %}
+  <path d="m3 1 5 5-2 2-5-5z M5 6l8 8 M13 1l-3 3 2 2 3-3v4l-3 2-2-1-7 7-2-2 7-7-1-2 2-3z"></path>
+  {% else if kind == "tracing" %}
+  <path d="M1 1h4v4H1z M11 11h4v4h-4z M6 6h4v4H6z M3 5v3h3 M10 8h3v3"></path>
+  {% endif %}
+</svg>

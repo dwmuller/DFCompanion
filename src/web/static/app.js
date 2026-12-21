@@ -16,15 +16,6 @@ function updateNotifications() {
   for (let i = 0; i < entries.length - notificationLimit; i++) {
     entries[i].remove();
   }
-  let previousKind = null;
-  for (const entry of notifications.querySelectorAll(".notification")) {
-    const kind = entry.dataset.kind;
-    if (notificationFilters[kind] && !notificationFilters[kind].checked) {
-      continue;
-    }
-    entry.querySelector(".notification-header").classList.toggle("repeated", kind === previousKind);
-    previousKind = kind;
-  }
 }
 
 notifications.addEventListener("htmx:sse:before:message", (event) => {

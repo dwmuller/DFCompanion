@@ -1175,11 +1175,11 @@ mod test {
         )
         .expect("notification should render");
 
-        assert!(rendered.starts_with(
-            "<div id=\"notif-1\" class=\"notification\" data-kind=\"companion\"><strong class=\"notification-header\">Companion:</strong><div class=\"notification-body\"><div class=\"markdown-body\">"
-        ));
+        assert!(rendered
+            .starts_with("<div id=\"notif-1\" class=\"notification\" data-kind=\"companion\">"));
+        assert!(rendered.contains("<strong class=\"notification-header\">Companion:</strong>"));
         assert!(rendered.contains("<strong>Hello</strong><br>"));
-        assert!(rendered.ends_with("</div></div></div>"));
+        assert!(rendered.contains("<div class=\"markdown-body\">"));
     }
 
     #[test]
@@ -1508,9 +1508,17 @@ mod test {
                 "{rendered}"
             );
             assert!(
-                rendered.contains(&format!("{label}:</strong>")),
+                rendered.contains(&format!("title=\"{label}\"")),
                 "{rendered}"
             );
+            assert!(rendered.contains("class=\"notification-icon\" aria-hidden=\"true\""));
+            if kind == DisplayMessageKind::Warning {
+                assert!(rendered.contains("<span>Warning:</span>"));
+            } else {
+                assert!(
+                    rendered.contains(&format!("<span class=\"visually-hidden\">{label}:</span>"))
+                );
+            }
             assert!(rendered.contains("a &#60; b"), "{rendered}");
             assert!(!rendered.contains("<b>"), "{rendered}");
         }
