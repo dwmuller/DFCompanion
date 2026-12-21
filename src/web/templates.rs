@@ -1226,6 +1226,7 @@ mod test {
         assert!(rendered.contains("Message queued."));
         assert!(rendered.contains("id=\"message\""));
         assert!(rendered.contains("hx-swap-oob=\"true\""));
+        assert!(rendered.contains("aria-describedby=\"composer-hint\""));
         assert!(!rendered.contains("autofocus"));
     }
 

@@ -2660,7 +2660,10 @@ async fn main_page_prevents_caching_and_offers_the_event_toggle() {
     assert!(html.contains("hx-sse:connect=\"/ui-events\""));
     assert!(html.contains("/assets/hx-sse.min.js"));
     assert!(!html.contains("marked") && !html.contains("purify"));
-    assert!(csp.contains("script-src 'self'") && !csp.contains("img-src"));
+    let directives: Vec<_> = csp.split(';').map(str::trim).collect();
+    assert!(directives.contains(&"default-src 'none'"));
+    assert!(directives.contains(&"script-src 'self'"));
+    assert!(directives.contains(&"img-src 'self'"));
 }
 
 #[tokio::test]

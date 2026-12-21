@@ -423,6 +423,14 @@ The Markdown copy request passes the filters to the service, which retains
 textual type labels and groups consecutive messages by kind independently of
 the browser presentation.
 
+The chat editor retains a visually hidden Message label. Its keyboard hint sits
+in the upper-right frame legend and describes the textarea, including after
+out-of-band editor replacement. The frame shares the editor's surface and
+encloses its controls; the editor form and independent pause form remain
+siblings so sending and pausing do not interfere with each other's fields.
+Focus within the composer highlights the whole frame; the textarea uses that
+shared focus indicator while individual controls retain their own indicators.
+
 Console tracing on stdout is restricted to WARN and ERROR. To capture more
 diagnostics, set `RUST_LOG=dfcompanion=debug` and enable a tracing destination.
 Compaction traces report trigger thresholds, queue and history sizes, provider

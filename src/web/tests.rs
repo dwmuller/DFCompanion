@@ -398,6 +398,23 @@ async fn should_expose_shared_navigation_and_chat_controls_on_their_pages() {
         assert!(!html.contains("<summary>Fortress</summary>"), "{path}");
         assert!(!html.contains("<summary>View</summary>"), "{path}");
         if path == "/" {
+            assert!(
+                html.contains("<label class=\"visually-hidden\" for=\"message\">Message</label>")
+            );
+            assert!(html.contains("<legend id=\"composer-hint\" class=\"composer-hint\">"));
+            assert!(html.contains("aria-describedby=\"composer-hint\""));
+            let composer = html
+                .split("<fieldset class=\"composer-frame\">")
+                .nth(1)
+                .unwrap()
+                .split("</fieldset>")
+                .next()
+                .unwrap();
+            let editor_form_end = composer.find("</form>").unwrap();
+            let controls_start = composer.find("<div class=\"chat-controls\">").unwrap();
+            assert!(editor_form_end < controls_start);
+            assert!(composer[controls_start..].contains("form=\"chat-form\""));
+            assert!(composer[controls_start..].contains("hx-put=\"/api/companion-pause\""));
             assert!(html.contains("id=\"management-popover\""));
             assert!(html.contains("id=\"fortress-settings\""));
             assert!(html.contains("id=\"fortress-settings-content\""));

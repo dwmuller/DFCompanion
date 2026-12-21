@@ -150,18 +150,41 @@ body {
   overflow-wrap: anywhere;
 }
 
-.composer-label {
-  display: block;
-  font-weight: 600;
-  margin-bottom: 0.25rem;
+.composer-frame {
+  background: var(--df-surface);
+  border: 1px solid var(--df-border);
+  margin: 0 0 0.5rem;
+  min-width: 0;
+  padding: 0;
+}
+
+.composer-frame .chat-controls {
+  box-sizing: border-box;
+  padding: 0.25rem 0.4rem 0.4rem;
 }
 
 .composer-hint {
-  color: #666;
-  display: block;
+  color: var(--df-text-muted);
   font-size: 0.75rem;
-  margin-top: -0.5rem;
-  margin-bottom: 0.5rem;
+  margin-left: auto;
+  margin-right: 0.5rem;
+  max-width: calc(100% - 1rem);
+  padding: 0 0.25rem;
+  text-align: right;
+}
+
+.composer-frame #message {
+  border: 0;
+  display: block;
+  margin: 0;
+}
+
+.composer-frame:focus-within {
+  border-color: var(--df-accent);
+}
+
+.composer-frame #message:focus-visible {
+  outline: none;
 }
 
 .notification {
@@ -831,7 +854,7 @@ textarea {
 }
 
 .chat-heading h2 {
-  margin-bottom: 0.4rem;
+  margin: 0 0 0.25rem;
 }
 
 #chat-state {
@@ -1308,7 +1331,7 @@ button {
 }
 
 .conversation-heading h2 {
-  margin: 0.83em 0;
+  margin: 0 0 0.25rem;
 }
 
 .conversation-heading-actions {
