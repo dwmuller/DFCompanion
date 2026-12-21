@@ -24,6 +24,8 @@ function page(sessionStorage, autofocus = true) {
       addEventListener(name, callback) { listeners.set(name, callback); },
       dispatch(name, event) { listeners.get(name)(event); },
       querySelectorAll: () => [],
+      children: [],
+      replaceChildren(...children) { this.children = children; },
       dataset: {},
       checked: false,
       defaultChecked: false,
@@ -86,6 +88,34 @@ test("should focus the replacement editor after a successful chat request", asyn
   current.elements["chat-form"].dispatch("htmx:finally:request");
   await new Promise(queueMicrotask);
   assert.equal(current.document.activeElement, replacement);
+});
+
+test("should retain the conversation when management or chat forms reset", () => {
+  const current = page(storage());
+  const messages = [{ textContent: "Player question" }, { textContent: "Companion reply" }];
+  const notifications = current.elements.notifications;
+  notifications.replaceChildren(...messages);
+  for (const id of ["persona-form-chronicler", "new-persona", "new-account", "chat-form"]) {
+    current.emit("reset", { target: { id } });
+    assert.deepEqual(notifications.children, messages, id);
+  }
+});
+
+test("should ignore form resets that bubble from a notification's rollback controls", () => {
+  const current = page(storage());
+  const notifications = current.elements.notifications;
+  const messages = [{ textContent: "Player question with rollback controls" }];
+  notifications.replaceChildren(...messages);
+  notifications.dispatch("reset", { target: { className: "rollback-form" } });
+  assert.deepEqual(notifications.children, messages);
+});
+
+test("should clear the conversation when the notification stream requests a reset", () => {
+  const current = page(storage());
+  const notifications = current.elements.notifications;
+  notifications.replaceChildren({ textContent: "Old message" });
+  notifications.dispatch("reset", { target: notifications, detail: { data: "", id: "" } });
+  assert.deepEqual(notifications.children, []);
 });
 
 test("should restore focus after a failed chat request without clearing the draft", async () => {

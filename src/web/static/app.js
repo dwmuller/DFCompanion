@@ -58,7 +58,9 @@ document.addEventListener("beep", beep);
 // The server sends a "reset" event when the notification log was truncated
 // (for example by a rollback) and the browser's remembered ids no longer
 // mean anything. The replay that follows rebuilds the log from scratch.
-document.addEventListener("reset", () => {
+notifications.addEventListener("reset", (event) => {
+  // Native form resets also bubble; only the stream itself can clear history.
+  if (event.target !== notifications) return;
   notifications.replaceChildren();
 });
 

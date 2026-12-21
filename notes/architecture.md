@@ -767,6 +767,9 @@ settings file. API keys are stored separately in the operating system credential
 vault. The active conversation history is in memory, with a durable copy in the
 fortress save. The visible notification transcript is process-local and is reset
 when a different fortress activation begins.
+Its browser reset handler listens only on the notification stream element and
+checks the event target: native form-reset events from management editors or
+rollback controls must not be interpreted as server transcript resets.
 
 Startup orientation requires a brief greeting and a current-observation summary,
 including when durable chat history was restored. It is an explicit exception
