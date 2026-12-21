@@ -1336,6 +1336,44 @@ mod test {
         let rendered = render_personas_page(&personas, None, "", Theme::Light).unwrap();
 
         assert!(rendered.contains("name=\"persona_text\""));
+        let document = scraper::Html::parse_document(&rendered);
+        let help_buttons = scraper::Selector::parse(
+            "button[aria-label='Help: Persona instructions'][type=button]",
+        )
+        .unwrap();
+        let help_targets: Vec<_> = document
+            .select(&help_buttons)
+            .map(|button| button.value().attr("popovertarget").unwrap())
+            .collect();
+        assert_eq!(
+            help_targets,
+            [
+                "persona-instructions-help-persona-1",
+                "new-persona-instructions-help"
+            ]
+        );
+        for id in help_targets {
+            let help = document
+                .select(
+                    &scraper::Selector::parse(&format!("#{id}[popover][tabindex='-1'][autofocus]"))
+                        .unwrap(),
+                )
+                .next()
+                .expect("each help button should target its own focusable popover");
+            let text = help.text().collect::<String>();
+            assert!(text.contains("appended to DFCompanion's built-in system instructions"));
+            assert!(text.contains("Use short, clear, consistent instructions"));
+            assert!(text.contains("does not add tools or game access"));
+            assert_eq!(
+                document
+                    .select(
+                        &scraper::Selector::parse(&format!("textarea[aria-describedby~='{id}']"))
+                            .unwrap()
+                    )
+                    .count(),
+                1
+            );
+        }
         assert!(!rendered.contains("name=\"system_text\""));
         assert!(rendered.contains("hx-put=\"/ai-personas/persona-1\""));
         assert!(rendered.contains("Chronicler"));
