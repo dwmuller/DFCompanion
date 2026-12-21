@@ -1,12 +1,12 @@
-<span id="{{ id }}-model-discovery-status" role="status" aria-live="polite">{{ status }}</span>
-{% if has_models %}
-  <select
-    id="{{ id }}-configuration-models"
-    data-configuration-models
-    hx-swap-oob="innerHTML">
-    <option value="">Choose a suggested model</option>
+<div id="model-discovery-{{ id }}" data-model-suggestions-result data-state="{% if failed %}failed{% else %}ready{% endif %}">
+  <p id="{{ id }}-model-discovery-message" data-model-suggestions-message role="{% if failed %}alert{% else %}status{% endif %}" aria-live="polite">{{ status }}</p>
+  <div id="{{ id }}-configuration-models" data-configuration-models role="listbox" aria-label="Model suggestions">
+    {% if failed %}
+    <button type="button" id="{{ id }}-model-refresh" role="option" aria-selected="false" tabindex="-1" data-model-refresh>Refresh</button>
+    {% else %}
     {% for model in models %}
-      <option value="{{ model }}">{{ model }}</option>
+    <button type="button" id="{{ id }}-model-option-{{ loop.index0 }}" role="option" aria-selected="false" tabindex="-1" data-model-value="{{ model }}">{{ model }}</button>
     {% endfor %}
-  </select>
-{% endif %}
+    {% endif %}
+  </div>
+</div>

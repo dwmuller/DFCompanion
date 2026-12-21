@@ -604,9 +604,18 @@ unverified; Linux requires a desktop Secret Service, while Proton's credential
 store availability still needs investigation.
 
 Model profiles can optionally query the selected route's model-list endpoint.
-Discovery is an explicit editor action, merges provider suggestions with
-returned IDs, uses only a saved credential-vault key, and falls back to manual
-entry without replacing existing suggestions on failure. By default it uses
+The editable Model ID combobox loads suggestions on first opening its native
+popover, not on page load. HTMX replaces only the popover's inner result, leaving
+the typed ID and top-layer state intact. Results are cached for that editor;
+changing accounts invalidates them and rejects late responses from the previous
+account. Discovery targets use letter-prefixed IDs so even profile IDs starting
+with digits remain valid HTMX selectors. Failures expose an error and a sole
+Refresh option inside the listbox,
+never a separate refresh button or a synthetic model ID. Empty successful lists
+remain successful without a retry option. Keyboard arrows select suggestions,
+Enter accepts them, and Escape closes the list before the management dialog.
+Discovery merges provider suggestions with returned IDs and uses only a saved
+credential-vault key. Manual entry remains available throughout. By default it uses
 `genai`; account-level overrides specify an exact URL and an OpenAI- or
 Anthropic-compatible list protocol. Because `genai` 0.7.6 appends `models` to a
 base URL, exact overrides use `reqwest` directly with a bounded response.

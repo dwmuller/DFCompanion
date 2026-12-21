@@ -3,43 +3,33 @@
 <input type="hidden" name="url" value="{{ values.url }}">
 {% endif %}
 
-<div class="model-field">
-  <label for="{{ values.id }}-configuration-model">Model ID</label>
-  <input
-    id="{{ values.id }}-configuration-model"
-    name="model_id"
-    type="text"
-    maxlength="256"
-    autocomplete="off"
-    value="{{ values.model_id }}"
-    data-configuration-model
-    required>
-</div>
-
-<div class="model-field">
-  <div class="model-discovery-heading">
-    <label for="{{ values.id }}-configuration-models">Suggested models</label>
+<div class="model-field" data-model-picker>
+  <div class="model-field-heading">
+    <label for="{{ values.id }}-configuration-model">Model ID</label>
     <span class="model-help">
       <button class="model-help-button" type="button" popovertarget="{{ values.id }}-suggestions-help" aria-label="Help: suggested models">?</button>
       <span class="model-help-popover" id="{{ values.id }}-suggestions-help" popover role="region" aria-label="Suggested models help" tabindex="-1" autofocus>
-        Choose a suggestion to fill the model ID, or enter an ID manually. Suggestions may vary by account or region. Refresh uses the account's saved API key; custom model-list settings are on the provider account page.
+        Enter any model ID, or open the drop-down to load suggestions using the account's saved API key. Suggestions may vary by account or region. If loading fails, choose Refresh in the drop-down to try again. Custom model-list settings are on the provider account page.
       </span>
     </span>
-    <button
-      type="button"
-      hx-post="/fragments/ai-configurations/{{ values.id }}/models"
-      hx-include="closest form"
-      hx-target="#{{ values.id }}-model-discovery-status"
-      hx-swap="outerHTML"
-      hx-disable="this">
-      Refresh models
-    </button>
-    <span
-      id="{{ values.id }}-model-discovery-status"
-      role="status"
-      aria-live="polite"></span>
   </div>
-  <select id="{{ values.id }}-configuration-models" data-configuration-models></select>
+  <div class="model-picker-control">
+    <input id="{{ values.id }}-configuration-model" name="model_id" type="text"
+      maxlength="256" autocomplete="off" value="{{ values.model_id }}" data-configuration-model
+      role="combobox" aria-autocomplete="none" aria-expanded="false" aria-haspopup="listbox"
+      aria-controls="{{ values.id }}-configuration-models" aria-describedby="{{ values.id }}-model-discovery-message" required>
+    <button type="button" class="model-picker-toggle" data-model-suggestions-toggle
+      aria-label="Show model suggestions" popovertarget="{{ values.id }}-model-suggestions"
+      hx-post="/fragments/ai-configurations/{{ values.id }}/models" hx-trigger="model-suggestions"
+      hx-include="closest form" hx-target="#model-discovery-{{ values.id }}"
+      hx-swap="outerHTML" hx-sync="this:replace"><span aria-hidden="true">&#9662;</span></button>
+  </div>
+  <div id="{{ values.id }}-model-suggestions" class="model-suggestions" data-model-suggestions popover>
+    <div id="model-discovery-{{ values.id }}" data-model-suggestions-result data-state="unloaded">
+      <p id="{{ values.id }}-model-discovery-message" data-model-suggestions-message role="status" aria-live="polite">Open suggestions to load models. Manual entry is always available.</p>
+      <div id="{{ values.id }}-configuration-models" data-configuration-models role="listbox" aria-label="Model suggestions"></div>
+    </div>
+  </div>
 </div>
 
 <div class="model-field-grid">

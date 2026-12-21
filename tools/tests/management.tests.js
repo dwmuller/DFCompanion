@@ -14,6 +14,7 @@ function page() {
     getElementById: (id) => ids.get(id) || null,
     querySelector: (selector) => ids.get(selector.slice(1)) || null,
     querySelectorAll: () => [],
+    createElement: () => new Element(),
     addEventListener(name, handler, capture = false) {
       if (!handlers.has(name)) handlers.set(name, []);
       handlers.get(name).push({ handler, capture });
@@ -39,8 +40,13 @@ function page() {
     removeAttribute(name) { delete this.attributes[name]; }
     matches(selector) {
       if (selector === ":popover-open") return this.closed === false;
-      return selector.split(",").some((part) =>
-        part.trim() === `#${this.id}` || this.hasAttribute(part.trim().slice(1, -1)));
+      return selector.split(",").some((part) => {
+        const attribute = part.trim().match(/^\[([^\]=]+)(?:=(?:"([^"]*)"|([^\]]*)))?\]$/);
+        const value = attribute?.[2] ?? attribute?.[3];
+        return part.trim() === `#${this.id}` || attribute &&
+          (value === undefined ? this.hasAttribute(attribute[1]) :
+            this.getAttribute(attribute[1]) === value);
+      });
     }
     closest(selector) {
       if (selector === '[aria-busy="true"]') {
@@ -49,18 +55,30 @@ function page() {
       return this.matches(selector) ? this : this.parentElement?.closest(selector) || null;
     }
     contains(target) { return !!target && (target === this || this.contains(target.parentElement)); }
-    querySelector(selector) { return this.queries[selector] || null; }
+    querySelector(selector) {
+      if (selector === '[aria-selected="true"]') {
+        return this.querySelectorAll('[role="option"]').find((option) =>
+          option.getAttribute("aria-selected") === "true") || null;
+      }
+      return this.queries[selector] || null;
+    }
     querySelectorAll(selector) {
       if (selector === "details") return this.disclosures || [];
       const descendants = this.children.flatMap((child) => [child, ...child.querySelectorAll("*")]);
       if (selector === "*") return descendants;
       if (selector === "[id]") return descendants.filter((child) => child.id);
+      if (selector === '[role="option"]') return descendants.filter((child) => child.matches(selector));
       return selector.includes("[data-draft-row]") ? this.rows : [];
     }
     addEventListener() {}
     focus() { document.activeElement = this; }
     select() { this.selected = true; }
-    replaceChildren() { this.queries = {}; }
+    replaceChildren(...children) {
+      this.queries = {};
+      this.children = children;
+      for (const child of children) child.parentElement = this;
+    }
+    scrollIntoView() {}
     remove() {
       const parent = this.parentElement;
       parent.children.splice(parent.children.indexOf(this), 1);
@@ -87,13 +105,16 @@ function page() {
     document, Element, HTMLInputElement: Input, HTMLTextAreaElement: class {}, HTMLSelectElement: class {},
     HTMLDetailsElement: class extends Element {},
     window: { addEventListener() {}, confirm() { confirms++; return true; } },
-    htmx: { trigger() {}, process(element) { element.processed = true; } }, URL, URLSearchParams, queueMicrotask,
+    htmx: { trigger() {}, process(element) { element.processed = true; } }, URL, URLSearchParams, queueMicrotask, Event,
     FormData: class extends Map {
       constructor(form) { super(form.elements.filter((e) => !e.disabled).map((e) => [e.name, e.value])); }
     },
     DOMParser: class {
       parseFromString(text) {
-        return { querySelector: (selector) => text.includes(`id="${selector.slice(1)}"`) ? {} : null };
+        return {
+          querySelector: (selector) => text.includes(`id="${selector.slice(1)}"`) ? {} : null,
+          getElementById: (id) => text.includes(`id="${id}"`) ? {} : null,
+        };
       }
     },
   };
@@ -115,7 +136,7 @@ function page() {
     const help = new Element(`persona-help-${id || "new"}`, {}, form);
     const helpButton = new Element("", { popovertarget: help.id }, form);
     form.elements[1].setAttribute("aria-describedby", `management-error ${help.id}`);
-    const discovery = new Element("new-model-discovery-status", {}, form);
+    const discovery = new Element("model-discovery-new", {}, form);
     const refresh = new Element("", { "hx-target": `#${discovery.id}` }, form);
     if (!id) {
       const number = new Input("draft_number", "", form);
@@ -188,6 +209,143 @@ function page() {
   }
   return { document, ids, context, content, popover, list, emit, get confirms() { return confirms; } };
 }
+
+function modelPicker(current, id = "profile") {
+  const Element = current.context.Element;
+  const form = new Element("", { "data-configuration-form": "" }, current.content);
+  const picker = new Element("", { "data-model-picker": "" }, form);
+  const input = new current.context.HTMLInputElement("model_id", "manual-model", picker);
+  input.setAttribute("data-configuration-model", "");
+  input.dispatchEvent = (event) => current.emit(event.type, input);
+  const toggle = new Element("", { "data-model-suggestions-toggle": "" }, picker);
+  const popup = new Element("", { "data-model-suggestions": "" }, picker);
+  const result = new Element(`model-discovery-${id}`, {}, popup);
+  result.dataset.state = "unloaded";
+  const status = new Element("", {}, result);
+  const list = new Element(`${id}-configuration-models`, {}, result);
+  form.queries["[data-model-picker]"] = picker;
+  picker.queries = {
+    "[data-configuration-model]": input,
+    "[data-model-suggestions-toggle]": toggle,
+    "[data-model-suggestions]": popup,
+    "[data-model-suggestions-result]": result,
+    "[data-model-suggestions-message]": status,
+    "[data-configuration-models]": list,
+  };
+  const requests = [];
+  current.context.htmx.trigger = (sourceElement, name) => {
+    if (name !== "model-suggestions") return;
+    const ctx = { sourceElement, target: result, response: { status: 200 }, text: `<div id="${result.id}"></div>` };
+    requests.push(ctx);
+    current.emit("htmx:before:request", current.document, ctx);
+  };
+  toggle.click = () => {
+    current.emit("click", toggle);
+    popup.showPopover();
+    current.emit("toggle", popup, {}, { newState: "open" });
+  };
+  function complete(models = []) {
+    const ctx = requests.at(-1);
+    const event = current.emit("htmx:before:swap", current.document, ctx);
+    assert.equal(event.prevented, false);
+    const options = models.map((model, number) => {
+      const option = new Element(`${id}-option-${number}`, { role: "option", "data-model-value": model });
+      option.setAttribute("aria-selected", "false");
+      return option;
+    });
+    list.replaceChildren(...options);
+    result.dataset.state = "ready";
+    current.emit("htmx:after:swap", current.document, ctx);
+    current.emit("htmx:finally:request", current.document, ctx);
+  }
+  return { form, picker, input, toggle, popup, result, status, list, requests, complete };
+}
+
+test("model suggestions load lazily once and retain the manually entered model ID", () => {
+  const current = page();
+  const picker = modelPicker(current);
+  assert.equal(picker.requests.length, 0);
+  picker.toggle.click();
+  picker.toggle.click();
+  assert.equal(picker.requests.length, 1);
+  picker.complete(["alpha", "beta"]);
+  picker.toggle.click();
+  assert.equal(picker.requests.length, 1);
+  assert.equal(picker.input.value, "manual-model");
+  assert.equal(picker.list.children.length, 2);
+  assert.equal(picker.list.children.some((option) => option.hasAttribute("data-model-refresh")), false);
+});
+
+test("the editable model picker supports arrow selection without submitting the management form", () => {
+  const current = page();
+  const picker = modelPicker(current);
+  picker.toggle.click();
+  picker.complete(["alpha", "beta"]);
+  picker.popup.hidePopover();
+  current.emit("toggle", picker.popup, {}, { newState: "closed" });
+  current.emit("keydown", picker.input, {}, { key: "ArrowDown" });
+  current.emit("toggle", picker.popup, {}, { newState: "open" });
+  current.emit("keydown", picker.input, {}, { key: "ArrowDown" });
+  assert.equal(picker.input.getAttribute("aria-activedescendant"), picker.list.children[1].id);
+  const event = current.emit("keydown", picker.input, {}, { key: "Enter" });
+  assert.equal(event.prevented, true);
+  assert.equal(picker.input.value, "beta");
+  assert.equal(picker.popup.closed, true);
+  assert.equal(current.document.activeElement, picker.input);
+});
+
+test("failed model fetching offers only an in-menu retry, without putting Refresh in the model ID", () => {
+  const current = page();
+  const picker = modelPicker(current);
+  picker.toggle.click();
+  current.emit("htmx:error", current.document, picker.requests[0]);
+  current.emit("htmx:finally:request", current.document, picker.requests[0]);
+  assert.equal(picker.result.dataset.state, "failed");
+  assert.equal(picker.status.getAttribute("role"), "alert");
+  assert.equal(picker.list.children.length, 1);
+  assert.equal(picker.list.children[0].hasAttribute("data-model-refresh"), true);
+  picker.toggle.click();
+  assert.equal(picker.requests.length, 1);
+  picker.input.value = "custom-after-error";
+  current.emit("keydown", picker.input, {}, { key: "ArrowDown" });
+  current.emit("keydown", picker.input, {}, { key: "Enter" });
+  assert.equal(picker.requests.length, 2);
+  assert.equal(picker.input.value, "custom-after-error");
+  assert.equal(picker.list.children.length, 0);
+  picker.complete(["recovered"]);
+  assert.equal(picker.input.value, "custom-after-error");
+  assert.equal(picker.list.children[0].getAttribute("data-model-value"), "recovered");
+});
+
+test("changing provider accounts invalidates suggestions and ignores a late response from the old account", () => {
+  const current = page();
+  const picker = modelPicker(current);
+  picker.toggle.click();
+  const old = picker.requests[0];
+  const account = new current.context.HTMLInputElement("account_id", "different-account", picker.form);
+  account.setAttribute("name", "account_id");
+  current.emit("change", account);
+  assert.equal(picker.result.dataset.state, "unloaded");
+  assert.equal(current.emit("htmx:before:swap", current.document, old).prevented, true);
+  picker.toggle.click();
+  current.emit("htmx:finally:request", current.document, old);
+  assert.equal(picker.result.dataset.state, "loading");
+  picker.complete(["different-provider-model"]);
+  assert.equal(picker.input.value, "manual-model");
+  assert.equal(picker.list.children[0].getAttribute("data-model-value"), "different-provider-model");
+});
+
+test("an invalid model-discovery response becomes an explicit error with a retry option", () => {
+  const current = page();
+  const picker = modelPicker(current);
+  picker.toggle.click();
+  const ctx = picker.requests[0];
+  ctx.text = "Unexpected response";
+  assert.equal(current.emit("htmx:before:swap", current.document, ctx).prevented, true);
+  assert.equal(picker.result.dataset.state, "failed");
+  assert.equal(picker.list.children.length, 1);
+  assert.equal(picker.input.value, "manual-model");
+});
 
 test("management views load, receive focus and close with Escape without a top Close button", () => {
   for (const route of ["ai-personas", "ai-accounts", "ai-configurations", "ai-keys"]) {
@@ -405,7 +563,7 @@ test("the plus button creates multiple expanded, named drafts with independent a
     assert.equal(row.form.elements[1].getAttribute("aria-describedby"), `management-error ${row.help.id}`);
     assert.equal(row.item.processed, true);
     const number = row.form.elements.namedItem("draft_number").value;
-    assert.equal(row.discovery.id, `new-${number}-model-discovery-status`);
+    assert.equal(row.discovery.id, `model-discovery-new-${number}`);
     assert.equal(row.refresh.getAttribute("hx-target"), `#${row.discovery.id}`);
   }
   rows[0].name.value = "Renamed";

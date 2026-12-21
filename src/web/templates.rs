@@ -385,7 +385,7 @@ struct ModelDiscoveryResultTemplate<'a> {
     id: &'a str,
     models: &'a [String],
     status: &'a str,
-    has_models: bool,
+    failed: bool,
 }
 
 impl FormFieldValues {
@@ -1129,7 +1129,7 @@ pub fn render_model_discovery_result(
         "The provider returned no model IDs. Manual entry is still available.".to_owned()
     } else {
         format!(
-            "Refreshed {} model suggestion{}.",
+            "Loaded {} model suggestion{}.",
             models.len(),
             if models.len() == 1 { "" } else { "s" }
         )
@@ -1138,7 +1138,7 @@ pub fn render_model_discovery_result(
         id,
         models,
         status: &status,
-        has_models: !models.is_empty(),
+        failed: !error.is_empty(),
     }
     .render()?)
 }
@@ -1960,7 +1960,7 @@ mod test {
     }
 
     #[test]
-    fn model_configuration_should_keep_manual_entry_alongside_suggestion_select() {
+    fn model_configuration_should_combine_manual_entry_and_lazy_suggestions() {
         let rendered =
             render_edit_form(&editable_configuration(), "Account", "").expect("form should render");
 
@@ -1969,6 +1969,23 @@ mod test {
         assert!(rendered.contains("autocomplete=\"off\""));
         assert!(rendered.contains("data-configuration-model"));
         assert!(rendered.contains("data-configuration-models"));
+        assert!(rendered.contains("role=\"combobox\""));
+        assert!(rendered.contains("aria-controls=\"edit-id-configuration-models\""));
+        assert!(rendered.contains("hx-trigger=\"model-suggestions\""));
+        let document = scraper::Html::parse_fragment(&rendered);
+        let picker = document
+            .select(&scraper::Selector::parse("[data-model-picker]").unwrap())
+            .next()
+            .unwrap();
+        assert_eq!(
+            picker
+                .select(&scraper::Selector::parse("[name=model_id]").unwrap())
+                .count(),
+            1
+        );
+        assert!(!rendered.contains("Refresh models"));
+        assert!(!rendered.contains("data-model-refresh"));
+        assert!(!rendered.contains("<select id=\"edit-id-configuration-models\""));
         assert!(!rendered.contains("list=\""));
     }
 
@@ -1993,27 +2010,56 @@ mod test {
     }
 
     #[test]
+    fn should_resolve_the_discovery_target_when_a_profile_id_starts_with_a_digit() {
+        let mut configuration = editable_configuration();
+        configuration.id = "123abc".into();
+        let rendered = render_edit_form(&configuration, "Account", "").unwrap();
+        let document = scraper::Html::parse_fragment(&rendered);
+        let toggle = document
+            .select(&scraper::Selector::parse("[data-model-suggestions-toggle]").unwrap())
+            .next()
+            .unwrap();
+        let target = scraper::Selector::parse(toggle.value().attr("hx-target").unwrap()).unwrap();
+        assert_eq!(document.select(&target).count(), 1);
+    }
+
+    #[test]
     fn model_discovery_result_should_render_selectable_model_suggestions() {
         let models = vec!["alpha".to_owned(), "beta".to_owned()];
 
         let rendered =
             render_model_discovery_result("profile", &models, "").expect("result should render");
 
-        assert!(rendered.contains("Refreshed 2 model suggestions."));
+        assert!(rendered.contains("Loaded 2 model suggestions."));
         assert!(rendered.contains("role=\"status\" aria-live=\"polite\""));
-        assert!(rendered.contains("<select"));
+        assert!(rendered.contains("role=\"listbox\""));
         assert!(rendered.contains("id=\"profile-configuration-models\""));
-        assert!(rendered.contains("hx-swap-oob=\"innerHTML\""));
-        assert!(rendered.contains("<option value=\"alpha\">alpha</option>"));
+        assert!(!rendered.contains("hx-swap-oob"));
+        assert!(rendered.contains("data-model-value=\"alpha\">alpha</button>"));
+        assert!(!rendered.contains("data-model-refresh"));
     }
 
     #[test]
-    fn model_discovery_error_should_keep_existing_model_suggestions() {
-        let rendered = render_model_discovery_result("profile", &[], "Discovery failed.")
-            .expect("result should render");
+    fn model_discovery_error_should_offer_only_retry_and_leave_manual_entry_untouched() {
+        let rendered =
+            render_model_discovery_result("profile", &["old-model".into()], "Discovery failed.")
+                .expect("result should render");
 
         assert!(rendered.contains("Discovery failed."));
         assert!(!rendered.contains("hx-swap-oob"));
+        assert!(rendered.contains("data-state=\"failed\""));
+        assert!(rendered.contains("data-model-refresh>Refresh</button>"));
+        assert_eq!(rendered.matches("role=\"option\"").count(), 1);
+        assert!(!rendered.contains("old-model"));
+        assert!(!rendered.contains("name=\"model_id\""));
+    }
+
+    #[test]
+    fn should_not_offer_refresh_after_successful_empty_model_discovery() {
+        let rendered = render_model_discovery_result("profile", &[], "").unwrap();
+        assert!(rendered.contains("data-state=\"ready\""));
+        assert!(rendered.contains("no model IDs"));
+        assert!(!rendered.contains("data-model-refresh"));
     }
 
     #[test]

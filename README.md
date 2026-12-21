@@ -125,6 +125,13 @@ Before using a key, check the provider's current pricing, free-tier limits, bill
 
 ### Model suggestions
 
+The **Model ID** field accepts manual entry and has a drop-down of suggestions.
+Opening the drop-down fetches models for the selected account and caches them
+for that editor. Changing the account clears the suggestions, not the typed ID.
+If fetching fails, the drop-down explains the error and offers only **Refresh**
+to retry. There is no separate refresh button, and successful or empty results
+do not offer Refresh.
+
 Model names, availability, prices, and capabilities change frequently. These are starting points from the providers' public catalogs as checked on **October 18, 2026**, not fixed defaults or endorsements. Check current availability and pricing in your account before use; enter the exact model ID accepted by your provider.
 
 | Interaction method | Suggested model ID | Why consider it | Current model information |

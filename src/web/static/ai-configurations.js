@@ -64,7 +64,7 @@ function addManagementRow(list) {
   }
   // Keep labels, help popovers and HTMX targets scoped to this draft's controls.
   for (const element of row.querySelectorAll("*")) {
-    for (const attribute of ["for", "popovertarget", "aria-describedby", "aria-labelledby", "hx-target"]) {
+    for (const attribute of ["for", "popovertarget", "aria-describedby", "aria-labelledby", "aria-controls", "hx-target"]) {
       const value = element.getAttribute(attribute);
       if (value) element.setAttribute(attribute, value.split(" ").map((reference) =>
         reference.startsWith("#") ? `#${ids.get(reference.slice(1)) || reference.slice(1)}` :
@@ -508,6 +508,7 @@ if (managementPopover) {
 
   document.addEventListener("htmx:error", (event) => {
     if (event.detail.error?.name === "AbortError") return;
+    if (event.detail.ctx?.sourceElement?.hasAttribute("data-model-suggestions-toggle")) return;
     if (event.detail.ctx?.sourceElement === personaSelector) {
       personaStatus.textContent = "Could not refresh the chat Persona selector. Reload the page to try again.";
     } else if (event.detail.ctx?.sourceElement === managementPopover) {
@@ -534,26 +535,165 @@ function field(form, selector) {
   return form.querySelector(selector);
 }
 
-function setModelSuggestions(form, models) {
-  const select = field(form, "[data-configuration-models]");
-  const modelInput = field(form, "[data-configuration-model]");
-  if (!select || !modelInput) {
+function clearModelPickerSelection(picker) {
+  picker.querySelector("[data-configuration-model]").removeAttribute("aria-activedescendant");
+  for (const option of picker.querySelectorAll('[role="option"]')) {
+    option.setAttribute("aria-selected", "false");
+  }
+}
+
+function resetModelPicker(picker) {
+  picker.dataset.generation = String(Number(picker.dataset.generation || 0) + 1);
+  htmx.trigger(picker.querySelector("[data-model-suggestions-toggle]"), "htmx:abort");
+  const popup = picker.querySelector("[data-model-suggestions]");
+  if (popup.matches(":popover-open")) popup.hidePopover();
+  picker.querySelector("[data-model-suggestions-result]").dataset.state = "unloaded";
+  picker.querySelector("[data-model-suggestions-message]").textContent =
+    "Open suggestions to load models. Manual entry is always available.";
+  picker.querySelector("[data-model-suggestions-message]").setAttribute("role", "status");
+  picker.querySelector("[data-configuration-models]").replaceChildren();
+  clearModelPickerSelection(picker);
+}
+
+function requestModelSuggestions(picker, retry = false) {
+  const state = picker.querySelector("[data-model-suggestions-result]").dataset.state;
+  if (state === "loading" || !retry && state !== "unloaded") return;
+  htmx.trigger(picker.querySelector("[data-model-suggestions-toggle]"), "model-suggestions");
+}
+
+function failModelSuggestions(picker) {
+  picker.querySelector("[data-model-suggestions-result]").dataset.state = "failed";
+  const status = picker.querySelector("[data-model-suggestions-message]");
+  status.textContent = "Could not load model suggestions. Enter a model ID manually or choose Refresh to try again.";
+  status.setAttribute("role", "alert");
+  const list = picker.querySelector("[data-configuration-models]");
+  const retry = document.createElement("button");
+  retry.type = "button";
+  retry.id = `${list.id}-refresh`;
+  retry.setAttribute("role", "option");
+  retry.setAttribute("aria-selected", "false");
+  retry.setAttribute("tabindex", "-1");
+  retry.setAttribute("data-model-refresh", "");
+  retry.textContent = "Refresh";
+  list.replaceChildren(retry);
+  clearModelPickerSelection(picker);
+}
+
+function chooseModelSuggestion(picker, option) {
+  if (option.hasAttribute("data-model-refresh")) {
+    requestModelSuggestions(picker, true);
+    picker.querySelector("[data-configuration-model]").focus();
     return;
   }
-  const placeholder = document.createElement("option");
-  placeholder.value = "";
-  placeholder.textContent = "Choose a suggested model";
-  select.replaceChildren(
-    placeholder,
-    ...models.map((model) => {
-      const option = document.createElement("option");
-      option.value = model;
-      option.textContent = model;
-      return option;
-    }),
-  );
-  select.value = modelInput.value;
+  const input = picker.querySelector("[data-configuration-model]");
+  input.value = option.getAttribute("data-model-value");
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+  picker.querySelector("[data-model-suggestions]").hidePopover();
+  input.focus();
 }
+
+document.addEventListener("click", (event) => {
+  const picker = event.target.closest?.("[data-model-picker]");
+  if (!picker) return;
+  const option = event.target.closest('[role="option"]');
+  if (option) chooseModelSuggestion(picker, option);
+  else if (event.target.closest("[data-model-suggestions-toggle]")) requestModelSuggestions(picker);
+});
+
+document.addEventListener("toggle", (event) => {
+  if (!event.target.matches?.("[data-model-suggestions]")) return;
+  const picker = event.target.closest("[data-model-picker]");
+  picker.querySelector("[data-configuration-model]").setAttribute(
+    "aria-expanded", String(event.newState === "open"));
+  if (event.newState !== "open") clearModelPickerSelection(picker);
+}, true);
+
+document.addEventListener("input", (event) => {
+  if (event.target.matches?.("[data-configuration-model]")) {
+    clearModelPickerSelection(event.target.closest("[data-model-picker]"));
+  }
+});
+
+document.addEventListener("keydown", (event) => {
+  const picker = event.target.closest?.("[data-model-picker]");
+  if (!picker || !event.target.matches("[data-configuration-model], [data-model-suggestions-toggle]")) return;
+  const popup = picker.querySelector("[data-model-suggestions]");
+  const input = picker.querySelector("[data-configuration-model]");
+  const open = popup.matches(":popover-open");
+  if (["ArrowDown", "ArrowUp"].includes(event.key)) {
+    event.preventDefault();
+    if (!open) picker.querySelector("[data-model-suggestions-toggle]").click();
+    input.focus();
+    const options = Array.from(picker.querySelectorAll('[role="option"]'));
+    const selected = options.findIndex((option) => option.getAttribute("aria-selected") === "true");
+    const index = selected < 0 ? (event.key === "ArrowDown" ? 0 : options.length - 1) :
+      (selected + (event.key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
+    clearModelPickerSelection(picker);
+    if (options[index]) {
+      options[index].setAttribute("aria-selected", "true");
+      input.setAttribute("aria-activedescendant", options[index].id);
+      options[index].scrollIntoView({ block: "nearest" });
+    }
+  } else if (open && event.key === "Enter") {
+    event.preventDefault();
+    const selected = picker.querySelector('[aria-selected="true"]');
+    if (selected) chooseModelSuggestion(picker, selected);
+    else popup.hidePopover();
+  } else if (open && event.key === "Escape") {
+    event.preventDefault();
+    popup.hidePopover();
+    input.focus();
+  } else if (open && event.key === "Tab") popup.hidePopover();
+});
+
+document.addEventListener("htmx:before:request", (event) => {
+  const ctx = event.detail.ctx;
+  if (!ctx.sourceElement?.hasAttribute("data-model-suggestions-toggle")) return;
+  const picker = ctx.sourceElement.closest("[data-model-picker]");
+  ctx.modelPickerGeneration = picker.dataset.generation || "0";
+  picker.querySelector("[data-model-suggestions-result]").dataset.state = "loading";
+  const status = picker.querySelector("[data-model-suggestions-message]");
+  status.textContent = "Loading model suggestions...";
+  status.setAttribute("role", "status");
+  picker.querySelector("[data-configuration-models]").replaceChildren();
+  clearModelPickerSelection(picker);
+});
+
+document.addEventListener("htmx:before:swap", (event) => {
+  const ctx = event.detail.ctx;
+  if (!ctx.sourceElement?.hasAttribute("data-model-suggestions-toggle")) return;
+  const picker = ctx.sourceElement.closest("[data-model-picker]");
+  if (ctx.modelPickerGeneration !== (picker.dataset.generation || "0")) {
+    event.preventDefault();
+    return;
+  }
+  const result = picker.querySelector("[data-model-suggestions-result]");
+  if (ctx.response.status >= 400 || !new DOMParser().parseFromString(ctx.text || "", "text/html")
+    .getElementById(result.id)) {
+    event.preventDefault();
+    failModelSuggestions(picker);
+  }
+});
+
+document.addEventListener("htmx:error", (event) => {
+  const ctx = event.detail.ctx;
+  if (!ctx?.sourceElement?.hasAttribute("data-model-suggestions-toggle")) return;
+  const picker = ctx.sourceElement.closest("[data-model-picker]");
+  if (event.detail.error?.name === "AbortError" ||
+      ctx.modelPickerGeneration !== undefined &&
+      ctx.modelPickerGeneration !== (picker.dataset.generation || "0")) return;
+  failModelSuggestions(picker);
+});
+
+document.addEventListener("htmx:finally:request", (event) => {
+  const ctx = event.detail.ctx;
+  if (!ctx.sourceElement?.hasAttribute("data-model-suggestions-toggle")) return;
+  const picker = ctx.sourceElement.closest("[data-model-picker]");
+  if (ctx.modelPickerGeneration === (picker.dataset.generation || "0") &&
+      picker.querySelector("[data-model-suggestions-result]").dataset.state === "loading") {
+    failModelSuggestions(picker);
+  }
+});
 
 function applyProvider(form, provider) {
   const nameInput = field(form, "[name=name]");
@@ -563,7 +703,6 @@ function applyProvider(form, provider) {
   form.dataset.previousProviderName = provider.name;
   field(form, "[data-configuration-method]").value = provider.adapter_kind;
   field(form, "[name=url]").value = provider.api_url;
-  setModelSuggestions(form, provider.models);
 }
 
 document.addEventListener("change", async (event) => {
@@ -573,40 +712,11 @@ document.addEventListener("change", async (event) => {
     return;
   }
   if (target.matches("[name=account_id]")) {
-    setModelSuggestions(form, []);
-    const option = target.selectedOptions[0];
-    if (!option?.value) {
-      return;
-    }
-    try {
-      const providers = await loadProviders();
-      if (target.value !== option.value) {
-        return;
-      }
-      setModelSuggestions(form, providers
-        .filter((provider) => provider.adapter_kind === option.dataset.method && provider.api_url === option.dataset.url)
-        .flatMap((provider) => provider.models));
-    } catch {
-      const status = field(form, "[id$='-model-discovery-status']");
-      status.textContent = "Could not load built-in model suggestions. Enter a model ID manually.";
-    }
+    const picker = form.querySelector("[data-model-picker]");
+    if (picker) resetModelPicker(picker);
     return;
   }
-  if (target.matches("[data-configuration-models]")) {
-    const modelInput = field(form, "[data-configuration-model]");
-    if (target.value) {
-      modelInput.value = target.value;
-      updateEditors();
-    }
-    return;
-  }
-  if (
-    !target.matches(
-      "[data-configuration-provider], [data-configuration-method]",
-    )
-  ) {
-    return;
-  }
+  if (!target.matches("[data-configuration-provider]")) return;
 
   let providers;
   try {
@@ -627,21 +737,5 @@ document.addEventListener("change", async (event) => {
       applyProvider(form, provider);
       updateEditors();
     }
-  } else if (target.matches("[data-configuration-method]")) {
-    setModelSuggestions(
-      form,
-      providers
-        .filter((provider) => provider.adapter_kind === target.value)
-        .flatMap((provider) => provider.models),
-    );
   }
-});
-
-document.addEventListener("input", (event) => {
-  const target = event.target;
-  const form = target.closest?.("[data-configuration-form]");
-  if (!form || !target.matches("[data-configuration-model]")) {
-    return;
-  }
-  field(form, "[data-configuration-models]").value = target.value;
 });

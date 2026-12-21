@@ -2411,7 +2411,7 @@ async fn should_scope_model_discovery_errors_to_the_requested_new_draft() {
                 .to_vec(),
         )
         .unwrap();
-        assert!(html.contains(&format!("id=\"new-{number}-model-discovery-status\"")));
+        assert!(html.contains(&format!("id=\"model-discovery-new-{number}\"")));
         assert!(html.contains("Choose a provider account"));
     }
 }

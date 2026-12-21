@@ -356,8 +356,6 @@ fortress-management questions.
 
 ## UI improvements
 
-- AI Model Profiles dialog
-  - Combine Model ID and Suggested Models input elements
 - On the Knowledge page, render articles as Markdown so that (at least) text is
   wrapped correctly.
 - Do some styling to get away from the drear black and white.
