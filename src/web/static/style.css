@@ -1551,18 +1551,6 @@ button {
   display: none;
 }
 
-.management-toolbar {
-  display: flex;
-  justify-content: flex-end;
-  position: sticky;
-  top: 0;
-  z-index: 1;
-}
-
-.management-toolbar button {
-  margin: 0;
-}
-
 .management-row {
   background: var(--df-surface);
   border: 1px solid var(--df-border);

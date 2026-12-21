@@ -298,7 +298,6 @@ document.addEventListener("htmx:after:swap", (event) => {
 const managementPopover = document.getElementById("management-popover");
 if (managementPopover) {
   const content = document.getElementById("management-content");
-  const closeButton = document.getElementById("management-close");
   const status = document.getElementById("management-status");
   const personaSelector = document.getElementById("persona-selector");
   const personaStatus = document.getElementById("persona-refresh-status");
@@ -327,7 +326,7 @@ if (managementPopover) {
       return false;
     }
     if (!canDiscardManagementEdits()) return false;
-    htmx.trigger(closeButton, "htmx:abort");
+    htmx.trigger(managementPopover, "htmx:abort");
     managementPopover.hidePopover();
     content.replaceChildren();
     savedView = null;
@@ -353,16 +352,15 @@ if (managementPopover) {
     pendingAccount = url.pathname === "/ai-accounts" ? url.searchParams.get("open") : null;
     content.replaceChildren();
     status.textContent = "Loading...";
-    closeButton.focus();
+    managementPopover.focus();
     htmx.ajax("GET", url.pathname + url.search, {
-      source: closeButton,
+      source: managementPopover,
       target: content,
       select: views[url.pathname],
       swap: "innerHTML ignoreTitle:true",
     });
   }
 
-  closeButton.addEventListener("click", () => closeManagement());
   content.addEventListener("click", (event) => {
     if (event.target.closest("[data-management-cancel]")) closeManagement();
   });
@@ -372,7 +370,6 @@ if (managementPopover) {
     pendingRequests++;
     ctx.managementRequest = true;
     managementPopover.setAttribute("aria-busy", "true");
-    closeButton.disabled = true;
   });
   document.addEventListener("htmx:finally:request", (event) => {
     const ctx = event.detail.ctx;
@@ -380,7 +377,6 @@ if (managementPopover) {
     pendingRequests--;
     if (!pendingRequests) {
       managementPopover.removeAttribute("aria-busy");
-      closeButton.disabled = false;
       updateManagementDrafts();
       const list = content.querySelector("#management-list");
       if (ctx.response?.status >= 200 && ctx.response.status < 300 && list?.dataset.close === "true") {
@@ -440,7 +436,6 @@ if (managementPopover) {
     const target = managementRequestTarget(event.detail.ctx);
     if (target === content) {
       status.textContent = "";
-      closeButton.textContent = content.querySelector("#api-keys") ? "Close" : "Cancel";
       content.querySelector("[data-key-error], h2")?.focus();
       if (pendingAccount) {
         const row = document.getElementById(`account-${pendingAccount}`);
@@ -504,18 +499,18 @@ if (managementPopover) {
       personaStatus.textContent = "Could not refresh the chat Persona selector. Reload the page to try again.";
       return;
     }
-    if (event.detail.ctx.sourceElement !== closeButton || target !== content) return;
+    if (event.detail.ctx.sourceElement !== managementPopover || target !== content) return;
     const { select, text } = event.detail.ctx;
     if (select && new DOMParser().parseFromString(text || "", "text/html").querySelector(select)) return;
     event.preventDefault();
-    status.textContent = "Could not load AI management. Close and try again.";
+    status.textContent = "Could not load AI management. Press Escape or click outside this dialog, then try again.";
   });
 
   document.addEventListener("htmx:error", (event) => {
     if (event.detail.error?.name === "AbortError") return;
     if (event.detail.ctx?.sourceElement === personaSelector) {
       personaStatus.textContent = "Could not refresh the chat Persona selector. Reload the page to try again.";
-    } else if (event.detail.ctx?.sourceElement === closeButton) {
+    } else if (event.detail.ctx?.sourceElement === managementPopover) {
       status.textContent = "Could not load AI management. Check the connection and try again.";
     } else if (content.contains(event.detail.ctx?.sourceElement)) {
       status.textContent = "Could not confirm the change. Your drafts are still here; check the connection, then reopen the dialog to check saved settings before retrying.";

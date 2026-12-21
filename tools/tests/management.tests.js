@@ -38,6 +38,7 @@ function page() {
     setAttribute(name, value) { this.attributes[name] = value; }
     removeAttribute(name) { delete this.attributes[name]; }
     matches(selector) {
+      if (selector === ":popover-open") return this.closed === false;
       return selector.split(",").some((part) =>
         part.trim() === `#${this.id}` || this.hasAttribute(part.trim().slice(1, -1)));
     }
@@ -67,6 +68,7 @@ function page() {
       this.parentElement = null;
     }
     hidePopover() { this.closed = true; }
+    showPopover() { this.closed = false; }
   }
   class Input extends Element {
     constructor(name, value, parent) {
@@ -79,7 +81,6 @@ function page() {
   const popover = new Element("management-popover");
   popover.scrollTop = 73;
   const content = new Element("management-content", {}, popover);
-  const close = new Element("management-close", {}, popover);
   new Element("management-status", {}, popover);
   let confirms = 0;
   const context = {
@@ -170,11 +171,12 @@ function page() {
     content.queries["#management-list"] = root;
     return { root, rows, apply, ok, error, save, draft, add };
   }
-  function emit(name, target = document, ctx = {}) {
+  function emit(name, target = document, ctx = {}, properties = {}) {
     const event = {
       target, detail: { ctx }, prevented: false, pending: [],
       preventDefault() { this.prevented = true; },
       stopImmediatePropagation() { this.stopped = true; },
+      ...properties,
     };
     const ordered = [...handlers.get(name) || []].sort((a, b) => Number(b.capture) - Number(a.capture));
     for (const { handler } of ordered) {
@@ -184,8 +186,30 @@ function page() {
     }
     return event;
   }
-  return { document, ids, context, content, popover, close, list, emit, get confirms() { return confirms; } };
+  return { document, ids, context, content, popover, list, emit, get confirms() { return confirms; } };
 }
+
+test("management views load, receive focus and close with Escape without a top Close button", () => {
+  for (const route of ["ai-personas", "ai-accounts", "ai-configurations", "ai-keys"]) {
+    const current = page();
+    const link = new current.context.Element("opener");
+    link.href = `http://127.0.0.1:3000/${route}`;
+    link.closest = (selector) => selector === "a[href]" ? link : null;
+    current.context.location = { origin: "http://127.0.0.1:3000" };
+    current.context.closeNavigation = () => {};
+    let request;
+    current.context.htmx.ajax = (method, url, options) => { request = { method, url, options }; };
+    current.emit("click", link, {}, { button: 0 });
+    assert.equal(request.method, "GET");
+    assert.equal(request.url, `/${route}`);
+    assert.equal(request.options.source, current.popover);
+    assert.equal(request.options.target, current.content);
+    assert.equal(current.document.activeElement, current.popover);
+    current.emit("keydown", current.document, {}, { key: "Escape" });
+    assert.equal(current.popover.closed, true);
+    assert.equal(current.document.activeElement, link);
+  }
+});
 
 for (const selectorTarget of [false, true]) {
   test(`Apply preserves both expanded rows with ${selectorTarget ? "a selector" : "an element"} HTMX target`, () => {
@@ -358,8 +382,8 @@ test("choosing a provider preset marks the filled draft as unsaved, or displays 
 
 test("a failed key listing displays its explicit error view instead of suppressing it", () => {
   const current = page();
-  const event = current.emit("htmx:before:swap", current.close, {
-    sourceElement: current.close, target: current.content, response: { status: 503 },
+  const event = current.emit("htmx:before:swap", current.popover, {
+    sourceElement: current.popover, target: current.content, response: { status: 503 },
     select: "#api-keys", text: '<section id="api-keys"><p role="alert">Vault unavailable</p></section>',
   });
   assert.equal(event.prevented, false);
