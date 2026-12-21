@@ -5,6 +5,7 @@ use std::fmt;
 
 use askama::Template;
 
+use crate::ai_config::{CredentialSummary, ManagementRows, ManagementSnapshot, PersonaDraft};
 use crate::{
     ai_config::{
         supported_interaction_methods, AiConfiguration, PersonaSummary, ProviderAccountSummary,
@@ -16,6 +17,193 @@ use crate::{
     notifications::{DisplayMessage, InputState, NOTIFICATION_HISTORY_LIMIT},
     settings::Theme,
 };
+
+struct ManagementModelView {
+    values: FormFieldValues,
+    account_id: String,
+    account_name: String,
+}
+
+#[derive(Template)]
+#[template(path = "management-list.html")]
+struct ManagementListTemplate<'a> {
+    kind: &'static str,
+    title: &'static str,
+    add_label: &'static str,
+    baseline: String,
+    open_id: Option<&'a str>,
+    personas: Vec<PersonaDraft>,
+    new_persona: PersonaDraft,
+    accounts: Vec<AccountListItem>,
+    new_account: AccountListItem,
+    models: Vec<ManagementModelView>,
+    new_model: FormFieldValues,
+    providers: Vec<ProviderOption>,
+    saved: bool,
+    saved_at: String,
+    close: bool,
+}
+
+pub(super) fn render_management(
+    snapshot: ManagementSnapshot,
+    providers: &[Provider],
+    open_id: Option<&str>,
+    saved: bool,
+    close: bool,
+) -> Result<String, RenderError> {
+    let accounts = snapshot
+        .accounts
+        .into_iter()
+        .map(AccountListItem::from_account)
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut personas = Vec::new();
+    let mut models = Vec::new();
+    let (kind, title, add_label) = match snapshot.rows {
+        ManagementRows::Personas(rows) => {
+            personas = rows;
+            ("personas", "Personas", "Add a new Persona")
+        }
+        ManagementRows::Accounts(_) => (
+            "accounts",
+            "Provider accounts",
+            "Add a new provider account",
+        ),
+        ManagementRows::Models(rows) => {
+            for row in rows {
+                let account = accounts
+                    .iter()
+                    .find(|a| a.id == row.account_id)
+                    .ok_or_else(|| {
+                        RenderError::new("A model profile refers to a missing account.")
+                    })?;
+                models.push(ManagementModelView {
+                    values: FormFieldValues::new(ModelOptions {
+                        id: &row.id,
+                        name: &row.name,
+                        interaction_method: &account.interaction_method,
+                        url: &account.url,
+                        model_id: &row.model_id,
+                        token_budget: TokenBudget {
+                            context_window_tokens: row.context_window_tokens,
+                            max_output_tokens: row.max_output_tokens,
+                        },
+                        reasoning_mode: row.reasoning_mode,
+                    }),
+                    account_id: row.account_id,
+                    account_name: account.name.clone(),
+                });
+            }
+            ("models", "AI model profiles", "Add a new model profile")
+        }
+    };
+    Ok(ManagementListTemplate {
+        kind,
+        title,
+        add_label,
+        baseline: snapshot.baseline,
+        open_id,
+        personas,
+        new_persona: PersonaDraft {
+            id: "new".to_owned(),
+            name: String::new(),
+            persona_text: String::new(),
+            deleted: false,
+        },
+        accounts,
+        new_account: AccountListItem {
+            id: "new".to_owned(),
+            name: String::new(),
+            url: String::new(),
+            interaction_method: "OpenAI".to_owned(),
+            interaction_label: String::new(),
+            profile_count: 0,
+            api_key_saved: false,
+            interaction_methods: account_method_options(),
+            discovery_url: String::new(),
+            discovery_protocol: String::new(),
+        },
+        models,
+        new_model: FormFieldValues::new(ModelOptions {
+            id: "new",
+            name: "",
+            interaction_method: "",
+            url: "",
+            model_id: "",
+            token_budget: TokenBudget {
+                context_window_tokens: crate::ai_config::DEFAULT_CONTEXT_WINDOW_TOKENS,
+                max_output_tokens: crate::ai_config::DEFAULT_MAX_OUTPUT_TOKENS,
+            },
+            reasoning_mode: ReasoningMode::Default,
+        }),
+        providers: provider_options(providers),
+        saved,
+        saved_at: chrono::Local::now().format("%H:%M:%S").to_string(),
+        close,
+    }
+    .render()?)
+}
+
+#[derive(Template)]
+#[template(path = "api-keys.html")]
+struct ApiKeysTemplate<'a> {
+    credentials: &'a [CredentialSummary],
+    message: &'a str,
+    error: &'a str,
+}
+
+pub(super) fn render_api_keys(
+    credentials: &[CredentialSummary],
+    message: &str,
+    error: &str,
+) -> Result<String, RenderError> {
+    Ok(ApiKeysTemplate {
+        credentials,
+        message,
+        error,
+    }
+    .render()?)
+}
+
+#[derive(Template)]
+#[template(path = "api-key-row.html")]
+struct ApiKeyRowTemplate<'a> {
+    credential: &'a CredentialSummary,
+    message: &'a str,
+    error: &'a str,
+}
+
+pub(super) fn render_api_key(
+    credential: &CredentialSummary,
+    message: &str,
+    error: &str,
+) -> Result<String, RenderError> {
+    Ok(ApiKeyRowTemplate {
+        credential,
+        message,
+        error,
+    }
+    .render()?)
+}
+
+#[derive(Template)]
+#[template(path = "api-key-deleted.html")]
+struct ApiKeyDeletedTemplate<'a> {
+    id: &'a str,
+}
+
+pub(super) fn render_deleted_api_key(id: &str) -> Result<String, RenderError> {
+    Ok(ApiKeyDeletedTemplate { id }.render()?)
+}
+
+pub(super) fn render_management_error(error: &str) -> Result<String, RenderError> {
+    Ok(ManagementErrorTemplate { error }.render()?)
+}
+
+#[derive(Template)]
+#[template(path = "management-error.html")]
+struct ManagementErrorTemplate<'a> {
+    error: &'a str,
+}
 
 #[derive(Template)]
 #[template(path = "knowledge.html")]
@@ -503,25 +691,6 @@ struct LifecycleStateContentTemplate {
 }
 
 #[derive(Template)]
-#[template(path = "ai-configurations.html")]
-struct ConfigurationsPageTemplate<'a> {
-    theme: &'static str,
-    configurations: &'a [ConfigurationListItem],
-    active_id: Option<&'a str>,
-    oob: bool,
-}
-
-#[derive(Template)]
-#[template(path = "ai-accounts.html")]
-struct AccountsPageTemplate<'a> {
-    theme: &'static str,
-    accounts: &'a [AccountListItem],
-    open_account_id: Option<&'a str>,
-    interaction_methods: Vec<InteractionMethodOption>,
-    providers: Vec<ProviderOption>,
-}
-
-#[derive(Template)]
 #[template(path = "navigation-models.html")]
 struct NavigationModelsTemplate<'a> {
     configurations: &'a [ConfigurationListItem],
@@ -805,22 +974,6 @@ fn chat_state_content(chat_state: ChatState) -> (&'static str, bool) {
     }
 }
 
-/// Renders the configuration management page with the selector and the list
-/// of configurations already in place.
-pub fn render_configurations_page(
-    configurations: &[ConfigurationListItem],
-    active_id: Option<&str>,
-    theme: Theme,
-) -> Result<String, RenderError> {
-    Ok(ConfigurationsPageTemplate {
-        theme: theme.key(),
-        configurations,
-        active_id,
-        oob: false,
-    }
-    .render()?)
-}
-
 fn provider_options(providers: &[Provider]) -> Vec<ProviderOption> {
     providers
         .iter()
@@ -828,22 +981,6 @@ fn provider_options(providers: &[Provider]) -> Vec<ProviderOption> {
             name: provider.name.clone(),
         })
         .collect()
-}
-
-pub fn render_accounts_page(
-    accounts: &[AccountListItem],
-    providers: &[Provider],
-    open_account_id: Option<&str>,
-    theme: Theme,
-) -> Result<String, RenderError> {
-    Ok(AccountsPageTemplate {
-        theme: theme.key(),
-        accounts,
-        open_account_id,
-        interaction_methods: account_method_options(),
-        providers: provider_options(providers),
-    }
-    .render()?)
 }
 
 pub(super) fn render_navigation_models(
@@ -1308,12 +1445,6 @@ mod test {
         assert!(!index.contains("Waiting for AI response"));
         assert!(!index.contains("hx-trigger=\"load\"\n           hx-swap"));
         assert!(!index.contains("hx-swap-oob"));
-
-        let page = render_configurations_page(&configurations, Some("one"), Theme::Light)
-            .expect("page should render");
-        assert!(page.contains("id=\"configuration-list\""));
-        assert!(page.contains("First"));
-        assert!(!page.contains("Loading configurations"));
     }
 
     #[test]
@@ -1581,13 +1712,125 @@ mod test {
 
     #[test]
     fn configuration_list_renders_empty_state() {
-        let rendered =
-            render_configurations_page(&[], None, Theme::Light).expect("page should render");
+        let rendered = model_management(&[]);
+        assert!(rendered.contains("aria-label=\"Add a new model profile\""));
+        assert!(rendered.contains("<template data-new-row>"));
+        assert!(rendered.contains("Add an account using Settings"));
+    }
 
-        assert!(rendered.contains("id=\"new-configuration\""));
-        assert!(rendered.contains("Create new model profile"));
-        assert!(rendered.contains("class=\"row-disclosure\"\n    aria-expanded=\"false\""));
-        assert!(rendered.contains("No model profiles yet."));
+    fn model_management(configurations: &[ConfigurationListItem]) -> String {
+        let repository = crate::ai_config::ConfigurationRepository::in_memory();
+        if !configurations.is_empty() {
+            let id = repository
+                .create_account(
+                    "Account",
+                    genai::adapter::AdapterKind::OpenAIResp,
+                    "https://example.com/",
+                )
+                .unwrap();
+            for configuration in configurations {
+                crate::ai_config::tests::create_model_for_account(
+                    &repository,
+                    &id,
+                    &configuration.name,
+                    &configuration.model_id,
+                )
+                .unwrap();
+            }
+        }
+        render_management(
+            repository
+                .management_snapshot(crate::ai_config::ManagementKind::Models)
+                .unwrap(),
+            &[],
+            None,
+            false,
+            false,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn should_render_accessible_add_controls_without_live_blank_rows() {
+        let repository = crate::ai_config::ConfigurationRepository::in_memory();
+        for (kind, label, discard_label) in [
+            (
+                crate::ai_config::ManagementKind::Personas,
+                "Add a new Persona",
+                "Discard new Persona",
+            ),
+            (
+                crate::ai_config::ManagementKind::Accounts,
+                "Add a new provider account",
+                "Discard new account",
+            ),
+            (
+                crate::ai_config::ManagementKind::Models,
+                "Add a new model profile",
+                "Discard new profile",
+            ),
+        ] {
+            let list = render_management(
+                repository.management_snapshot(kind).unwrap(),
+                &[],
+                None,
+                false,
+                false,
+            )
+            .unwrap();
+            let document = scraper::Html::parse_fragment(&list);
+            let button = document
+                .select(&scraper::Selector::parse("button[data-management-add]").unwrap())
+                .next()
+                .unwrap();
+            assert_eq!(button.value().attr("aria-label"), Some(label));
+            assert_eq!(button.value().attr("title"), Some(label));
+            assert_eq!(
+                document
+                    .select(
+                        &scraper::Selector::parse(".management-rows > [data-draft-row]").unwrap()
+                    )
+                    .count(),
+                0
+            );
+            assert_eq!(
+                document
+                    .select(&scraper::Selector::parse("template[data-new-row]").unwrap())
+                    .count(),
+                1
+            );
+            let template = document
+                .select(&scraper::Selector::parse("template[data-new-row]").unwrap())
+                .next()
+                .unwrap();
+            let prototype = scraper::Html::parse_fragment(&template.inner_html());
+            let name = prototype
+                .select(
+                    &scraper::Selector::parse(
+                        "form[data-draft-form] > details > label.management-row-name > input[name=name]",
+                    )
+                    .unwrap(),
+                )
+                .next()
+                .unwrap();
+            let name_label = name.parent().and_then(scraper::ElementRef::wrap).unwrap();
+            assert_eq!(name_label.value().attr("for"), name.value().attr("id"));
+            assert_eq!(
+                prototype
+                    .select(&scraper::Selector::parse("[name=name]").unwrap())
+                    .count(),
+                1
+            );
+            let discard = prototype
+                .select(&scraper::Selector::parse("[data-stage-delete]").unwrap())
+                .next()
+                .unwrap();
+            assert_eq!(discard.text().collect::<String>(), discard_label);
+            assert!(prototype
+                .select(&scraper::Selector::parse("[data-deleted-row]").unwrap())
+                .next()
+                .is_none());
+        }
     }
 
     #[test]
@@ -1595,50 +1838,43 @@ mod test {
         let mut configuration = item("test-id", "<script>bad</script>", true);
         configuration.interaction_method = "OpenAI Responses".to_owned();
         configuration.model_id = "deepseek-flash".to_owned();
-        let rendered = render_configurations_page(&[configuration], None, Theme::Light)
-            .expect("page should render");
+        let rendered = model_management(&[configuration]);
 
         assert!(rendered.contains("&#60;script&#62;bad&#60;/script&#62;"));
         assert!(!rendered.contains("<script>bad</script>"));
         assert!(rendered.contains("OpenAI Responses"));
         assert!(rendered.contains("deepseek-flash"));
         assert!(!rendered.contains(">Select</button>"));
-        assert!(rendered.contains("id=\"configuration-test-id\""));
-        assert!(rendered.contains("id=\"new-configuration\""));
+        assert!(rendered.contains("data-draft-row"));
+        assert!(rendered.contains("data-management-apply"));
     }
 
     #[test]
     fn should_show_account_without_linking_to_account_management_from_model_list() {
-        let rendered = render_configurations_page(
-            &[item("configuration-id", "Test", false)],
-            None,
-            Theme::Light,
-        )
-        .expect("page should render");
-        let main = rendered.split("<main>").nth(1).unwrap();
-        assert!(!main.contains("href=\"/ai-accounts\""));
+        let rendered = model_management(&[item("configuration-id", "Test", false)]);
+        assert!(!rendered.contains("href=\"/ai-accounts\""));
     }
 
     #[test]
     fn should_render_independently_editable_profile_rows() {
-        let rendered = render_configurations_page(
-            &[
-                item("first", "First profile", true),
-                item("second", "Second profile", true),
-            ],
-            None,
-            Theme::Light,
-        )
-        .unwrap();
-
-        assert!(rendered.contains("<table class=\"model-table\">"));
-        for (id, name) in [("first", "First profile"), ("second", "Second profile")] {
-            assert!(rendered.contains(&format!(
-                "class=\"row-disclosure\" aria-expanded=\"false\"\n      \
-                 hx-get=\"/fragments/ai-configurations/{id}\"\n      \
-                 hx-target=\"#configuration-{id}\" hx-swap=\"outerHTML\">{name}</button>"
-            )));
-        }
+        let rendered = model_management(&[
+            item("first", "First profile", true),
+            item("second", "Second profile", true),
+        ]);
+        let document = scraper::Html::parse_fragment(&rendered);
+        assert_eq!(
+            document
+                .select(
+                    &scraper::Selector::parse(
+                        ".management-rows > [data-draft-row] > form[data-draft-form] > details"
+                    )
+                    .unwrap()
+                )
+                .count(),
+            2
+        );
+        assert!(!rendered.contains("data-editor-close"));
+        assert!(!rendered.contains("data-editor-save"));
     }
 
     #[test]

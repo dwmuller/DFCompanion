@@ -1,0 +1,452 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const vm = require("node:vm");
+
+const script = fs.readFileSync(path.join(__dirname, "../../src/web/static/ai-configurations.js"), "utf8");
+
+function page() {
+  const handlers = new Map();
+  const ids = new Map();
+  const document = {
+    body: { classList: { contains: () => false } },
+    getElementById: (id) => ids.get(id) || null,
+    querySelector: (selector) => ids.get(selector.slice(1)) || null,
+    querySelectorAll: () => [],
+    addEventListener(name, handler, capture = false) {
+      if (!handlers.has(name)) handlers.set(name, []);
+      handlers.get(name).push({ handler, capture });
+    },
+  };
+  class Element {
+    constructor(id = "", attributes = {}, parent = null) {
+      this.id = id;
+      this.attributes = { ...attributes };
+      this.parentElement = parent;
+      this.children = [];
+      parent?.children.push(this);
+      this.dataset = {};
+      this.queries = {};
+      this.rows = [];
+      this.hidden = false;
+      this.disabled = false;
+      if (id) ids.set(id, this);
+    }
+    hasAttribute(name) { return Object.hasOwn(this.attributes, name); }
+    getAttribute(name) { return this.attributes[name] ?? null; }
+    setAttribute(name, value) { this.attributes[name] = value; }
+    removeAttribute(name) { delete this.attributes[name]; }
+    matches(selector) {
+      return selector.split(",").some((part) =>
+        part.trim() === `#${this.id}` || this.hasAttribute(part.trim().slice(1, -1)));
+    }
+    closest(selector) {
+      if (selector === '[aria-busy="true"]') {
+        return this.attributes["aria-busy"] === "true" ? this : this.parentElement?.closest(selector) || null;
+      }
+      return this.matches(selector) ? this : this.parentElement?.closest(selector) || null;
+    }
+    contains(target) { return !!target && (target === this || this.contains(target.parentElement)); }
+    querySelector(selector) { return this.queries[selector] || null; }
+    querySelectorAll(selector) {
+      if (selector === "details") return this.disclosures || [];
+      const descendants = this.children.flatMap((child) => [child, ...child.querySelectorAll("*")]);
+      if (selector === "*") return descendants;
+      if (selector === "[id]") return descendants.filter((child) => child.id);
+      return selector.includes("[data-draft-row]") ? this.rows : [];
+    }
+    addEventListener() {}
+    focus() { document.activeElement = this; }
+    select() { this.selected = true; }
+    replaceChildren() { this.queries = {}; }
+    remove() {
+      const parent = this.parentElement;
+      parent.children.splice(parent.children.indexOf(this), 1);
+      parent.rows.splice(parent.rows.indexOf(this), 1);
+      this.parentElement = null;
+    }
+    hidePopover() { this.closed = true; }
+  }
+  class Input extends Element {
+    constructor(name, value, parent) {
+      super("", {}, parent);
+      this.name = name;
+      this.type = "text";
+      this.value = this.defaultValue = value;
+    }
+  }
+  const popover = new Element("management-popover");
+  popover.scrollTop = 73;
+  const content = new Element("management-content", {}, popover);
+  const close = new Element("management-close", {}, popover);
+  new Element("management-status", {}, popover);
+  let confirms = 0;
+  const context = {
+    document, Element, HTMLInputElement: Input, HTMLTextAreaElement: class {}, HTMLSelectElement: class {},
+    HTMLDetailsElement: class extends Element {},
+    window: { addEventListener() {}, confirm() { confirms++; return true; } },
+    htmx: { trigger() {}, process(element) { element.processed = true; } }, URL, URLSearchParams, queueMicrotask,
+    FormData: class extends Map {
+      constructor(form) { super(form.elements.filter((e) => !e.disabled).map((e) => [e.name, e.value])); }
+    },
+    DOMParser: class {
+      parseFromString(text) {
+        return { querySelector: (selector) => text.includes(`id="${selector.slice(1)}"`) ? {} : null };
+      }
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(script, context);
+
+  function row(list, id, name) {
+    const item = new Element("", { "data-draft-row": "" }, list);
+    item.dataset = { id, rowName: name };
+    const form = new Element("", { "data-draft-form": "" }, item);
+    const details = new Element("", {}, form);
+    details.open = false;
+    const summary = new Element("", {}, details);
+    const marker = new Element("", {}, summary);
+    form.elements = [new Input("name", name, details), new Input("persona_text", `${name} instructions`, details)];
+    form.elements.namedItem = (name) => form.elements.find((control) => control.name === name) || null;
+    form.elements[0].id = `persona-name-${id || "new"}`;
+    const label = new Element("", { for: form.elements[0].id }, form);
+    const help = new Element(`persona-help-${id || "new"}`, {}, form);
+    const helpButton = new Element("", { popovertarget: help.id }, form);
+    form.elements[1].setAttribute("aria-describedby", `management-error ${help.id}`);
+    const discovery = new Element("new-model-discovery-status", {}, form);
+    const refresh = new Element("", { "hx-target": `#${discovery.id}` }, form);
+    if (!id) {
+      const number = new Input("draft_number", "", form);
+      number.type = "hidden";
+      form.elements.push(number);
+    }
+    form.reset = () => { for (const control of form.elements) control.value = control.defaultValue; };
+    form.checkValidity = () => true;
+    form.reportValidity = () => { form.reported = true; };
+    const deleted = new Element("", {}, item);
+    const undo = new Element("", { "data-undo-delete": "" }, deleted);
+    deleted.hidden = true;
+    deleted.queries = { "[data-deleted-label]": new Element(), button: undo };
+    details.queries.summary = summary;
+    item.disclosures = [details];
+    item.queries = {
+      details, form, '[name="name"]': form.elements[0],
+      "[data-row-label]": new Element("", {}, summary),
+      "[data-dirty-marker]": marker, "[data-deleted-row]": deleted,
+    };
+    const fixture = {
+      item, details, summary, marker, form, deleted, undo,
+      deleteButton: new Element("", { "data-stage-delete": "" }, form),
+      name: form.elements[0], label, help, helpButton, discovery, refresh,
+    };
+    item.fixture = fixture;
+    return fixture;
+  }
+  function list(names = ["Chronicler", "Scholar"]) {
+    const root = new Element("management-list", {}, content);
+    root.dataset = { managementKind: "personas", baseline: "saved baseline" };
+    const rows = names.map((name, i) => row(root, `persona-${i}`, name));
+    root.rows = rows.map((r) => r.item);
+    const template = new Element();
+    template.content = { firstElementChild: { cloneNode: () => row(root, "", "").item } };
+    const container = new Element();
+    container.append = (item) => { root.rows.push(item); rows.push(item.fixture); };
+    const add = new Element("", { "data-management-add": "" }, root);
+    const apply = new Element("", {}, root);
+    const ok = new Element("", {}, root);
+    const error = new Element("management-error", {}, root);
+    root.queries = {
+      "[data-management-apply]": apply,
+      'button[name="action"][value="ok"]': ok,
+      "#management-error, [data-key-error]": error,
+      "[data-new-row]": template,
+      ".management-rows": container,
+      "[data-management-add]": add,
+    };
+    const save = new Element("management-save", {}, root);
+    const draft = { value: "" };
+    save.elements = { namedItem: () => draft };
+    content.queries["#management-list"] = root;
+    return { root, rows, apply, ok, error, save, draft, add };
+  }
+  function emit(name, target = document, ctx = {}) {
+    const event = {
+      target, detail: { ctx }, prevented: false, pending: [],
+      preventDefault() { this.prevented = true; },
+      stopImmediatePropagation() { this.stopped = true; },
+    };
+    const ordered = [...handlers.get(name) || []].sort((a, b) => Number(b.capture) - Number(a.capture));
+    for (const { handler } of ordered) {
+      const result = handler(event);
+      if (result?.then) event.pending.push(result);
+      if (event.stopped) break;
+    }
+    return event;
+  }
+  return { document, ids, context, content, popover, close, list, emit, get confirms() { return confirms; } };
+}
+
+for (const selectorTarget of [false, true]) {
+  test(`Apply preserves both expanded rows with ${selectorTarget ? "a selector" : "an element"} HTMX target`, () => {
+    const current = page();
+    const before = current.list();
+    before.rows[0].details.open = before.rows[1].details.open = true;
+    before.rows[1].name.value = "Scholar edited";
+    const ctx = { target: selectorTarget ? "#management-list" : before.root, response: { status: 200 } };
+    current.emit("htmx:before:swap", current.document, ctx);
+    const after = current.list(["Chronicler", "Scholar edited"]);
+    current.emit("htmx:after:swap", current.document, ctx);
+    assert.deepEqual(after.rows.map((r) => !!r.details.open), [true, true]);
+    assert.equal(after.apply.disabled, true);
+    assert.equal(current.document.activeElement, after.ok);
+    assert.equal(current.popover.scrollTop, 73);
+  });
+}
+
+test("collapsed drafts retain their fields, unsaved marker and batch values", () => {
+  const current = page();
+  const { root, rows, apply } = current.list();
+  rows[1].name.value = "Retained edit";
+  rows[1].details.open = false;
+  current.emit("input", rows[1].name);
+  assert.equal(rows[1].marker.hidden, false);
+  assert.equal(apply.disabled, false);
+  current.context.list = root;
+  const draft = JSON.parse(vm.runInContext("JSON.stringify(managementDraft(list))", current.context));
+  assert.deepEqual(draft.rows.map((r) => r.name), ["Chronicler", "Retained edit"]);
+  assert.equal(rows[1].name.value, "Retained edit");
+});
+
+test("delete and Undo restore the saved row rather than abandoned edits", () => {
+  const current = page();
+  const { rows, apply } = current.list();
+  const row = rows[0];
+  row.name.value = "Abandoned edit";
+  row.details.open = true;
+  current.emit("click", row.deleteButton);
+  assert.equal(row.details.hidden, true);
+  assert.equal(row.deleted.hidden, false);
+  assert.equal(row.item.dataset.deleted, "true");
+  assert.equal(row.name.value, "Chronicler");
+  assert.equal(current.document.activeElement, row.undo);
+  current.emit("click", row.undo);
+  assert.equal(row.name.value, "Chronicler");
+  assert.equal(row.details.hidden, false);
+  assert.equal(row.details.open, false);
+  assert.equal(row.deleted.hidden, true);
+  assert.equal(row.item.dataset.deleted, undefined);
+  assert.equal(apply.disabled, true);
+  assert.equal(current.document.activeElement, row.summary);
+  assert.equal(current.confirms, 0);
+});
+
+test("discarding a new row removes it from the batch and returns focus to Add", () => {
+  const current = page();
+  const { root, rows, add, apply } = current.list();
+  current.emit("click", add);
+  current.emit("click", add);
+  rows[2].name.value = "Abandoned new row";
+  rows[3].name.value = "Retained new row";
+  current.emit("click", rows[2].deleteButton);
+  assert.equal(root.rows.length, 3);
+  assert.equal(root.rows.includes(rows[2].item), false);
+  assert.equal(current.document.activeElement, add);
+  assert.equal(apply.disabled, false);
+  current.context.list = root;
+  const draft = JSON.parse(vm.runInContext("JSON.stringify(managementDraft(list))", current.context));
+  assert.deepEqual(draft.rows.map((r) => r.name), ["Chronicler", "Scholar", "Retained new row"]);
+  assert.equal(current.confirms, 0);
+});
+
+test("discarding the only new row leaves a clean list without a deletion to apply", () => {
+  const current = page();
+  const { root, rows, add, apply } = current.list([]);
+  current.emit("click", add);
+  current.emit("click", rows[0].deleteButton);
+  assert.equal(root.rows.length, 0);
+  assert.equal(apply.disabled, true);
+  current.context.list = root;
+  assert.equal(vm.runInContext("managementHasChanges(list)", current.context), false);
+});
+
+test("a failed Apply preserves edited fields and expansion and focuses the inline error", () => {
+  const current = page();
+  const { root, rows, error, apply } = current.list();
+  rows[1].name.value = "Retained after failure";
+  rows[0].details.open = rows[1].details.open = true;
+  const ctx = { target: "#management-list", response: { status: 409 } };
+  current.emit("htmx:before:swap", current.document, ctx);
+  current.emit("htmx:after:swap", current.document, ctx);
+  assert.equal(current.ids.get("management-list"), root);
+  assert.equal(rows[1].name.value, "Retained after failure");
+  assert.deepEqual(rows.slice(0, 2).map((r) => r.details.open), [true, true]);
+  assert.equal(current.document.activeElement, error);
+  assert.equal(apply.disabled, false);
+});
+
+test("Apply retains nested disclosure state even when its row is collapsed", () => {
+  const current = page();
+  const before = current.list();
+  const nested = new current.context.Element();
+  nested.open = true;
+  before.rows[0].item.disclosures.push(nested);
+  const ctx = { target: "#management-list", response: { status: 200 } };
+  current.emit("htmx:before:swap", current.document, ctx);
+  const after = current.list();
+  const replacement = new current.context.Element();
+  after.rows[0].item.disclosures.push(replacement);
+  current.emit("htmx:after:swap", current.document, ctx);
+  assert.equal(after.rows[0].details.open, false);
+  assert.equal(replacement.open, true);
+});
+
+test("a newly created row retains expansion after receiving its saved ID", () => {
+  const current = page();
+  const before = current.list();
+  current.emit("click", before.add);
+  before.rows[2].name.value = "New Persona";
+  before.rows[2].details.open = true;
+  const ctx = { target: "#management-list", response: { status: 200 } };
+  current.emit("htmx:before:swap", current.document, ctx);
+  const after = current.list(["Chronicler", "Scholar", "New Persona"]);
+  current.emit("htmx:after:swap", current.document, ctx);
+  assert.deepEqual(after.rows.map((r) => r.details.open), [false, false, true]);
+});
+
+test("choosing a provider preset marks the filled draft as unsaved, or displays its load error", async () => {
+  for (const fail of [false, true]) {
+    const current = page();
+    const { rows, apply, add } = current.list();
+    current.emit("click", add);
+    const form = rows[2].form;
+    form.setAttribute("data-configuration-form", "");
+    const method = new current.context.HTMLInputElement("interaction_method", "OpenAI", form);
+    const url = new current.context.HTMLInputElement("url", "", form);
+    form.elements.push(method, url);
+    const status = new current.context.Element();
+    form.queries = {
+      "[name=name]": rows[2].name, "[name=url]": url, "[data-configuration-method]": method,
+      '[role="alert"], [role="status"]': status,
+    };
+    const preset = new current.context.Element("", { "data-configuration-provider": "" }, form);
+    preset.value = "Example";
+    current.context.fetch = async () => {
+      if (fail) throw new Error("Offline");
+      return { ok: true, json: async () => [
+        { name: "Example", adapter_kind: "Anthropic", api_url: "https://example.com/", models: [] },
+      ] };
+    };
+    const event = current.emit("change", preset);
+    await Promise.all(event.pending);
+    if (fail) {
+      assert.match(status.textContent, /could not load.*presets/i);
+      assert.equal(rows[2].name.value, "new 1");
+    } else {
+      assert.equal(rows[2].name.value, "Example");
+      assert.equal(method.value, "Anthropic");
+      assert.equal(url.value, "https://example.com/");
+      assert.equal(apply.disabled, false);
+      assert.equal(rows[2].marker.hidden, false);
+      preset.value = "custom";
+      await Promise.all(current.emit("change", preset).pending);
+      assert.equal(rows[2].name.value, "Example");
+      assert.equal(url.value, "https://example.com/");
+    }
+  }
+});
+
+test("a failed key listing displays its explicit error view instead of suppressing it", () => {
+  const current = page();
+  const event = current.emit("htmx:before:swap", current.close, {
+    sourceElement: current.close, target: current.content, response: { status: 503 },
+    select: "#api-keys", text: '<section id="api-keys"><p role="alert">Vault unavailable</p></section>',
+  });
+  assert.equal(event.prevented, false);
+});
+
+test("the plus button creates multiple expanded, named drafts with independent accessible controls", () => {
+  const current = page();
+  const { root, rows, add } = current.list([]);
+  current.emit("click", add);
+  current.emit("click", add);
+  assert.deepEqual(rows.map((r) => r.name.value), ["new 1", "new 2"]);
+  assert.deepEqual(rows.map((r) => r.details.open), [true, true]);
+  assert.equal(current.document.activeElement, rows[1].name);
+  assert.equal(rows[1].name.selected, true);
+  assert.notEqual(rows[0].name.id, rows[1].name.id);
+  for (const row of rows) {
+    assert.equal(row.label.getAttribute("for"), row.name.id);
+    assert.equal(row.helpButton.getAttribute("popovertarget"), row.help.id);
+    assert.equal(row.form.elements[1].getAttribute("aria-describedby"), `management-error ${row.help.id}`);
+    assert.equal(row.item.processed, true);
+    const number = row.form.elements.namedItem("draft_number").value;
+    assert.equal(row.discovery.id, `new-${number}-model-discovery-status`);
+    assert.equal(row.refresh.getAttribute("hx-target"), `#${row.discovery.id}`);
+  }
+  rows[0].name.value = "Renamed";
+  current.emit("input", rows[0].name);
+  assert.equal(rows[0].item.querySelector("[data-row-label]").textContent, "Renamed");
+  current.context.list = root;
+  const draft = JSON.parse(vm.runInContext("JSON.stringify(managementDraft(list))", current.context));
+  assert.deepEqual(draft.rows.map((r) => r.name), ["Renamed", "new 2"]);
+});
+
+test("duplicating again creates another draft without replacing an earlier copy", () => {
+  const current = page();
+  const { rows } = current.list();
+  const duplicate = new current.context.Element("", { "data-duplicate-profile": "" }, rows[0].form);
+  current.emit("click", duplicate);
+  rows[2].name.value = "First edited copy";
+  current.emit("click", duplicate);
+  assert.deepEqual(rows.slice(2).map((r) => r.name.value), ["First edited copy", "Chronicler (copy)"]);
+  assert.equal(current.confirms, 0);
+});
+
+test("default names skip existing names without reusing a draft's control IDs", () => {
+  const current = page();
+  const { rows, add } = current.list(["NEW 1"]);
+  current.emit("click", add);
+  rows[1].name.value = "Renamed";
+  current.emit("click", add);
+  assert.deepEqual(rows.map((r) => r.name.value), ["NEW 1", "Renamed", "new 3"]);
+});
+
+test("a failed save does not mix up expansion of drafts with duplicate names", () => {
+  const current = page();
+  const { rows, add } = current.list([]);
+  current.emit("click", add);
+  current.emit("click", add);
+  rows[0].name.value = rows[1].name.value = "Duplicate";
+  rows[0].details.open = false;
+  const ctx = { target: "#management-list", response: { status: 409 } };
+  current.emit("htmx:before:swap", current.document, ctx);
+  current.emit("htmx:after:swap", current.document, ctx);
+  assert.deepEqual(rows.map((r) => r.details.open), [false, true]);
+});
+
+test("clean OK closes without submitting a write", () => {
+  const current = page();
+  const { save } = current.list();
+  const event = current.emit("submit", save);
+  assert.equal(event.prevented, true);
+  assert.equal(current.popover.closed, true);
+});
+
+test("edited OK submits the whole draft and closes only after a confirmed save", () => {
+  const current = page();
+  const before = current.list();
+  before.rows[1].name.value = "Scholar edited";
+  const event = current.emit("submit", before.save);
+  assert.equal(event.prevented, false);
+  assert.deepEqual(JSON.parse(before.draft.value).rows.map((r) => r.name), ["Chronicler", "Scholar edited"]);
+  const ctx = { sourceElement: before.save, target: "#management-list", response: { status: 200 } };
+  current.emit("htmx:before:request", before.save, ctx);
+  current.emit("htmx:before:swap", current.document, ctx);
+  const after = current.list(["Chronicler", "Scholar edited"]);
+  after.root.dataset.close = "true";
+  current.emit("htmx:after:swap", current.document, ctx);
+  assert.equal(!!current.popover.closed, false);
+  current.emit("htmx:finally:request", current.document, ctx);
+  assert.equal(current.popover.closed, true);
+});

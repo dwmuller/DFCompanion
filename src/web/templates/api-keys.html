@@ -1,0 +1,13 @@
+<section id="api-keys" aria-labelledby="api-keys-heading">
+  <header class="models-page-heading">
+    <h2 id="api-keys-heading" tabindex="-1">API keys</h2>
+    <p>Keys stay in your operating system credential vault and are sent only to approved provider endpoints. Changes here are immediate, separate from account, model and Persona drafts. Saved keys are never displayed.</p>
+    <p>Unassigned keys belong to deleted accounts or older configurations. You can delete them here. API billing is separate from chat subscriptions; review your provider's pricing and set spending limits.</p>
+  </header>
+  <div id="api-keys-status" role="status" tabindex="-1">{% if !error.is_empty() %}<p role="alert" tabindex="-1" data-key-error>{{ error }}</p>{% endif %}</div>
+  {% if credentials.is_empty() && error.is_empty() %}<p>No provider accounts or DFCompanion keys. Add a provider account first.</p>{% endif %}
+  {% for credential in credentials %}
+  {% include "api-key-row.html" %}
+  {% endfor %}
+  <div class="management-actions"><button type="button" data-management-cancel>Close</button></div>
+</section>

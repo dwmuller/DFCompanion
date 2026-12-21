@@ -540,12 +540,13 @@ on model-name inference to choose a provider.
 The configuration repository persists provider accounts separately from model
 profiles. Multiple profiles may share an account, its connection, and its vault
 key. Deleting a profile retains its account and key; an unused account can be
-deleted explicitly. Credential changes and deletion are serialized with configuration
-changes, with key restoration if persistence fails. Changes to a shared
+deleted explicitly, retaining its key as an unassigned credential for separate
+cleanup. Credential writes and configuration changes share the repository lock,
+but keys are not part of management-list transactions. Changes to a shared
 connection or one with a saved key require explicit confirmation. Older combined profiles are loaded as one
 account per profile, retaining the existing ID for vault access. The split
-format is written on the next configuration change. Connection, credential,
-and discovery management lives on the account page; profile creation selects
+format is written on the next configuration change. Connection and discovery
+management lives in the provider-account dialog; profile creation selects
 an existing account and profile editing does not modify its connection.
 Model-independent Personas and the global Persona selection are persisted in
 the same local configuration file. A fortress-specific Persona override is
@@ -555,6 +556,52 @@ references a deleted Persona, AI processing reports the missing selection and
 requires the player to choose another; it never silently substitutes a
 different Persona. Runtime AI configuration combines the active model profile
 with the effective Persona instructions.
+
+Personas, provider accounts and model profiles use one shared management-popover
+pattern. Native disclosure arrows alone control expansion; collapsing retains
+draft fields, and an asterisk plus accessible text marks unsaved rows. Deletions
+of saved rows are staged as non-expandable, struck-through rows with Undo.
+Never-saved rows instead offer Discard new and are removed immediately. Undo resets the row
+to its last saved values, not the edits abandoned on deletion. Dialog-wide
+Cancel discards changes since the last Apply, Apply saves without closing or
+changing expansion, and OK saves and closes. Closing a dirty dialog asks for
+confirmation; an in-flight save must finish before closing.
+
+Each list has an accessibly named plus button below it. An inert HTML template
+supplies new expanded rows with sequential, unused `new N` names; multiple new
+rows can be edited before applying. Cloning namespaces control IDs and their
+label, help and HTMX references. Model-discovery forms pass a numeric draft
+identifier so result fragments and out-of-band suggestions target only that
+draft. Each draft form wraps its native disclosure so its name input can live in
+the header alongside (not inside) the summary, without external form ownership
+or a second name field. Keeping the input out of the summary prevents typing a
+space from also activating the disclosure. Expanded
+summaries show the editable name instead of the read-only name and secondary
+metadata. Collapsed row summaries track edited names; saved names remain the deletion/Undo
+baseline. Batch validation reports the first duplicated name in list order.
+
+The private `ai_config::management` module exposes crate-visible typed snapshots
+and drafts through `ai_config`, with repository methods for snapshotting and
+applying a whole list. A baseline detects concurrent changes; every original row
+must be represented once. The repository validates a cloned configuration and
+persists once before publishing it, so validation or persistence failure leaves
+saved settings unchanged. The private `web::management` module handles the HTML
+boundary. Failed saves replace only the inline error, preserving browser drafts;
+successful saves refresh the list and chat selectors, restoring expanded rows.
+
+Settings > API keys opens a separate immediate-action dialog. It lists accounts
+with or without saved keys and unassigned DFCompanion keys. Updating one key
+refreshes only that row, retaining any other typed inputs. Neither discovery nor
+HTML rendering reads saved secret values. The vault interface adds metadata-only
+listing; the private `ai_config::credentials` module implements Windows discovery
+with checked `windows-sys` Credential Manager calls and Linux discovery with
+`secret-service`. Linux keyring reads/writes use the same desktop Secret Service
+backend. Existing identities remain service `DFCompanion`, user
+`ai-configuration-{id}`; no key migration or constant-user renaming is needed.
+Locked Linux item metadata is included; listing failures and ambiguous identities
+are errors, not an empty-key success state. Linux and Proton compatibility remain
+unverified; Linux requires a desktop Secret Service, while Proton's credential
+store availability still needs investigation.
 
 Model profiles can optionally query the selected route's model-list endpoint.
 Discovery is an explicit editor action, merges provider suggestions with

@@ -16,6 +16,12 @@ use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use url::Url;
 
+mod credentials;
+mod management;
+pub(crate) use management::{
+    ManagementDraft, ManagementKind, ManagementRows, ManagementSnapshot, PersonaDraft,
+};
+
 pub fn project_dir() -> ProjectDirs {
     ProjectDirs::from("org", "DFCompanion", "DFCompanion")
         .expect("Could not locate the per-user project directory.")
@@ -490,7 +496,15 @@ pub struct ConfigurationRepository {
     read_only: bool,
 }
 
+/// Non-secret vault identity and its optional association with a saved account.
+pub(crate) struct CredentialSummary {
+    pub id: String,
+    pub account_name: Option<String>,
+    pub saved: bool,
+}
+
 trait CredentialVault: Send + Sync {
+    fn list(&self) -> Result<Vec<String>, String>;
     fn get(&self, id: &str) -> Result<Option<String>, String>;
     fn save(&self, id: &str, key: &str) -> Result<(), String>;
     fn forget(&self, id: &str) -> Result<(), String>;
@@ -501,6 +515,10 @@ struct OsCredentialVault;
 
 #[cfg(not(test))]
 impl CredentialVault for OsCredentialVault {
+    fn list(&self) -> Result<Vec<String>, String> {
+        credentials::list()
+    }
+
     fn get(&self, id: &str) -> Result<Option<String>, String> {
         match credential_entry(id)?.get_password() {
             Ok(key) => Ok(Some(key)),
@@ -839,7 +857,7 @@ impl ConfigurationRepository {
         Ok(())
     }
 
-    /// Deletes an unused account and its credential, restoring the key if saving fails.
+    /// Deletes an unused account; its credential remains available in API key management.
     pub fn delete_account(&self, id: &str) -> Result<(), String> {
         let mut current = self.write()?;
         if !current.accounts.iter().any(|account| account.id == id) {
@@ -856,20 +874,7 @@ impl ConfigurationRepository {
         }
         let mut next = current.clone();
         next.accounts.retain(|account| account.id != id);
-        let previous_key = self.vault.get(id)?;
-        if previous_key.is_some() {
-            self.vault.forget(id)?;
-        }
-        if let Err(error) = self.persist(&next) {
-            if let Some(key) = previous_key {
-                if let Err(rollback_error) = self.vault.save(id, &key) {
-                    return Err(format!(
-                        "{error} API key rollback also failed: {rollback_error}"
-                    ));
-                }
-            }
-            return Err(error);
-        }
+        self.persist(&next)?;
         *current = next;
         Ok(())
     }
@@ -1217,10 +1222,34 @@ impl ConfigurationRepository {
 
     pub fn forget_account_api_key(&self, id: &str) -> Result<(), String> {
         let current = self.write()?;
-        if !current.accounts.iter().any(|account| account.id == id) {
-            return Err("Provider account was not found.".to_owned());
+        if !current.accounts.iter().any(|account| account.id == id)
+            && !self.vault.list()?.iter().any(|credential| credential == id)
+        {
+            return Err("DFCompanion API key was not found.".to_owned());
         }
         self.vault.forget(id)
+    }
+
+    /// Lists saved keys and accounts without keys, without reading any secret values.
+    pub(crate) fn list_credentials(&self) -> Result<Vec<CredentialSummary>, String> {
+        let current = self.read()?;
+        let mut saved = self.vault.list()?;
+        let mut entries = Vec::new();
+        for account in &current.accounts {
+            let present = saved.iter().any(|id| id == &account.id);
+            saved.retain(|id| id != &account.id);
+            entries.push(CredentialSummary {
+                id: account.id.clone(),
+                account_name: Some(account.name.clone()),
+                saved: present,
+            });
+        }
+        entries.extend(saved.into_iter().map(|id| CredentialSummary {
+            id,
+            account_name: None,
+            saved: true,
+        }));
+        Ok(entries)
     }
 
     fn read(&self) -> Result<RwLockReadGuard<'_, ConfigurationFile>, String> {
@@ -1306,7 +1335,10 @@ fn validate_file(file: &ConfigurationFile) -> Result<(), String> {
             configuration.token_budget(),
         )?;
         if !names.insert(configuration.name.to_lowercase()) {
-            return Err("AI configuration file contains duplicate names.".to_owned());
+            return Err(format!(
+                "A model profile named \"{}\" already exists.",
+                configuration.name
+            ));
         }
     }
     let mut persona_ids = std::collections::HashSet::new();
@@ -1319,7 +1351,10 @@ fn validate_file(file: &ConfigurationFile) -> Result<(), String> {
             );
         }
         if !persona_names.insert(persona.name.trim().to_lowercase()) {
-            return Err("AI configuration file contains duplicate Persona names.".to_owned());
+            return Err(format!(
+                "A Persona named \"{}\" already exists.",
+                persona.name
+            ));
         }
     }
     if file
@@ -1408,7 +1443,10 @@ fn ensure_unique_persona_name(
                 && persona.name.trim().to_lowercase() == normalized
         })
     {
-        return Err("A Persona with that name already exists.".to_owned());
+        return Err(format!(
+            "A Persona named \"{}\" already exists.",
+            name.trim()
+        ));
     }
     Ok(())
 }
@@ -1621,7 +1659,10 @@ fn ensure_unique_name(
         Some(configuration.id.as_str()) != except_id
             && configuration.name.eq_ignore_ascii_case(name.trim())
     }) {
-        return Err("An AI configuration with that name already exists.".to_owned());
+        return Err(format!(
+            "A model profile named \"{}\" already exists.",
+            name.trim()
+        ));
     }
     Ok(())
 }
@@ -1634,7 +1675,10 @@ fn ensure_unique_account_name(
     if accounts.iter().any(|account| {
         Some(account.id.as_str()) != except_id && account.name.eq_ignore_ascii_case(name.trim())
     }) {
-        return Err("A provider account with that name already exists.".to_owned());
+        return Err(format!(
+            "A provider account named \"{}\" already exists.",
+            name.trim()
+        ));
     }
     Ok(())
 }

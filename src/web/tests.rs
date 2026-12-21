@@ -187,6 +187,21 @@ async fn should_share_saved_theme_across_all_pages() {
             assert_eq!(response.status(), StatusCode::OK, "{page}");
             let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
             let document = scraper::Html::parse_document(std::str::from_utf8(&body).unwrap());
+            if page.starts_with("/ai-") {
+                assert_eq!(
+                    document
+                        .select(&scraper::Selector::parse("#management-list").unwrap())
+                        .count(),
+                    1
+                );
+                assert_eq!(
+                    document
+                        .select(&scraper::Selector::parse("[data-theme]").unwrap())
+                        .count(),
+                    0
+                );
+                continue;
+            }
             assert_eq!(
                 document
                     .select(
@@ -327,7 +342,7 @@ async fn should_not_expose_superseded_event_streams() {
 }
 
 #[tokio::test]
-async fn should_trace_accounts_page_and_nested_listing_with_request_context() {
+async fn should_render_account_drafts_without_reading_credential_values() {
     use std::{io::Write, sync::Mutex};
     use tracing::instrument::WithSubscriber;
 
@@ -363,12 +378,7 @@ async fn should_trace_accounts_page_and_nested_listing_with_request_context() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     let trace = String::from_utf8(output.lock().unwrap().clone()).unwrap();
-    assert!(trace.contains("accounts_page{request="));
-    assert!(trace.contains("account_listing{listing="));
-    assert!(trace.contains("configuration read lock"));
-    assert!(trace.contains("accounts page complete"));
-    assert!(trace.contains("status=200"));
-    assert!(trace.contains("elapsed_ms="));
+    assert!(!trace.contains("credential vault lookup"));
 }
 
 #[tokio::test]
@@ -526,6 +536,11 @@ async fn should_expose_shared_navigation_and_chat_controls_on_their_pages() {
                 .to_vec(),
         )
         .unwrap();
+        if path.starts_with("/ai-") {
+            assert!(html.contains("id=\"management-list\""), "{path}");
+            assert!(!html.contains("<nav"), "{path}");
+            continue;
+        }
         assert!(html.contains("aria-label=\"Main navigation\""), "{path}");
         assert!(
             html.contains("src=\"/assets/dfcompanion-logo.svg\" alt=\"\""),
@@ -650,14 +665,10 @@ async fn should_serve_the_logo_as_an_svg_image() {
 #[tokio::test]
 async fn should_label_management_lists_without_redundant_saved_headings() {
     let app = crate::app::tests::new_for_test();
-    for (path, heading, title) in [
-        (
-            "/ai-configurations",
-            "config-list-heading",
-            "AI Model Profiles",
-        ),
-        ("/ai-accounts", "accounts-heading", "Provider Accounts"),
-        ("/ai-personas", "personas-heading", "Personas"),
+    for (path, title) in [
+        ("/ai-configurations", "AI model profiles"),
+        ("/ai-accounts", "Provider accounts"),
+        ("/ai-personas", "Personas"),
     ] {
         let response = router(app.clone())
             .oneshot(
@@ -672,9 +683,11 @@ async fn should_label_management_lists_without_redundant_saved_headings() {
             .unwrap();
         let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         let html = String::from_utf8_lossy(&body);
-        assert!(html.contains(&format!("<h2 id=\"{heading}\">{title}</h2>")));
-        assert!(html.contains(&format!("aria-labelledby=\"{heading}\"")));
-        assert!(!html.contains(&format!("<h3 id=\"{heading}\">")));
+        assert!(html.contains(&format!(
+            "<h2 id=\"management-heading\" tabindex=\"-1\">{title}</h2>"
+        )));
+        assert!(html.contains("aria-labelledby=\"management-heading\""));
+        assert!(html.contains("data-management-apply"));
     }
 }
 
@@ -708,6 +721,7 @@ async fn should_redirect_direct_management_visits_to_chat() {
     for (path, expected) in [
         ("/ai-configurations", "/?manage=%2Fai-configurations"),
         ("/ai-personas", "/?manage=%2Fai-personas"),
+        ("/ai-keys", "/?manage=%2Fai-keys"),
         (
             "/ai-accounts?open=account-1",
             "/?manage=%2Fai-accounts&open=account-1",
@@ -909,7 +923,7 @@ async fn should_create_an_independent_account_via_http() {
 }
 
 #[tokio::test]
-async fn should_keep_account_creation_after_saved_accounts_and_the_empty_marker() {
+async fn should_keep_the_accessible_add_button_after_saved_account_drafts() {
     let app = crate::app::tests::new_for_test();
     let id = app
         .ai
@@ -934,10 +948,11 @@ async fn should_keep_account_creation_after_saved_accounts_and_the_empty_marker(
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let html = String::from_utf8_lossy(&body);
     let account = html.find(&format!("id=\"account-{id}\"")).unwrap();
-    let empty = html.find("id=\"account-empty\"").unwrap();
-    let create = html.find("<tr id=\"new-account\"").unwrap();
-    assert!(account < empty && empty < create);
-    assert!(html.contains("hx-target=\"#account-empty\" hx-swap=\"beforebegin\""));
+    let add = html.find("data-management-add").unwrap();
+    assert!(account < add);
+    assert!(html.contains("title=\"Add a new provider account\""));
+    assert!(html.contains("aria-label=\"Add a new provider account\""));
+    assert!(!html.contains("hx-post=\"/fragments/ai-accounts\""));
 }
 
 #[tokio::test]
@@ -1439,8 +1454,18 @@ async fn should_open_the_selected_provider_account_from_its_navigation_link() {
             .to_vec(),
     )
     .unwrap();
-    assert!(page.contains(&format!("id=\"account-header-{id}\"")));
-    assert!(page.contains("aria-expanded=\"true\""));
+    let document = scraper::Html::parse_fragment(&page);
+    assert_eq!(
+        document
+            .select(
+                &scraper::Selector::parse(&format!(
+                    "#account-{id} > form[data-draft-form] > details[open]"
+                ))
+                .unwrap()
+            )
+            .count(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -2349,12 +2374,7 @@ fn list_items_maps_summaries_and_marks_the_active_configuration() {
     .map(|c| ConfigurationListItem::from_configuration(&c, c.name.clone(), false))
     .collect::<Vec<_>>();
 
-    let list = templates::render_configurations_page(
-        &items,
-        Some("test-id-1"),
-        crate::settings::Theme::Light,
-    )
-    .expect("page should render");
+    let list = templates::render_configuration_summary(&items[1]).expect("row should render");
     let selector = templates::render_active_configuration(&items, Some("test-id-1"), false)
         .expect("selector should render");
     let menu = templates::render_navigation_models(&items, Some("test-id-1"), "")
@@ -2365,6 +2385,247 @@ fn list_items_maps_summaries_and_marks_the_active_configuration() {
     assert!(selector.contains("Model: Test configuration 1"));
     assert!(menu.contains("aria-label=\"Selected\">✓</span> Test configuration 1"));
     assert!(!menu.contains("aria-label=\"Selected\">✓</span> Test configuration 2"));
+}
+
+#[tokio::test]
+async fn should_scope_model_discovery_errors_to_the_requested_new_draft() {
+    let app = crate::app::tests::new_for_test();
+    for number in [1, 2] {
+        let response = router(app.clone())
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/fragments/ai-configurations/new/models")
+                    .header(header::HOST, HTTP_HOST)
+                    .header(header::ORIGIN, HTTP_ORIGIN)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from(format!("draft_number={number}")))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let html = String::from_utf8(
+            to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(html.contains(&format!("id=\"new-{number}-model-discovery-status\"")));
+        assert!(html.contains("Choose a provider account"));
+    }
+}
+
+#[tokio::test]
+async fn should_apply_a_whole_persona_list_and_return_updated_selectors() {
+    let app = crate::app::tests::new_for_test();
+    app.ai
+        .configurations
+        .create_persona("First", "Original")
+        .unwrap();
+    app.ai
+        .configurations
+        .create_persona("Second", "Original")
+        .unwrap();
+    let snapshot = app
+        .ai
+        .configurations
+        .management_snapshot(crate::ai_config::ManagementKind::Personas)
+        .unwrap();
+    let mut draft = serde_json::to_value(snapshot.rows).unwrap();
+    draft["baseline"] = snapshot.baseline.into();
+    draft["rows"][1]["persona_text"] = "Edited second".into();
+    let body = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("draft", &draft.to_string())
+        .append_pair("action", "apply")
+        .finish();
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/management/personas")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("data-saved=\"true\" data-close=\"false\""));
+    assert!(html.contains("Edited second"));
+    assert!(html.contains("hx-target=\"#persona-selector\""));
+    assert!(html.contains("hx-target=\"#active-configuration\""));
+    assert_eq!(
+        app.ai.configurations.list_personas().unwrap().0[2].persona_text,
+        "Edited second"
+    );
+}
+
+#[tokio::test]
+async fn should_return_only_an_error_fragment_when_management_validation_fails() {
+    let app = crate::app::tests::new_for_test();
+    app.ai
+        .configurations
+        .create_persona("First", "Original")
+        .unwrap();
+    let snapshot = app
+        .ai
+        .configurations
+        .management_snapshot(crate::ai_config::ManagementKind::Personas)
+        .unwrap();
+    let mut draft = serde_json::to_value(snapshot.rows).unwrap();
+    draft["baseline"] = snapshot.baseline.into();
+    draft["rows"][0]["persona_text"] = "".into();
+    let body = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("draft", &draft.to_string())
+        .append_pair("action", "ok")
+        .finish();
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/management/personas")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("hx-target=\"#management-error\""));
+    assert!(!html.contains("id=\"management-list\""));
+    assert!(html.contains("Persona instructions must contain"));
+}
+
+#[tokio::test]
+async fn should_list_orphaned_keys_without_exposing_their_values() {
+    let app = crate::app::tests::new_for_test();
+    let id = app
+        .ai
+        .configurations
+        .create_account(
+            "Account",
+            genai::adapter::AdapterKind::OpenAI,
+            "https://example.com/",
+        )
+        .unwrap();
+    app.ai
+        .configurations
+        .save_account_api_key(&id, "sentinel-must-not-render")
+        .unwrap();
+    app.ai.configurations.delete_account(&id).unwrap();
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .uri("/ai-keys")
+                .header(header::HOST, HTTP_HOST)
+                .header("HX-Request", "true")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("Unassigned key"));
+    assert!(html.contains(&id));
+    assert!(html.contains("Delete API key"));
+    assert!(!html.contains("sentinel-must-not-render"));
+    assert!(!html.contains("name=\"api_key\""));
+}
+
+#[tokio::test]
+async fn should_update_only_the_selected_credential_row_after_saving_a_key() {
+    let app = crate::app::tests::new_for_test();
+    let id = app
+        .ai
+        .configurations
+        .create_account(
+            "Account",
+            genai::adapter::AdapterKind::OpenAI,
+            "https://example.com/",
+        )
+        .unwrap();
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(format!("/ai-keys/{id}"))
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("api_key=sentinel-must-not-render"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains(&format!("id=\"credential-{id}\"")));
+    assert!(html.contains("API key saved."));
+    assert!(!html.contains("id=\"api-keys\""));
+    assert!(!html.contains("sentinel-must-not-render"));
+}
+
+#[tokio::test]
+async fn should_preserve_key_rows_when_a_key_request_has_an_invalid_origin() {
+    let app = crate::app::tests::new_for_test();
+    for path in ["/ai-keys/example", "/ai-keys/example/delete"] {
+        let response = router(app.clone())
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(path)
+                    .header(header::HOST, HTTP_HOST)
+                    .header(header::ORIGIN, "https://example.com")
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("api_key=sentinel-must-not-render"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        let html = String::from_utf8(
+            to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap();
+        assert!(html.contains("hx-target=\"#api-keys-status\""));
+        assert!(html.contains("Request origin not allowed."));
+        assert!(!html.contains("sentinel-must-not-render"));
+    }
 }
 
 #[tokio::test]

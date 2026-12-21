@@ -11,7 +11,7 @@ The Lua bridge targets Dwarf Fortress 53.16 and DFHack 53.16-r2 on Windows. You 
 
 1. Start DFCompanion. The local web app is at <http://127.0.0.1:3000/>.
 2. Start Dwarf Fortress with DFHack and load a fortress. DFCompanion loads the plugin while polling DFHack; use **Help → DFHack connection** for status and troubleshooting.
-3. Open **Settings → Provider accounts**. Create an account and save its API key, then create a model profile (see [Getting AI API access](#getting-ai-api-access)).
+3. Open **Settings → Provider accounts** and create an account. Save its key in **Settings → API keys**, then create a model profile (see [Getting AI API access](#getting-ai-api-access)).
 4. Select the model below Chat or through **Settings → Active model**. Review the selected service's privacy policy, data-use terms and pricing before chatting.
 5. Ask a question in the web app's Chat box. Use **Settings → Fortress…** for check-ins and the fortress Persona; changes are saved with **Apply** or **OK**, and **Cancel** discards edits since the last save after confirmation. Clicking outside a settings dialog closes it, with confirmation if it has unsaved edits. Use the filter icon above Conversation to show or hide notification categories.
 
@@ -71,13 +71,23 @@ The AI menus use the browser's Popover API. If CSS anchor positioning is not
 available, their panels appear centered instead of beside the selected control.
 
 Profiles can share an account, its connection, and its API key. Use **Provider
-Accounts** to create and manage accounts and keys. On the model
-profiles page, open multiple profiles to compare their settings, or duplicate a
-profile to reuse its account and settings. On the accounts page, open multiple
-accounts for comparison; account Save applies connection and discovery settings
-together, while API keys are managed separately. Changes to a connection affect
-all its profiles. Deleting a profile retains the account and key; delete the
-unused account explicitly to remove both.
+accounts** to manage connections and **API keys** to manage keys separately.
+Expand multiple rows for comparison, or duplicate a profile to reuse its account
+and settings. Use the **+** button below a list to add as many draft rows as
+needed. Each opens with a name such as **new 1**. Edit names directly in expanded
+row headings; secondary row information is shown only when collapsed.
+In the account, model and Persona dialogs, collapsing a row retains
+its edits; an asterisk marks unsaved rows. **Apply** saves the entire list without
+closing or changing expansion, **OK** saves and closes, and **Cancel** discards
+changes since the last Apply. **Discard new ...** removes a never-saved row
+immediately. Deletion of saved rows is staged with struck-through text and an
+**Undo** button. Undo restores the last saved row, not abandoned edits.
+Duplicate-name errors identify the first repeated name; names must be unique
+within each list.
+Changes to a connection affect all its profiles. Deleting a profile retains the
+account and key; deleting an unused account retains its key as an unassigned
+credential. **API keys** includes those unassigned keys for explicit cleanup, and
+its save, replace and delete actions take effect immediately.
 
 Use **Model discovery settings** on an account to configure a full model-list URL
 and an OpenAI- or Anthropic-compatible list protocol independently of the chat

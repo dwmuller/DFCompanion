@@ -1,0 +1,8 @@
+<div class="model-field-heading">
+  <label for="persona-text-{{ persona.id }}">Persona instructions</label>
+  <span class="model-help">
+    <button class="model-help-button" type="button" popovertarget="persona-instructions-help-{{ persona.id }}" aria-label="Help: Persona instructions">?</button>
+    <span class="model-help-popover" id="persona-instructions-help-{{ persona.id }}" popover role="region" aria-label="Persona instructions help" tabindex="-1" autofocus>{% include "persona-instructions-help.html" %}</span>
+  </span>
+</div>
+<textarea id="persona-text-{{ persona.id }}" name="persona_text" maxlength="16384" aria-describedby="management-error persona-instructions-help-{{ persona.id }}" required>{{ persona.persona_text }}</textarea>

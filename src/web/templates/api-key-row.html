@@ -1,0 +1,31 @@
+<article id="credential-{{ credential.id }}" class="management-row" data-credential-id="{{ credential.id }}">
+  <details>
+    <summary class="row-disclosure">
+      {% match credential.account_name %}{% when Some with (name) %}{{ name }}{% when None %}Unassigned key{% endmatch %}
+      <span class="model-secondary">{% if credential.saved %}Key saved{% else %}No key saved{% endif %}</span>
+    </summary>
+    <div class="persona-editor">
+      <p>Credential ID: <code>{{ credential.id }}</code></p>
+      {% if !message.is_empty() %}<p role="status">{{ message }}</p>{% endif %}
+      {% if !error.is_empty() %}<p role="alert" tabindex="-1" data-key-error>{{ error }}</p>{% endif %}
+      {% if credential.account_name.is_some() %}
+      <form class="model-form" data-key-form method="post" action="/ai-keys/{{ credential.id }}"
+        hx-post="/ai-keys/{{ credential.id }}" hx-target="#credential-{{ credential.id }}" hx-swap="outerHTML swapEmpty:false"
+        hx-sync="#api-keys:drop" hx-disable="#api-keys button, #api-keys input">
+        <label for="api-key-{{ credential.id }}">New API key</label>
+        <input id="api-key-{{ credential.id }}" name="api_key" type="password" maxlength="4096" autocomplete="off" required aria-describedby="api-key-hint-{{ credential.id }}">
+        <p id="api-key-hint-{{ credential.id }}">{% if credential.saved %}A key is saved. Leave blank to keep it.{% else %}No key is saved.{% endif %} The key is shared by every model profile using this account.</p>
+        <button type="submit">{% if credential.saved %}Replace API key{% else %}Save API key{% endif %}</button>
+      </form>
+      {% endif %}
+      {% if credential.saved %}
+      <form method="post" action="/ai-keys/{{ credential.id }}/delete"
+        hx-post="/ai-keys/{{ credential.id }}/delete" hx-target="#credential-{{ credential.id }}" hx-swap="outerHTML swapEmpty:false"
+        hx-sync="#api-keys:drop" hx-disable="#api-keys button, #api-keys input"
+        hx-confirm="Delete the saved API key for {% match credential.account_name %}{% when Some with (name) %}{{ name }}{% when None %}unassigned credential {{ credential.id }}{% endmatch %}? Profiles using it will no longer be able to authenticate.">
+        <button type="submit" class="danger-button">Delete API key</button>
+      </form>
+      {% endif %}
+    </div>
+  </details>
+</article>

@@ -38,6 +38,13 @@ sha2 = "0.10"
 scraper = "0.29.0"
 serde_yaml_ng = "0.10.0"
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Security_Credentials"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3", features = ["async-secret-service", "tokio", "crypto-rust"] }
+secret-service = { version = "4", features = ["rt-tokio-crypto-rust"] }
+
 [dev-dependencies]
 # Same prost version that dfhack-proto generates its messages with.
 prost_014 = { package = "prost", version = "0.14" }

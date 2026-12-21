@@ -1228,6 +1228,7 @@ details[open] > summary.row-disclosure::before {
   padding-top: 0.75rem;
 }
 
+.account-section h3,
 .account-section h4 {
   margin: 0;
 }
@@ -1560,6 +1561,118 @@ button {
 
 .management-toolbar button {
   margin: 0;
+}
+
+.management-row {
+  background: var(--df-surface);
+  border: 1px solid var(--df-border);
+  border-radius: var(--df-radius-panel);
+  margin-block: 0.5rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.management-row > form > details > summary {
+  display: flex;
+  flex-wrap: wrap;
+  list-style: none;
+  padding: 0.5rem 0.75rem;
+}
+
+.management-row > form > details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.management-row [hidden] {
+  display: none;
+}
+
+.management-row > form > details {
+  position: relative;
+}
+
+.management-row > form > details[open] > summary {
+  box-sizing: border-box;
+  min-height: 3.5rem;
+}
+
+.management-row-name {
+  font-size: 1rem;
+  font-weight: 650;
+  left: 3rem;
+  position: absolute;
+  right: 0.75rem;
+  top: 0.5rem;
+}
+
+.management-row-name input {
+  font: inherit;
+  height: 2.5rem;
+  margin: 0;
+  max-width: none;
+}
+
+.management-row > form > details:not([open]) > .management-row-name,
+.management-row > form > details[open] > summary > .model-secondary {
+  display: none;
+}
+
+.management-row > form > details[open] > summary > [data-row-label] {
+  clip-path: inset(50%);
+  height: 1px;
+  overflow: hidden;
+  position: absolute;
+  white-space: nowrap;
+  width: 1px;
+}
+
+.management-row .model-secondary {
+  color: var(--df-text-muted);
+  font-size: 0.875rem;
+  font-weight: normal;
+  margin: 0;
+}
+
+.management-deleted,
+.management-actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding: 0.5rem 0.75rem;
+}
+
+.management-deleted {
+  color: var(--df-text-muted);
+}
+
+.management-row .danger-button,
+.management-row [data-stage-delete] {
+  border-color: var(--df-danger);
+  color: var(--df-danger);
+}
+
+.management-actions {
+  background: var(--df-bg);
+  border-top: 1px solid var(--df-border);
+  bottom: -1rem;
+  justify-content: flex-end;
+  margin-top: 0.75rem;
+  position: sticky;
+}
+
+.management-actions button {
+  margin: 0;
+}
+
+.management-add {
+  display: block;
+  font-size: 1.75rem;
+  height: 2.5rem;
+  line-height: 1;
+  margin-block: 0.5rem;
+  padding: 0;
+  width: 2.5rem;
 }
 
 @supports (position-area: bottom span-left) {

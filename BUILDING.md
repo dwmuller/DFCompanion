@@ -357,11 +357,11 @@ without a provider or game:
 .\tools\tests\dfcompanion-mcp.tests.ps1
 ```
 
-Chat draft and immediate preference saving have browser-script regression tests, requiring
-Node.js:
+Chat drafts, immediate preference saving and management-dialog drafts have
+browser-script regression tests, requiring Node.js:
 
 ```powershell
-node --test .\tools\tests\chat-draft.tests.js .\tools\tests\preferences.tests.js
+node --test .\tools\tests\chat-draft.tests.js .\tools\tests\preferences.tests.js .\tools\tests\management.tests.js
 ```
 
 Trace output may contain sensitive diagnostic information; review it before sharing.

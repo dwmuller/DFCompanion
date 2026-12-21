@@ -89,6 +89,10 @@ const PERSONA_TEXT: &str = "Answer carefully.";
 pub(super) struct TestVault(Mutex<HashMap<String, String>>);
 
 impl CredentialVault for TestVault {
+    fn list(&self) -> Result<Vec<String>, String> {
+        Ok(self.0.lock().unwrap().keys().cloned().collect())
+    }
+
     fn get(&self, id: &str) -> Result<Option<String>, String> {
         Ok(self.0.lock().unwrap().get(id).cloned())
     }
@@ -198,6 +202,9 @@ fn should_trace_account_listing_timings_without_account_or_vault_data() {
     #[derive(Default)]
     struct SlowVault(TestVault);
     impl CredentialVault for SlowVault {
+        fn list(&self) -> Result<Vec<String>, String> {
+            self.0.list()
+        }
         fn get(&self, id: &str) -> Result<Option<String>, String> {
             std::thread::sleep(std::time::Duration::from_millis(30));
             self.0.get(id)
@@ -212,6 +219,9 @@ fn should_trace_account_listing_timings_without_account_or_vault_data() {
 
     struct FailingVault;
     impl CredentialVault for FailingVault {
+        fn list(&self) -> Result<Vec<String>, String> {
+            Err("private vault failure".to_owned())
+        }
         fn get(&self, _: &str) -> Result<Option<String>, String> {
             Err("private vault failure".to_owned())
         }
@@ -601,7 +611,7 @@ fn should_keep_account_and_key_when_deleting_last_model_profile() {
 }
 
 #[test]
-fn should_restore_key_when_deletion_fails_to_persist() {
+fn should_keep_key_when_account_deletion_fails_to_persist() {
     let mut repository = test_repository();
     let profile = create(&repository, "First");
     repository.save_api_key(&profile.id, "test-key").unwrap();
@@ -865,7 +875,7 @@ fn should_reject_deletion_when_an_account_has_model_profiles() {
 }
 
 #[test]
-fn should_remove_key_when_deleting_an_unused_account() {
+fn should_list_and_explicitly_delete_an_orphaned_key_after_deleting_its_account() {
     let repository = test_repository();
     repository
         .create_account(
@@ -880,7 +890,290 @@ fn should_remove_key_when_deleting_an_unused_account() {
         .unwrap();
 
     repository.delete_account(&account.id).unwrap();
-    assert!(repository.vault.get(&account.id).unwrap().is_none());
+    let credentials = repository.list_credentials().unwrap();
+    assert_eq!(credentials.len(), 1);
+    assert_eq!(credentials[0].id, account.id);
+    assert!(credentials[0].account_name.is_none());
+    assert!(credentials[0].saved);
+    repository.forget_account_api_key(&account.id).unwrap();
+    assert!(repository.list_credentials().unwrap().is_empty());
+}
+
+fn management_draft(repository: &ConfigurationRepository, kind: ManagementKind) -> ManagementDraft {
+    let snapshot = repository.management_snapshot(kind).unwrap();
+    ManagementDraft {
+        baseline: snapshot.baseline,
+        rows: snapshot.rows,
+    }
+}
+
+#[test]
+fn should_create_multiple_new_rows_in_each_management_list() {
+    for kind in [
+        ManagementKind::Personas,
+        ManagementKind::Accounts,
+        ManagementKind::Models,
+    ] {
+        let repository = test_repository();
+        let account = repository
+            .create_account("Saved account", AdapterKind::OpenAI, "https://example.com/")
+            .unwrap();
+        create_model_for_account(&repository, &account, "Saved profile", "model").unwrap();
+        repository
+            .create_persona("Saved Persona", "Instructions")
+            .unwrap();
+        let mut draft = management_draft(&repository, kind);
+        let mut json = serde_json::to_value(&draft.rows).unwrap();
+        let rows = json["rows"].as_array_mut().unwrap();
+        for name in ["new 1", "new 2"] {
+            let mut row = rows[0].clone();
+            row["id"] = "".into();
+            row["name"] = name.into();
+            rows.push(row);
+        }
+        draft.rows = serde_json::from_value(json).unwrap();
+        repository.apply_management(kind, draft).unwrap();
+        let saved =
+            serde_json::to_value(repository.management_snapshot(kind).unwrap().rows).unwrap();
+        let names = saved["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["name"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(&names[names.len() - 2..], ["new 1", "new 2"]);
+    }
+}
+
+#[test]
+fn should_name_the_first_duplicate_in_each_management_list() {
+    let repository = test_repository();
+    for name in ["First", "Second", "Third", "Fourth"] {
+        repository.create_persona(name, "Instructions").unwrap();
+        let account = repository
+            .create_account(name, AdapterKind::OpenAI, "https://example.com/")
+            .unwrap();
+        create_model_for_account(&repository, &account, name, "model").unwrap();
+    }
+    for kind in [
+        ManagementKind::Personas,
+        ManagementKind::Accounts,
+        ManagementKind::Models,
+    ] {
+        let mut draft = management_draft(&repository, kind);
+        let original = draft.baseline.clone();
+        let mut json = serde_json::to_value(&draft.rows).unwrap();
+        for (index, name) in ["Duplicated name", " DUPLICATED NAME ", "Later", "later"]
+            .iter()
+            .enumerate()
+        {
+            json["rows"][index]["name"] = (*name).into();
+        }
+        draft.rows = serde_json::from_value(json).unwrap();
+        let error = repository.apply_management(kind, draft).unwrap_err();
+        assert!(error.contains("\"DUPLICATED NAME\""), "{error}");
+        assert!(!error.contains("Later"), "{error}");
+        assert_eq!(
+            repository.management_snapshot(kind).unwrap().baseline,
+            original
+        );
+    }
+}
+
+#[test]
+fn should_persist_all_persona_drafts_together_including_name_swaps() {
+    let path = std::env::temp_dir().join(format!(
+        "dfcompanion-drafts-{}.json",
+        new_configuration_id().unwrap()
+    ));
+    let repository = ConfigurationRepository::load(path.clone()).unwrap();
+    repository
+        .create_persona("First", "First instructions")
+        .unwrap();
+    repository
+        .create_persona("Second", "Second instructions")
+        .unwrap();
+    let mut draft = management_draft(&repository, ManagementKind::Personas);
+    let ManagementRows::Personas(rows) = &mut draft.rows else {
+        panic!("wrong draft kind")
+    };
+    rows[0].name = "Second".to_owned();
+    rows[1].name = "First".to_owned();
+    rows[1].persona_text = "Changed second instructions".to_owned();
+    repository
+        .apply_management(ManagementKind::Personas, draft)
+        .unwrap();
+    let reloaded = ConfigurationRepository::load(path.clone()).unwrap();
+    let saved = reloaded.list_personas().unwrap().0;
+    assert_eq!(saved[1].name, "Second");
+    assert_eq!(saved[2].name, "First");
+    assert_eq!(saved[2].persona_text, "Changed second instructions");
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn should_leave_every_row_unchanged_when_one_persona_draft_is_invalid() {
+    let repository = test_repository();
+    repository.create_persona("First", "Original").unwrap();
+    repository.create_persona("Second", "Original").unwrap();
+    let mut draft = management_draft(&repository, ManagementKind::Personas);
+    let original = draft.baseline.clone();
+    let ManagementRows::Personas(rows) = &mut draft.rows else {
+        panic!("wrong draft kind")
+    };
+    rows[0].name = "Edited".to_owned();
+    rows[1].persona_text.clear();
+    assert!(repository
+        .apply_management(ManagementKind::Personas, draft)
+        .is_err());
+    assert_eq!(
+        repository
+            .management_snapshot(ManagementKind::Personas)
+            .unwrap()
+            .baseline,
+        original
+    );
+}
+
+#[test]
+fn should_reject_a_stale_management_snapshot_without_overwriting_newer_settings() {
+    let repository = test_repository();
+    let id = repository.create_persona("First", "Original").unwrap();
+    let draft = management_draft(&repository, ManagementKind::Personas);
+    repository
+        .update_persona(&id, "First", "Newer saved instructions")
+        .unwrap();
+    assert!(repository
+        .apply_management(ManagementKind::Personas, draft)
+        .unwrap_err()
+        .contains("changed while"));
+    assert_eq!(
+        repository.list_personas().unwrap().0[1].persona_text,
+        "Newer saved instructions"
+    );
+}
+
+#[test]
+fn should_leave_saved_rows_unchanged_when_a_management_save_cannot_persist() {
+    let mut repository = test_repository();
+    repository.create_persona("First", "Original").unwrap();
+    let mut draft = management_draft(&repository, ManagementKind::Personas);
+    let original = draft.baseline.clone();
+    let ManagementRows::Personas(rows) = &mut draft.rows else {
+        panic!("wrong draft kind")
+    };
+    rows[0].name = "Edited".to_owned();
+    let blocker = std::env::temp_dir().join(format!(
+        "dfcompanion-draft-blocker-{}",
+        new_configuration_id().unwrap()
+    ));
+    fs::write(&blocker, b"not a directory").unwrap();
+    repository.path = Some(blocker.join("settings.json"));
+    assert!(repository
+        .apply_management(ManagementKind::Personas, draft)
+        .is_err());
+    assert_eq!(
+        repository
+            .management_snapshot(ManagementKind::Personas)
+            .unwrap()
+            .baseline,
+        original
+    );
+    fs::remove_file(blocker).unwrap();
+}
+
+#[test]
+fn should_retain_credentials_when_a_management_batch_deletes_an_account() {
+    let repository = test_repository();
+    let id = repository
+        .create_account("Account", AdapterKind::OpenAI, "https://example.com/")
+        .unwrap();
+    repository
+        .save_account_api_key(&id, "sentinel-secret")
+        .unwrap();
+    let mut draft = management_draft(&repository, ManagementKind::Accounts);
+    let ManagementRows::Accounts(rows) = &mut draft.rows else {
+        panic!("wrong draft kind")
+    };
+    rows[0].deleted = true;
+    repository
+        .apply_management(ManagementKind::Accounts, draft)
+        .unwrap();
+    let orphan = repository.list_credentials().unwrap().pop().unwrap();
+    assert_eq!(orphan.id, id);
+    assert!(orphan.account_name.is_none());
+    assert!(orphan.saved);
+}
+
+#[test]
+fn should_reject_batch_account_deletion_when_a_profile_still_uses_it() {
+    let repository = test_repository();
+    let profile = create(&repository, "First");
+    let mut draft = management_draft(&repository, ManagementKind::Accounts);
+    let original = draft.baseline.clone();
+    let ManagementRows::Accounts(rows) = &mut draft.rows else {
+        panic!("wrong draft kind")
+    };
+    rows[0].deleted = true;
+    assert!(repository
+        .apply_management(ManagementKind::Accounts, draft)
+        .unwrap_err()
+        .contains("Remove all model profiles"));
+    assert!(repository.try_get(&profile.id).unwrap().is_some());
+    assert_eq!(
+        repository
+            .management_snapshot(ManagementKind::Accounts)
+            .unwrap()
+            .baseline,
+        original
+    );
+}
+
+#[test]
+fn should_require_connection_confirmation_for_a_management_batch() {
+    let repository = test_repository();
+    repository
+        .create_account("Account", AdapterKind::OpenAI, "https://example.com/")
+        .unwrap();
+    let mut draft = management_draft(&repository, ManagementKind::Accounts);
+    let original = draft.baseline.clone();
+    let ManagementRows::Accounts(rows) = &mut draft.rows else {
+        panic!("wrong draft kind")
+    };
+    rows[0].url = "https://other.example/".to_owned();
+    assert!(repository
+        .apply_management(ManagementKind::Accounts, draft)
+        .unwrap_err()
+        .contains("Confirm"));
+    assert_eq!(
+        repository
+            .management_snapshot(ManagementKind::Accounts)
+            .unwrap()
+            .baseline,
+        original
+    );
+}
+
+#[test]
+fn should_save_model_changes_and_a_duplicate_in_one_management_batch() {
+    let repository = test_repository();
+    let profile = create(&repository, "First");
+    let mut draft = management_draft(&repository, ManagementKind::Models);
+    let ManagementRows::Models(rows) = &mut draft.rows else {
+        panic!("wrong draft kind")
+    };
+    rows[0].model_id = "edited-model".to_owned();
+    let mut duplicate = rows[0].clone();
+    duplicate.id.clear();
+    duplicate.name = "Duplicate".to_owned();
+    rows.push(duplicate);
+    repository
+        .apply_management(ManagementKind::Models, draft)
+        .unwrap();
+    let (models, active) = repository.list().unwrap();
+    assert_eq!(active.as_deref(), Some(profile.id.as_str()));
+    assert_eq!(models.len(), 2);
+    assert!(models.iter().all(|m| m.model_id == "edited-model"));
 }
 
 #[test]

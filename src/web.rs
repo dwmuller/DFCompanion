@@ -1,14 +1,8 @@
 mod inspection;
+mod management;
 mod templates;
 
-use std::{
-    convert::Infallible,
-    sync::{
-        atomic::{AtomicU64, Ordering},
-        Arc,
-    },
-    time::Instant,
-};
+use std::{convert::Infallible, sync::Arc};
 
 use axum::{
     body::Body,
@@ -137,6 +131,7 @@ struct ModelDiscoveryForm {
     interaction_method: Option<String>,
     url: Option<String>,
     account_id: Option<String>,
+    draft_number: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -181,6 +176,16 @@ pub fn router(app: Arc<CompanionApp>, port: u16) -> Router {
         )
         .route("/", get(index))
         .route("/ai-configurations", get(configurations_page))
+        .route(
+            "/management/:kind",
+            post(management::apply).layer(DefaultBodyLimit::max(2 * 1024 * 1024)),
+        )
+        .route("/ai-keys", get(management::keys_page))
+        .route(
+            "/ai-keys/:id",
+            post(management::save_key).layer(DefaultBodyLimit::max(16_384)),
+        )
+        .route("/ai-keys/:id/delete", post(management::delete_key))
         .route("/ai-accounts", get(accounts_page))
         .route("/ai-personas", get(personas_page).post(create_persona))
         .route("/knowledge", get(knowledge_page))
@@ -439,19 +444,13 @@ async fn configurations_page(State(app): State<Arc<CompanionApp>>, headers: Head
     if !is_htmx_request(&headers) {
         return management_redirect("/ai-configurations", None);
     }
-    vary_management_response(match configuration_items(&app.ai.configurations) {
-        Ok((items, active_id)) => fragment_response(
-            StatusCode::OK,
-            app.settings
-                .theme()
-                .map_err(|error| RenderError::new(&error))
-                .and_then(|theme| {
-                    templates::render_configurations_page(&items, active_id.as_deref(), theme)
-                }),
-            "page",
-        ),
-        Err(err) => render_error_response("configurations page", err),
-    })
+    vary_management_response(management::page(
+        &app,
+        crate::ai_config::ManagementKind::Models,
+        None,
+        false,
+        false,
+    ))
 }
 
 async fn accounts_page(
@@ -462,61 +461,13 @@ async fn accounts_page(
     if !is_htmx_request(&headers) {
         return management_redirect("/ai-accounts", query.open.as_deref());
     }
-    static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
-    let _span = tracing::debug_span!(
-        target: "dfcompanion::account_timing",
-        "accounts_page",
-        request = NEXT_REQUEST.fetch_add(1, Ordering::Relaxed)
-    )
-    .entered();
-    let started = Instant::now();
-    let response = (|| {
-        let providers = match built_in_providers() {
-            Ok(providers) => providers,
-            Err(error) => return (StatusCode::INTERNAL_SERVER_ERROR, error).into_response(),
-        };
-        let accounts = match app.ai.configurations.list_accounts() {
-            Ok(accounts) => accounts,
-            Err(error) => return (StatusCode::SERVICE_UNAVAILABLE, error).into_response(),
-        };
-        let items = accounts
-            .into_iter()
-            .map(templates::AccountListItem::from_account)
-            .collect::<Result<Vec<_>, _>>();
-        let items = match items {
-            Ok(items) => items,
-            Err(error) => return render_error_response("provider accounts", error),
-        };
-        if query
-            .open
-            .as_deref()
-            .is_some_and(|id| !items.iter().any(|item| item.id == id))
-        {
-            return (StatusCode::NOT_FOUND, "Provider account was not found.").into_response();
-        }
-        fragment_response(
-            StatusCode::OK,
-            app.settings
-                .theme()
-                .map_err(|error| RenderError::new(&error))
-                .and_then(|theme| {
-                    templates::render_accounts_page(
-                        &items,
-                        &providers,
-                        query.open.as_deref(),
-                        theme,
-                    )
-                }),
-            "provider accounts",
-        )
-    })();
-    tracing::debug!(
-        target: "dfcompanion::account_timing",
-        elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
-        status = response.status().as_u16(),
-        "accounts page complete"
-    );
-    vary_management_response(response)
+    vary_management_response(management::page(
+        &app,
+        crate::ai_config::ManagementKind::Accounts,
+        query.open.as_deref(),
+        false,
+        false,
+    ))
 }
 
 async fn navigation_models(State(app): State<Arc<CompanionApp>>) -> Response {
@@ -695,7 +646,13 @@ async fn personas_page(State(app): State<Arc<CompanionApp>>, headers: HeaderMap)
     if !is_htmx_request(&headers) {
         return management_redirect("/ai-personas", None);
     }
-    vary_management_response(personas_page_response(&app, StatusCode::OK, ""))
+    vary_management_response(management::page(
+        &app,
+        crate::ai_config::ManagementKind::Personas,
+        None,
+        false,
+        false,
+    ))
 }
 
 async fn create_persona(
@@ -1372,6 +1329,10 @@ async fn discover_configuration_models(
     if let Err(status) = validate_local_origin(&headers) {
         return (status, "Request origin not allowed.").into_response();
     }
+    let response_id = match (id.as_str(), form.draft_number) {
+        ("new", Some(number)) => format!("new-{number}"),
+        _ => id.clone(),
+    };
     let target = if id == "new" {
         form.account_id
             .as_deref()
@@ -1406,7 +1367,7 @@ async fn discover_configuration_models(
         Err(error) => {
             return fragment_response(
                 StatusCode::OK,
-                templates::render_model_discovery_result(&id, &[], &error),
+                templates::render_model_discovery_result(&response_id, &[], &error),
                 "model discovery",
             )
         }
@@ -1420,7 +1381,7 @@ async fn discover_configuration_models(
     };
     fragment_response(
         StatusCode::OK,
-        templates::render_model_discovery_result(&id, &models, &message),
+        templates::render_model_discovery_result(&response_id, &models, &message),
         "model discovery",
     )
 }

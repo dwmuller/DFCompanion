@@ -1,0 +1,158 @@
+<section id="management-list" data-management-kind="{{ kind }}" data-baseline="{{ baseline }}" data-saved="{{ saved }}" data-close="{{ close }}" aria-labelledby="management-heading">
+  <header class="models-page-heading">
+    <h2 id="management-heading" tabindex="-1">{{ title }}</h2>
+    <p>Expand rows with the arrow. Collapsing keeps your edits; * marks unsaved changes. Apply saves without closing; OK saves and closes; Cancel discards changes since the last Apply.</p>
+    {% if kind == "personas" %}<p>The built-in None option adds no Persona instructions and cannot be edited or deleted.</p>{% endif %}
+    {% if kind == "accounts" %}<p>Manage connections here. API keys are managed separately in Settings &gt; API keys. Deleting an account keeps its key for separate cleanup.</p>{% endif %}
+  </header>
+  <div id="management-error" role="alert" tabindex="-1"></div>
+  <p role="status">{% if saved %}Saved at {{ saved_at }}.{% endif %}</p>
+  <div class="management-rows">
+    {% let inline_name = true %}
+    {% if kind == "personas" %}
+      {% for persona in personas %}
+      <article class="management-row" data-draft-row data-id="{{ persona.id }}" data-row-name="{{ persona.name }}">
+        <form data-draft-form>
+        <details>
+          <summary class="row-disclosure">
+            {% let row_id = persona.id %}{% let row_name = persona.name %}
+            <span data-dirty-marker hidden><span aria-hidden="true">* </span><span class="visually-hidden">Unsaved changes: </span></span><span data-row-label>{{ row_name }}</span>
+          </summary>
+          {% include "management-row-name.html" %}
+          <div class="model-form persona-editor">
+            {% include "management-persona-fields.html" %}
+            <div class="account-danger"><button type="button" data-stage-delete>Delete Persona</button></div>
+          </div>
+        </details>
+        </form>
+        {% include "management-deleted.html" %}
+      </article>
+      {% endfor %}
+      {% let persona = new_persona %}
+      <template data-new-row>
+      <article class="management-row" data-draft-row data-id="" data-row-name="">
+        <form data-draft-form>
+        <details>
+          <summary class="row-disclosure">
+            {% let row_id = persona.id %}{% let row_name = persona.name %}
+            <span data-dirty-marker hidden><span aria-hidden="true">* </span><span class="visually-hidden">Unsaved changes: </span></span><span data-row-label>{{ row_name }}</span>
+          </summary>
+          {% include "management-row-name.html" %}
+          <div class="model-form persona-editor">
+            {% include "management-persona-fields.html" %}
+            <div class="account-danger"><button type="button" data-stage-delete>Discard new Persona</button></div>
+          </div>
+        </details>
+        </form>
+      </article>
+      </template>
+    {% else if kind == "accounts" %}
+      {% for account in accounts %}
+      <article class="management-row" id="account-{{ account.id }}" data-draft-row data-id="{{ account.id }}" data-row-name="{{ account.name }}">
+        <form data-draft-form>
+        <details{% if open_id == Some(account.id.as_str()) %} open{% endif %}>
+          <summary class="row-disclosure">
+            {% let row_id = account.id %}{% let row_name = account.name %}
+            <span data-dirty-marker hidden><span aria-hidden="true">* </span><span class="visually-hidden">Unsaved changes: </span></span><span data-row-label>{{ row_name }}</span>
+            <span class="model-secondary">{{ account.interaction_label }} · {{ account.profile_count }} profiles</span>
+          </summary>
+          {% include "management-row-name.html" %}
+          <div class="model-form persona-editor">
+            {% include "account-connection.html" %}
+            {% include "account-discovery.html" %}
+            <div class="account-danger"><button type="button" data-stage-delete>Delete account</button></div>
+            <p id="account-error-{{ account.id }}-settings" role="alert"></p>
+          </div>
+        </details>
+        </form>
+        {% include "management-deleted.html" %}
+      </article>
+      {% endfor %}
+      {% let account = new_account %}
+      <template data-new-row>
+      <article class="management-row" data-draft-row data-id="" data-row-name="">
+        <form data-draft-form data-configuration-form>
+        <details>
+          <summary class="row-disclosure">
+            {% let row_id = account.id %}{% let row_name = account.name %}
+            <span data-dirty-marker hidden><span aria-hidden="true">* </span><span class="visually-hidden">Unsaved changes: </span></span><span data-row-label>{{ row_name }}</span>
+          </summary>
+          {% include "management-row-name.html" %}
+          <div class="model-form persona-editor">
+            <label for="draft-provider-preset">Start from a preset</label>
+            <select id="draft-provider-preset" data-configuration-provider>
+              <option value="custom">Custom</option>
+              {% for provider in providers %}<option value="{{ provider.name }}">{{ provider.name }}</option>{% endfor %}
+            </select>
+            <p>Presets supply editable suggestions; the preset itself is not saved.</p>
+            {% include "account-connection.html" %}
+            {% include "account-discovery.html" %}
+            <div class="account-danger"><button type="button" data-stage-delete>Discard new account</button></div>
+            <p id="account-error-new-settings" role="alert"></p>
+          </div>
+        </details>
+        </form>
+      </article>
+      </template>
+    {% else %}
+      {% for model in models %}
+      {% let values = model.values %}
+      <article class="management-row" data-draft-row data-id="{{ values.id }}" data-row-name="{{ values.name }}">
+        <form data-draft-form data-configuration-form>
+        <details>
+          <summary class="row-disclosure">
+            {% let row_id = values.id %}{% let row_name = values.name %}
+            <span data-dirty-marker hidden><span aria-hidden="true">* </span><span class="visually-hidden">Unsaved changes: </span></span><span data-row-label>{{ row_name }}</span>
+            <span class="model-secondary">{{ model.account_name }} · {{ values.model_id }}</span>
+          </summary>
+          {% include "management-row-name.html" %}
+          <div class="model-form persona-editor">
+            <input type="hidden" name="account_id" value="{{ model.account_id }}">
+            <p>Provider account: {{ model.account_name }}</p>
+            {% include "configuration-form-fields.html" %}
+            <div class="editor-actions"><button type="button" data-duplicate-profile>Duplicate profile</button><button type="button" data-stage-delete>Delete profile</button></div>
+          </div>
+        </details>
+        </form>
+        {% include "management-deleted.html" %}
+      </article>
+      {% endfor %}
+      {% let values = new_model %}
+      <template data-new-row>
+      <article class="management-row" data-draft-row data-id="" data-row-name="">
+        <form data-draft-form data-configuration-form>
+        <details>
+          <summary class="row-disclosure">
+            {% let row_id = values.id %}{% let row_name = values.name %}
+            <span data-dirty-marker hidden><span aria-hidden="true">* </span><span class="visually-hidden">Unsaved changes: </span></span><span data-row-label>{{ row_name }}</span>
+          </summary>
+          {% include "management-row-name.html" %}
+          <div class="model-form persona-editor">
+            <input type="hidden" name="draft_number">
+            <label for="new-provider-account">Provider account</label>
+            <select id="new-provider-account" name="account_id" required>
+              <option value="">Choose an account</option>
+              {% for account in accounts %}<option value="{{ account.id }}" data-method="{{ account.interaction_method }}" data-url="{{ account.url }}">{{ account.name }} — {{ account.interaction_label }}</option>{% endfor %}
+            </select>
+            {% if accounts.is_empty() %}<p>Add an account using Settings &gt; Provider accounts.</p>{% endif %}
+            {% include "configuration-form-fields.html" %}
+            <div class="account-danger"><button type="button" data-stage-delete>Discard new profile</button></div>
+          </div>
+        </details>
+        </form>
+      </article>
+      </template>
+    {% endif %}
+  </div>
+  <button type="button" class="management-add" data-management-add title="{{ add_label }}" aria-label="{{ add_label }}"><span aria-hidden="true">+</span></button>
+  <form id="management-save" method="post" action="/management/{{ kind }}" hx-post="/management/{{ kind }}"
+    hx-target="#management-list" hx-swap="outerHTML swapEmpty:false" hx-sync="this:drop"
+    hx-disable="#management-list button, #management-list input, #management-list select, #management-list textarea">
+    <input type="hidden" name="draft">
+    <div class="management-actions">
+      <button type="button" data-management-cancel>Cancel</button>
+      <button type="submit" name="action" value="apply" data-management-apply disabled>Apply</button>
+      <button type="submit" name="action" value="ok">OK</button>
+    </div>
+  </form>
+</section>

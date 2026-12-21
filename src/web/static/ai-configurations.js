@@ -2,6 +2,10 @@ let providersPromise = null;
 let dismissManagementPopover;
 let dismissFortressSettings;
 
+function managementRequestTarget(ctx) {
+  return typeof ctx.target === "string" ? document.querySelector(ctx.target) : ctx.target;
+}
+
 function formHasChanges(form, includeConfirmations = false, includeDisabled = false) {
   if (form.hasAttribute("data-unsaved")) return true;
   return Array.from(form.elements).some((control) => {
@@ -23,20 +27,164 @@ function formHasChanges(form, includeConfirmations = false, includeDisabled = fa
   });
 }
 
-function markFormSaved(form) {
-  for (const control of form.elements) {
-    if (control instanceof HTMLInputElement && ["checkbox", "radio"].includes(control.type)) {
-      control.defaultChecked = control.checked;
-    } else if (control instanceof HTMLSelectElement) {
-      const selected = control.value;
-      for (const option of control.options) option.defaultSelected = option.value === selected;
-      control.value = selected;
-    } else if (control instanceof HTMLTextAreaElement ||
-        control instanceof HTMLInputElement && !["hidden", "submit", "button"].includes(control.type)) {
-      control.defaultValue = control.value;
+function managementHasChanges(list) {
+  return Array.from(list.querySelectorAll("[data-draft-row]")).some((row) =>
+    row.dataset.deleted === "true" || formHasChanges(row.querySelector("form"), false, true));
+}
+
+function updateManagementDrafts() {
+  const list = document.getElementById("management-list");
+  if (!list) return;
+  for (const row of list.querySelectorAll("[data-draft-row]")) {
+    if (row.dataset.deleted !== "true") {
+      row.querySelector("[data-row-label]").textContent =
+        row.querySelector("form").elements.namedItem("name").value.trim() || "Unnamed item";
+    }
+    row.querySelector("[data-dirty-marker]").hidden =
+      row.dataset.deleted !== "true" && !formHasChanges(row.querySelector("form"), false, true);
+  }
+  const apply = list.querySelector("[data-management-apply]");
+  if (list.closest('[aria-busy="true"]')) return;
+  apply.disabled = !managementHasChanges(list);
+}
+
+function addManagementRow(list) {
+  const rows = Array.from(list.querySelectorAll("[data-draft-row]"));
+  const names = new Set(rows.filter((row) => row.dataset.deleted !== "true")
+    .map((row) => row.querySelector("form").elements.namedItem("name").value.trim().toLowerCase()));
+  let number = Number(list.dataset.nextDraft || 1);
+  while (names.has(`new ${number}`)) number++;
+  list.dataset.nextDraft = String(number + 1);
+  const row = list.querySelector("[data-new-row]").content.firstElementChild.cloneNode(true);
+  const ids = new Map();
+  for (const element of row.querySelectorAll("[id]")) {
+    const id = element.id;
+    element.id = id.startsWith("new-") ? id.replace("new-", `new-${number}-`) : `${id}-${number}`;
+    ids.set(id, element.id);
+  }
+  // Keep labels, help popovers and HTMX targets scoped to this draft's controls.
+  for (const element of row.querySelectorAll("*")) {
+    for (const attribute of ["for", "popovertarget", "aria-describedby", "aria-labelledby", "hx-target"]) {
+      const value = element.getAttribute(attribute);
+      if (value) element.setAttribute(attribute, value.split(" ").map((reference) =>
+        reference.startsWith("#") ? `#${ids.get(reference.slice(1)) || reference.slice(1)}` :
+          ids.get(reference) || reference).join(" "));
     }
   }
+  const form = row.querySelector("form");
+  form.setAttribute("data-unsaved", "");
+  const name = form.elements.namedItem("name");
+  name.value = name.defaultValue = row.dataset.rowName = `new ${number}`;
+  form.dataset.previousProviderName = name.value;
+  const draftNumber = form.elements.namedItem("draft_number");
+  if (draftNumber) draftNumber.value = String(number);
+  row.querySelector("details").open = true;
+  list.querySelector(".management-rows").append(row);
+  htmx.process(row);
+  updateManagementDrafts();
+  name.focus();
+  name.select();
+  return row;
 }
+
+function managementDraft(list) {
+  const kind = list.dataset.managementKind;
+  const fields = {
+    personas: ["name", "persona_text"],
+    accounts: ["name", "interaction_method", "url", "discovery_url", "discovery_protocol",
+      "confirm_connection_change", "confirm_external", "confirm_shared"],
+    models: ["account_id", "name", "model_id", "context_window_tokens", "max_output_tokens", "reasoning_mode"],
+  };
+  const rows = [];
+  for (const row of list.querySelectorAll("[data-draft-row]")) {
+    const form = row.querySelector("form");
+    const deleted = row.dataset.deleted === "true";
+    if (!deleted && !form.checkValidity()) {
+      row.querySelector("details").open = true;
+      form.reportValidity();
+      return null;
+    }
+    const data = new FormData(form);
+    const values = { id: row.dataset.id, deleted };
+    for (const name of fields[kind]) {
+      if (name.startsWith("confirm_")) values[name] = data.has(name);
+      else if (name.endsWith("_tokens")) values[name] = Number(data.get(name));
+      else values[name] = data.get(name) ?? "";
+    }
+    rows.push(values);
+  }
+  return { kind, baseline: list.dataset.baseline, rows };
+}
+
+document.addEventListener("click", (event) => {
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+  if (target.closest("[data-management-add]")) {
+    addManagementRow(target.closest("#management-list"));
+    return;
+  }
+  const row = target.closest("[data-draft-row]");
+  if (!row) return;
+  const form = row.querySelector("form");
+  const details = row.querySelector("details");
+  if (target.closest("[data-stage-delete]")) {
+    if (!row.dataset.id) {
+      const list = row.closest("#management-list");
+      row.remove();
+      list.querySelector("[data-management-add]").focus();
+      updateManagementDrafts();
+      return;
+    }
+    form.reset();
+    details.open = false;
+    details.hidden = true;
+    row.dataset.deleted = "true";
+    const deleted = row.querySelector("[data-deleted-row]");
+    deleted.querySelector("[data-deleted-label]").textContent = row.dataset.rowName;
+    deleted.hidden = false;
+    deleted.querySelector("button").focus();
+  } else if (target.closest("[data-undo-delete]")) {
+    delete row.dataset.deleted;
+    form.reset();
+    row.querySelector("[data-deleted-row]").hidden = true;
+    details.hidden = false;
+    details.querySelector("summary").focus();
+  } else if (target.closest("[data-duplicate-profile]")) {
+    const destination = addManagementRow(row.closest("#management-list"));
+    const newForm = destination.querySelector("form");
+    for (const control of form.elements) {
+      const copy = control.name && newForm.elements.namedItem(control.name);
+      if (copy && !["interaction_method", "url"].includes(control.name)) copy.value = control.value;
+    }
+    newForm.elements.namedItem("name").value += " (copy)";
+    destination.querySelector("details").open = true;
+    newForm.elements.namedItem("name").focus();
+  }
+  updateManagementDrafts();
+});
+
+document.addEventListener("submit", (event) => {
+  const form = event.target;
+  if (form.matches?.("[data-draft-form]")) {
+    event.preventDefault();
+    form.closest("#management-list").querySelector('[name="action"][value="apply"]').click();
+    return;
+  }
+  if (form.id !== "management-save") return;
+  const list = form.closest("#management-list");
+  if (!managementHasChanges(list)) {
+    event.preventDefault();
+    dismissManagementPopover?.();
+    return;
+  }
+  const draft = managementDraft(list);
+  if (!draft) {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    return;
+  }
+  form.elements.namedItem("draft").value = JSON.stringify(draft);
+}, true);
 
 let focusBeforeOutsideClick = null;
 document.addEventListener("pointerdown", () => {
@@ -60,6 +208,7 @@ window.addEventListener("beforeunload", (event) => {
   const openDialogs = document.querySelectorAll("#management-popover:popover-open, #fortress-settings:popover-open");
   const dirtyDialog = Array.from(openDialogs).some((dialog) =>
     dialog.getAttribute("aria-busy") === "true" ||
+    dialog.querySelector("#management-list") && managementHasChanges(dialog.querySelector("#management-list")) ||
     Array.from(dialog.querySelectorAll("form")).some((form) => formHasChanges(form, true, true)));
   if (dirtyDialog || chatDraft?.value) {
     event.preventDefault();
@@ -68,6 +217,7 @@ window.addEventListener("beforeunload", (event) => {
 });
 
 function updateEditors() {
+  updateManagementDrafts();
   document.querySelectorAll("[data-editor]").forEach((editor) => {
     const form = editor.querySelector("[data-editor-form]");
     const save = editor.querySelector("[data-editor-save]");
@@ -155,22 +305,32 @@ if (managementPopover) {
   let returnFocus = null;
   let pendingAccount = null;
   const views = {
-    "/ai-configurations": "main > header, main > section.models-list",
-    "/ai-accounts": "main > header, main > section.models-list",
-    "/ai-personas": "#personas-page",
+    "/ai-configurations": "#management-list",
+    "/ai-accounts": "#management-list",
+    "/ai-personas": "#management-list",
+    "/ai-keys": "#api-keys",
   };
+  let savedView = null;
+  let pendingRequests = 0;
 
   function canDiscardManagementEdits() {
+    const list = content.querySelector("#management-list");
+    if (list) return !managementHasChanges(list) || window.confirm("Discard changes since the last Apply and close?");
     return !Array.from(content.querySelectorAll("form"))
       .some((form) => formHasChanges(form, true, true)) ||
       window.confirm("Discard unsaved edits and close?");
   }
 
   function closeManagement(restoreFocus = true) {
+    if (pendingRequests) {
+      status.textContent = "Wait for the current request to finish before closing.";
+      return false;
+    }
     if (!canDiscardManagementEdits()) return false;
     htmx.trigger(closeButton, "htmx:abort");
     managementPopover.hidePopover();
     content.replaceChildren();
+    savedView = null;
     status.textContent = "";
     if (restoreFocus) returnFocus?.focus();
     return true;
@@ -203,6 +363,46 @@ if (managementPopover) {
   }
 
   closeButton.addEventListener("click", () => closeManagement());
+  content.addEventListener("click", (event) => {
+    if (event.target.closest("[data-management-cancel]")) closeManagement();
+  });
+  document.addEventListener("htmx:before:request", (event) => {
+    const ctx = event.detail.ctx;
+    if (!content.contains(ctx.sourceElement)) return;
+    pendingRequests++;
+    ctx.managementRequest = true;
+    managementPopover.setAttribute("aria-busy", "true");
+    closeButton.disabled = true;
+  });
+  document.addEventListener("htmx:finally:request", (event) => {
+    const ctx = event.detail.ctx;
+    if (!ctx.managementRequest) return;
+    pendingRequests--;
+    if (!pendingRequests) {
+      managementPopover.removeAttribute("aria-busy");
+      closeButton.disabled = false;
+      updateManagementDrafts();
+      const list = content.querySelector("#management-list");
+      if (ctx.response?.status >= 200 && ctx.response.status < 300 && list?.dataset.close === "true") {
+        closeManagement();
+      }
+    }
+  });
+  document.addEventListener("htmx:before:swap", (event) => {
+    const target = managementRequestTarget(event.detail.ctx);
+    if (!["management-list", "api-keys"].includes(target?.id) && !target?.hasAttribute("data-credential-id")) return;
+    const rows = target.hasAttribute("data-credential-id") ? [target] :
+      Array.from(target.querySelectorAll("[data-draft-row], [data-credential-id]"));
+    savedView = {
+      target,
+      scroll: managementPopover.scrollTop,
+      rows: rows.map((row) => ({
+        id: row.dataset.id ?? row.dataset.credentialId,
+        name: row.querySelector('[name="name"]')?.value.trim(),
+        open: Array.from(row.querySelectorAll("details")).map((details) => details.open),
+      })),
+    };
+  });
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape" || !managementPopover.matches(":popover-open") ||
         document.querySelector(":popover-open:not(#management-popover)")) return;
@@ -237,9 +437,11 @@ if (managementPopover) {
   });
 
   document.addEventListener("htmx:after:swap", (event) => {
-    const target = event.detail.ctx.target;
+    const target = managementRequestTarget(event.detail.ctx);
     if (target === content) {
       status.textContent = "";
+      closeButton.textContent = content.querySelector("#api-keys") ? "Close" : "Cancel";
+      content.querySelector("[data-key-error], h2")?.focus();
       if (pendingAccount) {
         const row = document.getElementById(`account-${pendingAccount}`);
         const disclosure = row?.querySelector(".row-disclosure");
@@ -247,6 +449,35 @@ if (managementPopover) {
         disclosure?.focus();
         pendingAccount = null;
       }
+      return;
+    }
+    if (["management-list", "api-keys"].includes(target?.id) || target?.id?.startsWith("credential-")) {
+      const current = document.getElementById(target.id);
+      if (current && savedView && current !== savedView.target) {
+        const rows = current.hasAttribute("data-credential-id") ? [current] :
+          Array.from(current.querySelectorAll("[data-draft-row], [data-credential-id]"));
+        for (const row of rows) {
+          const previous = savedView.rows.find((old) =>
+            old.id ? old.id === (row.dataset.id ?? row.dataset.credentialId) :
+              old.name && old.name === row.dataset.rowName);
+          Array.from(row.querySelectorAll("details")).forEach((details, index) => {
+            details.open = previous?.open[index] ?? false;
+          });
+        }
+        managementPopover.scrollTop = savedView.scroll;
+      }
+      savedView = null;
+      if (event.detail.ctx.response.status >= 400) {
+        current?.querySelector("#management-error, [data-key-error]")?.focus();
+      } else {
+        (current?.querySelector('button[name="action"][value="ok"]') ||
+          current?.querySelector("summary, h2") || current)?.focus();
+      }
+      updateManagementDrafts();
+      return;
+    }
+    if (["management-error", "api-keys-status"].includes(target?.id)) {
+      (target.querySelector("[data-key-error]") || target).focus();
       return;
     }
     if (target === personaSelector) {
@@ -266,7 +497,7 @@ if (managementPopover) {
   });
 
   document.addEventListener("htmx:before:swap", (event) => {
-    const target = event.detail.ctx.target;
+    const target = managementRequestTarget(event.detail.ctx);
     if (event.detail.ctx.response.status < 400) return;
     if (event.detail.ctx.sourceElement === personaSelector && target === personaSelector) {
       event.preventDefault();
@@ -274,6 +505,8 @@ if (managementPopover) {
       return;
     }
     if (event.detail.ctx.sourceElement !== closeButton || target !== content) return;
+    const { select, text } = event.detail.ctx;
+    if (select && new DOMParser().parseFromString(text || "", "text/html").querySelector(select)) return;
     event.preventDefault();
     status.textContent = "Could not load AI management. Close and try again.";
   });
@@ -284,6 +517,8 @@ if (managementPopover) {
       personaStatus.textContent = "Could not refresh the chat Persona selector. Reload the page to try again.";
     } else if (event.detail.ctx?.sourceElement === closeButton) {
       status.textContent = "Could not load AI management. Check the connection and try again.";
+    } else if (content.contains(event.detail.ctx?.sourceElement)) {
+      status.textContent = "Could not confirm the change. Your drafts are still here; check the connection, then reopen the dialog to check saved settings before retrying.";
     }
   });
 }
@@ -382,21 +617,20 @@ document.addEventListener("change", async (event) => {
   try {
     providers = await loadProviders();
   } catch {
+    const status = field(form, '[role="alert"], [role="status"]');
+    status.textContent = "Could not load built-in provider presets. Enter the connection details manually.";
     return;
   }
 
   if (target.matches("[data-configuration-provider]")) {
     if (target.value === "custom") {
-      const nameInput = field(form, "[name=name]");
-      if (nameInput.value === form.dataset.previousProviderName) {
-        nameInput.value = "";
-      }
       delete form.dataset.previousProviderName;
       return;
     }
     const provider = providers.find((item) => item.name === target.value);
     if (provider) {
       applyProvider(form, provider);
+      updateEditors();
     }
   } else if (target.matches("[data-configuration-method]")) {
     setModelSuggestions(

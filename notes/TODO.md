@@ -358,8 +358,6 @@ fortress-management questions.
 
 - AI Model Profiles dialog
   - Combine Model ID and Suggested Models input elements
-- List-based management dialogs (accounts, models, personas)
-  - Consistent placement, naming, and behavior of buttons.
 - On the Knowledge page, render articles as Markdown so that (at least) text is
   wrapped correctly.
 - Do some styling to get away from the drear black and white.

@@ -1,13 +1,15 @@
 <section id="account-connection-{{ account.id }}" class="account-section" aria-labelledby="account-connection-heading-{{ account.id }}">
-  <h4 id="account-connection-heading-{{ account.id }}">Connection</h4>
+  <h3 id="account-connection-heading-{{ account.id }}">Connection</h3>
     <div class="model-field-grid">
+      {% if !inline_name %}
       <div class="model-field">
         <label for="account-name-{{ account.id }}">Account name</label>
         <input id="account-name-{{ account.id }}" name="name" maxlength="128" value="{{ account.name }}" aria-describedby="account-error-{{ account.id }}-settings" required>
       </div>
+      {% endif %}
       <div class="model-field">
         <label for="account-method-{{ account.id }}">Interaction method</label>
-        <select id="account-method-{{ account.id }}" name="interaction_method" aria-describedby="account-error-{{ account.id }}-settings" required>
+        <select id="account-method-{{ account.id }}" name="interaction_method" data-configuration-method aria-describedby="account-error-{{ account.id }}-settings" required>
           {% for method in account.interaction_methods %}
           <option value="{{ method.value }}" {% if account.interaction_method == method.value %}selected{% endif %}>{{ method.label }}</option>
           {% endfor %}
