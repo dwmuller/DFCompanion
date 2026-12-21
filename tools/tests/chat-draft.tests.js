@@ -137,12 +137,6 @@ test("should restore an unfinished draft when the chat page is reopened", () => 
   assert.equal(reopened.elements.message.value, "A question\nwith two lines");
 });
 
-test("should report when a focus setting request cannot be confirmed", () => {
-  const current = page(storage());
-  current.emit("htmx:error", { target: { id: "chat-focus-form" }, detail: { ctx: {} } });
-  assert.match(current.elements["chat-focus-setting-status"].textContent, /could not confirm/i);
-});
-
 test("should clear the saved draft when a successful send replaces the editor", () => {
   const saved = storage(new Map([[key, "question"]]));
   const current = page(saved);

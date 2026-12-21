@@ -53,9 +53,17 @@ The Lua install and DFHack command helpers read that same setting.
 
 ### Application preferences
 
-The local `settings.json` stores browser-independent UI preferences. Automatic
-chat focus defaults to on and can be disabled in Settings; the choice takes
-effect in other open pages after they refresh.
+The local `settings.json` stores browser-independent UI preferences. Light is
+the default theme; Light and Dark share the logo's stone, amber and cyan palette
+across all pages, rather than following the operating system's color scheme.
+The saved theme is rendered on the document root before first paint.
+Settings uses native mutually exclusive theme radios and an automatic-chat-focus
+checkbox with a separate keyboard-accessible help popover. Changes save
+immediately through HTMX; confirmed saves update the current page, while failures
+restore the last confirmed selection and show an inline message. Other open pages
+use the saved preferences after refresh. Controls retain keyboard focus after
+saving unless the user has focused another control. Automatic chat focus defaults
+to on.
 
 ### Fortress settings persistence
 
@@ -417,8 +425,8 @@ service history, including hidden notifications. Browser-local filters hide
 categories. Player requests are right-aligned framed cards with left-aligned
 text; Companion replies are left-aligned cards with a gem-cyan edge.
 Informational rows use original angular, tile-like icons with accessible type
-labels; warnings retain a visible label and an amber edge. Conversation surfaces
-follow the OS color scheme, using the logo's stone, amber and cyan palette.
+labels; warnings retain a visible label and an amber edge. Conversation and Chat
+surfaces follow the same saved page theme.
 The Markdown copy request passes the filters to the service, which retains
 textual type labels and groups consecutive messages by kind independently of
 the browser presentation.

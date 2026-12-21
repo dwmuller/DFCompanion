@@ -14,11 +14,13 @@ use crate::{
     app::ChatState,
     game_state::{LifecycleState, LifecycleStatus},
     notifications::{DisplayMessage, InputState, NOTIFICATION_HISTORY_LIMIT},
+    settings::Theme,
 };
 
 #[derive(Template)]
 #[template(path = "knowledge.html")]
 struct KnowledgePageTemplate<'a> {
+    theme: &'static str,
     articles: &'a [crate::knowledge::Article],
     live_loading: bool,
 }
@@ -26,8 +28,10 @@ struct KnowledgePageTemplate<'a> {
 pub fn render_knowledge_page(
     articles: &[crate::knowledge::Article],
     live_loading: bool,
+    theme: Theme,
 ) -> Result<String, RenderError> {
     Ok(KnowledgePageTemplate {
+        theme: theme.key(),
         articles,
         live_loading,
     }
@@ -296,6 +300,7 @@ struct RollbackReplyTemplate<'a> {
 #[derive(Template)]
 #[template(path = "index.html")]
 struct IndexTemplate<'a> {
+    theme: &'static str,
     configurations: &'a [ConfigurationListItem],
     active_id: Option<&'a str>,
     chat_state_message: &'static str,
@@ -500,6 +505,7 @@ struct LifecycleStateContentTemplate {
 #[derive(Template)]
 #[template(path = "ai-configurations.html")]
 struct ConfigurationsPageTemplate<'a> {
+    theme: &'static str,
     configurations: &'a [ConfigurationListItem],
     active_id: Option<&'a str>,
     oob: bool,
@@ -508,6 +514,7 @@ struct ConfigurationsPageTemplate<'a> {
 #[derive(Template)]
 #[template(path = "ai-accounts.html")]
 struct AccountsPageTemplate<'a> {
+    theme: &'static str,
     accounts: &'a [AccountListItem],
     open_account_id: Option<&'a str>,
     interaction_methods: Vec<InteractionMethodOption>,
@@ -542,6 +549,7 @@ struct NavigationPersonasTemplate<'a> {
 #[derive(Template)]
 #[template(path = "ai-personas.html")]
 struct PersonasPageTemplate<'a> {
+    theme: &'static str,
     personas: &'a [PersonaSummary],
     open_persona_id: Option<&'a str>,
     error: &'a str,
@@ -729,10 +737,11 @@ pub fn render_index(
     lifecycle: &LifecycleStatus,
     personas: &[PersonaSummary],
     global_persona_id: Option<&str>,
-    chat_autofocus: bool,
+    (chat_autofocus, theme): (bool, Theme),
 ) -> Result<String, RenderError> {
     let (chat_state_message, chat_state_blocked) = chat_state_content(chat_state);
     Ok(IndexTemplate {
+        theme: theme.key(),
         configurations,
         active_id,
         notification_history_limit: NOTIFICATION_HISTORY_LIMIT,
@@ -801,8 +810,10 @@ fn chat_state_content(chat_state: ChatState) -> (&'static str, bool) {
 pub fn render_configurations_page(
     configurations: &[ConfigurationListItem],
     active_id: Option<&str>,
+    theme: Theme,
 ) -> Result<String, RenderError> {
     Ok(ConfigurationsPageTemplate {
+        theme: theme.key(),
         configurations,
         active_id,
         oob: false,
@@ -823,8 +834,10 @@ pub fn render_accounts_page(
     accounts: &[AccountListItem],
     providers: &[Provider],
     open_account_id: Option<&str>,
+    theme: Theme,
 ) -> Result<String, RenderError> {
     Ok(AccountsPageTemplate {
+        theme: theme.key(),
         accounts,
         open_account_id,
         interaction_methods: account_method_options(),
@@ -890,8 +903,10 @@ pub(super) fn render_personas_page(
     personas: &[PersonaSummary],
     open_persona_id: Option<&str>,
     error: &str,
+    theme: Theme,
 ) -> Result<String, RenderError> {
     Ok(PersonasPageTemplate {
+        theme: theme.key(),
         personas,
         open_persona_id,
         error,
@@ -1272,7 +1287,7 @@ mod test {
             &LifecycleStatus::default(),
             &[],
             None,
-            true,
+            (true, Theme::Light),
         )
         .expect("index should render");
         assert!(index.contains("id=\"active-configuration\""));
@@ -1294,8 +1309,8 @@ mod test {
         assert!(!index.contains("hx-trigger=\"load\"\n           hx-swap"));
         assert!(!index.contains("hx-swap-oob"));
 
-        let page =
-            render_configurations_page(&configurations, Some("one")).expect("page should render");
+        let page = render_configurations_page(&configurations, Some("one"), Theme::Light)
+            .expect("page should render");
         assert!(page.contains("id=\"configuration-list\""));
         assert!(page.contains("First"));
         assert!(!page.contains("Loading configurations"));
@@ -1318,7 +1333,7 @@ mod test {
             },
         ];
 
-        let rendered = render_personas_page(&personas, None, "").unwrap();
+        let rendered = render_personas_page(&personas, None, "", Theme::Light).unwrap();
 
         assert!(rendered.contains("name=\"persona_text\""));
         assert!(!rendered.contains("name=\"system_text\""));
@@ -1415,7 +1430,8 @@ mod test {
             built_in: false,
         }];
 
-        let rendered = render_personas_page(&personas, Some("persona-1"), "").unwrap();
+        let rendered =
+            render_personas_page(&personas, Some("persona-1"), "", Theme::Light).unwrap();
 
         assert!(rendered.contains("<details data-editor open>"));
     }
@@ -1527,7 +1543,8 @@ mod test {
 
     #[test]
     fn configuration_list_renders_empty_state() {
-        let rendered = render_configurations_page(&[], None).expect("page should render");
+        let rendered =
+            render_configurations_page(&[], None, Theme::Light).expect("page should render");
 
         assert!(rendered.contains("id=\"new-configuration\""));
         assert!(rendered.contains("Create new model profile"));
@@ -1540,8 +1557,8 @@ mod test {
         let mut configuration = item("test-id", "<script>bad</script>", true);
         configuration.interaction_method = "OpenAI Responses".to_owned();
         configuration.model_id = "deepseek-flash".to_owned();
-        let rendered =
-            render_configurations_page(&[configuration], None).expect("page should render");
+        let rendered = render_configurations_page(&[configuration], None, Theme::Light)
+            .expect("page should render");
 
         assert!(rendered.contains("&#60;script&#62;bad&#60;/script&#62;"));
         assert!(!rendered.contains("<script>bad</script>"));
@@ -1554,8 +1571,12 @@ mod test {
 
     #[test]
     fn should_show_account_without_linking_to_account_management_from_model_list() {
-        let rendered = render_configurations_page(&[item("configuration-id", "Test", false)], None)
-            .expect("page should render");
+        let rendered = render_configurations_page(
+            &[item("configuration-id", "Test", false)],
+            None,
+            Theme::Light,
+        )
+        .expect("page should render");
         let main = rendered.split("<main>").nth(1).unwrap();
         assert!(!main.contains("href=\"/ai-accounts\""));
     }
@@ -1568,6 +1589,7 @@ mod test {
                 item("second", "Second profile", true),
             ],
             None,
+            Theme::Light,
         )
         .unwrap();
 

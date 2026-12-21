@@ -50,7 +50,13 @@ struct ChatForm {
 
 #[derive(Deserialize)]
 struct ChatFocusForm {
+    #[serde(default)]
     enabled: bool,
+}
+
+#[derive(Deserialize)]
+struct ThemeForm {
+    theme: crate::settings::Theme,
 }
 
 #[derive(Deserialize)]
@@ -227,6 +233,7 @@ pub fn router(app: Arc<CompanionApp>, port: u16) -> Router {
         )
         .route("/chat", post(chat))
         .route("/settings/chat-focus", post(save_chat_focus))
+        .route("/settings/theme", post(save_theme))
         .route("/chat/resume", post(resume_chat))
         .route("/api/companion-pause", put(set_companion_pause))
         .route(
@@ -271,6 +278,7 @@ pub fn router(app: Arc<CompanionApp>, port: u16) -> Router {
         .route("/assets/htmx.min.js", get(htmx_script))
         .route("/assets/ai-configurations.js", get(configuration_script))
         .route("/assets/style.css", get(stylesheet))
+        .route("/assets/preferences.js", get(preferences_script))
         .route("/assets/dfcompanion-logo.svg", get(logo))
         .layer(middleware::from_fn_with_state(
             format!("127.0.0.1:{port}"),
@@ -321,8 +329,9 @@ async fn index(State(app): State<Arc<CompanionApp>>) -> Response {
         configuration_items(&app.ai.configurations),
         app.ai.configurations.list_personas(),
         app.settings.chat_autofocus(),
+        app.settings.theme(),
     ) {
-        (Ok((items, active_id)), Ok((personas, global_id)), Ok(chat_autofocus)) => {
+        (Ok((items, active_id)), Ok((personas, global_id)), Ok(chat_autofocus), Ok(theme)) => {
             fragment_response(
                 StatusCode::OK,
                 templates::render_index(
@@ -332,13 +341,13 @@ async fn index(State(app): State<Arc<CompanionApp>>) -> Response {
                     &app.lifecycle(),
                     &personas,
                     global_id.as_deref(),
-                    chat_autofocus,
+                    (chat_autofocus, theme),
                 ),
                 "page",
             )
         }
-        (Err(err), _, _) => render_error_response("index", err),
-        (_, Err(err), _) | (_, _, Err(err)) => {
+        (Err(err), _, _, _) => render_error_response("index", err),
+        (_, Err(err), _, _) | (_, _, Err(err), _) | (_, _, _, Err(err)) => {
             render_error_response("index", RenderError::new(&err))
         }
     }
@@ -355,8 +364,8 @@ async fn save_chat_focus(
     match app.settings.set_chat_autofocus(form.enabled) {
         Ok(()) if !is_htmx_request(&headers) => Redirect::to("/").into_response(),
         Ok(()) => Html(format!(
-            "Saved. Other open pages use this setting after refresh.<span id=\"chat-focus-preference\" data-enabled=\"{}\" hx-swap-oob=\"outerHTML\" hidden></span>",
-            form.enabled
+            "<span data-preference-value=\"{}\">Saved. Other open pages use this setting after refresh.</span><span id=\"chat-focus-preference\" data-enabled=\"{}\" hx-swap-oob=\"outerHTML\" hidden></span>",
+            form.enabled, form.enabled
         ))
         .into_response(),
         Err(error) => {
@@ -365,6 +374,32 @@ async fn save_chat_focus(
                 (StatusCode::FORBIDDEN, "The chat focus setting cannot be changed in read-only mode.").into_response()
             } else {
                 (StatusCode::INTERNAL_SERVER_ERROR, "Could not save the chat focus setting. Your previous setting is still active.").into_response()
+            }
+        }
+    }
+}
+
+async fn save_theme(
+    State(app): State<Arc<CompanionApp>>,
+    headers: HeaderMap,
+    Form(form): Form<ThemeForm>,
+) -> Response {
+    if let Err(status) = validate_local_origin(&headers) {
+        return (status, "Request origin not allowed.").into_response();
+    }
+    match app.settings.set_theme(form.theme) {
+        Ok(()) if !is_htmx_request(&headers) => Redirect::to("/").into_response(),
+        Ok(()) => Html(format!(
+            "<span data-preference-value=\"{}\">Saved. Other open pages use this theme after refresh.</span>",
+            form.theme.key()
+        ))
+        .into_response(),
+        Err(error) => {
+            eprintln!("Could not save theme setting: {error}");
+            if app.is_read_only() {
+                (StatusCode::FORBIDDEN, "The theme cannot be changed in read-only mode.").into_response()
+            } else {
+                (StatusCode::INTERNAL_SERVER_ERROR, "Could not save the theme. Your previous theme is still active.").into_response()
             }
         }
     }
@@ -407,7 +442,12 @@ async fn configurations_page(State(app): State<Arc<CompanionApp>>, headers: Head
     vary_management_response(match configuration_items(&app.ai.configurations) {
         Ok((items, active_id)) => fragment_response(
             StatusCode::OK,
-            templates::render_configurations_page(&items, active_id.as_deref()),
+            app.settings
+                .theme()
+                .map_err(|error| RenderError::new(&error))
+                .and_then(|theme| {
+                    templates::render_configurations_page(&items, active_id.as_deref(), theme)
+                }),
             "page",
         ),
         Err(err) => render_error_response("configurations page", err),
@@ -456,7 +496,17 @@ async fn accounts_page(
         }
         fragment_response(
             StatusCode::OK,
-            templates::render_accounts_page(&items, &providers, query.open.as_deref()),
+            app.settings
+                .theme()
+                .map_err(|error| RenderError::new(&error))
+                .and_then(|theme| {
+                    templates::render_accounts_page(
+                        &items,
+                        &providers,
+                        query.open.as_deref(),
+                        theme,
+                    )
+                }),
             "provider accounts",
         )
     })();
@@ -584,7 +634,16 @@ async fn knowledge_page(State(app): State<Arc<CompanionApp>>) -> Response {
     };
     fragment_response(
         StatusCode::OK,
-        templates::render_knowledge_page(&articles, app.ai.knowledge.live_loading_enabled()),
+        app.settings
+            .theme()
+            .map_err(|error| RenderError::new(&error))
+            .and_then(|theme| {
+                templates::render_knowledge_page(
+                    &articles,
+                    app.ai.knowledge.live_loading_enabled(),
+                    theme,
+                )
+            }),
         "knowledge page",
     )
 }
@@ -605,7 +664,12 @@ fn personas_page_response_with_open_persona(
     };
     fragment_response(
         status,
-        templates::render_personas_page(&personas, open_persona_id, error),
+        app.settings
+            .theme()
+            .map_err(|error| RenderError::new(&error))
+            .and_then(|theme| {
+                templates::render_personas_page(&personas, open_persona_id, error, theme)
+            }),
         "Personas page",
     )
 }
@@ -1564,6 +1628,13 @@ async fn navigation_script() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("web/static/navigation.js"),
+    )
+}
+
+async fn preferences_script() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("web/static/preferences.js"),
     )
 }
 

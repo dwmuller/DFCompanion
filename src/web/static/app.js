@@ -200,19 +200,6 @@ document.addEventListener("input", (event) => {
   }
 });
 
-document.addEventListener("change", (event) => {
-  if (event.target.id === "chat-autofocus") {
-    document.getElementById("chat-focus-setting-status").textContent = "";
-  }
-});
-
-document.addEventListener("htmx:error", (event) => {
-  if (event.target.id === "chat-focus-form" && !event.detail.ctx?.response) {
-    document.getElementById("chat-focus-setting-status").textContent =
-      "Could not confirm the chat focus setting. Reload the page to check.";
-  }
-});
-
 document.addEventListener("htmx:after:swap", () => {
   const currentOutput = document.getElementById("command-output");
   if (currentOutput !== commandOutput) {

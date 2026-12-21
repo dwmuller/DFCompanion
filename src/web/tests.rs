@@ -19,7 +19,7 @@ async fn should_reject_focus_setting_changes_in_read_only_mode() {
                 .header(header::ORIGIN, HTTP_ORIGIN)
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
                 .header("HX-Request", "true")
-                .body(Body::from("enabled=false"))
+                .body(Body::empty())
                 .unwrap(),
         )
         .await
@@ -101,7 +101,7 @@ async fn should_share_chat_focus_preference_between_page_requests() {
                 .header(header::ORIGIN, HTTP_ORIGIN)
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
                 .header("HX-Request", "true")
-                .body(Body::from("enabled=false"))
+                .body(Body::empty())
                 .unwrap(),
         )
         .await
@@ -111,6 +111,9 @@ async fn should_share_chat_focus_preference_between_page_requests() {
     assert!(std::str::from_utf8(&body)
         .unwrap()
         .contains("data-enabled=\"false\""));
+    assert!(std::str::from_utf8(&body)
+        .unwrap()
+        .contains("data-preference-value=\"false\""));
 
     let response = router(app)
         .oneshot(
@@ -132,12 +135,154 @@ async fn should_share_chat_focus_preference_between_page_requests() {
     );
     assert_eq!(
         document
-            .select(
-                &scraper::Selector::parse("#chat-autofocus option[value=false][selected]").unwrap()
-            )
+            .select(&scraper::Selector::parse("#chat-autofocus:not([checked])").unwrap())
             .count(),
         1
     );
+}
+
+#[tokio::test]
+async fn should_share_saved_theme_across_all_pages() {
+    let app = crate::app::tests::new_for_test();
+    for theme in ["light", "dark", "light"] {
+        if theme == "dark" || app.settings.theme().unwrap() == crate::settings::Theme::Dark {
+            let response = router(app.clone())
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/settings/theme")
+                        .header(header::HOST, HTTP_HOST)
+                        .header(header::ORIGIN, HTTP_ORIGIN)
+                        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                        .header("HX-Request", "true")
+                        .body(Body::from(format!("theme={theme}")))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            assert!(std::str::from_utf8(&body)
+                .unwrap()
+                .contains(&format!("data-preference-value=\"{theme}\"")));
+        }
+        for page in [
+            "/",
+            "/knowledge",
+            "/ai-configurations",
+            "/ai-accounts",
+            "/ai-personas",
+        ] {
+            let response = router(app.clone())
+                .oneshot(
+                    Request::builder()
+                        .uri(page)
+                        .header(header::HOST, HTTP_HOST)
+                        .header("HX-Request", "true")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{page}");
+            let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            let document = scraper::Html::parse_document(std::str::from_utf8(&body).unwrap());
+            assert_eq!(
+                document
+                    .select(
+                        &scraper::Selector::parse(&format!("html[data-theme={theme}]")).unwrap()
+                    )
+                    .count(),
+                1,
+                "{page}"
+            );
+            let selected: Vec<_> = document
+                .select(&scraper::Selector::parse("#theme-form input[checked]").unwrap())
+                .collect();
+            assert_eq!(selected.len(), 1, "{page}");
+            assert_eq!(selected[0].value().attr("value"), Some(theme), "{page}");
+            assert_eq!(
+                document
+                    .select(
+                        &scraper::Selector::parse("script[src='/assets/preferences.js']").unwrap()
+                    )
+                    .count(),
+                1,
+                "{page}"
+            );
+            if page == "/" {
+                assert_eq!(
+                    document
+                        .select(
+                            &scraper::Selector::parse("#chat-autofocus[type=checkbox][checked]")
+                                .unwrap()
+                        )
+                        .count(),
+                    1
+                );
+                assert_eq!(
+                    document
+                        .select(
+                            &scraper::Selector::parse(
+                                "button[popovertarget=chat-focus-help][aria-label]"
+                            )
+                            .unwrap()
+                        )
+                        .count(),
+                    1
+                );
+                assert_eq!(
+                    document
+                        .select(
+                            &scraper::Selector::parse(
+                                "#chat-focus-form button[type=submit], #chat-focus-form select"
+                            )
+                            .unwrap()
+                        )
+                        .count(),
+                    0
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn should_reject_invalid_or_disallowed_theme_changes() {
+    for (read_only, origin, body, expected) in [
+        (true, HTTP_ORIGIN, "theme=dark", StatusCode::FORBIDDEN),
+        (
+            false,
+            "http://example.org",
+            "theme=dark",
+            StatusCode::FORBIDDEN,
+        ),
+        (
+            false,
+            HTTP_ORIGIN,
+            "theme=system",
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (false, HTTP_ORIGIN, "", StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        let app = crate::app::tests::new_for_test_with_mode(read_only);
+        let response = router(app.clone())
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/settings/theme")
+                    .header(header::HOST, HTTP_HOST)
+                    .header(header::ORIGIN, origin)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .header("HX-Request", "true")
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), expected);
+        assert_eq!(app.settings.theme().unwrap(), crate::settings::Theme::Light);
+    }
 }
 
 async fn next_event_containing(
@@ -2204,8 +2349,12 @@ fn list_items_maps_summaries_and_marks_the_active_configuration() {
     .map(|c| ConfigurationListItem::from_configuration(&c, c.name.clone(), false))
     .collect::<Vec<_>>();
 
-    let list = templates::render_configurations_page(&items, Some("test-id-1"))
-        .expect("page should render");
+    let list = templates::render_configurations_page(
+        &items,
+        Some("test-id-1"),
+        crate::settings::Theme::Light,
+    )
+    .expect("page should render");
     let selector = templates::render_active_configuration(&items, Some("test-id-1"), false)
         .expect("selector should render");
     let menu = templates::render_navigation_models(&items, Some("test-id-1"), "")

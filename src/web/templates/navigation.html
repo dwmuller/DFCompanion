@@ -9,16 +9,28 @@
     <details class="navigation-menu" name="main-navigation">
       <summary>Settings</summary>
       <div class="navigation-popup navigation-ai">
+        <form id="theme-form" class="navigation-preference-form" data-saved-value="{{ theme }}"
+          method="post" action="/settings/theme" hx-post="/settings/theme" hx-trigger="change"
+          hx-target="#theme-setting-status" hx-swap="innerHTML" hx-sync="this:drop" hx-disable="find input">
+          <fieldset class="navigation-theme-options">
+            <legend class="visually-hidden">Color theme</legend>
+            <label class="navigation-checkable" for="theme-light"><input id="theme-light" type="radio" name="theme" value="light"{% if theme == "light" %} checked{% endif %}>Light theme</label>
+            <label class="navigation-checkable" for="theme-dark"><input id="theme-dark" type="radio" name="theme" value="dark"{% if theme == "dark" %} checked{% endif %}>Dark theme</label>
+          </fieldset>
+          <span id="theme-setting-status" class="navigation-preference-status" role="status" aria-live="polite"></span>
+        </form>
         {% if chat_navigation %}
-        <form id="chat-focus-form" class="navigation-section" method="post" action="/settings/chat-focus" hx-post="/settings/chat-focus" hx-target="#chat-focus-setting-status" hx-swap="innerHTML" hx-sync="this:drop">
-          <label for="chat-autofocus">Automatically focus chat</label>
-          <select id="chat-autofocus" name="enabled">
-            <option value="true"{% if chat_autofocus %} selected{% endif %}>On</option>
-            <option value="false"{% if !chat_autofocus %} selected{% endif %}>Off</option>
-          </select>
-          <p>Focus the message box on page load and after sending. Turn off to avoid unexpected focus changes.</p>
-          <button type="submit">Save</button>
-          <span id="chat-focus-setting-status" role="status"></span>
+        <form id="chat-focus-form" class="navigation-preference-form" data-saved-value="{{ chat_autofocus }}"
+          method="post" action="/settings/chat-focus" hx-post="/settings/chat-focus" hx-trigger="change"
+          hx-target="#chat-focus-setting-status" hx-swap="innerHTML" hx-sync="this:drop" hx-disable="find input">
+          <div class="navigation-preference-row">
+            <label class="navigation-checkable" for="chat-autofocus"><input id="chat-autofocus" name="enabled" type="checkbox" value="true"{% if chat_autofocus %} checked{% endif %} aria-describedby="chat-focus-help">Automatically focus chat</label>
+            <span class="model-help">
+              <button class="model-help-button" type="button" popovertarget="chat-focus-help" aria-label="Help: automatically focus chat">?</button>
+              <span class="model-help-popover" id="chat-focus-help" popover role="region" aria-label="Chat focus help" tabindex="-1" autofocus>Focus the message box on page load and after sending. Turn off to avoid unexpected focus changes. Changes are saved immediately; other open pages use this setting after refresh.</span>
+            </span>
+          </div>
+          <span id="chat-focus-setting-status" class="navigation-preference-status" role="status" aria-live="polite"></span>
         </form>
         <div class="navigation-fortress-settings">
           <button id="fortress-settings-trigger" class="navigation-menu-action" type="button" disabled

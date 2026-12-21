@@ -2,10 +2,29 @@ use std::{collections::BTreeMap, fs, path::PathBuf, sync::Mutex};
 
 use serde::{Deserialize, Serialize};
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Theme {
+    #[default]
+    Light,
+    Dark,
+}
+
+impl Theme {
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+        }
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 struct Settings {
     #[serde(default = "default_chat_autofocus")]
     chat_autofocus: bool,
+    #[serde(default)]
+    theme: Theme,
     #[serde(flatten)]
     other: BTreeMap<String, serde_json::Value>,
 }
@@ -18,6 +37,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             chat_autofocus: true,
+            theme: Theme::Light,
             other: BTreeMap::new(),
         }
     }
@@ -73,6 +93,21 @@ impl SettingsRepository {
     }
 
     pub(crate) fn set_chat_autofocus(&self, enabled: bool) -> Result<(), String> {
+        self.update(|settings| settings.chat_autofocus = enabled)
+    }
+
+    pub(crate) fn theme(&self) -> Result<Theme, String> {
+        self.settings
+            .lock()
+            .map(|settings| settings.theme)
+            .map_err(|_| "Settings are unavailable.".to_owned())
+    }
+
+    pub(crate) fn set_theme(&self, theme: Theme) -> Result<(), String> {
+        self.update(|settings| settings.theme = theme)
+    }
+
+    fn update(&self, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
         if self.read_only {
             return Err("Settings cannot be changed in read-only mode.".to_owned());
         }
@@ -81,7 +116,7 @@ impl SettingsRepository {
             .lock()
             .map_err(|_| "Settings are unavailable.".to_owned())?;
         let mut next = current.clone();
-        next.chat_autofocus = enabled;
+        change(&mut next);
         if let Some(path) = &self.path {
             let parent = path
                 .parent()
@@ -114,9 +149,20 @@ mod tests {
         fs::write(&path, r#"{"other_setting":{"value":42}}"#).unwrap();
         let settings = SettingsRepository::load(path.clone()).unwrap();
         assert!(settings.chat_autofocus().unwrap());
+        assert_eq!(settings.theme().unwrap(), Theme::Light);
         settings.set_chat_autofocus(false).unwrap();
+        settings.set_theme(Theme::Dark).unwrap();
         let reloaded = SettingsRepository::load(path.clone()).unwrap();
         assert!(!reloaded.chat_autofocus().unwrap());
+        assert_eq!(reloaded.theme().unwrap(), Theme::Dark);
+        reloaded.set_theme(Theme::Light).unwrap();
+        assert_eq!(
+            SettingsRepository::load(path.clone())
+                .unwrap()
+                .theme()
+                .unwrap(),
+            Theme::Light
+        );
         let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved["other_setting"]["value"], 42);
         fs::remove_file(path).unwrap();
@@ -136,6 +182,8 @@ mod tests {
         };
         assert!(settings.set_chat_autofocus(false).is_err());
         assert!(settings.chat_autofocus().unwrap());
+        assert!(settings.set_theme(Theme::Dark).is_err());
+        assert_eq!(settings.theme().unwrap(), Theme::Light);
         fs::remove_file(path).unwrap();
     }
 
@@ -145,5 +193,7 @@ mod tests {
         settings.set_read_only();
         assert!(settings.set_chat_autofocus(false).is_err());
         assert!(settings.chat_autofocus().unwrap());
+        assert!(settings.set_theme(Theme::Dark).is_err());
+        assert_eq!(settings.theme().unwrap(), Theme::Light);
     }
 }
