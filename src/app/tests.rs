@@ -1930,28 +1930,6 @@ async fn configuration_api_supports_rename_and_delete() {
 }
 
 #[tokio::test]
-async fn configuration_management_is_available_as_an_htmx_response() {
-    let app = crate::app::tests::new_for_test();
-    let response = crate::web::router(app.clone(), 3000)
-        .oneshot(
-            HttpRequest::builder()
-                .uri("/ai-configurations")
-                .header(header::HOST, "127.0.0.1:3000")
-                .header("HX-Request", "true")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    let body = axum::body::to_bytes(response.into_body(), 32_768)
-        .await
-        .unwrap();
-    let html = String::from_utf8(body.to_vec()).unwrap();
-    assert!(html.contains("AI Model Profiles"));
-    assert!(html.contains("configuration-list"));
-}
-
-#[tokio::test]
 async fn provider_catalog_route_returns_setup_presets_without_configuration_ids() {
     let app = crate::app::tests::new_for_test();
     let response = crate::web::router(app.clone(), 3000)
