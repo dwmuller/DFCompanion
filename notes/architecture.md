@@ -671,7 +671,16 @@ budget. Prompt construction subtracts the output reservation and accounts for
 the selected Persona instructions, mandatory game-entity ID guidance, tool definitions,
 history, and pending content, then includes a fitting contiguous prefix of up to
 50 inputs. Player requests can share a turn with pending automatic context and
-explicit check-in tasks; inputs that do not fit remain queued. The mandatory
+explicit check-in tasks; inputs that do not fit remain queued. Prompt assembly
+tags each chunk as player-visible or application-added (`PromptText` in
+`ai`); only `UserRequest` text is visible, while request framing, startup
+orientation, automatic context, check-in instructions and rollback/restoration
+notes are hidden. A prompt and its stored user message carry the byte lengths of
+hidden prefix and suffix text (zero when absent); the model still receives the
+whole prompt. Hidden text may flank the visible span but must not interleave
+with it. `PromptText` detects a visible push after a hidden run that followed
+visible text, logs an `ERROR` trace, and recovers by revealing that run rather
+than hiding player text. The mandatory
 guidance applies regardless of the selected Persona instructions: game
 entities should be identified by player-visible names and locations, with
 internal numeric IDs only as clearly labeled secondary references.
@@ -822,7 +831,13 @@ AI configuration metadata and the active selection are stored in a local
 settings file. API keys are stored separately in the operating system credential
 vault. The active conversation history is in memory, with a durable copy in the
 fortress save. The visible notification transcript is process-local and is reset
-when a different fortress activation begins.
+when a different fortress activation begins. After a fortress's saved chat state
+is restored, the up to 50 most recent messages with non-empty player-visible
+text are replayed into the transcript as ordinary `User`/`Companion` display
+messages before the restore status line. Replayed messages are display-only: no
+beep, no input state, and no rollback eligibility. Status, diagnostic, tracing
+and other application messages are never replayed, and compacted turns exist
+only inside the rolling summary so only retained history messages can be shown.
 Its browser reset handler listens only on the notification stream element and
 checks the event target: native form-reset events from management editors or
 rollback controls must not be interpreted as server transcript resets.
@@ -855,7 +870,15 @@ Commands remain available while AI processing is paused. `/call` accepts JSON
 objects or key-value arguments and displays tool results as YAML.
 The snapshot JSON itself is version 2, which contains the save-time game date, rolling
 summary, retained recent user/assistant messages, the player notebook, and its
-next note ID. Version-1 history snapshots migrate to version 2 with an empty
+next note ID. Each saved message may carry `hidden_prefix_len` and
+`hidden_suffix_len`, the byte lengths within `content` that were added
+automatically rather than typed or seen by the player; both default to zero and
+are omitted when zero, so snapshots written before these fields existed load as
+fully player-visible without migration. Assistant messages are always fully
+visible. Mixed turns where automatic context follows player text use a nonzero
+suffix; a prompt with no player-visible text is hidden in full and skipped on
+replay. Offsets are validated against the content length and UTF-8 boundaries.
+Version-1 history snapshots migrate to version 2 with an empty
 notebook. Snapshots saved by earlier versions also carry a `site_id`, which is
 ignored on load and not written again; the site data slot itself already binds
 history to a fortress. The snapshot excludes AI configuration, credentials,
@@ -916,7 +939,10 @@ events until loading succeeds or confirms no saved state exists. Site and
 generation checks reject stale completions. Invalid or unavailable data produces
 a visible warning; AI processing stays gated and loading is retried while the
 same fortress is loaded, preventing an unread snapshot from being overwritten.
-Restored history is conversation data, not system text; its
+On a successful restore of existing state, the latest player-visible messages
+are replayed into the conversation pane ahead of the restore status line; a
+newly initialized fortress save replays nothing. Restored history is
+conversation data, not system text; its
 saved and current game dates are inserted once in the next prompt so the model
 knows the context may be stale.
 

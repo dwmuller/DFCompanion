@@ -27,6 +27,9 @@ const INTERACTIVE_BURST_LIMIT: usize = 8;
 const LIFECYCLE_POLL_INTERVAL: Duration = Duration::from_secs(2);
 const CHAT_RESTORE_RETRY_INTERVAL: Duration = Duration::from_secs(5);
 const KNOWLEDGE_REPORT_ARTICLES: usize = 2;
+/// Most recent player-visible messages replayed into the conversation pane
+/// when a fortress's saved chat state is restored.
+const RESTORED_MESSAGE_LIMIT: usize = 50;
 
 const ORIENT_MESSAGE: &str = "
 [Automatic session start] You are now connected to the player's Dwarf
@@ -2060,6 +2063,12 @@ impl CompanionApp {
                         snapshot_bytes = saved.state.len(),
                         "Restored chat state"
                     );
+                    let replay: Vec<(bool, String)> = state
+                        .history
+                        .recent_visible_messages(RESTORED_MESSAGE_LIMIT)
+                        .into_iter()
+                        .map(|message| (message.from_player, message.text.to_owned()))
+                        .collect();
                     let restored = {
                         let mut session = self.session.lock().unwrap();
                         let versions = state
@@ -2085,6 +2094,16 @@ impl CompanionApp {
                             .lock()
                             .unwrap()
                             .store(state.next_note_id, Ordering::Relaxed);
+                        if !saved.newly_initialized {
+                            for (from_player, text) in replay {
+                                let kind = if from_player {
+                                    DisplayMessageKind::User
+                                } else {
+                                    DisplayMessageKind::Companion
+                                };
+                                self.notifier.notify(DisplayMessage::new(kind, text));
+                            }
+                        }
                         let message = if saved.newly_initialized {
                             "No saved companion chat state was found for this fortress.".to_owned()
                         } else {

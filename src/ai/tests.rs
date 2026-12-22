@@ -655,8 +655,8 @@ fn no_comment_is_recognized_only_as_the_whole_answer() {
 async fn should_reject_startup_silence_when_saved_conversation_is_present() {
     let runtime = make_test_runtime();
     let history = History::default().with_turn(
-        "Keep the entrance safe.".to_owned(),
-        "We planned a controlled entry corridor.".to_owned(),
+        &test_prompt(PromptKind::UserRequest, "Keep the entrance safe."),
+        "We planned a controlled entry corridor.",
     );
     for signal in ["NO_COMMENT", "  `no_comment`.\n"] {
         let (url, _, server) = start_mock_provider(vec![summary_response(signal)]).await;
@@ -682,8 +682,8 @@ async fn should_reject_startup_silence_when_saved_conversation_is_present() {
 async fn should_require_and_accept_a_startup_greeting_with_restored_history() {
     let runtime = make_test_runtime();
     let history = History::default().with_turn(
-        "Keep the entrance safe.".to_owned(),
-        "We planned a controlled entry corridor.".to_owned(),
+        &test_prompt(PromptKind::UserRequest, "Keep the entrance safe."),
+        "We planned a controlled entry corridor.",
     );
     let (url, mut requests, server) = start_mock_provider(vec![summary_response(
         "Welcome back. The fortress is ready.",
@@ -756,6 +756,8 @@ fn test_prompt(kind: PromptKind, content: &str) -> Prompt {
     Prompt {
         kind,
         content: content.to_owned(),
+        hidden_prefix_len: 0,
+        hidden_suffix_len: 0,
         included_inputs: 1,
         through: None,
         included_rollback_note: false,
@@ -1199,15 +1201,191 @@ fn should_reject_snapshot_when_message_count_exceeds_supported_limit() {
 }
 
 #[test]
+fn should_round_trip_hidden_lengths_through_a_snapshot() {
+    let prompt = build_prompt(
+        &History::default(),
+        &VecDeque::from([AiInput::UserRequest {
+            text: "hello".into(),
+            id: None,
+        }]),
+        &prompt_configuration(),
+        false,
+        None,
+    )
+    .unwrap();
+    let history = history_after_turn(&History::default(), &prompt, "answer");
+
+    let json = history.to_snapshot_json("250-01-01:0").unwrap();
+    let (restored, _) = History::from_snapshot_json(&json).unwrap();
+
+    assert_eq!(restored, history);
+    assert_eq!(
+        restored.messages()[0].hidden_prefix_len,
+        prompt.hidden_prefix_len
+    );
+    assert_eq!(restored.messages()[0].visible_text(), "hello");
+    assert_eq!(restored.messages()[1].hidden_prefix_len, 0);
+    assert_eq!(restored.messages()[1].hidden_suffix_len, 0);
+    assert!(json.contains(&format!(
+        r#""hidden_prefix_len":{}"#,
+        prompt.hidden_prefix_len
+    )));
+    assert!(!json.contains("hidden_suffix_len"));
+}
+
+#[test]
+fn should_load_messages_without_hidden_lengths_as_fully_visible() {
+    let json = r#"{
+        "version": 2,
+        "game_date": "250-01-01:0",
+        "summary": "",
+        "messages": [{"role": "user", "content": "Player messages:\n\nhello"}]
+    }"#;
+
+    let (restored, _) = History::from_snapshot_json(json).unwrap();
+
+    let message = &restored.messages()[0];
+    assert_eq!(message.hidden_prefix_len, 0);
+    assert_eq!(message.hidden_suffix_len, 0);
+    assert_eq!(message.visible_text(), "Player messages:\n\nhello");
+    let resaved = restored.to_snapshot_json("250-01-01:0").unwrap();
+    assert!(!resaved.contains("hidden_"));
+    assert_eq!(History::from_snapshot_json(&resaved).unwrap().0, restored);
+}
+
+#[test]
+fn should_reject_snapshot_when_hidden_lengths_exceed_content() {
+    let json = json!({
+        "version": CHAT_HISTORY_SNAPSHOT_VERSION,
+        "game_date": "250-01-01:0",
+        "summary": "",
+        "messages": [{
+            "role": "user",
+            "content": "hi",
+            "hidden_prefix_len": 2,
+            "hidden_suffix_len": 1
+        }]
+    })
+    .to_string();
+
+    let error = History::from_snapshot_json(&json).unwrap_err();
+
+    assert!(error.contains("message 0 hides 3 bytes of its 2-byte content"));
+}
+
+#[test]
+fn should_reject_snapshot_when_hidden_lengths_split_a_character() {
+    for (prefix, suffix) in [(1, 0), (0, 1)] {
+        let json = json!({
+            "version": CHAT_HISTORY_SNAPSHOT_VERSION,
+            "game_date": "250-01-01:0",
+            "summary": "",
+            "messages": [{
+                "role": "user",
+                "content": "é",
+                "hidden_prefix_len": prefix,
+                "hidden_suffix_len": suffix
+            }]
+        })
+        .to_string();
+
+        let error = History::from_snapshot_json(&json).unwrap_err();
+
+        assert!(error.contains("message 0 has hidden lengths that split a UTF-8 character"));
+    }
+}
+
+fn test_message(
+    role: ChatRole,
+    content: &str,
+    hidden_prefix_len: usize,
+    hidden_suffix_len: usize,
+) -> ChatMessage {
+    ChatMessage {
+        role,
+        content: content.to_owned(),
+        hidden_prefix_len,
+        hidden_suffix_len,
+    }
+}
+
+#[test]
+fn should_list_visible_messages_oldest_first_and_skip_fully_hidden_ones() {
+    let hidden_only = "Periodic prompt only";
+    let history = History::from_summary_and_recent(
+        String::new(),
+        vec![
+            test_message(ChatRole::User, "Player messages:\n\nfirst", 18, 0),
+            test_message(ChatRole::Assistant, "answer one", 0, 0),
+            test_message(ChatRole::User, hidden_only, hidden_only.len(), 0),
+            test_message(ChatRole::Assistant, "answer two", 0, 0),
+            test_message(ChatRole::User, "Player messages:\n\nsecond", 18, 0),
+            test_message(ChatRole::Assistant, "answer three", 0, 0),
+        ],
+    );
+
+    let visible = history
+        .recent_visible_messages(10)
+        .into_iter()
+        .map(|message| (message.from_player, message.text))
+        .collect::<Vec<_>>();
+
+    assert_eq!(
+        visible,
+        vec![
+            (true, "first"),
+            (false, "answer one"),
+            (false, "answer two"),
+            (true, "second"),
+            (false, "answer three"),
+        ]
+    );
+}
+
+#[test]
+fn should_cap_visible_messages_to_the_most_recent_oldest_first() {
+    let history = History::from_summary_and_recent(
+        String::new(),
+        vec![
+            test_message(ChatRole::User, "first", 0, 0),
+            test_message(ChatRole::Assistant, "second", 0, 0),
+            test_message(ChatRole::User, "third", 0, 0),
+            test_message(ChatRole::Assistant, "fourth", 0, 0),
+        ],
+    );
+
+    let visible = history
+        .recent_visible_messages(2)
+        .into_iter()
+        .map(|message| (message.from_player, message.text))
+        .collect::<Vec<_>>();
+
+    assert_eq!(visible, vec![(true, "third"), (false, "fourth")]);
+}
+
+#[test]
+fn should_exclude_the_hidden_suffix_from_visible_text() {
+    let content = "Player messages:\n\nWhat happened?\n\nAutomatic context";
+    let suffix = "\n\nAutomatic context".len();
+    let message = test_message(ChatRole::User, content, 18, suffix);
+
+    assert_eq!(message.visible_text(), "What happened?");
+}
+
+#[test]
 fn compaction_request_text_includes_prior_summary_and_older_messages() {
     let older = vec![
         ChatMessage {
             role: ChatRole::User,
             content: "we are building a wall".to_owned(),
+            hidden_prefix_len: 0,
+            hidden_suffix_len: 0,
         },
         ChatMessage {
             role: ChatRole::Assistant,
             content: "noted".to_owned(),
+            hidden_prefix_len: 0,
+            hidden_suffix_len: 0,
         },
     ];
 
@@ -1606,6 +1784,274 @@ fn should_include_automatic_inputs_with_player_messages_without_silencing_the_an
     assert!(!prompt.content.contains("reply with exactly NO_COMMENT"));
 }
 
+fn visible_prompt_text(prompt: &Prompt) -> &str {
+    &prompt.content[prompt.hidden_prefix_len..prompt.content.len() - prompt.hidden_suffix_len]
+}
+
+#[test]
+fn prompt_text_keeps_flanking_hidden_text_out_of_the_visible_span() {
+    let mut text = PromptText::default();
+    text.push_hidden("H1");
+    text.push_visible("V");
+    text.push_hidden("H2");
+
+    let (content, prefix, suffix) = text.finish();
+
+    assert_eq!((content.as_str(), prefix, suffix), ("H1VH2", 2, 2));
+}
+
+#[test]
+fn prompt_text_reveals_hidden_text_between_visible_spans() {
+    let mut text = PromptText::default();
+    text.push_hidden("H1");
+    text.push_visible("V1");
+    text.push_hidden("H2");
+    text.push_visible("V2");
+
+    let (content, prefix, suffix) = text.finish();
+
+    assert_eq!(prefix, 2);
+    assert_eq!(suffix, 0);
+    assert_eq!(&content[prefix..content.len() - suffix], "V1H2V2");
+}
+
+#[test]
+fn prompt_text_logs_an_error_when_hidden_text_is_inserted_between_visible_text() {
+    use std::io::Write;
+
+    struct Writer(Arc<std::sync::Mutex<Vec<u8>>>);
+    impl Write for Writer {
+        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().write(data)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let output = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let writer = output.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .without_time()
+        .with_ansi(false)
+        .with_max_level(tracing::Level::DEBUG)
+        .with_writer(move || Writer(writer.clone()))
+        .finish();
+    tracing::subscriber::with_default(subscriber, || {
+        let mut text = PromptText::default();
+        text.push_hidden("H1");
+        text.push_visible("V1");
+        text.push_hidden("H2");
+        text.push_visible("V2");
+    });
+    let trace = String::from_utf8(output.lock().unwrap().clone()).unwrap();
+
+    assert!(trace.contains("ERROR"), "{trace}");
+    assert!(trace.contains("hidden_bytes=2"), "{trace}");
+    assert!(
+        trace.contains("Automatic prompt text was inserted between player-visible text"),
+        "{trace}"
+    );
+}
+
+#[test]
+fn prompt_text_per_message_appends_reveal_to_the_same_text_as_one_joined_push() {
+    let texts = ["t1", "t2", "t3"];
+    let mut appended = PromptText::default();
+    for text in texts {
+        appended.push_hidden("\n");
+        appended.push_visible(text);
+    }
+    let (content, prefix, suffix) = appended.finish();
+
+    let joined_text = texts.join("\n");
+    let mut joined = PromptText::default();
+    joined.push_visible(&joined_text);
+    let (joined_content, joined_prefix, joined_suffix) = joined.finish();
+
+    assert_eq!(prefix, 1);
+    assert_eq!(suffix, 0);
+    assert_eq!(
+        &content[prefix..content.len() - suffix],
+        &joined_content[joined_prefix..joined_content.len() - joined_suffix]
+    );
+}
+
+#[test]
+fn prompt_text_ignores_empty_pushes() {
+    let mut text = PromptText::default();
+    text.push_visible("");
+    text.push_hidden("");
+    text.push_hidden("H");
+    text.push_visible("");
+    text.push_visible("V");
+
+    let (content, prefix, suffix) = text.finish();
+
+    assert_eq!((content.as_str(), prefix, suffix), ("HV", 1, 0));
+}
+
+#[test]
+fn should_mark_only_player_text_as_visible_in_a_player_prompt() {
+    let queue = VecDeque::from([AiInput::UserRequest {
+        text: "hello".into(),
+        id: None,
+    }]);
+    let prompt = build_prompt(
+        &History::default(),
+        &queue,
+        &prompt_configuration(),
+        false,
+        None,
+    )
+    .unwrap();
+
+    assert_eq!(visible_prompt_text(&prompt), "hello");
+    assert_eq!(prompt.hidden_prefix_len, "Player messages:\n\n".len());
+    assert_eq!(prompt.hidden_suffix_len, 0);
+}
+
+#[test]
+fn should_keep_newlines_between_player_messages_visible() {
+    let queue = VecDeque::from([
+        AiInput::UserRequest {
+            text: "one".into(),
+            id: None,
+        },
+        AiInput::UserRequest {
+            text: "two".into(),
+            id: None,
+        },
+    ]);
+    let prompt = build_prompt(
+        &History::default(),
+        &queue,
+        &prompt_configuration(),
+        false,
+        None,
+    )
+    .unwrap();
+
+    assert_eq!(visible_prompt_text(&prompt), "one\ntwo");
+    assert_eq!(prompt.hidden_suffix_len, 0);
+}
+
+#[test]
+fn should_hide_automatic_context_that_follows_player_text() {
+    let queue = VecDeque::from([
+        AiInput::UrgentAnnouncements { through_id: 42 },
+        AiInput::UserRequest {
+            text: "What happened?".into(),
+            id: None,
+        },
+        AiInput::PeriodicCheck {
+            game_date: "250-01-02:100".into(),
+        },
+    ]);
+    let prompt = build_prompt(
+        &History::default(),
+        &queue,
+        &prompt_configuration(),
+        false,
+        None,
+    )
+    .unwrap();
+
+    assert_eq!(visible_prompt_text(&prompt), "What happened?");
+    let suffix = &prompt.content[prompt.content.len() - prompt.hidden_suffix_len..];
+    assert!(suffix.starts_with("\n\nAutomatic context (not player messages):"));
+    assert!(suffix.contains("through ID 42"));
+    assert!(suffix.contains("periodic game-time check-in"));
+    assert_eq!(
+        &prompt.content[..prompt.hidden_prefix_len],
+        "Player messages:\n\n"
+    );
+}
+
+#[test]
+fn should_hide_everything_in_an_automatic_only_prompt() {
+    let queue = VecDeque::from([AiInput::PeriodicCheck {
+        game_date: "250-01-02:100".into(),
+    }]);
+    let prompt = build_prompt(
+        &History::default(),
+        &queue,
+        &prompt_configuration(),
+        false,
+        None,
+    )
+    .unwrap();
+
+    assert_eq!(prompt.hidden_prefix_len, prompt.content.len());
+    assert_eq!(prompt.hidden_suffix_len, 0);
+    assert!(visible_prompt_text(&prompt).is_empty());
+}
+
+#[test]
+fn should_hide_startup_orientation_text() {
+    let queue = VecDeque::from([AiInput::StartupOrientation {
+        text: "Orient after restore".into(),
+    }]);
+    let prompt = build_prompt(
+        &History::default(),
+        &queue,
+        &prompt_configuration(),
+        false,
+        None,
+    )
+    .unwrap();
+
+    assert_eq!(prompt.hidden_prefix_len, prompt.content.len());
+    assert!(visible_prompt_text(&prompt).is_empty());
+}
+
+#[test]
+fn should_hide_orientation_text_that_precedes_a_player_request() {
+    let queue = VecDeque::from([
+        AiInput::StartupOrientation {
+            text: "Orient after restore".into(),
+        },
+        AiInput::UserRequest {
+            text: "hello".into(),
+            id: None,
+        },
+    ]);
+    let prompt = build_prompt(
+        &History::default(),
+        &queue,
+        &prompt_configuration(),
+        false,
+        None,
+    )
+    .unwrap();
+
+    assert_eq!(visible_prompt_text(&prompt), "hello");
+    assert!(prompt.content[..prompt.hidden_prefix_len].contains("Orient after restore"));
+    assert_eq!(prompt.hidden_suffix_len, 0);
+}
+
+#[test]
+fn should_put_rollback_and_restoration_notes_in_the_hidden_prefix() {
+    let queue = VecDeque::from([AiInput::UserRequest {
+        text: "hello".into(),
+        id: None,
+    }]);
+    let prompt = build_prompt(
+        &History::default(),
+        &queue,
+        &prompt_configuration(),
+        true,
+        Some(("250-01-01:0", "250-02-03:400")),
+    )
+    .unwrap();
+
+    assert_eq!(visible_prompt_text(&prompt), "hello");
+    let prefix = &prompt.content[..prompt.hidden_prefix_len];
+    assert!(prefix.contains("conversation was just rolled back"));
+    assert!(prefix.contains("250-01-01:0"));
+    assert!(prefix.contains("250-02-03:400"));
+}
+
 #[test]
 fn should_limit_the_number_of_inputs_in_a_prompt() {
     let queue = (0..MAX_PROMPT_INPUTS + 1)
@@ -1905,6 +2351,8 @@ async fn genai_dispatches_to_each_configured_protocol_and_url() {
     let prompt = Prompt {
         kind: PromptKind::UserRequest,
         content: "Hello.".to_owned(),
+        hidden_prefix_len: 0,
+        hidden_suffix_len: 0,
         included_inputs: 1,
         through: None,
         included_rollback_note: false,
@@ -2056,6 +2504,8 @@ async fn anthropic_tool_results_share_one_message() {
     let prompt = Prompt {
         kind: PromptKind::Automated,
         content: "Use tools.".to_owned(),
+        hidden_prefix_len: 0,
+        hidden_suffix_len: 0,
         included_inputs: 1,
         through: None,
         included_rollback_note: false,
@@ -2138,6 +2588,8 @@ async fn genai_tool_calls_are_dispatched_and_returned_to_the_model() {
     let prompt = Prompt {
         kind: PromptKind::UserRequest,
         content: "Use a tool.".to_owned(),
+        hidden_prefix_len: 0,
+        hidden_suffix_len: 0,
         included_inputs: 1,
         through: None,
         included_rollback_note: false,

@@ -927,6 +927,203 @@ fn a_chat_restore_installs_valid_history_for_the_current_session() {
     );
 }
 
+fn restored_chat_state_from_messages(messages: serde_json::Value) -> LoadedChatState {
+    let history_json = serde_json::json!({
+        "version": ai::CHAT_HISTORY_SNAPSHOT_VERSION,
+        "game_date": "250-01-01:600",
+        "summary": "",
+        "messages": messages,
+    })
+    .to_string();
+    let history = ai::History::from_snapshot_json(&history_json).unwrap().0;
+    let state = PersistedChatState {
+        history,
+        ..PersistedChatState::default()
+    }
+    .to_snapshot_json("250-01-01:600")
+    .unwrap();
+    LoadedChatState {
+        state,
+        current_game_date: "250-02-03:400".to_owned(),
+        newly_initialized: false,
+    }
+}
+
+#[test]
+fn should_replay_restored_player_messages_and_answers_before_the_status_message() {
+    let app = crate::app::tests::new_for_test();
+    app.update_lifecycle(
+        true,
+        true,
+        Some("Bridgedmine".to_owned()),
+        Some("a".to_owned()),
+    );
+    app.lifecycle_generation.store(1, Ordering::Relaxed);
+    let mixed_content = "Player messages:\n\nWhat happened?\n\nAutomatic context (not player messages):\nUrgent announcements are available.";
+    let mixed_suffix = mixed_content.len() - "Player messages:\n\n".len() - "What happened?".len();
+    let saved = restored_chat_state_from_messages(serde_json::json!([
+        {"role": "user", "content": "Player messages:\n\nWhere is the metalworks?", "hidden_prefix_len": 18},
+        {"role": "assistant", "content": "North of the trade depot."},
+        {"role": "user", "content": "Periodic prompt only", "hidden_prefix_len": "Periodic prompt only".len()},
+        {"role": "user", "content": mixed_content, "hidden_prefix_len": 18, "hidden_suffix_len": mixed_suffix},
+        {"role": "assistant", "content": "It was quiet."}
+    ]));
+
+    assert!(app.finish_chat_restore(1, "a", Ok(Some(saved)), true));
+
+    let backlog = app.history.subscribe_from(None).backlog;
+    let restore_status = backlog
+        .iter()
+        .position(|(_, message)| {
+            message.kind == DisplayMessageKind::Status
+                && message.text
+                    == "Restored companion chat state saved at game date 250-01-01:600; current game date is 250-02-03:400."
+        })
+        .expect("restore status message");
+    assert_eq!(restore_status + 1, backlog.len());
+    let summary = backlog[restore_status - 4..]
+        .iter()
+        .map(|(_, message)| {
+            (
+                message.kind,
+                message.text.as_str(),
+                message.beep,
+                message.input_state,
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        summary,
+        vec![
+            (DisplayMessageKind::User, "Where is the metalworks?", false, None),
+            (DisplayMessageKind::Companion, "North of the trade depot.", false, None),
+            (DisplayMessageKind::User, "What happened?", false, None),
+            (DisplayMessageKind::Companion, "It was quiet.", false, None),
+            (
+                DisplayMessageKind::Status,
+                "Restored companion chat state saved at game date 250-01-01:600; current game date is 250-02-03:400.",
+                false,
+                None,
+            ),
+        ]
+    );
+}
+
+#[test]
+fn should_replay_nothing_when_a_restore_newly_initializes_the_fortress() {
+    let app = crate::app::tests::new_for_test();
+    app.update_lifecycle(
+        true,
+        true,
+        Some("Bridgedmine".to_owned()),
+        Some("a".to_owned()),
+    );
+    app.lifecycle_generation.store(1, Ordering::Relaxed);
+    let mut saved = restored_chat_state_from_messages(serde_json::json!([
+        {"role": "user", "content": "Player messages:\n\nhello", "hidden_prefix_len": 18},
+        {"role": "assistant", "content": "Hi there."}
+    ]));
+    saved.newly_initialized = true;
+
+    assert!(app.finish_chat_restore(1, "a", Ok(Some(saved)), true));
+
+    let backlog = app.history.subscribe_from(None).backlog;
+    assert!(backlog
+        .iter()
+        .all(|(_, message)| message.kind == DisplayMessageKind::Status));
+    assert!(backlog.iter().any(|(_, message)| {
+        message.text == "No saved companion chat state was found for this fortress."
+    }));
+}
+
+#[test]
+fn should_replay_old_shape_messages_using_the_whole_stored_text() {
+    let app = crate::app::tests::new_for_test();
+    app.update_lifecycle(
+        true,
+        true,
+        Some("Bridgedmine".to_owned()),
+        Some("a".to_owned()),
+    );
+    app.lifecycle_generation.store(1, Ordering::Relaxed);
+    let saved = restored_chat_state_from_messages(serde_json::json!([
+        {"role": "user", "content": "Player messages:\n\nhello"},
+        {"role": "assistant", "content": "Hi there."}
+    ]));
+
+    assert!(app.finish_chat_restore(1, "a", Ok(Some(saved)), true));
+
+    let backlog = app.history.subscribe_from(None).backlog;
+    let restore_status = backlog
+        .iter()
+        .position(|(_, message)| {
+            message.kind == DisplayMessageKind::Status
+                && message
+                    .text
+                    .starts_with("Restored companion chat state saved at game date 250-01-01:600")
+        })
+        .expect("restore status message");
+    let texts = backlog[restore_status - 2..restore_status]
+        .iter()
+        .map(|(_, message)| (message.kind, message.text.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        texts,
+        vec![
+            (DisplayMessageKind::User, "Player messages:\n\nhello"),
+            (DisplayMessageKind::Companion, "Hi there."),
+        ]
+    );
+}
+
+#[test]
+fn should_replay_at_most_fifty_restored_messages() {
+    let app = crate::app::tests::new_for_test();
+    app.update_lifecycle(
+        true,
+        true,
+        Some("Bridgedmine".to_owned()),
+        Some("a".to_owned()),
+    );
+    app.lifecycle_generation.store(1, Ordering::Relaxed);
+    let messages = (0..60)
+        .map(|index| {
+            serde_json::json!({
+                "role": if index % 2 == 0 { "user" } else { "assistant" },
+                "content": format!("message {index}"),
+            })
+        })
+        .collect::<Vec<_>>();
+    let saved = restored_chat_state_from_messages(serde_json::Value::Array(messages));
+
+    assert!(app.finish_chat_restore(1, "a", Ok(Some(saved)), true));
+
+    let backlog = app.history.subscribe_from(None).backlog;
+    let restore_status = backlog
+        .iter()
+        .position(|(_, message)| {
+            message.kind == DisplayMessageKind::Status
+                && message
+                    .text
+                    .starts_with("Restored companion chat state saved at game date 250-01-01:600")
+        })
+        .expect("restore status message");
+    assert_eq!(restore_status + 1, backlog.len());
+    for (offset, (_, message)) in backlog[restore_status - 50..restore_status]
+        .iter()
+        .enumerate()
+    {
+        let index = offset + 10;
+        let expected_kind = if index % 2 == 0 {
+            DisplayMessageKind::User
+        } else {
+            DisplayMessageKind::Companion
+        };
+        assert_eq!(message.kind, expected_kind, "message {index}");
+        assert_eq!(message.text, format!("message {index}"));
+    }
+}
+
 #[tokio::test]
 async fn should_send_restored_orientation_when_resuming_a_paused_companion() {
     use axum::{routing::post, Json, Router};
