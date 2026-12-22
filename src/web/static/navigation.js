@@ -131,7 +131,7 @@ if (lifecycle && fortressSettings && fortressTrigger) {
       document.getElementById("fortress-settings-apply").disabled = true;
       document.getElementById("fortress-settings-ok").disabled = true;
     }
-    if (!response || response.status >= 400) {
+    if (!response || response.status < 200 || response.status >= 300) {
       status.textContent = "";
       const message = event.detail.ctx.text ||
         "Could not confirm the save. Reopen settings to check.";

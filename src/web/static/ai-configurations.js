@@ -27,6 +27,23 @@ function formHasChanges(form, includeConfirmations = false, includeDisabled = fa
   });
 }
 
+function markFormSaved(form) {
+  for (const control of form.elements) {
+    if (control instanceof HTMLInputElement) {
+      if (["checkbox", "radio"].includes(control.type)) control.defaultChecked = control.checked;
+      else control.defaultValue = control.value;
+    } else if (control instanceof HTMLTextAreaElement) {
+      control.defaultValue = control.value;
+    } else if (control instanceof HTMLSelectElement) {
+      const options = Array.from(control.options);
+      const selected = options.map((option) => option.selected);
+      options.forEach((option, index) => { option.defaultSelected = selected[index]; });
+      options.forEach((option, index) => { option.selected = selected[index]; });
+    }
+  }
+  form.removeAttribute("data-unsaved");
+}
+
 function managementHasChanges(list) {
   return Array.from(list.querySelectorAll("[data-draft-row]")).some((row) =>
     row.dataset.deleted === "true" || formHasChanges(row.querySelector("form"), false, true));
