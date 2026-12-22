@@ -741,7 +741,10 @@ async fn ai_tools_end_to_end() {
     )
     .await;
     assert!(
-        match &viewport_plan["symbol_counts"]["?"] {serde_json::Value::Null => true, item => item.as_u64().unwrap() < 32 * 32},
+        match &viewport_plan["symbol_counts"]["?"] {
+            serde_json::Value::Null => true,
+            item => item.as_u64().unwrap() < 32 * 32,
+        },
         "the default plan should center on the visible viewport, not its top-left: {viewport_plan}"
     );
     let tiles = map_test_tiles();
