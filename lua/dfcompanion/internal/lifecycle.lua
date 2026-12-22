@@ -381,7 +381,7 @@ local function lifecycle_state(read_only)
     return json.encode({
         world_loaded = dfhack.isWorldLoaded(),
         map_loaded = map_loaded,
-        fortress_name = name,
+        fortress_name = dfhack.df2utf(name),
         session_id = map_loaded and current_session() or nil,
         fortress_persona_id = settings and settings.persona_id or nil,
         checkin = checkin and {interval = checkin.interval, revision = checkin.revision,
