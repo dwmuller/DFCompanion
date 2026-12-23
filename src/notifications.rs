@@ -72,11 +72,13 @@ impl InputState {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DisplayMessage {
-    pub kind: DisplayMessageKind,
-    pub text: String,
-    pub beep: bool,
+    kind: DisplayMessageKind,
+    text: String,
+    beep: bool,
     /// `None` unless this message is also an input to the AI.
-    pub input_state: Option<InputState>,
+    input_state: Option<InputState>,
+    hidden_prefix_len: usize,
+    hidden_suffix_len: usize,
 }
 
 impl DisplayMessage {
@@ -86,6 +88,8 @@ impl DisplayMessage {
             text: text.into(),
             beep: false,
             input_state: None,
+            hidden_prefix_len: 0,
+            hidden_suffix_len: 0,
         }
     }
 
@@ -94,10 +98,48 @@ impl DisplayMessage {
         self
     }
 
+    pub fn with_hidden_prefix_len(mut self, len: usize) -> Self {
+        self.hidden_prefix_len = len;
+        self
+    }
+
+    pub fn with_hidden_suffix_len(mut self, len: usize) -> Self {
+        self.hidden_suffix_len = len;
+        self
+    }
+
     /// Marks the message as an AI input in the given state.
     pub fn with_input_state(mut self, state: InputState) -> Self {
-        self.input_state = Some(state);
+        self.set_input_state(state);
         self
+    }
+
+    pub fn kind(&self) -> DisplayMessageKind {
+        self.kind
+    }
+
+    pub fn visible_text(&self) -> &str {
+        &self.text[self.hidden_prefix_len..self.text.len() - self.hidden_suffix_len]
+    }
+
+    pub fn hidden_prefix(&self) -> &str {
+        &self.text[..self.hidden_prefix_len]
+    }
+
+    pub fn hidden_suffix(&self) -> &str {
+        &self.text[self.text.len() - self.hidden_suffix_len..]
+    }
+
+    pub fn beep(&self) -> bool {
+        self.beep
+    }
+
+    pub fn input_state(&self) -> Option<InputState> {
+        self.input_state
+    }
+
+    pub fn set_input_state(&mut self, state: InputState) {
+        self.input_state = Some(state);
     }
 }
 
@@ -218,8 +260,8 @@ impl NotificationHistory {
             if *id > through.0 {
                 break;
             }
-            if message.input_state == Some(from) {
-                message.input_state = Some(to);
+            if message.input_state() == Some(from) {
+                message.set_input_state(to);
                 changed_ids.push(*id);
             }
         }
@@ -328,14 +370,18 @@ impl NotificationHistory {
         inner
             .entries
             .iter()
-            .filter(|(_, message)| visible(message.kind))
+            .filter(|(_, message)| visible(message.kind()))
             .map(|(_, message)| {
-                let text = if previous_kind == Some(message.kind) {
-                    message.text.clone()
+                let text = if previous_kind == Some(message.kind()) {
+                    message.visible_text().to_owned()
                 } else {
-                    format!("**{}:**\n\n{}", message.kind.label(), message.text)
+                    format!(
+                        "**{}:**\n\n{}",
+                        message.kind().label(),
+                        message.visible_text()
+                    )
                 };
-                previous_kind = Some(message.kind);
+                previous_kind = Some(message.kind());
                 text
             })
             .collect::<Vec<_>>()
@@ -365,16 +411,16 @@ mod tests {
             .subscribe(None)
             .0
             .into_iter()
-            .map(|(_, message)| message.input_state)
+            .map(|(_, message)| message.input_state())
             .collect()
     }
 
     #[test]
     fn only_inputs_have_a_state() {
         let message = DisplayMessage::new(DisplayMessageKind::Status, "hi");
-        assert_eq!(message.input_state, None);
+        assert_eq!(message.input_state(), None);
         assert_eq!(
-            message.with_input_state(InputState::Pending).input_state,
+            message.with_input_state(InputState::Pending).input_state(),
             Some(InputState::Pending)
         );
     }
@@ -554,6 +600,21 @@ mod tests {
         assert_eq!(subscription.epoch, 1);
         assert_eq!(subscription.backlog.len(), 1);
         assert_eq!(subscription.backlog[0].0, b.0);
+    }
+
+    #[test]
+    fn display_history_markdown_shows_only_visible_text() {
+        let history = NotificationHistory::new();
+        history.push(
+            DisplayMessage::new(DisplayMessageKind::User, "secretquestionsecret")
+                .with_hidden_prefix_len("secret".len())
+                .with_hidden_suffix_len("secret".len()),
+        );
+
+        assert_eq!(
+            history.display_history_markdown(|_| true),
+            "**You:**\n\nquestion"
+        );
     }
 
     #[test]

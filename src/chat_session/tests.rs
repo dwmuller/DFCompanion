@@ -433,7 +433,9 @@ fn notified(effects: &[ChatEffect], kind: DisplayMessageKind) -> Vec<String> {
     effects
         .iter()
         .filter_map(|effect| match effect {
-            ChatEffect::Notify(message) if message.kind == kind => Some(message.text.clone()),
+            ChatEffect::Notify(message) if message.kind() == kind => {
+                Some(message.visible_text().to_owned())
+            }
             _ => None,
         })
         .collect()
@@ -1400,7 +1402,7 @@ fn an_automatic_answer_is_shown_with_a_beep_and_remembered() {
     let beeps: Vec<bool> = effects
         .iter()
         .filter_map(|e| match e {
-            ChatEffect::Notify(m) if m.kind == DisplayMessageKind::Companion => Some(m.beep),
+            ChatEffect::Notify(m) if m.kind() == DisplayMessageKind::Companion => Some(m.beep()),
             _ => None,
         })
         .collect();

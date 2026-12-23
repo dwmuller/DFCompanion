@@ -545,9 +545,9 @@ mod tests {
         let backlog = history.subscribe_from(None).backlog;
         assert_eq!(backlog.len(), 1);
         assert_eq!(
-            backlog[0].1.kind,
+            backlog[0].1.kind(),
             dfcompanion::notifications::DisplayMessageKind::Tracing
         );
-        assert_eq!(backlog[0].1.text, "DEBUG: provider diagnostic");
+        assert_eq!(backlog[0].1.visible_text(), "DEBUG: provider diagnostic");
     }
 }

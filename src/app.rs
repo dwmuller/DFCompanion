@@ -1005,7 +1005,7 @@ impl CompanionApp {
     fn perform(self: &Arc<Self>, effect: ChatEffect) {
         match effect {
             ChatEffect::Notify(message) => {
-                let kind = message.kind.key();
+                let kind = message.kind().key();
                 let id = self.notifier.notify(message);
                 crate::telemetry::emit(
                     "notification_published",
@@ -1066,7 +1066,7 @@ impl CompanionApp {
                     .backlog
                     .iter()
                     .filter(|(id, message)| {
-                        message.input_state == Some(InputState::Processing)
+                        message.input_state() == Some(InputState::Processing)
                             && prompt.through.is_some_and(|through| *id <= through.0)
                     })
                     .map(|(id, _)| *id)

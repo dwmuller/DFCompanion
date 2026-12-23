@@ -209,8 +209,8 @@ pub(super) async fn activity(
         .backlog
         .iter()
         .filter(|(id, message)| {
-            message.kind != DisplayMessageKind::Tracing
-                && (kinds.is_empty() || kinds.contains(&message.kind.key()))
+            message.kind() != DisplayMessageKind::Tracing
+                && (kinds.is_empty() || kinds.contains(&message.kind().key()))
                 && (reset || query.before_id.is_none_or(|before| *id < before))
                 && query.message_id.is_none_or(|selected| *id == selected)
         })
@@ -286,13 +286,17 @@ pub(super) async fn activity(
     } else {
         matching.into_iter().rev().collect()
     };
-    let rows = ordered.iter().map(|(id, message)| {
-        Ok(json!({
-            "id": id, "kind": message.kind.key(),
-            "content": text_page(&message.text, message.text.len(), false, query.text_offset, query.text_chars)?,
-            "input_state": message.input_state.map(InputState::key),
-        }))
-    }).collect::<Result<Vec<_>, String>>();
+    let rows = ordered
+        .iter()
+        .map(|(id, message)| {
+            let text = message.visible_text();
+            Ok(json!({
+                "id": id, "kind": message.kind().key(),
+                "content": text_page(text, text.len(), false, query.text_offset, query.text_chars)?,
+                "input_state": message.input_state().map(InputState::key),
+            }))
+        })
+        .collect::<Result<Vec<_>, String>>();
     let rows = match rows {
         Ok(rows) => rows,
         Err(error) => return reply(StatusCode::BAD_REQUEST, json!({"error":error})),

@@ -98,7 +98,7 @@ fn should_enqueue_user_events_when_console_filter_is_none() {
     });
 
     assert_eq!(
-        history.subscribe_from(None).backlog[0].1.kind,
+        history.subscribe_from(None).backlog[0].1.kind(),
         DisplayMessageKind::Tracing
     );
 }

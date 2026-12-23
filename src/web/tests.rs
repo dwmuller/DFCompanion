@@ -2888,6 +2888,15 @@ fn only_eligible_user_inputs_offer_a_rollback_button() {
 }
 
 #[test]
+fn rendered_notifications_show_only_visible_text() {
+    let message = DisplayMessage::new(DisplayMessageKind::User, "secretprefixvisible")
+        .with_hidden_prefix_len("secretprefix".len());
+    let rendered = templates::render_notification(1, &message, false).unwrap();
+    assert!(rendered.contains("visible"));
+    assert!(!rendered.contains("secretprefix"));
+}
+
+#[test]
 fn an_eligible_notification_renders_a_rollback_button_and_an_ineligible_one_does_not() {
     let message =
         DisplayMessage::new(DisplayMessageKind::User, "hello").with_input_state(InputState::Done);

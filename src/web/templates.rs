@@ -822,19 +822,19 @@ pub fn render_notification(
     message: &DisplayMessage,
     rollback_eligible: bool,
 ) -> Result<String, RenderError> {
-    let is_markdown = message.kind.is_markdown();
+    let is_markdown = message.kind().is_markdown();
     let body = if is_markdown {
-        markdown_to_safe_html(&message.text)
+        markdown_to_safe_html(message.visible_text())
     } else {
-        message.text.clone()
+        message.visible_text().to_owned()
     };
     Ok(NotificationTemplate {
         id,
-        kind: message.kind.key(),
-        label: message.kind.label(),
+        kind: message.kind().key(),
+        label: message.kind().label(),
         body: &body,
         markdown: is_markdown,
-        input_state: message.input_state.map(|state| state.key()),
+        input_state: message.input_state().map(|state| state.key()),
         rollback_eligible,
     }
     .render()?

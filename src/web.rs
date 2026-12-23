@@ -1637,8 +1637,8 @@ async fn logo() -> impl IntoResponse {
 /// Whether a notification should offer a rollback button: only user inputs at
 /// or after the rollback floor are still eligible.
 fn rollback_eligible(message: &DisplayMessage, id: u64, floor: Option<NotificationId>) -> bool {
-    message.kind == DisplayMessageKind::User
-        && message.input_state.is_some()
+    message.kind() == DisplayMessageKind::User
+        && message.input_state().is_some()
         && floor.is_some_and(|floor| id >= floor.0)
 }
 
@@ -1658,7 +1658,7 @@ fn notification_events(
     };
     // Unnamed events are swapped into the page; named ones become DOM events.
     let mut events = vec![Event::default().id(format!("{epoch}:{id}")).data(html)];
-    if message.beep && live {
+    if message.beep() && live {
         events.push(Event::default().event("beep").data(""));
     }
     events
