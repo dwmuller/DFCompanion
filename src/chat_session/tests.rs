@@ -2157,6 +2157,28 @@ fn hard_limit_should_override_cooldown_even_without_older_messages() {
 }
 
 #[test]
+fn history_compaction_is_reported_as_processing() {
+    let now = Instant::now();
+    let mut session = ChatSession::new();
+    drive_past_compaction_threshold(&mut session, now);
+
+    let effects = session.user_request(&context(now), "next".to_owned(), Some(NotificationId(500)));
+    let (compaction_id, history, _) = started_compaction(&effects).unwrap();
+    assert_eq!(published(&effects), vec![ChatState::Processing]);
+    assert_eq!(session.chat_state(), ChatState::Processing);
+
+    let effects =
+        session.compaction_finished(&context(now), compaction_id, compacted("summary", &history));
+    let (turn_id, prompt, history, _) = started_turn(&effects).unwrap();
+    assert!(published(&effects).is_empty());
+    assert_eq!(session.chat_state(), ChatState::Processing);
+
+    let effects = session.turn_finished(&context(now), turn_id, answer(&history, &prompt, "ok"));
+    assert_eq!(published(&effects), vec![ChatState::Idle]);
+    assert_eq!(session.chat_state(), ChatState::Idle);
+}
+
+#[test]
 fn a_failed_compaction_blocks_without_changing_history() {
     let now = Instant::now();
     let mut session = ChatSession::new();

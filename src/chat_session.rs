@@ -259,13 +259,14 @@ impl ChatSession {
         }
     }
 
-    /// Returns the displayed state; pause and blocking take precedence over a turn.
+    /// Returns the displayed state; pause and blocking take precedence over a
+    /// turn or history compaction.
     pub(crate) fn chat_state(&self) -> ChatState {
         if self.paused {
             ChatState::Paused
         } else if self.blocked {
             ChatState::Blocked
-        } else if self.in_flight.is_some() {
+        } else if self.in_flight.is_some() || self.in_flight_compaction.is_some() {
             ChatState::Processing
         } else {
             ChatState::Idle
