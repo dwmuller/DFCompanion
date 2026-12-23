@@ -77,8 +77,10 @@ pub struct DisplayMessage {
     beep: bool,
     /// `None` unless this message is also an input to the AI.
     input_state: Option<InputState>,
-    hidden_prefix_len: usize,
-    hidden_suffix_len: usize,
+    /// Bytes at the start of `text` added by DFCompanion, such as prompt framing.
+    automatic_prefix_len: usize,
+    /// Bytes at the end of `text` added by DFCompanion, such as automatic context.
+    automatic_suffix_len: usize,
 }
 
 impl DisplayMessage {
@@ -88,8 +90,8 @@ impl DisplayMessage {
             text: text.into(),
             beep: false,
             input_state: None,
-            hidden_prefix_len: 0,
-            hidden_suffix_len: 0,
+            automatic_prefix_len: 0,
+            automatic_suffix_len: 0,
         }
     }
 
@@ -98,13 +100,13 @@ impl DisplayMessage {
         self
     }
 
-    pub fn with_hidden_prefix_len(mut self, len: usize) -> Self {
-        self.hidden_prefix_len = len;
+    pub fn with_automatic_prefix_len(mut self, len: usize) -> Self {
+        self.automatic_prefix_len = len;
         self
     }
 
-    pub fn with_hidden_suffix_len(mut self, len: usize) -> Self {
-        self.hidden_suffix_len = len;
+    pub fn with_automatic_suffix_len(mut self, len: usize) -> Self {
+        self.automatic_suffix_len = len;
         self
     }
 
@@ -118,16 +120,32 @@ impl DisplayMessage {
         self.kind
     }
 
-    pub fn visible_text(&self) -> &str {
-        &self.text[self.hidden_prefix_len..self.text.len() - self.hidden_suffix_len]
+    /// The explicit text: what the player typed or the companion said for the
+    /// player, excluding any automatic text around it.
+    pub fn explicit_text(&self) -> &str {
+        &self.text[self.automatic_prefix_len..self.text.len() - self.automatic_suffix_len]
     }
 
-    pub fn hidden_prefix(&self) -> &str {
-        &self.text[..self.hidden_prefix_len]
+    pub fn automatic_prefix(&self) -> &str {
+        &self.text[..self.automatic_prefix_len]
     }
 
-    pub fn hidden_suffix(&self) -> &str {
-        &self.text[self.text.len() - self.hidden_suffix_len..]
+    pub fn automatic_suffix(&self) -> &str {
+        &self.text[self.text.len() - self.automatic_suffix_len..]
+    }
+
+    /// Replaces the automatic text surrounding the message's explicit text.
+    pub fn set_automatic_text(&mut self, prefix: &str, suffix: &str) {
+        let explicit_start = self.automatic_prefix_len;
+        let explicit_end = self.text.len() - self.automatic_suffix_len;
+        let mut text =
+            String::with_capacity(prefix.len() + suffix.len() + explicit_end - explicit_start);
+        text.push_str(prefix);
+        text.push_str(&self.text[explicit_start..explicit_end]);
+        text.push_str(suffix);
+        self.text = text;
+        self.automatic_prefix_len = prefix.len();
+        self.automatic_suffix_len = suffix.len();
     }
 
     pub fn beep(&self) -> bool {
@@ -169,12 +187,15 @@ impl Notifier {
 }
 
 /// What a live subscriber receives: a new message, a state change to an
-/// already-delivered message, or notice that the log was truncated and the
-/// epoch moved on.
+/// already-delivered message, notice that an existing message's content
+/// changed (for example, automatic prompt text was attached), or notice that
+/// the log was truncated and the epoch moved on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HistoryEvent {
     Added(u64, DisplayMessage),
     StateChanged(u64, InputState),
+    /// The message's rendered content changed; re-render it in place.
+    Updated(u64, DisplayMessage),
     /// The log was truncated; this is the new epoch. Everything the
     /// subscriber has seen before this point may no longer be valid and
     /// should be discarded in favor of a fresh backlog.
@@ -273,6 +294,27 @@ impl NotificationHistory {
         changed_ids.len()
     }
 
+    /// Replaces the automatic text surrounding an existing message's explicit
+    /// text, broadcasting the updated message so subscribers re-render it in
+    /// place. Returns false if the message is no longer retained.
+    pub fn set_automatic_text(&self, id: NotificationId, prefix: &str, suffix: &str) -> bool {
+        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((_, message)) = inner
+            .entries
+            .iter_mut()
+            .find(|(entry_id, _)| *entry_id == id.0)
+        else {
+            return false;
+        };
+        if message.automatic_prefix() == prefix && message.automatic_suffix() == suffix {
+            return true;
+        }
+        message.set_automatic_text(prefix, suffix);
+        let updated = message.clone();
+        let _ = self.live_tx.send(HistoryEvent::Updated(id.0, updated));
+        true
+    }
+
     /// Removes every entry with an id at or after `from`, including non-AI
     /// messages, and moves to a new epoch. Returns how many entries were
     /// removed. Ids are never reused and nothing may assume the remaining
@@ -364,22 +406,26 @@ impl NotificationHistory {
         }
     }
 
-    pub fn display_history_markdown(&self, visible: impl Fn(DisplayMessageKind) -> bool) -> String {
+    /// Formats the selected messages as Markdown. Automatic text is omitted
+    /// unless `include_automatic` is set, in which case each of its paragraphs
+    /// is italicized around the explicit text it accompanies.
+    pub fn display_history_markdown(
+        &self,
+        include_kind: impl Fn(DisplayMessageKind) -> bool,
+        include_automatic: bool,
+    ) -> String {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let mut previous_kind = None;
         inner
             .entries
             .iter()
-            .filter(|(_, message)| visible(message.kind()))
+            .filter(|(_, message)| include_kind(message.kind()))
             .map(|(_, message)| {
+                let piece = message_markdown(message, include_automatic);
                 let text = if previous_kind == Some(message.kind()) {
-                    message.visible_text().to_owned()
+                    piece
                 } else {
-                    format!(
-                        "**{}:**\n\n{}",
-                        message.kind().label(),
-                        message.visible_text()
-                    )
+                    format!("**{}:**\n\n{}", message.kind().label(), piece)
                 };
                 previous_kind = Some(message.kind());
                 text
@@ -387,6 +433,36 @@ impl NotificationHistory {
             .collect::<Vec<_>>()
             .join("\n\n")
     }
+}
+
+fn message_markdown(message: &DisplayMessage, include_automatic: bool) -> String {
+    let mut parts = Vec::new();
+    if include_automatic {
+        let prefix = italicize_paragraphs(message.automatic_prefix());
+        if !prefix.is_empty() {
+            parts.push(prefix);
+        }
+    }
+    let explicit = message.explicit_text();
+    if !explicit.is_empty() {
+        parts.push(explicit.to_owned());
+    }
+    if include_automatic {
+        let suffix = italicize_paragraphs(message.automatic_suffix());
+        if !suffix.is_empty() {
+            parts.push(suffix);
+        }
+    }
+    parts.join("\n\n")
+}
+
+fn italicize_paragraphs(text: &str) -> String {
+    text.split("\n\n")
+        .map(str::trim)
+        .filter(|paragraph| !paragraph.is_empty())
+        .map(|paragraph| format!("*{paragraph}*"))
+        .collect::<Vec<_>>()
+        .join("\n\n")
 }
 
 impl Default for NotificationHistory {
@@ -603,17 +679,75 @@ mod tests {
     }
 
     #[test]
-    fn display_history_markdown_shows_only_visible_text() {
+    fn display_history_markdown_omits_automatic_text_by_default() {
         let history = NotificationHistory::new();
         history.push(
-            DisplayMessage::new(DisplayMessageKind::User, "secretquestionsecret")
-                .with_hidden_prefix_len("secret".len())
-                .with_hidden_suffix_len("secret".len()),
+            DisplayMessage::new(
+                DisplayMessageKind::User,
+                "First paragraph.\n\nSecond paragraph.\n\nquestion\n\nContext line.",
+            )
+            .with_automatic_prefix_len("First paragraph.\n\nSecond paragraph.\n\n".len())
+            .with_automatic_suffix_len("\n\nContext line.".len()),
         );
 
         assert_eq!(
-            history.display_history_markdown(|_| true),
+            history.display_history_markdown(|_| true, false),
             "**You:**\n\nquestion"
+        );
+    }
+
+    #[test]
+    fn display_history_markdown_italicizes_automatic_text_when_included() {
+        let history = NotificationHistory::new();
+        history.push(
+            DisplayMessage::new(
+                DisplayMessageKind::User,
+                "First paragraph.\n\nSecond paragraph.\n\nquestion\n\nContext line.",
+            )
+            .with_automatic_prefix_len("First paragraph.\n\nSecond paragraph.\n\n".len())
+            .with_automatic_suffix_len("\n\nContext line.".len()),
+        );
+
+        assert_eq!(
+            history.display_history_markdown(|_| true, true),
+            "**You:**\n\n*First paragraph.*\n\n*Second paragraph.*\n\nquestion\n\n*Context line.*"
+        );
+    }
+
+    #[test]
+    fn set_automatic_text_replaces_surrounding_text_and_broadcasts_the_update() {
+        let history = NotificationHistory::new();
+        let (_, mut live) = history.subscribe(None);
+        let id = input(&history, "question");
+        assert!(matches!(live.try_recv().unwrap(), HistoryEvent::Added(..)));
+
+        assert!(history.set_automatic_text(id, "Player messages:\n\n", "\n\nContext"));
+        let expected = DisplayMessage::new(
+            DisplayMessageKind::User,
+            "Player messages:\n\nquestion\n\nContext",
+        )
+        .with_input_state(InputState::Pending)
+        .with_automatic_prefix_len("Player messages:\n\n".len())
+        .with_automatic_suffix_len("\n\nContext".len());
+        assert_eq!(
+            live.try_recv().unwrap(),
+            HistoryEvent::Updated(id.0, expected.clone())
+        );
+        assert_eq!(history.subscribe(None).0[0].1, expected);
+
+        // Reapplying the same automatic text does not publish another update.
+        assert!(history.set_automatic_text(id, "Player messages:\n\n", "\n\nContext"));
+        assert!(live.try_recv().is_err());
+
+        // Replacing it again keeps the original explicit text.
+        assert!(history.set_automatic_text(id, "", ""));
+        let message = &history.subscribe(None).0[0].1;
+        assert_eq!(message.explicit_text(), "question");
+        assert_eq!(message.automatic_prefix(), "");
+        assert_eq!(message.automatic_suffix(), "");
+        assert_eq!(
+            live.try_recv().unwrap(),
+            HistoryEvent::Updated(id.0, message.clone())
         );
     }
 

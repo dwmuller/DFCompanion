@@ -548,6 +548,6 @@ mod tests {
             backlog[0].1.kind(),
             dfcompanion::notifications::DisplayMessageKind::Tracing
         );
-        assert_eq!(backlog[0].1.visible_text(), "DEBUG: provider diagnostic");
+        assert_eq!(backlog[0].1.explicit_text(), "DEBUG: provider diagnostic");
     }
 }

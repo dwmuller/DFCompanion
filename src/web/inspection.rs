@@ -289,7 +289,7 @@ pub(super) async fn activity(
     let rows = ordered
         .iter()
         .map(|(id, message)| {
-            let text = message.visible_text();
+            let text = message.explicit_text();
             Ok(json!({
                 "id": id, "kind": message.kind().key(),
                 "content": text_page(text, text.len(), false, query.text_offset, query.text_chars)?,

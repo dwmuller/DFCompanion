@@ -65,6 +65,12 @@ pub(crate) enum ChatEffect {
         from: InputState,
         to: InputState,
     },
+    /// Replace the automatic text surrounding a notification's explicit text.
+    SetAutomaticText {
+        notification_id: NotificationId,
+        automatic_prefix: String,
+        automatic_suffix: String,
+    },
     /// Run a turn. Report its end with [`ChatSession::turn_finished`] and the same
     /// `turn_id`. The turn is cancelled through `cancel`.
     StartTurn {
@@ -189,6 +195,9 @@ pub(crate) struct ChatSession {
     /// Completed turns, oldest first, for rollback. At most
     /// [`MAX_TURN_RECORDS`].
     records: VecDeque<TurnRecord>,
+    /// User-request notifications currently showing automatic text for an
+    /// uncommitted prompt. A later prompt clears text from any no longer listed.
+    automatic_prompt_targets: Vec<NotificationId>,
     in_flight: Option<InFlight>,
     /// A compaction job in flight, if any.
     in_flight_compaction: Option<InFlightCompaction>,
@@ -234,6 +243,7 @@ impl ChatSession {
             saved_newest_processed_mundane_announcement_id: None,
             announcement_progress_unpersisted: false,
             records: VecDeque::new(),
+            automatic_prompt_targets: Vec::new(),
             in_flight: None,
             in_flight_compaction: None,
             compaction_cooldown_turns: 0,
@@ -308,6 +318,7 @@ impl ChatSession {
         self.history = history;
         self.notes = notes;
         self.restoration_note_dates = Some((saved_game_date, current_game_date));
+        self.automatic_prompt_targets.clear();
         Ok(())
     }
 
@@ -1070,6 +1081,7 @@ impl ChatSession {
         };
         let turn_id = self.next_turn_id;
         self.next_turn_id += 1;
+        self.attach_automatic_text(&prompt, effects);
         if let Some(through) = prompt.through {
             effects.push(ChatEffect::TransitionInputs {
                 through,
@@ -1098,6 +1110,53 @@ impl ChatSession {
                 mundane: self.newest_processed_mundane_announcement_id,
             },
         });
+    }
+
+    /// Attaches the prompt's automatic prefix and suffix to the user-request
+    /// notifications that frame it: the prefix on the first included user
+    /// request and the suffix on the last. Clears automatic text from
+    /// previously targeted requests that this prompt no longer includes.
+    fn attach_automatic_text(&mut self, prompt: &Prompt, effects: &mut Vec<ChatEffect>) {
+        let user_ids: Vec<NotificationId> = self
+            .queue
+            .iter()
+            .take(prompt.included_inputs)
+            .filter_map(|input| match input {
+                AiInput::UserRequest { id: Some(id), .. } => Some(*id),
+                _ => None,
+            })
+            .collect();
+        let mut targets = Vec::new();
+        if let (Some(first), Some(last)) = (user_ids.first().copied(), user_ids.last().copied()) {
+            if first == last {
+                targets.push((
+                    first,
+                    prompt.automatic_prefix().to_owned(),
+                    prompt.automatic_suffix().to_owned(),
+                ));
+            } else {
+                targets.push((first, prompt.automatic_prefix().to_owned(), String::new()));
+                targets.push((last, String::new(), prompt.automatic_suffix().to_owned()));
+            }
+        }
+        let new_ids: Vec<NotificationId> = targets.iter().map(|(id, _, _)| *id).collect();
+        for old in &self.automatic_prompt_targets {
+            if !new_ids.contains(old) {
+                effects.push(ChatEffect::SetAutomaticText {
+                    notification_id: *old,
+                    automatic_prefix: String::new(),
+                    automatic_suffix: String::new(),
+                });
+            }
+        }
+        for (notification_id, automatic_prefix, automatic_suffix) in targets {
+            effects.push(ChatEffect::SetAutomaticText {
+                notification_id,
+                automatic_prefix,
+                automatic_suffix,
+            });
+        }
+        self.automatic_prompt_targets = new_ids;
     }
 
     /// Starts a compaction job that reports back with
@@ -1250,6 +1309,7 @@ impl ChatSession {
                 }
                 self.notes = committed_notes;
                 self.knowledge_versions = knowledge_versions;
+                self.automatic_prompt_targets.clear();
                 let is_user_interaction = prompt.kind.is_user_interaction();
                 let inputs = self.queue.drain(..prompt.included_inputs).collect();
                 let history_changed = history != self.history;
@@ -1567,6 +1627,7 @@ impl ChatSession {
             }),
         );
         if let Some(from) = first_notification {
+            self.automatic_prompt_targets.retain(|id| id.0 < from.0);
             effects.push(ChatEffect::TruncateLog(from));
         }
         let reply = combine_editor_text(&inputs, &editor_text);

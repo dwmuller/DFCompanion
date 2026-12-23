@@ -53,11 +53,11 @@ async fn should_return_recent_notification_ids_and_report_rollback_resets() {
 }
 
 #[tokio::test]
-async fn should_return_only_visible_text_for_inspected_messages() {
+async fn should_return_only_explicit_text_for_inspected_messages() {
     let app = crate::app::tests::new_for_test();
     app.notifier().notify(
         DisplayMessage::new(DisplayMessageKind::User, "secretprefixvisible")
-            .with_hidden_prefix_len("secretprefix".len()),
+            .with_automatic_prefix_len("secretprefix".len()),
     );
     let (_, value) = get(app.clone(), "/api/inspect/activity").await;
     assert_eq!(value["messages"][0]["content"]["text"], "visible");

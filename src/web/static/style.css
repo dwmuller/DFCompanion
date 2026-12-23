@@ -345,6 +345,36 @@ button:disabled {
   white-space: pre-wrap;
 }
 
+/* Automatic prompt text is grouped with the explicit text it accompanies but
+   visually recessed; it is shown only when its view option is enabled. */
+.notification-automatic {
+  border-left: 2px dashed var(--df-border);
+  color: var(--df-text-muted);
+  padding: 0.2rem 0.5rem;
+}
+
+.notification-automatic-prefix {
+  margin-bottom: 0.5rem;
+}
+
+.notification-automatic-suffix {
+  margin-top: 0.5rem;
+}
+
+.notification-automatic-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  margin-bottom: 0.15rem;
+}
+
+.notification-automatic-text {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
+  font-size: 0.8rem;
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 /* A small badge showing where an AI input stands in the queue. Empty spans
    with no `data-input-state` (not an AI input) render nothing. */
 .input-state {
@@ -485,7 +515,8 @@ button:disabled {
   }
 
   .notification[data-kind="companion"],
-  .notification[data-kind="warning"] {
+  .notification[data-kind="warning"],
+  .notification-automatic {
     border-color: CanvasText;
   }
 }
@@ -503,7 +534,8 @@ button:disabled {
 /* The filter checkboxes live in a popup; the list follows their state. */
 body:has(#show-status:not(:checked)) [data-kind="status"],
 body:has(#show-diagnostic:not(:checked)) [data-kind="diagnostic"],
-body:has(#show-tracing:not(:checked)) [data-kind="tracing"] {
+body:has(#show-tracing:not(:checked)) [data-kind="tracing"],
+body:has(#show-automatic:not(:checked)) .notification-automatic {
   display: none;
 }
 

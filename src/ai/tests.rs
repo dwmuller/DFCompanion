@@ -557,7 +557,7 @@ async fn should_retain_tool_context_without_replaying_tools_when_a_later_request
 }
 
 #[tokio::test]
-async fn should_not_commit_visible_text_when_provider_filters_the_response() {
+async fn should_not_commit_explicit_text_when_provider_filters_the_response() {
     let runtime = make_test_runtime();
     let mut response = summary_response("Partially filtered text.");
     response["choices"][0]["finish_reason"] = json!("content_filter");
@@ -756,8 +756,8 @@ fn test_prompt(kind: PromptKind, content: &str) -> Prompt {
     Prompt {
         kind,
         content: content.to_owned(),
-        hidden_prefix_len: 0,
-        hidden_suffix_len: 0,
+        automatic_prefix_len: 0,
+        automatic_suffix_len: 0,
         included_inputs: 1,
         through: None,
         included_rollback_note: false,
@@ -1201,7 +1201,7 @@ fn should_reject_snapshot_when_message_count_exceeds_supported_limit() {
 }
 
 #[test]
-fn should_round_trip_hidden_lengths_through_a_snapshot() {
+fn should_round_trip_automatic_lengths_through_a_snapshot() {
     let prompt = build_prompt(
         &History::default(),
         &VecDeque::from([AiInput::UserRequest {
@@ -1220,21 +1220,21 @@ fn should_round_trip_hidden_lengths_through_a_snapshot() {
 
     assert_eq!(restored, history);
     assert_eq!(
-        restored.messages()[0].hidden_prefix_len,
-        prompt.hidden_prefix_len
+        restored.messages()[0].automatic_prefix_len,
+        prompt.automatic_prefix_len
     );
-    assert_eq!(restored.messages()[0].visible_text(), "hello");
-    assert_eq!(restored.messages()[1].hidden_prefix_len, 0);
-    assert_eq!(restored.messages()[1].hidden_suffix_len, 0);
+    assert_eq!(restored.messages()[0].explicit_text(), "hello");
+    assert_eq!(restored.messages()[1].automatic_prefix_len, 0);
+    assert_eq!(restored.messages()[1].automatic_suffix_len, 0);
     assert!(json.contains(&format!(
-        r#""hidden_prefix_len":{}"#,
-        prompt.hidden_prefix_len
+        r#""automatic_prefix_len":{}"#,
+        prompt.automatic_prefix_len
     )));
-    assert!(!json.contains("hidden_suffix_len"));
+    assert!(!json.contains("automatic_suffix_len"));
 }
 
 #[test]
-fn should_load_messages_without_hidden_lengths_as_fully_visible() {
+fn should_load_messages_without_automatic_lengths_as_fully_explicit() {
     let json = r#"{
         "version": 2,
         "game_date": "250-01-01:0",
@@ -1245,16 +1245,16 @@ fn should_load_messages_without_hidden_lengths_as_fully_visible() {
     let (restored, _) = History::from_snapshot_json(json).unwrap();
 
     let message = &restored.messages()[0];
-    assert_eq!(message.hidden_prefix_len, 0);
-    assert_eq!(message.hidden_suffix_len, 0);
-    assert_eq!(message.visible_text(), "Player messages:\n\nhello");
+    assert_eq!(message.automatic_prefix_len, 0);
+    assert_eq!(message.automatic_suffix_len, 0);
+    assert_eq!(message.explicit_text(), "Player messages:\n\nhello");
     let resaved = restored.to_snapshot_json("250-01-01:0").unwrap();
-    assert!(!resaved.contains("hidden_"));
+    assert!(!resaved.contains("automatic_"));
     assert_eq!(History::from_snapshot_json(&resaved).unwrap().0, restored);
 }
 
 #[test]
-fn should_reject_snapshot_when_hidden_lengths_exceed_content() {
+fn should_reject_snapshot_when_automatic_lengths_exceed_content() {
     let json = json!({
         "version": CHAT_HISTORY_SNAPSHOT_VERSION,
         "game_date": "250-01-01:0",
@@ -1262,19 +1262,19 @@ fn should_reject_snapshot_when_hidden_lengths_exceed_content() {
         "messages": [{
             "role": "user",
             "content": "hi",
-            "hidden_prefix_len": 2,
-            "hidden_suffix_len": 1
+            "automatic_prefix_len": 2,
+            "automatic_suffix_len": 1
         }]
     })
     .to_string();
 
     let error = History::from_snapshot_json(&json).unwrap_err();
 
-    assert!(error.contains("message 0 hides 3 bytes of its 2-byte content"));
+    assert!(error.contains("message 0 marks 3 bytes of automatic text within its 2-byte content"));
 }
 
 #[test]
-fn should_reject_snapshot_when_hidden_lengths_split_a_character() {
+fn should_reject_snapshot_when_automatic_lengths_split_a_character() {
     for (prefix, suffix) in [(1, 0), (0, 1)] {
         let json = json!({
             "version": CHAT_HISTORY_SNAPSHOT_VERSION,
@@ -1283,67 +1283,67 @@ fn should_reject_snapshot_when_hidden_lengths_split_a_character() {
             "messages": [{
                 "role": "user",
                 "content": "é",
-                "hidden_prefix_len": prefix,
-                "hidden_suffix_len": suffix
+                "automatic_prefix_len": prefix,
+                "automatic_suffix_len": suffix
             }]
         })
         .to_string();
 
         let error = History::from_snapshot_json(&json).unwrap_err();
 
-        assert!(error.contains("message 0 has hidden lengths that split a UTF-8 character"));
+        assert!(error.contains("message 0 has automatic text lengths that split a UTF-8 character"));
     }
 }
 
 fn test_message(
     role: ChatRole,
     content: &str,
-    hidden_prefix_len: usize,
-    hidden_suffix_len: usize,
+    automatic_prefix_len: usize,
+    automatic_suffix_len: usize,
 ) -> ChatMessage {
     ChatMessage {
         role,
         content: content.to_owned(),
-        hidden_prefix_len,
-        hidden_suffix_len,
+        automatic_prefix_len,
+        automatic_suffix_len,
     }
 }
 
 #[test]
-fn should_list_visible_messages_oldest_first_and_skip_fully_hidden_ones() {
-    let hidden_only = "Periodic prompt only";
+fn should_list_explicit_messages_oldest_first_and_skip_fully_automatic_ones() {
+    let automatic_only = "Periodic prompt only";
     let history = History::from_summary_and_recent(
         String::new(),
         vec![
             test_message(ChatRole::User, "Player messages:\n\nfirst", 18, 0),
             test_message(ChatRole::Assistant, "answer one", 0, 0),
-            test_message(ChatRole::User, hidden_only, hidden_only.len(), 0),
+            test_message(ChatRole::User, automatic_only, automatic_only.len(), 0),
             test_message(ChatRole::Assistant, "answer two", 0, 0),
             test_message(ChatRole::User, "Player messages:\n\nsecond", 18, 0),
             test_message(ChatRole::Assistant, "answer three", 0, 0),
         ],
     );
 
-    let visible = history
-        .recent_visible_messages(10)
+    let explicit = history
+        .recent_explicit_messages(10)
         .into_iter()
-        .map(|message| (message.from_player, message.text))
+        .map(|message| (message.kind(), message.explicit_text().to_owned()))
         .collect::<Vec<_>>();
 
     assert_eq!(
-        visible,
+        explicit,
         vec![
-            (true, "first"),
-            (false, "answer one"),
-            (false, "answer two"),
-            (true, "second"),
-            (false, "answer three"),
+            (DisplayMessageKind::User, "first".to_owned()),
+            (DisplayMessageKind::Companion, "answer one".to_owned()),
+            (DisplayMessageKind::Companion, "answer two".to_owned()),
+            (DisplayMessageKind::User, "second".to_owned()),
+            (DisplayMessageKind::Companion, "answer three".to_owned()),
         ]
     );
 }
 
 #[test]
-fn should_cap_visible_messages_to_the_most_recent_oldest_first() {
+fn should_cap_explicit_messages_to_the_most_recent_oldest_first() {
     let history = History::from_summary_and_recent(
         String::new(),
         vec![
@@ -1354,22 +1354,48 @@ fn should_cap_visible_messages_to_the_most_recent_oldest_first() {
         ],
     );
 
-    let visible = history
-        .recent_visible_messages(2)
+    let explicit = history
+        .recent_explicit_messages(2)
         .into_iter()
-        .map(|message| (message.from_player, message.text))
+        .map(|message| (message.kind(), message.explicit_text().to_owned()))
         .collect::<Vec<_>>();
 
-    assert_eq!(visible, vec![(true, "third"), (false, "fourth")]);
+    assert_eq!(
+        explicit,
+        vec![
+            (DisplayMessageKind::User, "third".to_owned()),
+            (DisplayMessageKind::Companion, "fourth".to_owned()),
+        ]
+    );
 }
 
 #[test]
-fn should_exclude_the_hidden_suffix_from_visible_text() {
+fn should_retain_automatic_lengths_when_replaying_explicit_messages() {
+    let history = History::from_summary_and_recent(
+        String::new(),
+        vec![test_message(
+            ChatRole::User,
+            "Player messages:\n\nquestion\n\nContext",
+            "Player messages:\n\n".len(),
+            "\n\nContext".len(),
+        )],
+    );
+
+    let messages = history.recent_explicit_messages(10);
+    let message = &messages[0];
+    assert_eq!(message.kind(), DisplayMessageKind::User);
+    assert_eq!(message.explicit_text(), "question");
+    assert_eq!(message.automatic_prefix(), "Player messages:\n\n");
+    assert_eq!(message.automatic_suffix(), "\n\nContext");
+}
+
+#[test]
+fn should_exclude_the_automatic_suffix_from_explicit_text() {
     let content = "Player messages:\n\nWhat happened?\n\nAutomatic context";
     let suffix = "\n\nAutomatic context".len();
     let message = test_message(ChatRole::User, content, 18, suffix);
 
-    assert_eq!(message.visible_text(), "What happened?");
+    assert_eq!(message.explicit_text(), "What happened?");
 }
 
 #[test]
@@ -1378,14 +1404,14 @@ fn compaction_request_text_includes_prior_summary_and_older_messages() {
         ChatMessage {
             role: ChatRole::User,
             content: "we are building a wall".to_owned(),
-            hidden_prefix_len: 0,
-            hidden_suffix_len: 0,
+            automatic_prefix_len: 0,
+            automatic_suffix_len: 0,
         },
         ChatMessage {
             role: ChatRole::Assistant,
             content: "noted".to_owned(),
-            hidden_prefix_len: 0,
-            hidden_suffix_len: 0,
+            automatic_prefix_len: 0,
+            automatic_suffix_len: 0,
         },
     ];
 
@@ -1784,16 +1810,16 @@ fn should_include_automatic_inputs_with_player_messages_without_silencing_the_an
     assert!(!prompt.content.contains("reply with exactly NO_COMMENT"));
 }
 
-fn visible_prompt_text(prompt: &Prompt) -> &str {
-    &prompt.content[prompt.hidden_prefix_len..prompt.content.len() - prompt.hidden_suffix_len]
+fn explicit_prompt_text(prompt: &Prompt) -> &str {
+    &prompt.content[prompt.automatic_prefix_len..prompt.content.len() - prompt.automatic_suffix_len]
 }
 
 #[test]
-fn prompt_text_keeps_flanking_hidden_text_out_of_the_visible_span() {
+fn prompt_text_keeps_flanking_automatic_text_out_of_the_explicit_span() {
     let mut text = PromptText::default();
-    text.push_hidden("H1");
-    text.push_visible("V");
-    text.push_hidden("H2");
+    text.push_automatic("H1");
+    text.push_explicit("V");
+    text.push_automatic("H2");
 
     let (content, prefix, suffix) = text.finish();
 
@@ -1801,12 +1827,12 @@ fn prompt_text_keeps_flanking_hidden_text_out_of_the_visible_span() {
 }
 
 #[test]
-fn prompt_text_reveals_hidden_text_between_visible_spans() {
+fn prompt_text_reveals_automatic_text_between_explicit_spans() {
     let mut text = PromptText::default();
-    text.push_hidden("H1");
-    text.push_visible("V1");
-    text.push_hidden("H2");
-    text.push_visible("V2");
+    text.push_automatic("H1");
+    text.push_explicit("V1");
+    text.push_automatic("H2");
+    text.push_explicit("V2");
 
     let (content, prefix, suffix) = text.finish();
 
@@ -1816,7 +1842,7 @@ fn prompt_text_reveals_hidden_text_between_visible_spans() {
 }
 
 #[test]
-fn prompt_text_logs_an_error_when_hidden_text_is_inserted_between_visible_text() {
+fn prompt_text_logs_an_error_when_automatic_text_is_inserted_between_explicit_text() {
     use std::io::Write;
 
     struct Writer(Arc<std::sync::Mutex<Vec<u8>>>);
@@ -1839,17 +1865,17 @@ fn prompt_text_logs_an_error_when_hidden_text_is_inserted_between_visible_text()
         .finish();
     tracing::subscriber::with_default(subscriber, || {
         let mut text = PromptText::default();
-        text.push_hidden("H1");
-        text.push_visible("V1");
-        text.push_hidden("H2");
-        text.push_visible("V2");
+        text.push_automatic("H1");
+        text.push_explicit("V1");
+        text.push_automatic("H2");
+        text.push_explicit("V2");
     });
     let trace = String::from_utf8(output.lock().unwrap().clone()).unwrap();
 
     assert!(trace.contains("ERROR"), "{trace}");
-    assert!(trace.contains("hidden_bytes=2"), "{trace}");
+    assert!(trace.contains("automatic_bytes=2"), "{trace}");
     assert!(
-        trace.contains("Automatic prompt text was inserted between player-visible text"),
+        trace.contains("Automatic prompt text was inserted between explicit text"),
         "{trace}"
     );
 }
@@ -1859,14 +1885,14 @@ fn prompt_text_per_message_appends_reveal_to_the_same_text_as_one_joined_push() 
     let texts = ["t1", "t2", "t3"];
     let mut appended = PromptText::default();
     for text in texts {
-        appended.push_hidden("\n");
-        appended.push_visible(text);
+        appended.push_automatic("\n");
+        appended.push_explicit(text);
     }
     let (content, prefix, suffix) = appended.finish();
 
     let joined_text = texts.join("\n");
     let mut joined = PromptText::default();
-    joined.push_visible(&joined_text);
+    joined.push_explicit(&joined_text);
     let (joined_content, joined_prefix, joined_suffix) = joined.finish();
 
     assert_eq!(prefix, 1);
@@ -1880,11 +1906,11 @@ fn prompt_text_per_message_appends_reveal_to_the_same_text_as_one_joined_push() 
 #[test]
 fn prompt_text_ignores_empty_pushes() {
     let mut text = PromptText::default();
-    text.push_visible("");
-    text.push_hidden("");
-    text.push_hidden("H");
-    text.push_visible("");
-    text.push_visible("V");
+    text.push_explicit("");
+    text.push_automatic("");
+    text.push_automatic("H");
+    text.push_explicit("");
+    text.push_explicit("V");
 
     let (content, prefix, suffix) = text.finish();
 
@@ -1892,7 +1918,7 @@ fn prompt_text_ignores_empty_pushes() {
 }
 
 #[test]
-fn should_mark_only_player_text_as_visible_in_a_player_prompt() {
+fn should_mark_only_player_text_as_explicit_in_a_player_prompt() {
     let queue = VecDeque::from([AiInput::UserRequest {
         text: "hello".into(),
         id: None,
@@ -1906,13 +1932,13 @@ fn should_mark_only_player_text_as_visible_in_a_player_prompt() {
     )
     .unwrap();
 
-    assert_eq!(visible_prompt_text(&prompt), "hello");
-    assert_eq!(prompt.hidden_prefix_len, "Player messages:\n\n".len());
-    assert_eq!(prompt.hidden_suffix_len, 0);
+    assert_eq!(explicit_prompt_text(&prompt), "hello");
+    assert_eq!(prompt.automatic_prefix_len, "Player messages:\n\n".len());
+    assert_eq!(prompt.automatic_suffix_len, 0);
 }
 
 #[test]
-fn should_keep_newlines_between_player_messages_visible() {
+fn should_keep_newlines_between_player_messages_explicit() {
     let queue = VecDeque::from([
         AiInput::UserRequest {
             text: "one".into(),
@@ -1932,12 +1958,12 @@ fn should_keep_newlines_between_player_messages_visible() {
     )
     .unwrap();
 
-    assert_eq!(visible_prompt_text(&prompt), "one\ntwo");
-    assert_eq!(prompt.hidden_suffix_len, 0);
+    assert_eq!(explicit_prompt_text(&prompt), "one\ntwo");
+    assert_eq!(prompt.automatic_suffix_len, 0);
 }
 
 #[test]
-fn should_hide_automatic_context_that_follows_player_text() {
+fn should_mark_automatic_context_that_follows_player_text_as_automatic() {
     let queue = VecDeque::from([
         AiInput::UrgentAnnouncements { through_id: 42 },
         AiInput::UserRequest {
@@ -1957,19 +1983,19 @@ fn should_hide_automatic_context_that_follows_player_text() {
     )
     .unwrap();
 
-    assert_eq!(visible_prompt_text(&prompt), "What happened?");
-    let suffix = &prompt.content[prompt.content.len() - prompt.hidden_suffix_len..];
+    assert_eq!(explicit_prompt_text(&prompt), "What happened?");
+    let suffix = &prompt.content[prompt.content.len() - prompt.automatic_suffix_len..];
     assert!(suffix.starts_with("\n\nAutomatic context (not player messages):"));
     assert!(suffix.contains("through ID 42"));
     assert!(suffix.contains("periodic game-time check-in"));
     assert_eq!(
-        &prompt.content[..prompt.hidden_prefix_len],
+        &prompt.content[..prompt.automatic_prefix_len],
         "Player messages:\n\n"
     );
 }
 
 #[test]
-fn should_hide_everything_in_an_automatic_only_prompt() {
+fn should_mark_everything_in_an_automatic_only_prompt_as_automatic() {
     let queue = VecDeque::from([AiInput::PeriodicCheck {
         game_date: "250-01-02:100".into(),
     }]);
@@ -1982,13 +2008,13 @@ fn should_hide_everything_in_an_automatic_only_prompt() {
     )
     .unwrap();
 
-    assert_eq!(prompt.hidden_prefix_len, prompt.content.len());
-    assert_eq!(prompt.hidden_suffix_len, 0);
-    assert!(visible_prompt_text(&prompt).is_empty());
+    assert_eq!(prompt.automatic_prefix_len, prompt.content.len());
+    assert_eq!(prompt.automatic_suffix_len, 0);
+    assert!(explicit_prompt_text(&prompt).is_empty());
 }
 
 #[test]
-fn should_hide_startup_orientation_text() {
+fn should_mark_startup_orientation_text_as_automatic() {
     let queue = VecDeque::from([AiInput::StartupOrientation {
         text: "Orient after restore".into(),
     }]);
@@ -2001,12 +2027,12 @@ fn should_hide_startup_orientation_text() {
     )
     .unwrap();
 
-    assert_eq!(prompt.hidden_prefix_len, prompt.content.len());
-    assert!(visible_prompt_text(&prompt).is_empty());
+    assert_eq!(prompt.automatic_prefix_len, prompt.content.len());
+    assert!(explicit_prompt_text(&prompt).is_empty());
 }
 
 #[test]
-fn should_hide_orientation_text_that_precedes_a_player_request() {
+fn should_mark_orientation_text_that_precedes_a_player_request_as_automatic() {
     let queue = VecDeque::from([
         AiInput::StartupOrientation {
             text: "Orient after restore".into(),
@@ -2025,13 +2051,13 @@ fn should_hide_orientation_text_that_precedes_a_player_request() {
     )
     .unwrap();
 
-    assert_eq!(visible_prompt_text(&prompt), "hello");
-    assert!(prompt.content[..prompt.hidden_prefix_len].contains("Orient after restore"));
-    assert_eq!(prompt.hidden_suffix_len, 0);
+    assert_eq!(explicit_prompt_text(&prompt), "hello");
+    assert!(prompt.content[..prompt.automatic_prefix_len].contains("Orient after restore"));
+    assert_eq!(prompt.automatic_suffix_len, 0);
 }
 
 #[test]
-fn should_put_rollback_and_restoration_notes_in_the_hidden_prefix() {
+fn should_put_rollback_and_restoration_notes_in_the_automatic_prefix() {
     let queue = VecDeque::from([AiInput::UserRequest {
         text: "hello".into(),
         id: None,
@@ -2045,8 +2071,8 @@ fn should_put_rollback_and_restoration_notes_in_the_hidden_prefix() {
     )
     .unwrap();
 
-    assert_eq!(visible_prompt_text(&prompt), "hello");
-    let prefix = &prompt.content[..prompt.hidden_prefix_len];
+    assert_eq!(explicit_prompt_text(&prompt), "hello");
+    let prefix = &prompt.content[..prompt.automatic_prefix_len];
     assert!(prefix.contains("conversation was just rolled back"));
     assert!(prefix.contains("250-01-01:0"));
     assert!(prefix.contains("250-02-03:400"));
@@ -2351,8 +2377,8 @@ async fn genai_dispatches_to_each_configured_protocol_and_url() {
     let prompt = Prompt {
         kind: PromptKind::UserRequest,
         content: "Hello.".to_owned(),
-        hidden_prefix_len: 0,
-        hidden_suffix_len: 0,
+        automatic_prefix_len: 0,
+        automatic_suffix_len: 0,
         included_inputs: 1,
         through: None,
         included_rollback_note: false,
@@ -2504,8 +2530,8 @@ async fn anthropic_tool_results_share_one_message() {
     let prompt = Prompt {
         kind: PromptKind::Automated,
         content: "Use tools.".to_owned(),
-        hidden_prefix_len: 0,
-        hidden_suffix_len: 0,
+        automatic_prefix_len: 0,
+        automatic_suffix_len: 0,
         included_inputs: 1,
         through: None,
         included_rollback_note: false,
@@ -2588,8 +2614,8 @@ async fn genai_tool_calls_are_dispatched_and_returned_to_the_model() {
     let prompt = Prompt {
         kind: PromptKind::UserRequest,
         content: "Use a tool.".to_owned(),
-        hidden_prefix_len: 0,
-        hidden_suffix_len: 0,
+        automatic_prefix_len: 0,
+        automatic_suffix_len: 0,
         included_inputs: 1,
         through: None,
         included_rollback_note: false,

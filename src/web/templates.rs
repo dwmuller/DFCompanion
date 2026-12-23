@@ -419,8 +419,11 @@ struct NotificationTemplate<'a> {
     label: &'a str,
     body: &'a str,
     markdown: bool,
+    automatic_prefix: Option<&'a str>,
+    automatic_suffix: Option<&'a str>,
     input_state: Option<&'a str>,
     rollback_eligible: bool,
+    oob: bool,
 }
 
 /// An out-of-band replacement for the state badge of an already-rendered
@@ -822,20 +825,47 @@ pub fn render_notification(
     message: &DisplayMessage,
     rollback_eligible: bool,
 ) -> Result<String, RenderError> {
+    render_notification_with_swap(id, message, rollback_eligible, false)
+}
+
+/// Renders a replacement notification card that swaps into the existing card
+/// with the same id.
+pub fn render_notification_update(
+    id: u64,
+    message: &DisplayMessage,
+    rollback_eligible: bool,
+) -> Result<String, RenderError> {
+    render_notification_with_swap(id, message, rollback_eligible, true)
+}
+
+fn render_notification_with_swap(
+    id: u64,
+    message: &DisplayMessage,
+    rollback_eligible: bool,
+    oob: bool,
+) -> Result<String, RenderError> {
     let is_markdown = message.kind().is_markdown();
+    let explicit_text = message.explicit_text();
     let body = if is_markdown {
-        markdown_to_safe_html(message.visible_text())
+        markdown_to_safe_html(explicit_text)
     } else {
-        message.visible_text().to_owned()
+        explicit_text.to_owned()
     };
+    let automatic_prefix = message.automatic_prefix().trim();
+    let automatic_prefix = (!automatic_prefix.is_empty()).then_some(automatic_prefix);
+    let automatic_suffix = message.automatic_suffix().trim();
+    let automatic_suffix = (!automatic_suffix.is_empty()).then_some(automatic_suffix);
     Ok(NotificationTemplate {
         id,
         kind: message.kind().key(),
         label: message.kind().label(),
         body: &body,
         markdown: is_markdown,
+        automatic_prefix,
+        automatic_suffix,
         input_state: message.input_state().map(|state| state.key()),
         rollback_eligible,
+        oob,
     }
     .render()?
     .trim()
@@ -1335,6 +1365,36 @@ mod test {
     }
 
     #[test]
+    fn notification_updates_swap_in_place_and_group_automatic_text() {
+        let message = DisplayMessage::new(
+            DisplayMessageKind::User,
+            "Player messages:\n\nquestion\n\nAutomatic context:\nReport",
+        )
+        .with_automatic_prefix_len("Player messages:\n\n".len())
+        .with_automatic_suffix_len("\n\nAutomatic context:\nReport".len())
+        .with_input_state(InputState::Pending);
+        let rendered = render_notification_update(1, &message, true)
+            .expect("updated notification should render");
+
+        assert!(rendered.starts_with(
+            "<div id=\"notif-1\" class=\"notification\" data-kind=\"user\" hx-swap-oob=\"true\">"
+        ));
+        assert!(rendered
+            .contains("<div class=\"notification-automatic notification-automatic-prefix\">"));
+        assert!(
+            rendered.contains("<pre class=\"notification-automatic-text\">Player messages:</pre>")
+        );
+        assert!(rendered
+            .contains("<div class=\"notification-automatic notification-automatic-suffix\">"));
+        assert!(rendered.contains(
+            "<pre class=\"notification-automatic-text\">Automatic context:\nReport</pre>"
+        ));
+        assert!(rendered.contains("question"));
+        assert!(rendered.contains("data-input-state=\"pending\""));
+        assert!(rendered.contains("rollback-form"));
+    }
+
+    #[test]
     fn speech_categories_render_markdown_and_have_stable_kinds() {
         let rendered = render_notification(
             2,
@@ -1439,6 +1499,9 @@ mod test {
         assert!(index.contains("id=\"copy-conversation\""));
         assert!(index.contains("Copy visible conversation as Markdown"));
         assert!(index.contains("id=\"copy-conversation-status\" role=\"status\""));
+        assert!(index.contains(
+            "<input type=\"checkbox\" id=\"show-automatic\"><label for=\"show-automatic\">Automatic prompt text</label>"
+        ));
         assert!(index.contains("id=\"chat-state\""));
         assert!(index.contains("id=\"lifecycle-state\""));
         assert!(index.contains("data-lifecycle-state=\"unreachable\""));

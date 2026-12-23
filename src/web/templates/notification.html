@@ -1,4 +1,4 @@
-<div id="notif-{{ id }}" class="notification" data-kind="{{ kind }}">
+<div id="notif-{{ id }}" class="notification" data-kind="{{ kind }}"{% if oob %} hx-swap-oob="true"{% endif %}>
   <div class="notification-toolbar">
     {% if markdown || kind == "command" %}
     <strong class="notification-header">{{ label }}:</strong>
@@ -13,5 +13,19 @@
     <form class="rollback-form" data-id="{{ id }}" novalidate hx-post="/rollback/{{ id }}" hx-include="#message" hx-target="#rollback-status" hx-swap="innerHTML" hx-disable="find button" hx-confirm="Roll back to before this message? AI replies and other queued context after it will be discarded. The game itself is not rolled back."><button type="submit" title="Roll back the AI conversation to just before this message. Replies and queued context after it are discarded; the game is not affected.">Rollback</button></form>
     {% endif %}
   </div>
-  <div class="notification-body">{% if markdown %}<div class="markdown-body">{{ body|safe }}</div>{% else %}<div class="plaintext-body">{{ body }}</div>{% endif %}</div>
+  <div class="notification-body">
+    {% if let Some(automatic_prefix) = automatic_prefix %}
+    <div class="notification-automatic notification-automatic-prefix">
+      <div class="notification-automatic-label">Automatic prompt text</div>
+      <pre class="notification-automatic-text">{{ automatic_prefix }}</pre>
+    </div>
+    {% endif %}
+    {% if markdown %}<div class="markdown-body">{{ body|safe }}</div>{% else %}<div class="plaintext-body">{{ body }}</div>{% endif %}
+    {% if let Some(automatic_suffix) = automatic_suffix %}
+    <div class="notification-automatic notification-automatic-suffix">
+      <div class="notification-automatic-label">Automatic prompt text</div>
+      <pre class="notification-automatic-text">{{ automatic_suffix }}</pre>
+    </div>
+    {% endif %}
+  </div>
 </div>

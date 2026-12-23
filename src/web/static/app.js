@@ -9,6 +9,7 @@ const notificationFilters = {
   status: document.getElementById("show-status"),
   diagnostic: document.getElementById("show-diagnostic"),
   tracing: document.getElementById("show-tracing"),
+  automatic: document.getElementById("show-automatic"),
 };
 
 function updateNotifications() {
@@ -265,6 +266,7 @@ document.getElementById("copy-conversation").addEventListener("click", async () 
       status: notificationFilters.status.checked,
       diagnostic: notificationFilters.diagnostic.checked,
       tracing: notificationFilters.tracing.checked,
+      automatic: notificationFilters.automatic.checked,
     });
     const response = await fetch(`/conversation.md?${filters}`);
     if (!response.ok) {

@@ -38,6 +38,12 @@ prepare underlying infrastructure.
 - ? Provide a static reference fortress for live tests, so assertions about
   specific fortress content (for example named stockpiles) can be strict
   instead of being skipped when the loaded fortress lacks that content.
+- ? Aggressively share prompt strings across `Prompt`, chat history messages,
+  and display notifications (for example with `Arc<str>`) so automatic and
+  explicit text is not duplicated in memory. This likely requires `Prompt` to
+  store its automatic and explicit parts separately rather than as one assembled
+  string plus lengths. Evaluate whether the allocation savings justify the
+  added ownership complexity.
 
 ## AI interaction
 

@@ -1015,6 +1015,17 @@ impl CompanionApp {
             ChatEffect::TransitionInputs { through, from, to } => {
                 self.notifier.transition_inputs(through, from, to);
             }
+            ChatEffect::SetAutomaticText {
+                notification_id,
+                automatic_prefix,
+                automatic_suffix,
+            } => {
+                self.history.set_automatic_text(
+                    notification_id,
+                    &automatic_prefix,
+                    &automatic_suffix,
+                );
+            }
             ChatEffect::PublishChatState(state) => {
                 let previous = self.chat_state.send_replace(state);
                 debug!(previous = ?previous, current = ?state, "Published chat state");

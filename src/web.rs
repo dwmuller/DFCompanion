@@ -1664,6 +1664,23 @@ fn notification_events(
     events
 }
 
+/// The replacement card for a notification whose content changed, such as when
+/// automatic prompt text is attached.
+fn notification_update_events(
+    id: u64,
+    message: &DisplayMessage,
+    rollback_eligible: bool,
+) -> Vec<Event> {
+    let html = match templates::render_notification_update(id, message, rollback_eligible) {
+        Ok(html) => html,
+        Err(error) => {
+            eprintln!("Could not render updated notification: {error}");
+            return Vec::new();
+        }
+    };
+    vec![Event::default().data(html)]
+}
+
 /// The out-of-band swap that updates an already-rendered notification's
 /// state badge in place.
 fn state_change_events(id: u64, state: InputState) -> Vec<Event> {
@@ -1827,6 +1844,10 @@ fn notification_stream(
                 Ok(HistoryEvent::StateChanged(id, state)) => {
                     (state_change_events(id, state), epoch)
                 }
+                Ok(HistoryEvent::Updated(id, message)) => {
+                    let eligible = rollback_eligible(&message, id, app.rollback_floor());
+                    (notification_update_events(id, &message, eligible), epoch)
+                }
                 Ok(HistoryEvent::Reset(_)) | Err(RecvError::Lagged(_)) => {
                     if let Err(RecvError::Lagged(count)) = notification {
                         tracing::warn!(
@@ -1866,10 +1887,11 @@ struct NotificationFilters {
     status: bool,
     diagnostic: bool,
     tracing: bool,
+    automatic: bool,
 }
 
 impl NotificationFilters {
-    fn visible(&self, kind: DisplayMessageKind) -> bool {
+    fn includes(&self, kind: DisplayMessageKind) -> bool {
         match kind {
             DisplayMessageKind::Status => self.status,
             DisplayMessageKind::Diagnostic => self.diagnostic,
@@ -1879,7 +1901,8 @@ impl NotificationFilters {
     }
 }
 
-/// Serves the visible notification history, grouped by kind.
+/// Serves the notification history that is currently visible in the browser,
+/// grouped by kind.
 async fn copy_conversation(
     State(app): State<Arc<CompanionApp>>,
     Query(filters): Query<NotificationFilters>,
@@ -1890,7 +1913,7 @@ async fn copy_conversation(
             (header::CACHE_CONTROL, "no-store"),
         ],
         app.history
-            .display_history_markdown(|kind| filters.visible(kind)),
+            .display_history_markdown(|kind| filters.includes(kind), filters.automatic),
     )
         .into_response()
 }

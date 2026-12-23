@@ -434,7 +434,7 @@ fn notified(effects: &[ChatEffect], kind: DisplayMessageKind) -> Vec<String> {
         .iter()
         .filter_map(|effect| match effect {
             ChatEffect::Notify(message) if message.kind() == kind => {
-                Some(message.visible_text().to_owned())
+                Some(message.explicit_text().to_owned())
             }
             _ => None,
         })
@@ -664,6 +664,69 @@ fn rollback_restores_companion_notes_but_keeps_current_player_notes_and_id_state
         _ => None,
     });
     assert_eq!(saved.map(|state| state.next_note_id), Some(5));
+}
+
+fn automatic_texts(effects: &[ChatEffect]) -> Vec<(u64, String, String)> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            ChatEffect::SetAutomaticText {
+                notification_id,
+                automatic_prefix,
+                automatic_suffix,
+            } => Some((
+                notification_id.0,
+                automatic_prefix.clone(),
+                automatic_suffix.clone(),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn should_attach_prefix_and_suffix_to_a_single_user_request_notification() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new();
+    session.set_paused(&ctx, true);
+    session.user_request(&ctx, "question".to_owned(), Some(NotificationId(7)));
+    session.urgent_announcement(&ctx, 42);
+    let effects = session.set_paused(&ctx, false);
+
+    assert_eq!(
+        automatic_texts(&effects),
+        vec![(
+            7,
+            "Player messages:\n\n".to_owned(),
+            "\n\nAutomatic context (not player messages):\nUrgent announcements are available through ID 42. Call get_next_urgent_announcements and continue while has_more is true.".to_owned()
+        )]
+    );
+}
+
+#[test]
+fn should_attach_prefix_to_first_and_suffix_to_last_batched_user_request_notification() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new();
+    session.set_paused(&ctx, true);
+    session.user_request(&ctx, "first".to_owned(), Some(NotificationId(1)));
+    session.user_request(&ctx, "second".to_owned(), Some(NotificationId(2)));
+    session.urgent_announcement(&ctx, 42);
+    let effects = session.set_paused(&ctx, false);
+
+    let automatic = automatic_texts(&effects);
+    assert_eq!(automatic.len(), 2);
+    assert_eq!(
+        automatic[0],
+        (1, "Player messages:\n\n".to_owned(), String::new())
+    );
+    assert_eq!(automatic[1].0, 2);
+    assert_eq!(automatic[1].1, "");
+    assert!(automatic[1]
+        .2
+        .starts_with("\n\nAutomatic context (not player messages):"));
+    assert!(automatic[1].2.contains("through ID 42"));
 }
 
 #[test]

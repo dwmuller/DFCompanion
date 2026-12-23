@@ -2761,6 +2761,36 @@ async fn should_exclude_tracing_and_join_visible_groups_when_tracing_is_hidden()
 }
 
 #[tokio::test]
+async fn should_include_italicized_automatic_text_in_copied_conversation_when_enabled() {
+    let app = crate::app::tests::new_for_test();
+    app.notifier().notify(
+        DisplayMessage::new(
+            DisplayMessageKind::User,
+            "Player messages:\n\nquestion\n\nContext",
+        )
+        .with_automatic_prefix_len("Player messages:\n\n".len())
+        .with_automatic_suffix_len("\n\nContext".len()),
+    );
+
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .uri("/conversation.md?automatic=true")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(
+        String::from_utf8(body.to_vec()).unwrap(),
+        "**You:**\n\n*Player messages:*\n\nquestion\n\n*Context*"
+    );
+}
+
+#[tokio::test]
 async fn should_include_tracing_in_copied_notifications_when_tracing_is_enabled() {
     let app = crate::app::tests::new_for_test();
     app.notifier().notify(DisplayMessage::new(
@@ -2888,12 +2918,44 @@ fn only_eligible_user_inputs_offer_a_rollback_button() {
 }
 
 #[test]
-fn rendered_notifications_show_only_visible_text() {
-    let message = DisplayMessage::new(DisplayMessageKind::User, "secretprefixvisible")
-        .with_hidden_prefix_len("secretprefix".len());
+fn rendered_notifications_group_automatic_text_with_explicit_text() {
+    let message = DisplayMessage::new(DisplayMessageKind::User, "automaticprefixexplicit")
+        .with_automatic_prefix_len("automaticprefix".len());
     let rendered = templates::render_notification(1, &message, false).unwrap();
-    assert!(rendered.contains("visible"));
-    assert!(!rendered.contains("secretprefix"));
+    assert!(
+        rendered.contains("<div class=\"notification-automatic notification-automatic-prefix\">")
+    );
+    assert!(rendered.contains("<pre class=\"notification-automatic-text\">automaticprefix</pre>"));
+    assert!(rendered.contains("explicit"));
+    assert!(!rendered.contains("automaticprefixexplicit"));
+}
+
+#[tokio::test]
+async fn automatic_text_updates_stream_as_out_of_band_notification_replacements() {
+    let app = crate::app::tests::new_for_test();
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .uri("/ui-events")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut stream = response.into_body().into_data_stream();
+    let id = app
+        .notifier()
+        .notify(DisplayMessage::new(DisplayMessageKind::User, "question"));
+    assert!(app
+        .history
+        .set_automatic_text(id, "Player messages:\n\n", ""));
+    let event = next_event_containing(&mut stream, "hx-swap-oob=\"true\"").await;
+    assert!(event.contains("id=\"notif-1\""));
+    assert!(event.contains("Automatic prompt text"));
+    assert!(event.contains("Player messages:"));
+    assert!(event.contains("question"));
 }
 
 #[test]

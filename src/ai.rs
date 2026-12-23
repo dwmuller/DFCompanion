@@ -17,7 +17,7 @@ use crate::{
     diagnostics::write_ai_failure_dump,
     game_state::GameState,
     notes::{NoteWorkspace, Notes},
-    notifications::NotificationId,
+    notifications::{DisplayMessage, DisplayMessageKind, NotificationId},
     telemetry::emit,
 };
 
@@ -248,18 +248,18 @@ pub fn is_no_comment(answer: &str) -> bool {
 struct ChatMessage {
     role: ChatRole,
     content: String,
-    /// Bytes at the start of `content` that were added automatically and are
-    /// not part of what the player typed or saw.
-    hidden_prefix_len: usize,
-    /// Bytes at the end of `content` added automatically after player-visible
-    /// text. Nonzero only when a turn mixes player text with automatic inputs.
-    hidden_suffix_len: usize,
+    /// Bytes at the start of `content` added by DFCompanion, not typed by the
+    /// player or written for the player.
+    automatic_prefix_len: usize,
+    /// Bytes at the end of `content` added by DFCompanion. Nonzero only when a
+    /// turn mixes player text with automatic inputs.
+    automatic_suffix_len: usize,
 }
 
 impl ChatMessage {
-    /// The portion of the message the player saw, borrowed from `content`.
-    fn visible_text(&self) -> &str {
-        &self.content[self.hidden_prefix_len..self.content.len() - self.hidden_suffix_len]
+    /// The explicit portion of the message, borrowed from `content`.
+    fn explicit_text(&self) -> &str {
+        &self.content[self.automatic_prefix_len..self.content.len() - self.automatic_suffix_len]
     }
 }
 
@@ -301,17 +301,17 @@ pub struct ChatHistorySnapshot {
 
 /// One recent conversation message in a persisted chat snapshot.
 ///
-/// Snapshots written before hidden lengths were introduced omit both fields;
-/// they load as zero, which treats the whole stored text as player-visible.
+/// Snapshots written before automatic text lengths were introduced omit both
+/// fields; they load as zero, which treats the whole stored text as explicit.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChatHistoryMessage {
     role: ChatRole,
     content: String,
     #[serde(default, skip_serializing_if = "is_zero")]
-    hidden_prefix_len: usize,
+    automatic_prefix_len: usize,
     #[serde(default, skip_serializing_if = "is_zero")]
-    hidden_suffix_len: usize,
+    automatic_suffix_len: usize,
 }
 
 fn first_note_id() -> u64 {
@@ -392,8 +392,8 @@ impl PersistedChatState {
             .map(|message| ChatMessage {
                 role: message.role,
                 content: message.content,
-                hidden_prefix_len: message.hidden_prefix_len,
-                hidden_suffix_len: message.hidden_suffix_len,
+                automatic_prefix_len: message.automatic_prefix_len,
+                automatic_suffix_len: message.automatic_suffix_len,
             })
             .collect();
         Ok((
@@ -452,30 +452,29 @@ struct HistoryInner {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct History(Arc<HistoryInner>);
 
-/// One message from durable history that the player saw.
-pub(crate) struct VisibleMessage<'a> {
-    pub from_player: bool,
-    pub text: &'a str,
-}
-
 impl History {
     fn messages(&self) -> &[ChatMessage] {
         &self.0.messages
     }
 
-    /// Up to `limit` most recent player-visible messages, oldest first,
-    /// skipping messages whose visible text is empty.
-    pub(crate) fn recent_visible_messages(&self, limit: usize) -> Vec<VisibleMessage<'_>> {
+    /// Up to `limit` most recent messages whose explicit text is non-empty,
+    /// oldest first, shaped as display messages for conversation replay.
+    pub(crate) fn recent_explicit_messages(&self, limit: usize) -> Vec<DisplayMessage> {
         let mut messages = self
             .0
             .messages
             .iter()
             .rev()
-            .filter(|message| !message.visible_text().is_empty())
+            .filter(|message| !message.explicit_text().is_empty())
             .take(limit)
-            .map(|message| VisibleMessage {
-                from_player: matches!(message.role, ChatRole::User),
-                text: message.visible_text(),
+            .map(|message| {
+                let kind = match message.role {
+                    ChatRole::User => DisplayMessageKind::User,
+                    ChatRole::Assistant => DisplayMessageKind::Companion,
+                };
+                DisplayMessage::new(kind, message.content.clone())
+                    .with_automatic_prefix_len(message.automatic_prefix_len)
+                    .with_automatic_suffix_len(message.automatic_suffix_len)
             })
             .collect::<Vec<_>>();
         messages.reverse();
@@ -510,8 +509,8 @@ impl History {
                 .map(|message| ChatHistoryMessage {
                     role: message.role,
                     content: message.content.clone(),
-                    hidden_prefix_len: message.hidden_prefix_len,
-                    hidden_suffix_len: message.hidden_suffix_len,
+                    automatic_prefix_len: message.automatic_prefix_len,
+                    automatic_suffix_len: message.automatic_suffix_len,
                 })
                 .collect(),
             notes,
@@ -582,14 +581,14 @@ impl History {
         messages.push(ChatMessage {
             role: ChatRole::User,
             content: prompt.content.clone(),
-            hidden_prefix_len: prompt.hidden_prefix_len,
-            hidden_suffix_len: prompt.hidden_suffix_len,
+            automatic_prefix_len: prompt.automatic_prefix_len,
+            automatic_suffix_len: prompt.automatic_suffix_len,
         });
         messages.push(ChatMessage {
             role: ChatRole::Assistant,
             content: answer.to_owned(),
-            hidden_prefix_len: 0,
-            hidden_suffix_len: 0,
+            automatic_prefix_len: 0,
+            automatic_suffix_len: 0,
         });
         History(Arc::new(HistoryInner {
             summary: self.0.summary.clone(),
@@ -662,26 +661,28 @@ fn validate_snapshot(snapshot: &ChatHistorySnapshot) -> Result<(), String> {
     }
     for (index, message) in snapshot.messages.iter().enumerate() {
         let len = message.content.len();
-        let Some(hidden_total) = message
-            .hidden_prefix_len
-            .checked_add(message.hidden_suffix_len)
+        let Some(automatic_total) = message
+            .automatic_prefix_len
+            .checked_add(message.automatic_suffix_len)
         else {
             return Err(format!(
-                "Saved chat history message {index} has hidden lengths that exceed its content."
+                "Saved chat history message {index} has automatic text lengths that exceed its content."
             ));
         };
-        if hidden_total > len {
+        if automatic_total > len {
             return Err(format!(
-                "Saved chat history message {index} hides {hidden_total} bytes of its {len}-byte content."
+                "Saved chat history message {index} marks {automatic_total} bytes of automatic text within its {len}-byte content."
             ));
         }
-        if !message.content.is_char_boundary(message.hidden_prefix_len)
+        if !message
+            .content
+            .is_char_boundary(message.automatic_prefix_len)
             || !message
                 .content
-                .is_char_boundary(len - message.hidden_suffix_len)
+                .is_char_boundary(len - message.automatic_suffix_len)
         {
             return Err(format!(
-                "Saved chat history message {index} has hidden lengths that split a UTF-8 character."
+                "Saved chat history message {index} has automatic text lengths that split a UTF-8 character."
             ));
         }
     }
@@ -837,8 +838,8 @@ struct PromptTokenEstimates {
 pub struct Prompt {
     pub kind: PromptKind,
     content: String,
-    hidden_prefix_len: usize,
-    hidden_suffix_len: usize,
+    automatic_prefix_len: usize,
+    automatic_suffix_len: usize,
     /// How many inputs, from the head of the queue, the prompt includes.
     pub included_inputs: usize,
     /// The id of the last included input that has a notification. Inputs are
@@ -856,62 +857,73 @@ pub struct Prompt {
     notes_context: String,
 }
 
-/// Accumulates prompt text while tracking which part of it the player saw.
+impl Prompt {
+    pub(crate) fn automatic_prefix(&self) -> &str {
+        &self.content[..self.automatic_prefix_len]
+    }
+
+    pub(crate) fn automatic_suffix(&self) -> &str {
+        &self.content[self.content.len() - self.automatic_suffix_len..]
+    }
+}
+
+/// Accumulates prompt text while tracking which part of it is explicit.
 ///
-/// Hidden text may precede and follow the visible text. The visible text itself
-/// must stay one contiguous span: once hidden text has been appended after the
-/// visible text began, appending visible text again would strand that hidden text
-/// in the middle of the visible span.
+/// Automatic text may precede and follow the explicit text. The explicit text
+/// itself must stay one contiguous span: once automatic text has been appended
+/// after the explicit text began, appending explicit text again would strand
+/// that automatic text in the middle of the explicit span.
 #[derive(Default)]
 struct PromptText {
     text: String,
-    visible_start: Option<usize>,
-    visible_end: usize,
-    /// Start of a run of hidden text appended since the visible text began, if
-    /// any. It stays hidden as long as no further visible text is appended.
-    hidden_run_start: Option<usize>,
+    explicit_start: Option<usize>,
+    explicit_end: usize,
+    /// Start of a run of automatic text appended since the explicit text began,
+    /// if any. It stays automatic as long as no further explicit text is
+    /// appended.
+    automatic_run_start: Option<usize>,
 }
 
 impl PromptText {
-    fn push_hidden(&mut self, text: &str) {
+    fn push_automatic(&mut self, text: &str) {
         if text.is_empty() {
             return;
         }
-        if self.visible_start.is_some() {
-            self.hidden_run_start.get_or_insert(self.text.len());
+        if self.explicit_start.is_some() {
+            self.automatic_run_start.get_or_insert(self.text.len());
         }
         self.text.push_str(text);
     }
 
-    fn push_visible(&mut self, text: &str) {
+    fn push_explicit(&mut self, text: &str) {
         if text.is_empty() {
             return;
         }
         let start = self.text.len();
         self.text.push_str(text);
-        match (self.visible_start, self.hidden_run_start.take()) {
-            (None, _) => self.visible_start = Some(start),
+        match (self.explicit_start, self.automatic_run_start.take()) {
+            (None, _) => self.explicit_start = Some(start),
             (Some(_), Some(run_start)) => {
-                // Automatic text was inserted between player-visible text, so the
-                // visible span is no longer contiguous. Reveal the inserted text
-                // rather than dropping the player-visible text that follows it.
+                // Automatic text was inserted between explicit text, so the
+                // explicit span is no longer contiguous. Reveal the inserted
+                // text rather than dropping the explicit text that follows it.
                 tracing::error!(
-                    hidden_bytes = start - run_start,
+                    automatic_bytes = start - run_start,
                     revealed = true,
-                    "Automatic prompt text was inserted between player-visible text; \
+                    "Automatic prompt text was inserted between explicit text; \
                      it will be shown to the player"
                 );
             }
             (Some(_), None) => {}
         }
-        self.visible_end = self.text.len();
+        self.explicit_end = self.text.len();
     }
 
-    /// Returns the assembled text and the hidden prefix/suffix byte lengths.
+    /// Returns the assembled text and the automatic prefix/suffix byte lengths.
     fn finish(self) -> (String, usize, usize) {
         let len = self.text.len();
-        match self.visible_start {
-            Some(start) => (self.text, start, len - self.visible_end),
+        match self.explicit_start {
+            Some(start) => (self.text, start, len - self.explicit_end),
             None => (self.text, len, 0),
         }
     }
@@ -947,45 +959,45 @@ fn format_queued_inputs(
     };
 
     let mut content = PromptText::default();
-    content.push_hidden(prefix);
-    content.push_hidden(if has_request {
+    content.push_automatic(prefix);
+    content.push_automatic(if has_request {
         REQUESTS_PREFIX
     } else {
         PERIODIC_PROMPT
     });
     if has_request {
-        // Consecutive player messages form one visible span joined by newlines;
-        // only the separator before the span is hidden.
+        // Consecutive player messages form one explicit span joined by
+        // newlines; only the separator before the span is automatic.
         let mut player_run: Vec<&str> = Vec::new();
         for input in inputs {
             match input {
                 AiInput::UserRequest { text, .. } => player_run.push(text.as_str()),
                 AiInput::StartupOrientation { text } => {
                     if !player_run.is_empty() {
-                        content.push_hidden("\n");
-                        content.push_visible(&player_run.join("\n"));
+                        content.push_automatic("\n");
+                        content.push_explicit(&player_run.join("\n"));
                         player_run.clear();
                     }
-                    content.push_hidden("\n");
-                    content.push_hidden(text);
+                    content.push_automatic("\n");
+                    content.push_automatic(text);
                 }
                 _ => {}
             }
         }
         if !player_run.is_empty() {
-            content.push_hidden("\n");
-            content.push_visible(&player_run.join("\n"));
+            content.push_automatic("\n");
+            content.push_explicit(&player_run.join("\n"));
         }
         if has_automatic {
-            content.push_hidden("\n\nAutomatic context (not player messages):");
+            content.push_automatic("\n\nAutomatic context (not player messages):");
         }
     }
     if has_knowledge {
-        content.push_hidden("\n");
-        content.push_hidden(KNOWLEDGE_UPDATE_PROMPT);
+        content.push_automatic("\n");
+        content.push_automatic(KNOWLEDGE_UPDATE_PROMPT);
     }
     if !has_request && pending_request {
-        content.push_hidden(REPORT_PENDING_MSG);
+        content.push_automatic(REPORT_PENDING_MSG);
     }
     for input in inputs {
         let line = match input {
@@ -1005,11 +1017,11 @@ fn format_queued_inputs(
             }
             AiInput::UserRequest { .. } | AiInput::StartupOrientation { .. } => continue,
         };
-        content.push_hidden("\n");
-        content.push_hidden(&line);
+        content.push_automatic("\n");
+        content.push_automatic(&line);
     }
-    let (text, hidden_prefix_len, hidden_suffix_len) = content.finish();
-    (kind, text, hidden_prefix_len, hidden_suffix_len)
+    let (text, automatic_prefix_len, automatic_suffix_len) = content.finish();
+    (kind, text, automatic_prefix_len, automatic_suffix_len)
 }
 
 /// Builds the prompt for the next turn from the inputs at the head of
@@ -1075,7 +1087,7 @@ pub fn build_prompt_with_notes(
             .iter()
             .skip(included.len())
             .any(AiInput::is_request);
-        let (kind, content, hidden_prefix_len, hidden_suffix_len) =
+        let (kind, content, automatic_prefix_len, automatic_suffix_len) =
             format_queued_inputs(&included, pending_request, &prefix);
         let content_tokens = estimate_token_count(&content);
         if content_tokens >= content_tokens_limit {
@@ -1086,11 +1098,11 @@ pub fn build_prompt_with_notes(
             kind,
             content,
             content_tokens,
-            hidden_prefix_len,
-            hidden_suffix_len,
+            automatic_prefix_len,
+            automatic_suffix_len,
         ));
     }
-    let (kind, content, content_tokens, hidden_prefix_len, hidden_suffix_len) = prompt?;
+    let (kind, content, content_tokens, automatic_prefix_len, automatic_suffix_len) = prompt?;
     let included_inputs = included.len();
     let through = included
         .iter()
@@ -1110,8 +1122,8 @@ pub fn build_prompt_with_notes(
     Some(Prompt {
         kind,
         content,
-        hidden_prefix_len,
-        hidden_suffix_len,
+        automatic_prefix_len,
+        automatic_suffix_len,
         included_inputs,
         through,
         included_rollback_note: rollback_note_due,
@@ -1594,7 +1606,7 @@ impl AiRuntime {
             ) {
                 emit(
                     "guard",
-                    serde_json::json!({"reason": "output_limit", "visible_text": !response.texts().join("").trim().is_empty()}),
+                    serde_json::json!({"reason": "output_limit", "explicit_text": !response.texts().join("").trim().is_empty()}),
                 );
                 if max_tokens_recovery_attempted {
                     return Err("The AI response was still truncated after a concise-answer retry. Pending inputs have been retained.".to_owned().into());

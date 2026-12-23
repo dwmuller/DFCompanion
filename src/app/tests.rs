@@ -38,7 +38,7 @@ async fn should_display_tool_call_output_as_yaml_while_paused() {
                 .iter()
                 .any(|(_, message)| {
                     message
-                        .visible_text()
+                        .explicit_text()
                         .starts_with("Tool nonexistent result:\nerror:")
                 })
             {
@@ -94,7 +94,7 @@ async fn should_disable_automatic_turns_and_note_commands_in_read_only_mode() {
         .backlog
         .iter()
         .any(|(_, message)| message
-            .visible_text()
+            .explicit_text()
             .contains("Notes cannot be saved in read-only mode.")));
 }
 
@@ -404,7 +404,7 @@ async fn should_reload_article_when_an_invalid_disk_file_is_corrected() {
     )
     .await
     .unwrap();
-    assert!(warning.visible_text().contains("Invalid article"));
+    assert!(warning.explicit_text().contains("Invalid article"));
 
     std::fs::write(
         path,
@@ -479,14 +479,17 @@ async fn should_defer_live_knowledge_changes_until_a_fortress_is_loaded() {
     let notice = tokio::time::timeout(Duration::from_secs(8), async {
         loop {
             let notice = recv_kind(&mut notifications, DisplayMessageKind::Status).await;
-            if notice.visible_text().contains("Knowledge articles changed") {
+            if notice
+                .explicit_text()
+                .contains("Knowledge articles changed")
+            {
                 break notice;
             }
         }
     })
     .await
     .unwrap();
-    assert!(notice.visible_text().contains("new-reference (added)"));
+    assert!(notice.explicit_text().contains("new-reference (added)"));
     assert_eq!(app.pending_report_count(), 1);
     watcher.abort();
     worker.abort();
@@ -548,14 +551,17 @@ async fn should_requeue_pending_knowledge_after_fortress_changes() {
     let notice = tokio::time::timeout(Duration::from_secs(8), async {
         loop {
             let notice = recv_kind(&mut notifications, DisplayMessageKind::Status).await;
-            if notice.visible_text().contains("Knowledge articles changed") {
+            if notice
+                .explicit_text()
+                .contains("Knowledge articles changed")
+            {
                 break notice;
             }
         }
     })
     .await
     .unwrap();
-    assert!(notice.visible_text().contains("reference (added)"));
+    assert!(notice.explicit_text().contains("reference (added)"));
     assert_eq!(app.lifecycle().session_id.as_deref(), Some("b"));
     assert_eq!(app.pending_report_count(), 1);
     worker.abort();
@@ -796,8 +802,8 @@ async fn a_new_fortress_event_preempts_and_clears_both_full_input_queues() {
         (Some("new-session".to_owned()), 0, 0)
     );
     let warning = recv_kind(&mut notifications, DisplayMessageKind::Warning).await;
-    assert!(warning.visible_text().contains("stale 0"));
-    assert!(warning.visible_text().contains("was not processed"));
+    assert!(warning.explicit_text().contains("stale 0"));
+    assert!(warning.explicit_text().contains("was not processed"));
 
     app.queue_tx
         .try_send_chat_state_loaded(1, "new-session".to_owned(), Ok(None))
@@ -887,7 +893,11 @@ async fn should_report_and_discard_queued_input_when_its_fortress_changes() {
     let first_warning = recv_kind(&mut notifications, DisplayMessageKind::Warning).await;
     let second_warning = recv_kind(&mut notifications, DisplayMessageKind::Warning).await;
 
-    let warnings = [first_warning.visible_text(), second_warning.visible_text()].join("\n");
+    let warnings = [
+        first_warning.explicit_text(),
+        second_warning.explicit_text(),
+    ]
+    .join("\n");
     assert!(
         warnings.contains("What happened before the transition?"),
         "{warnings}"
@@ -968,10 +978,10 @@ fn should_replay_restored_player_messages_and_answers_before_the_status_message(
     let mixed_content = "Player messages:\n\nWhat happened?\n\nAutomatic context (not player messages):\nUrgent announcements are available.";
     let mixed_suffix = mixed_content.len() - "Player messages:\n\n".len() - "What happened?".len();
     let saved = restored_chat_state_from_messages(serde_json::json!([
-        {"role": "user", "content": "Player messages:\n\nWhere is the metalworks?", "hidden_prefix_len": 18},
+        {"role": "user", "content": "Player messages:\n\nWhere is the metalworks?", "automatic_prefix_len": 18},
         {"role": "assistant", "content": "North of the trade depot."},
-        {"role": "user", "content": "Periodic prompt only", "hidden_prefix_len": "Periodic prompt only".len()},
-        {"role": "user", "content": mixed_content, "hidden_prefix_len": 18, "hidden_suffix_len": mixed_suffix},
+        {"role": "user", "content": "Periodic prompt only", "automatic_prefix_len": "Periodic prompt only".len()},
+        {"role": "user", "content": mixed_content, "automatic_prefix_len": 18, "automatic_suffix_len": mixed_suffix},
         {"role": "assistant", "content": "It was quiet."}
     ]));
 
@@ -982,17 +992,21 @@ fn should_replay_restored_player_messages_and_answers_before_the_status_message(
         .iter()
         .position(|(_, message)| {
             message.kind() == DisplayMessageKind::Status
-                && message.visible_text()
+                && message.explicit_text()
                     == "Restored companion chat state saved at game date 250-01-01:600; current game date is 250-02-03:400."
         })
         .expect("restore status message");
     assert_eq!(restore_status + 1, backlog.len());
+    assert_eq!(
+        backlog[restore_status - 4].1.automatic_prefix(),
+        "Player messages:\n\n"
+    );
     let summary = backlog[restore_status - 4..]
         .iter()
         .map(|(_, message)| {
             (
                 message.kind(),
-                message.visible_text(),
+                message.explicit_text(),
                 message.beep(),
                 message.input_state(),
             )
@@ -1026,7 +1040,7 @@ fn should_replay_nothing_when_a_restore_newly_initializes_the_fortress() {
     );
     app.lifecycle_generation.store(1, Ordering::Relaxed);
     let mut saved = restored_chat_state_from_messages(serde_json::json!([
-        {"role": "user", "content": "Player messages:\n\nhello", "hidden_prefix_len": 18},
+        {"role": "user", "content": "Player messages:\n\nhello", "automatic_prefix_len": 18},
         {"role": "assistant", "content": "Hi there."}
     ]));
     saved.newly_initialized = true;
@@ -1038,7 +1052,7 @@ fn should_replay_nothing_when_a_restore_newly_initializes_the_fortress() {
         .iter()
         .all(|(_, message)| message.kind() == DisplayMessageKind::Status));
     assert!(backlog.iter().any(|(_, message)| {
-        message.visible_text() == "No saved companion chat state was found for this fortress."
+        message.explicit_text() == "No saved companion chat state was found for this fortress."
     }));
 }
 
@@ -1065,13 +1079,13 @@ fn should_replay_old_shape_messages_using_the_whole_stored_text() {
         .position(|(_, message)| {
             message.kind() == DisplayMessageKind::Status
                 && message
-                    .visible_text()
+                    .explicit_text()
                     .starts_with("Restored companion chat state saved at game date 250-01-01:600")
         })
         .expect("restore status message");
     let texts = backlog[restore_status - 2..restore_status]
         .iter()
-        .map(|(_, message)| (message.kind(), message.visible_text()))
+        .map(|(_, message)| (message.kind(), message.explicit_text()))
         .collect::<Vec<_>>();
     assert_eq!(
         texts,
@@ -1110,7 +1124,7 @@ fn should_replay_at_most_fifty_restored_messages() {
         .position(|(_, message)| {
             message.kind() == DisplayMessageKind::Status
                 && message
-                    .visible_text()
+                    .explicit_text()
                     .starts_with("Restored companion chat state saved at game date 250-01-01:600")
         })
         .expect("restore status message");
@@ -1126,7 +1140,7 @@ fn should_replay_at_most_fifty_restored_messages() {
             DisplayMessageKind::Companion
         };
         assert_eq!(message.kind(), expected_kind, "message {index}");
-        assert_eq!(message.visible_text(), format!("message {index}"));
+        assert_eq!(message.explicit_text(), format!("message {index}"));
     }
 }
 
@@ -1228,7 +1242,7 @@ fn should_start_fresh_without_warning_when_fortress_has_no_saved_chat() {
     let messages = app.history.subscribe_from(None).backlog;
     assert!(messages.iter().any(|(_, message)| {
         message.kind() == DisplayMessageKind::Status
-            && message.visible_text()
+            && message.explicit_text()
                 == "No saved companion chat state was found for this fortress."
     }));
     assert!(messages
@@ -1310,7 +1324,7 @@ async fn should_keep_inputs_queued_when_chat_restore_fails_until_retry_succeeds(
         .unwrap();
     let worker = tokio::spawn(app.clone().run_companion_worker());
     let warning = recv_kind(&mut notifications, DisplayMessageKind::Warning).await;
-    assert!(warning.visible_text().contains("retry automatically"));
+    assert!(warning.explicit_text().contains("retry automatically"));
     app.queue_tx
         .try_send(ExternalEvent::UserInput {
             text: "Keep this message".to_owned(),
@@ -1425,7 +1439,7 @@ async fn should_not_warn_about_restore_failure_when_lifecycle_recheck_finds_unlo
     let worker = tokio::spawn(app.clone().run_companion_worker());
     let _ = recv_kind(&mut notifications, DisplayMessageKind::Status).await;
     let status = recv_kind(&mut notifications, DisplayMessageKind::Status).await;
-    assert_eq!(status.visible_text(), "No world is loaded.");
+    assert_eq!(status.explicit_text(), "No world is loaded.");
     tokio::task::yield_now().await;
 
     assert!(app
@@ -1473,7 +1487,7 @@ async fn should_ignore_lifecycle_recheck_from_an_older_fortress_restore() {
     let worker = tokio::spawn(app.clone().run_companion_worker());
     loop {
         let status = recv_kind(&mut notifications, DisplayMessageKind::Status).await;
-        if status.visible_text() == "No saved companion chat state was found for this fortress." {
+        if status.explicit_text() == "No saved companion chat state was found for this fortress." {
             break;
         }
     }
@@ -1533,7 +1547,7 @@ async fn notification_history_replays_then_streams_live() {
     assert_eq!(backlog[2].1.kind(), DisplayMessageKind::Diagnostic);
     assert_eq!(backlog[3].1.kind(), DisplayMessageKind::Companion);
     assert_eq!(
-        app.history.display_history_markdown(|_| true),
+        app.history.display_history_markdown(|_| true, true),
         "**Status:**\n\nfirst\n\n**You:**\n\nhello\n\n**Diagnostic:**\n\n/tools\n\n**Companion:**\n\n**hi**"
     );
     notifier.notify(DisplayMessage::new(DisplayMessageKind::Warning, "third"));
@@ -1602,23 +1616,23 @@ async fn worker_runs_chat_commands_without_involving_the_ai() {
     let call = recv_added(&mut notifier).await.1;
     assert_eq!(call.kind(), DisplayMessageKind::Diagnostic);
     assert!(
-        call.visible_text().contains("/call no_such_tool"),
+        call.explicit_text().contains("/call no_such_tool"),
         "{call:?}"
     );
     let error = recv_added(&mut notifier).await.1;
     assert_eq!(error.kind(), DisplayMessageKind::Diagnostic);
     assert!(
-        error.visible_text().contains("Unknown tool: no_such_tool"),
+        error.explicit_text().contains("Unknown tool: no_such_tool"),
         "{error:?}"
     );
     let call = recv_added(&mut notifier).await.1;
     assert_eq!(call.kind(), DisplayMessageKind::Diagnostic);
-    assert!(call.visible_text().contains("/bogus"), "{call:?}");
+    assert!(call.explicit_text().contains("/bogus"), "{call:?}");
     let error = recv_added(&mut notifier).await.1;
     assert_eq!(error.kind(), DisplayMessageKind::Diagnostic);
     assert!(
         error
-            .visible_text()
+            .explicit_text()
             .contains("Unknown chat command: /bogus"),
         "{error:?}"
     );
@@ -1745,6 +1759,55 @@ async fn inputs_are_pending_until_an_ai_turn_takes_them() {
         .await
         .unwrap();
     assert_eq!(input_states(&app), vec![(user_id, InputState::Pending)]);
+    worker.abort();
+}
+
+#[tokio::test]
+async fn should_attach_automatic_prompt_text_when_a_user_turn_starts() {
+    use genai::adapter::AdapterKind;
+
+    let app = crate::app::tests::new_for_test();
+    // No API key is saved, so the turn starts and then fails without network
+    // traffic after its prompt has been built.
+    let configuration = app
+        .ai
+        .configurations
+        .create(
+            "Failing",
+            AdapterKind::Anthropic,
+            "model",
+            "https://api.anthropic.com/",
+            "text",
+        )
+        .unwrap();
+    app.ai
+        .configurations
+        .set_active(Some(&configuration.id))
+        .unwrap();
+    let queue_tx = app.queue_tx.clone();
+    let worker = tokio::spawn(app.clone().run_companion_worker());
+    let mut chat_state = app.subscribe_chat_state();
+    queue_tx
+        .try_send(ExternalEvent::UserInput {
+            text: "hello".to_owned(),
+            session_id: None,
+        })
+        .unwrap();
+
+    chat_state
+        .wait_for(|state| *state == ChatState::Blocked)
+        .await
+        .unwrap();
+
+    let backlog = app.history.subscribe(None).0;
+    let user = backlog
+        .iter()
+        .map(|(_, message)| message)
+        .find(|message| message.kind() == DisplayMessageKind::User)
+        .expect("user request notification");
+    assert_eq!(user.explicit_text(), "hello");
+    assert_eq!(user.automatic_prefix(), "Player messages:\n\n");
+    assert_eq!(user.automatic_suffix(), "");
     worker.abort();
 }
 
@@ -2046,10 +2109,10 @@ async fn chat_without_api_key_retains_pending_context_after_failure() {
     let worker = tokio::spawn(app.clone().run_companion_worker());
 
     let failure = recv_kind(&mut notifications_rx, DisplayMessageKind::Warning).await;
-    if !failure.visible_text().contains("AI request failed") {
+    if !failure.explicit_text().contains("AI request failed") {
         println!("Expected AI request failure, got: {:?}", failure);
     }
-    assert!(failure.visible_text().contains("AI request failed"));
+    assert!(failure.explicit_text().contains("AI request failed"));
     let conversation = app.pending_report_count();
     assert_eq!(conversation, 1);
     let conversation = app.pending_user_message_count();
@@ -2122,7 +2185,7 @@ async fn urgent_announcements_trigger_an_immediate_turn_then_pause_automatic_tur
     let started = Instant::now();
     let failure = recv_kind(&mut notifications, DisplayMessageKind::Warning).await;
     assert!(
-        failure.visible_text().contains("AI request failed"),
+        failure.explicit_text().contains("AI request failed"),
         "{failure:?}"
     );
     assert_eq!(started.elapsed(), Duration::ZERO);
@@ -2204,7 +2267,7 @@ fn should_not_retry_paused_announcements_when_checkin_settings_are_unchanged() {
     let messages = history.subscribe_from(None).backlog;
     assert_eq!(messages.len(), 1);
     assert_eq!(
-        messages[0].1.visible_text(),
+        messages[0].1.explicit_text(),
         "DEBUG: AI turn deferred after urgent announcement: Companion is paused"
     );
     assert_eq!(app.pending_report_count(), 1);
@@ -2409,7 +2472,7 @@ async fn should_prioritize_player_input_without_starving_a_queued_orientation() 
         .iter()
         .position(|(_, message)| {
             message
-                .visible_text()
+                .explicit_text()
                 .contains("Queuing automatic fortress orientation")
         })
         .expect("orientation should be processed");
@@ -2556,13 +2619,17 @@ async fn should_leave_signals_after_an_orientation_out_of_the_player_batch() {
         .iter()
         .position(|(_, message)| {
             message
-                .visible_text()
+                .explicit_text()
                 .contains("Queuing automatic fortress orientation")
         })
         .unwrap();
     let urgent = messages
         .iter()
-        .position(|(_, message)| message.visible_text().contains("after urgent announcement"))
+        .position(|(_, message)| {
+            message
+                .explicit_text()
+                .contains("after urgent announcement")
+        })
         .unwrap();
     assert!(player < orientation && orientation < urgent);
 }
@@ -2586,7 +2653,7 @@ async fn should_execute_a_slash_command_without_treating_it_as_a_player_turn() {
     let messages = app.history.subscribe_from(None).backlog;
     assert!(messages.iter().any(
         |(_, message)| message.kind() == DisplayMessageKind::Diagnostic
-            && message.visible_text() == "/help"
+            && message.explicit_text() == "/help"
     ));
     assert_eq!(app.pending_user_message_count(), 0);
 }
@@ -2760,7 +2827,7 @@ async fn should_process_queued_lifecycle_changes_before_replaying_deferred_signa
     tokio::time::timeout(Duration::from_secs(2), async {
         loop {
             let message = recv_kind(&mut notifications, DisplayMessageKind::Status).await;
-            if message.visible_text() == "Lost contact with DFHack." {
+            if message.explicit_text() == "Lost contact with DFHack." {
                 break;
             }
         }

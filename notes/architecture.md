@@ -421,15 +421,21 @@ Dynamic model selection, pricing, deliberate replay captures and quality
 evaluation remain future work.
 
 The conversation window retains the same maximum of 500 notifications as the
-service history, including hidden notifications. Browser-local filters hide
-categories. Player requests are right-aligned framed cards with left-aligned
+service history, including unfiltered notifications. Browser-local filters hide
+categories and remember their choices; the automatic prompt text filter is off
+by default. Player requests are right-aligned framed cards with left-aligned
 text; Companion replies are left-aligned cards with a gem-cyan edge.
 Informational rows use original angular, tile-like icons with accessible type
 labels; warnings retain a visible label and an amber edge. Conversation and Chat
 surfaces follow the same saved page theme.
-The Markdown copy request passes the filters to the service, which retains
-textual type labels and groups consecutive messages by kind independently of
-the browser presentation.
+When the automatic prompt text filter is on, a user request card shows its
+automatic prefix and/or suffix as labeled monospace blocks visually recessed
+around the explicit text. The blocks remain in the notification DOM while
+hidden, so live updates do not need to re-render differently per client.
+The Markdown copy request passes the current filters, including the automatic
+text option, to the service, which retains textual type labels and groups
+consecutive messages by kind independently of the browser presentation.
+Automatic text paragraphs are italicized in the copied Markdown.
 
 The chat editor retains a visually hidden Message label. Its keyboard hint sits
 in the upper-right frame legend and describes the textarea, including after
@@ -672,17 +678,23 @@ the selected Persona instructions, mandatory game-entity ID guidance, tool defin
 history, and pending content, then includes a fitting contiguous prefix of up to
 50 inputs. Player requests can share a turn with pending automatic context and
 explicit check-in tasks; inputs that do not fit remain queued. Prompt assembly
-tags each chunk as player-visible or application-added (`PromptText` in
-`ai`); only `UserRequest` text is visible, while request framing, startup
-orientation, automatic context, check-in instructions and rollback/restoration
-notes are hidden. A prompt and its stored user message carry the byte lengths of
-hidden prefix and suffix text (zero when absent); the model still receives the
-whole prompt. Hidden text may flank the visible span but must not interleave
-with it. `PromptText` detects a visible push after a hidden run that followed
-visible text, logs an `ERROR` trace, and recovers by revealing that run rather
-than hiding player text. The mandatory
-guidance applies regardless of the selected Persona instructions: game
-entities should be identified by player-visible names and locations, with
+tags each chunk as explicit or automatic (`PromptText` in `ai`): `UserRequest`
+text is explicit, while request framing, startup orientation, automatic context,
+check-in instructions and rollback/restoration notes are automatic. A prompt and
+its stored user message carry the byte lengths of automatic prefix and suffix
+text (zero when absent); the model still receives the whole prompt. Automatic
+text may flank the explicit span but must not interleave with it. `PromptText`
+detects an explicit push after an automatic run that followed explicit text,
+logs an `ERROR` trace, and recovers by revealing that run rather than hiding
+explicit text. When a turn starts, the prompt's automatic prefix and suffix are
+attached to the included user-request notifications: the prefix on the first
+request and the suffix on the last, or both on the same request when there is
+one. Batched requests remain separate cards in the UI. Rebuilding a failed
+prompt replaces the attached text and clears any notification no longer in the
+prompt; a successfully committed turn keeps its automatic text. Orientation and
+automatic-only turns do not attach automatic text to notifications in this pass.
+The mandatory guidance applies regardless of the selected Persona instructions:
+game entities should be identified by player-visible names and locations, with
 internal numeric IDs only as clearly labeled secondary references.
 Profiles also configure provider reasoning effort (`default`, `off`, `low`,
 `medium`, or `high`). Normal turns use the selected effort; compaction uses low
@@ -830,11 +842,13 @@ reliably through DFHack.
 AI configuration metadata and the active selection are stored in a local
 settings file. API keys are stored separately in the operating system credential
 vault. The active conversation history is in memory, with a durable copy in the
-fortress save. The visible notification transcript is process-local and is reset
+fortress save. The notification transcript is process-local and is reset
 when a different fortress activation begins. After a fortress's saved chat state
-is restored, the up to 50 most recent messages with non-empty player-visible
+is restored, the up to 50 most recent messages with non-empty explicit
 text are replayed into the transcript as ordinary `User`/`Companion` display
-messages before the restore status line. Replayed messages are display-only: no
+messages before the restore status line. Replayed player messages retain their
+automatic prefix and suffix lengths, so the automatic prompt text view option
+can reveal them. Replayed messages are display-only: no
 beep, no input state, and no rollback eligibility. Status, diagnostic, tracing
 and other application messages are never replayed, and compacted turns exist
 only inside the rolling summary so only retained history messages can be shown.
@@ -870,14 +884,16 @@ Commands remain available while AI processing is paused. `/call` accepts JSON
 objects or key-value arguments and displays tool results as YAML.
 The snapshot JSON itself is version 2, which contains the save-time game date, rolling
 summary, retained recent user/assistant messages, the player notebook, and its
-next note ID. Each saved message may carry `hidden_prefix_len` and
-`hidden_suffix_len`, the byte lengths within `content` that were added
-automatically rather than typed or seen by the player; both default to zero and
-are omitted when zero, so snapshots written before these fields existed load as
-fully player-visible without migration. Assistant messages are always fully
-visible. Mixed turns where automatic context follows player text use a nonzero
-suffix; a prompt with no player-visible text is hidden in full and skipped on
-replay. Offsets are validated against the content length and UTF-8 boundaries.
+next note ID. Each saved message may carry `automatic_prefix_len` and
+`automatic_suffix_len`, the byte lengths within `content` that were added by
+DFCompanion rather than typed by the player or written for the player; both
+default to zero and are omitted when zero, so snapshots written before these
+fields existed load as fully explicit without migration. The earlier
+`automatic_prefix_len` and `automatic_suffix_len` keys are not read. Assistant messages
+are always fully explicit. Mixed turns where automatic context follows player
+text use a nonzero suffix; a prompt with no explicit text is fully automatic and
+skipped on replay. Offsets are validated against the content length and UTF-8
+boundaries.
 Version-1 history snapshots migrate to version 2 with an empty
 notebook. Snapshots saved by earlier versions also carry a `site_id`, which is
 ignored on load and not written again; the site data slot itself already binds
