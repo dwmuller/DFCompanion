@@ -5,6 +5,8 @@ use tokio::sync::broadcast;
 pub enum DisplayMessageKind {
     User,
     Companion,
+    /// A prompt sent to the AI that contained no explicit player or companion text.
+    Automatic,
     Status,
     Warning,
     Diagnostic,
@@ -17,6 +19,7 @@ impl DisplayMessageKind {
         match self {
             Self::User => "You",
             Self::Companion => "Companion",
+            Self::Automatic => "Automatic prompt",
             Self::Status => "Status",
             Self::Warning => "Warning",
             Self::Diagnostic => "Diagnostic",
@@ -29,6 +32,7 @@ impl DisplayMessageKind {
         match self {
             Self::User => "user",
             Self::Companion => "companion",
+            Self::Automatic => "automatic",
             Self::Status => "status",
             Self::Warning => "warning",
             Self::Diagnostic => "diagnostic",
@@ -91,6 +95,20 @@ impl DisplayMessage {
             beep: false,
             input_state: None,
             automatic_prefix_len: 0,
+            automatic_suffix_len: 0,
+        }
+    }
+
+    /// Creates a normally-hidden card for a fully automatic prompt sent to the AI.
+    pub fn automatic_prompt(text: impl Into<String>) -> Self {
+        let text = text.into();
+        let len = text.len();
+        Self {
+            kind: DisplayMessageKind::Automatic,
+            text,
+            beep: false,
+            input_state: None,
+            automatic_prefix_len: len,
             automatic_suffix_len: 0,
         }
     }
@@ -408,7 +426,8 @@ impl NotificationHistory {
 
     /// Formats the selected messages as Markdown. Automatic text is omitted
     /// unless `include_automatic` is set, in which case each of its paragraphs
-    /// is italicized around the explicit text it accompanies.
+    /// is italicized around the explicit text it accompanies, and fully
+    /// automatic prompts are included as italicized paragraphs.
     pub fn display_history_markdown(
         &self,
         include_kind: impl Fn(DisplayMessageKind) -> bool,
@@ -416,22 +435,25 @@ impl NotificationHistory {
     ) -> String {
         let inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let mut previous_kind = None;
-        inner
+        let mut formatted = Vec::new();
+        for (_, message) in inner
             .entries
             .iter()
             .filter(|(_, message)| include_kind(message.kind()))
-            .map(|(_, message)| {
-                let piece = message_markdown(message, include_automatic);
-                let text = if previous_kind == Some(message.kind()) {
-                    piece
-                } else {
-                    format!("**{}:**\n\n{}", message.kind().label(), piece)
-                };
-                previous_kind = Some(message.kind());
-                text
-            })
-            .collect::<Vec<_>>()
-            .join("\n\n")
+        {
+            let piece = message_markdown(message, include_automatic);
+            if piece.is_empty() {
+                continue;
+            }
+            let text = if previous_kind == Some(message.kind()) {
+                piece
+            } else {
+                format!("**{}:**\n\n{}", message.kind().label(), piece)
+            };
+            previous_kind = Some(message.kind());
+            formatted.push(text);
+        }
+        formatted.join("\n\n")
     }
 }
 
@@ -711,6 +733,29 @@ mod tests {
         assert_eq!(
             history.display_history_markdown(|_| true, true),
             "**You:**\n\n*First paragraph.*\n\n*Second paragraph.*\n\nquestion\n\n*Context line.*"
+        );
+    }
+
+    #[test]
+    fn automatic_prompt_cards_are_italicized_only_when_automatic_text_is_included() {
+        let history = NotificationHistory::new();
+        let message =
+            DisplayMessage::automatic_prompt("No player message.\n\nPeriodic check-in prompt.");
+        assert_eq!(message.kind(), DisplayMessageKind::Automatic);
+        assert_eq!(message.explicit_text(), "");
+        assert_eq!(
+            message.automatic_prefix(),
+            "No player message.\n\nPeriodic check-in prompt."
+        );
+        history.push(message);
+
+        assert_eq!(
+            history.display_history_markdown(|kind| kind == DisplayMessageKind::Automatic, false),
+            ""
+        );
+        assert_eq!(
+            history.display_history_markdown(|kind| kind == DisplayMessageKind::Automatic, true),
+            "**Automatic prompt:**\n\n*No player message.*\n\n*Periodic check-in prompt.*"
         );
     }
 

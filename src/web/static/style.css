@@ -287,6 +287,24 @@ button:disabled {
   max-width: 92%;
 }
 
+.notification[data-kind="automatic"] {
+  align-self: flex-start;
+  border: 1px dashed var(--df-border);
+  border-radius: var(--df-radius-panel);
+  color: var(--df-text-muted);
+  max-width: 92%;
+  padding: 0.5rem 0.75rem;
+}
+
+.notification[data-kind="automatic"] .notification-header {
+  color: var(--df-text-muted);
+}
+
+.notification[data-kind="automatic"] .plaintext-body {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
+  font-size: 0.8rem;
+}
+
 .notification-toolbar {
   align-items: center;
   display: flex;
@@ -507,6 +525,10 @@ button:disabled {
   .notification[data-kind="companion"] {
     max-width: 98%;
   }
+
+  .notification[data-kind="automatic"] {
+    max-width: 98%;
+  }
 }
 
 @media (forced-colors: active) {
@@ -516,6 +538,7 @@ button:disabled {
 
   .notification[data-kind="companion"],
   .notification[data-kind="warning"],
+  .notification[data-kind="automatic"],
   .notification-automatic {
     border-color: CanvasText;
   }
@@ -526,7 +549,7 @@ button:disabled {
     --df-border: var(--df-text);
   }
 
-  .notification:is([data-kind="user"], [data-kind="companion"]) {
+  .notification:is([data-kind="user"], [data-kind="companion"], [data-kind="automatic"]) {
     border-width: 2px;
   }
 }
@@ -535,7 +558,8 @@ button:disabled {
 body:has(#show-status:not(:checked)) [data-kind="status"],
 body:has(#show-diagnostic:not(:checked)) [data-kind="diagnostic"],
 body:has(#show-tracing:not(:checked)) [data-kind="tracing"],
-body:has(#show-automatic:not(:checked)) .notification-automatic {
+body:has(#show-automatic:not(:checked)) .notification-automatic,
+body:has(#show-automatic:not(:checked)) [data-kind="automatic"] {
   display: none;
 }
 

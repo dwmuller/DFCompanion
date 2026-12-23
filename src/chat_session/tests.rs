@@ -684,6 +684,49 @@ fn automatic_texts(effects: &[ChatEffect]) -> Vec<(u64, String, String)> {
         .collect()
 }
 
+fn automatic_prompt_cards(effects: &[ChatEffect]) -> Vec<DisplayMessage> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            ChatEffect::Notify(message) if message.kind() == DisplayMessageKind::Automatic => {
+                Some(message.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn should_announce_a_fully_automatic_prompt_when_its_turn_starts() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new();
+    let effects = session.periodic_check_due(&ctx, checkin(2));
+    let (_, prompt, ..) = started_turn(&effects).unwrap();
+
+    let cards = automatic_prompt_cards(&effects);
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].kind(), DisplayMessageKind::Automatic);
+    assert_eq!(cards[0].explicit_text(), "");
+    assert_eq!(cards[0].automatic_prefix(), prompt.content());
+    assert!(!cards[0].beep());
+    assert_eq!(cards[0].input_state(), None);
+}
+
+#[test]
+fn should_not_announce_a_separate_automatic_prompt_with_a_user_request() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new();
+    session.set_paused(&ctx, true);
+    session.user_request(&ctx, "question".to_owned(), Some(NotificationId(7)));
+    session.urgent_announcement(&ctx, 42);
+    let effects = session.set_paused(&ctx, false);
+
+    assert!(automatic_prompt_cards(&effects).is_empty());
+    assert_eq!(automatic_texts(&effects).len(), 1);
+}
+
 #[test]
 fn should_attach_prefix_and_suffix_to_a_single_user_request_notification() {
     let now = Instant::now();

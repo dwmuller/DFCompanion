@@ -998,10 +998,18 @@ fn should_replay_restored_player_messages_and_answers_before_the_status_message(
         .expect("restore status message");
     assert_eq!(restore_status + 1, backlog.len());
     assert_eq!(
-        backlog[restore_status - 4].1.automatic_prefix(),
+        backlog[restore_status - 5].1.automatic_prefix(),
         "Player messages:\n\n"
     );
-    let summary = backlog[restore_status - 4..]
+    assert_eq!(
+        backlog[restore_status - 3].1.kind(),
+        DisplayMessageKind::Automatic
+    );
+    assert_eq!(
+        backlog[restore_status - 3].1.automatic_prefix(),
+        "Periodic prompt only"
+    );
+    let summary = backlog[restore_status - 5..]
         .iter()
         .map(|(_, message)| {
             (
@@ -1017,6 +1025,7 @@ fn should_replay_restored_player_messages_and_answers_before_the_status_message(
         vec![
             (DisplayMessageKind::User, "Where is the metalworks?", false, None),
             (DisplayMessageKind::Companion, "North of the trade depot.", false, None),
+            (DisplayMessageKind::Automatic, "", false, None),
             (DisplayMessageKind::User, "What happened?", false, None),
             (DisplayMessageKind::Companion, "It was quiet.", false, None),
             (
@@ -2241,6 +2250,21 @@ async fn urgent_announcements_trigger_an_immediate_turn_then_pause_automatic_tur
     let quiet = tokio::time::timeout(Duration::from_secs(90), notifications.recv()).await;
     assert!(quiet.is_err(), "unexpected notification: {quiet:?}");
     assert_eq!(app.pending_report_count(), 1);
+    let messages = app.history.subscribe_from(None).backlog;
+    let automatic = messages
+        .iter()
+        .position(|(_, message)| message.kind() == DisplayMessageKind::Automatic)
+        .expect("automatic prompt card");
+    assert!(messages[automatic]
+        .1
+        .automatic_prefix()
+        .contains("through ID 42"));
+    assert_eq!(messages[automatic].1.explicit_text(), "");
+    let warning = messages
+        .iter()
+        .position(|(_, message)| message.kind() == DisplayMessageKind::Warning)
+        .expect("failure warning");
+    assert!(automatic < warning);
     worker.abort();
 }
 

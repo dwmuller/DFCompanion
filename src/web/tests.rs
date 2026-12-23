@@ -2791,6 +2791,41 @@ async fn should_include_italicized_automatic_text_in_copied_conversation_when_en
 }
 
 #[tokio::test]
+async fn should_include_italicized_automatic_prompt_cards_only_when_enabled() {
+    let app = crate::app::tests::new_for_test();
+    app.notifier().notify(DisplayMessage::automatic_prompt(
+        "No player message.\n\nCheck in.",
+    ));
+    app.notifier()
+        .notify(DisplayMessage::new(DisplayMessageKind::Companion, "Answer"));
+
+    let mut expected = Vec::new();
+    for uri in ["/conversation.md", "/conversation.md?automatic=true"] {
+        let response = router(app.clone())
+            .oneshot(
+                Request::builder()
+                    .uri(uri)
+                    .header(header::HOST, HTTP_HOST)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        expected.push(String::from_utf8(body.to_vec()).unwrap());
+    }
+    assert_eq!(
+        expected,
+        vec![
+            "**Companion:**\n\nAnswer".to_owned(),
+            "**Automatic prompt:**\n\n*No player message.*\n\n*Check in.*\n\n**Companion:**\n\nAnswer"
+                .to_owned(),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn should_include_tracing_in_copied_notifications_when_tracing_is_enabled() {
     let app = crate::app::tests::new_for_test();
     app.notifier().notify(DisplayMessage::new(

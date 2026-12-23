@@ -14,7 +14,7 @@ use crate::{
     ai_providers::Provider,
     app::ChatState,
     game_state::{LifecycleState, LifecycleStatus},
-    notifications::{DisplayMessage, InputState, NOTIFICATION_HISTORY_LIMIT},
+    notifications::{DisplayMessage, DisplayMessageKind, InputState, NOTIFICATION_HISTORY_LIMIT},
     settings::Theme,
 };
 
@@ -844,17 +844,28 @@ fn render_notification_with_swap(
     rollback_eligible: bool,
     oob: bool,
 ) -> Result<String, RenderError> {
+    let is_automatic = message.kind() == DisplayMessageKind::Automatic;
     let is_markdown = message.kind().is_markdown();
     let explicit_text = message.explicit_text();
-    let body = if is_markdown {
+    let body = if is_automatic {
+        message.automatic_prefix().trim().to_owned()
+    } else if is_markdown {
         markdown_to_safe_html(explicit_text)
     } else {
         explicit_text.to_owned()
     };
-    let automatic_prefix = message.automatic_prefix().trim();
-    let automatic_prefix = (!automatic_prefix.is_empty()).then_some(automatic_prefix);
-    let automatic_suffix = message.automatic_suffix().trim();
-    let automatic_suffix = (!automatic_suffix.is_empty()).then_some(automatic_suffix);
+    let automatic_prefix = if is_automatic {
+        None
+    } else {
+        let trimmed = message.automatic_prefix().trim();
+        (!trimmed.is_empty()).then_some(trimmed)
+    };
+    let automatic_suffix = if is_automatic {
+        None
+    } else {
+        let trimmed = message.automatic_suffix().trim();
+        (!trimmed.is_empty()).then_some(trimmed)
+    };
     Ok(NotificationTemplate {
         id,
         kind: message.kind().key(),
@@ -1392,6 +1403,27 @@ mod test {
         assert!(rendered.contains("question"));
         assert!(rendered.contains("data-input-state=\"pending\""));
         assert!(rendered.contains("rollback-form"));
+    }
+
+    #[test]
+    fn automatic_prompt_cards_render_as_plaintext_cards_with_a_visible_header() {
+        let rendered = render_notification(
+            5,
+            &DisplayMessage::automatic_prompt("\nNo player message. This is an automatic turn.\n"),
+            false,
+        )
+        .expect("automatic prompt card should render");
+
+        assert!(rendered
+            .starts_with("<div id=\"notif-5\" class=\"notification\" data-kind=\"automatic\">"));
+        assert!(
+            rendered.contains("<strong class=\"notification-header\">Automatic prompt:</strong>")
+        );
+        assert!(rendered.contains(
+            "<div class=\"plaintext-body\">No player message. This is an automatic turn.</div>"
+        ));
+        assert!(!rendered.contains("notification-automatic-text"));
+        assert!(!rendered.contains("rollback-form"));
     }
 
     #[test]

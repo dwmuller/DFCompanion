@@ -193,6 +193,7 @@ pub(super) async fn activity(
         ![
             "user",
             "companion",
+            "automatic",
             "status",
             "warning",
             "diagnostic",
@@ -289,7 +290,11 @@ pub(super) async fn activity(
     let rows = ordered
         .iter()
         .map(|(id, message)| {
-            let text = message.explicit_text();
+            let text = if message.kind() == DisplayMessageKind::Automatic {
+                message.automatic_prefix()
+            } else {
+                message.explicit_text()
+            };
             Ok(json!({
                 "id": id, "kind": message.kind().key(),
                 "content": text_page(text, text.len(), false, query.text_offset, query.text_chars)?,

@@ -460,24 +460,32 @@ impl History {
         &self.0.messages
     }
 
-    /// Up to `limit` most recent messages whose explicit text is non-empty,
-    /// oldest first, shaped as display messages for conversation replay.
-    pub(crate) fn recent_explicit_messages(&self, limit: usize) -> Vec<DisplayMessage> {
+    /// Up to `limit` most recent messages with content, oldest first, shaped
+    /// for conversation replay. Fully automatic prompts become normally-hidden
+    /// automatic prompt cards.
+    pub(crate) fn recent_display_messages(&self, limit: usize) -> Vec<DisplayMessage> {
         let mut messages = self
             .0
             .messages
             .iter()
             .rev()
-            .filter(|message| !message.explicit_text().is_empty())
+            .filter(|message| !message.content.is_empty())
             .take(limit)
             .map(|message| {
                 let kind = match message.role {
+                    ChatRole::User if message.explicit_text().is_empty() => {
+                        DisplayMessageKind::Automatic
+                    }
                     ChatRole::User => DisplayMessageKind::User,
                     ChatRole::Assistant => DisplayMessageKind::Companion,
                 };
-                DisplayMessage::new(kind, message.content.clone())
-                    .with_automatic_prefix_len(message.automatic_prefix_len)
-                    .with_automatic_suffix_len(message.automatic_suffix_len)
+                if kind == DisplayMessageKind::Automatic {
+                    DisplayMessage::automatic_prompt(message.content.clone())
+                } else {
+                    DisplayMessage::new(kind, message.content.clone())
+                        .with_automatic_prefix_len(message.automatic_prefix_len)
+                        .with_automatic_suffix_len(message.automatic_suffix_len)
+                }
             })
             .collect::<Vec<_>>();
         messages.reverse();
@@ -861,6 +869,14 @@ pub struct Prompt {
 }
 
 impl Prompt {
+    pub(crate) fn content(&self) -> &str {
+        &self.content
+    }
+
+    pub(crate) fn explicit_text(&self) -> &str {
+        &self.content[self.automatic_prefix_len..self.content.len() - self.automatic_suffix_len]
+    }
+
     pub(crate) fn automatic_prefix(&self) -> &str {
         &self.content[..self.automatic_prefix_len]
     }

@@ -1336,7 +1336,7 @@ fn test_message(
 }
 
 #[test]
-fn should_list_explicit_messages_oldest_first_and_skip_fully_automatic_ones() {
+fn should_list_messages_oldest_first_including_fully_automatic_prompts() {
     let automatic_only = "Periodic prompt only";
     let history = History::from_summary_and_recent(
         String::new(),
@@ -1350,26 +1350,57 @@ fn should_list_explicit_messages_oldest_first_and_skip_fully_automatic_ones() {
         ],
     );
 
-    let explicit = history
-        .recent_explicit_messages(10)
+    let messages = history
+        .recent_display_messages(10)
         .into_iter()
-        .map(|message| (message.kind(), message.explicit_text().to_owned()))
+        .map(|message| {
+            (
+                message.kind(),
+                message.explicit_text().to_owned(),
+                message.automatic_prefix().to_owned(),
+            )
+        })
         .collect::<Vec<_>>();
 
     assert_eq!(
-        explicit,
+        messages,
         vec![
-            (DisplayMessageKind::User, "first".to_owned()),
-            (DisplayMessageKind::Companion, "answer one".to_owned()),
-            (DisplayMessageKind::Companion, "answer two".to_owned()),
-            (DisplayMessageKind::User, "second".to_owned()),
-            (DisplayMessageKind::Companion, "answer three".to_owned()),
+            (
+                DisplayMessageKind::User,
+                "first".to_owned(),
+                "Player messages:\n\n".to_owned()
+            ),
+            (
+                DisplayMessageKind::Companion,
+                "answer one".to_owned(),
+                String::new()
+            ),
+            (
+                DisplayMessageKind::Automatic,
+                String::new(),
+                automatic_only.to_owned()
+            ),
+            (
+                DisplayMessageKind::Companion,
+                "answer two".to_owned(),
+                String::new()
+            ),
+            (
+                DisplayMessageKind::User,
+                "second".to_owned(),
+                "Player messages:\n\n".to_owned()
+            ),
+            (
+                DisplayMessageKind::Companion,
+                "answer three".to_owned(),
+                String::new()
+            ),
         ]
     );
 }
 
 #[test]
-fn should_cap_explicit_messages_to_the_most_recent_oldest_first() {
+fn should_cap_replayed_messages_to_the_most_recent_oldest_first() {
     let history = History::from_summary_and_recent(
         String::new(),
         vec![
@@ -1381,7 +1412,7 @@ fn should_cap_explicit_messages_to_the_most_recent_oldest_first() {
     );
 
     let explicit = history
-        .recent_explicit_messages(2)
+        .recent_display_messages(2)
         .into_iter()
         .map(|message| (message.kind(), message.explicit_text().to_owned()))
         .collect::<Vec<_>>();
@@ -1407,7 +1438,7 @@ fn should_retain_automatic_lengths_when_replaying_explicit_messages() {
         )],
     );
 
-    let messages = history.recent_explicit_messages(10);
+    let messages = history.recent_display_messages(10);
     let message = &messages[0];
     assert_eq!(message.kind(), DisplayMessageKind::User);
     assert_eq!(message.explicit_text(), "question");

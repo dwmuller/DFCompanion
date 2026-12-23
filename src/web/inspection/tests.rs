@@ -64,6 +64,19 @@ async fn should_return_only_explicit_text_for_inspected_messages() {
 }
 
 #[tokio::test]
+async fn should_return_automatic_prompt_text_for_automatic_cards() {
+    let app = crate::app::tests::new_for_test();
+    app.notifier()
+        .notify(DisplayMessage::automatic_prompt("No player message."));
+    let (_, value) = get(app.clone(), "/api/inspect/activity?kinds=automatic").await;
+    assert_eq!(value["messages"][0]["kind"], "automatic");
+    assert_eq!(
+        value["messages"][0]["content"]["text"],
+        "No player message."
+    );
+}
+
+#[tokio::test]
 async fn should_reject_browser_inspection_and_mutating_queries() {
     let app = crate::app::tests::new_for_test();
     let browser = router(app.clone())

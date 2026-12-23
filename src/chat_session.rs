@@ -1081,7 +1081,12 @@ impl ChatSession {
         };
         let turn_id = self.next_turn_id;
         self.next_turn_id += 1;
-        self.attach_automatic_text(&prompt, effects);
+        let attached_to_request = self.attach_automatic_text(&prompt, effects);
+        if !attached_to_request && prompt.explicit_text().is_empty() {
+            effects.push(ChatEffect::Notify(DisplayMessage::automatic_prompt(
+                prompt.content().to_owned(),
+            )));
+        }
         if let Some(through) = prompt.through {
             effects.push(ChatEffect::TransitionInputs {
                 through,
@@ -1116,7 +1121,8 @@ impl ChatSession {
     /// notifications that frame it: the prefix on the first included user
     /// request and the suffix on the last. Clears automatic text from
     /// previously targeted requests that this prompt no longer includes.
-    fn attach_automatic_text(&mut self, prompt: &Prompt, effects: &mut Vec<ChatEffect>) {
+    /// Returns whether any user-request notification was targeted.
+    fn attach_automatic_text(&mut self, prompt: &Prompt, effects: &mut Vec<ChatEffect>) -> bool {
         let user_ids: Vec<NotificationId> = self
             .queue
             .iter()
@@ -1156,7 +1162,9 @@ impl ChatSession {
                 automatic_suffix,
             });
         }
+        let targeted = !new_ids.is_empty();
         self.automatic_prompt_targets = new_ids;
+        targeted
     }
 
     /// Starts a compaction job that reports back with

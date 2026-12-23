@@ -432,10 +432,16 @@ When the automatic prompt text filter is on, a user request card shows its
 automatic prefix and/or suffix as labeled monospace blocks visually recessed
 around the explicit text. The blocks remain in the notification DOM while
 hidden, so live updates do not need to re-render differently per client.
-The Markdown copy request passes the current filters, including the automatic
-text option, to the service, which retains textual type labels and groups
-consecutive messages by kind independently of the browser presentation.
-Automatic text paragraphs are italicized in the copied Markdown.
+Fully automatic prompts—turns with no explicit text—also appear as left-aligned
+dashed cards labeled `Automatic prompt`, hidden by the same off-by-default
+filter. They are added when the prompt is built, so they show all attempted
+automatic turns in sequence, including runs whose answer is suppressed. When the
+filter is off they are hidden from the conversation and omitted from Markdown
+copy. The Markdown copy request passes the current filters, including the
+automatic text option, to the service, which retains textual type labels and
+groups consecutive messages by kind independently of the browser presentation.
+Automatic text paragraphs—including fully automatic prompt cards—are italicized
+in the copied Markdown.
 
 The chat editor retains a visually hidden Message label. Its keyboard hint sits
 in the upper-right frame legend and describes the textarea, including after
@@ -691,8 +697,11 @@ attached to the included user-request notifications: the prefix on the first
 request and the suffix on the last, or both on the same request when there is
 one. Batched requests remain separate cards in the UI. Rebuilding a failed
 prompt replaces the attached text and clears any notification no longer in the
-prompt; a successfully committed turn keeps its automatic text. Orientation and
-automatic-only turns do not attach automatic text to notifications in this pass.
+prompt; a successfully committed turn keeps its automatic text. Prompts with no
+explicit text (automatic-only turns, including startup orientation and periodic
+check-ins) instead create an `Automatic prompt` card, normally hidden behind the
+same automatic prompt text view option. The card is created as soon as the
+prompt is built and is not attached to any user request notification.
 The mandatory guidance applies regardless of the selected Persona instructions:
 game entities should be identified by player-visible names and locations, with
 internal numeric IDs only as clearly labeled secondary references.
@@ -844,14 +853,16 @@ settings file. API keys are stored separately in the operating system credential
 vault. The active conversation history is in memory, with a durable copy in the
 fortress save. The notification transcript is process-local and is reset
 when a different fortress activation begins. After a fortress's saved chat state
-is restored, the up to 50 most recent messages with non-empty explicit
-text are replayed into the transcript as ordinary `User`/`Companion` display
-messages before the restore status line. Replayed player messages retain their
-automatic prefix and suffix lengths, so the automatic prompt text view option
-can reveal them. Replayed messages are display-only: no
-beep, no input state, and no rollback eligibility. Status, diagnostic, tracing
-and other application messages are never replayed, and compacted turns exist
-only inside the rolling summary so only retained history messages can be shown.
+is restored, the up to 50 most recent messages with content are replayed into the
+transcript before the restore status line. Explicit user messages and companion
+answers become ordinary `User`/`Companion` display messages; fully automatic
+saved user prompts become normally-hidden `Automatic prompt` cards. Replayed
+player messages retain their automatic prefix and suffix lengths, so the
+automatic prompt text view option can reveal them and any automatic prompt cards.
+Replayed messages are display-only: no beep, no input state, and no rollback
+eligibility. Status, diagnostic, tracing and other application messages are
+never replayed, and compacted turns exist only inside the rolling summary so only
+retained history messages can be shown.
 Its browser reset handler listens only on the notification stream element and
 checks the event target: native form-reset events from management editors or
 rollback controls must not be interpreted as server transcript resets.
@@ -897,8 +908,8 @@ builds that used `hidden_prefix_len` and `hidden_suffix_len` are read through
 serde aliases and rewritten with the current names on save. Assistant messages
 are always fully explicit. Mixed turns where automatic context follows player
 text use a nonzero suffix; a prompt with no explicit text is fully automatic and
-skipped on replay. Offsets are validated against the content length and UTF-8
-boundaries.
+is replayed as a normally-hidden `Automatic prompt` card. Offsets are validated
+against the content length and UTF-8 boundaries.
 Version-1 history snapshots migrate to version 2 with an empty
 notebook. Snapshots saved by earlier versions also carry a `site_id`, which is
 ignored on load and not written again; the site data slot itself already binds
@@ -960,9 +971,10 @@ events until loading succeeds or confirms no saved state exists. Site and
 generation checks reject stale completions. Invalid or unavailable data produces
 a visible warning; AI processing stays gated and loading is retried while the
 same fortress is loaded, preventing an unread snapshot from being overwritten.
-On a successful restore of existing state, the latest player-visible messages
-are replayed into the conversation pane ahead of the restore status line; a
-newly initialized fortress save replays nothing. Restored history is
+On a successful restore of existing state, the latest conversation messages,
+including normally-hidden automatic prompt cards, are replayed into the
+conversation pane ahead of the restore status line; a newly initialized fortress
+save replays nothing. Restored history is
 conversation data, not system text; its
 saved and current game dates are inserted once in the next prompt so the model
 knows the context may be stale.

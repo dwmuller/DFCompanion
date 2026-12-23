@@ -1,6 +1,6 @@
 <div id="notif-{{ id }}" class="notification" data-kind="{{ kind }}"{% if oob %} hx-swap-oob="true"{% endif %}>
   <div class="notification-toolbar">
-    {% if markdown || kind == "command" %}
+    {% if markdown || kind == "command" || kind == "automatic" %}
     <strong class="notification-header">{{ label }}:</strong>
     {% else %}
     <strong class="notification-header notification-marker" title="{{ label }}">

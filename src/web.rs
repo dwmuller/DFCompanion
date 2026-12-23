@@ -1893,6 +1893,7 @@ struct NotificationFilters {
 impl NotificationFilters {
     fn includes(&self, kind: DisplayMessageKind) -> bool {
         match kind {
+            DisplayMessageKind::Automatic => self.automatic,
             DisplayMessageKind::Status => self.status,
             DisplayMessageKind::Diagnostic => self.diagnostic,
             DisplayMessageKind::Tracing => self.tracing,
