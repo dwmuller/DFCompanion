@@ -974,7 +974,6 @@ impl CompanionApp {
             next_note_id: self.next_note_id.lock().unwrap().load(Ordering::Relaxed),
         }
     }
-
     /// Updates the session and carries out the effects it returns.
     ///
     /// Effects are carried out while the session is locked, so that those of
@@ -1411,7 +1410,7 @@ impl CompanionApp {
         if self.has_active_configuration()
             && self.lifecycle.borrow().state == LifecycleState::MapLoaded
         {
-            debug!("Queuing automatic fortress orientation after chat restore");
+            debug!("Queuing automatic fortress orientation");
             // The orientation prompt is not shown to the player, so it has no
             // notification.
             self.dispatch(|session, context| {

@@ -856,11 +856,15 @@ Its browser reset handler listens only on the notification stream element and
 checks the event target: native form-reset events from management editors or
 rollback controls must not be interpreted as server transcript resets.
 
-Startup orientation requires a brief greeting and a current-observation summary,
-including when durable chat history was restored. It is an explicit exception
-to the automatic-turn silence protocol. A startup `NO_COMMENT` response is
-rejected before history is updated; the existing failed-turn flow retains the
-orientation for an explicit retry instead of displaying or saving the signal.
+Startup orientation requires a brief greeting and a current-observation summary.
+It is an explicit exception to the automatic-turn silence protocol. A startup
+`NO_COMMENT` response is rejected before history is updated; the existing
+failed-turn flow retains the orientation for an explicit retry instead of
+displaying or saving the signal. Loading a saved conversation does not trigger
+startup orientation, because the replayed history is already visible; the next
+player or automatic turn includes the one-time restoration note instead. A
+fresh fortress with no saved conversation still starts with orientation, and
+explicitly selecting a model can still request it.
 
 Durable companion chat state is stored in DFHack persistent site data, so it
 travels with the Dwarf Fortress save for that fortress. A versioned Lua table

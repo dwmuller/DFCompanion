@@ -828,6 +828,7 @@ impl CompanionApp {
         }
 
         let mut initial_urgent_cursor = None;
+        let mut restored_saved_chat = false;
         let result = match result {
             Ok(None) => {
                 tracing::info!(
@@ -889,6 +890,7 @@ impl CompanionApp {
                             .unwrap()
                             .store(state.next_note_id, Ordering::Relaxed);
                         if !saved.newly_initialized {
+                            restored_saved_chat = true;
                             for message in replay {
                                 self.notifier.notify(message);
                             }
@@ -925,7 +927,11 @@ impl CompanionApp {
             return false;
         }
         self.deliver_pending_knowledge();
-        self.perform_orient();
+        // Restored history is already visible, so continue without an
+        // immediate orientation turn. Only a fresh fortress needs a greeting.
+        if !restored_saved_chat {
+            self.perform_orient();
+        }
         *self.signal_cursor.lock().unwrap() = Some(SignalCursor {
             session_id: session_id.to_owned(),
             last_read: initial_urgent_cursor,

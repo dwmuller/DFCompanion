@@ -1145,7 +1145,7 @@ fn should_replay_at_most_fifty_restored_messages() {
 }
 
 #[tokio::test]
-async fn should_send_restored_orientation_when_resuming_a_paused_companion() {
+async fn should_continue_restored_chat_without_startup_orientation() {
     use axum::{routing::post, Json, Router};
     use tokio::{net::TcpListener, sync::mpsc};
 
@@ -1205,7 +1205,7 @@ async fn should_send_restored_orientation_when_resuming_a_paused_companion() {
         })),
         true
     ));
-    assert_eq!(app.pending_user_message_count(), 1);
+    assert_eq!(app.pending_user_message_count(), 0);
     assert!(
         tokio::time::timeout(std::time::Duration::from_millis(100), received.recv())
             .await
@@ -1213,17 +1213,64 @@ async fn should_send_restored_orientation_when_resuming_a_paused_companion() {
     );
 
     app.set_paused(false);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_millis(100), received.recv())
+            .await
+            .is_err()
+    );
+
+    app.dispatch(|session, context| session.user_request(context, "Continue.".to_owned(), None));
     // Note that body is a JSON string representation of the message received.
     let body = tokio::time::timeout(std::time::Duration::from_secs(5), received.recv())
         .await
-        .expect("orientation should be sent after resuming")
+        .expect("user request should be sent")
         .unwrap()
         .to_string();
-    assert!(body.contains(&ORIENT_MESSAGE.to_string().replace("\n", "\\n")));
+    assert!(!body.contains(&ORIENT_MESSAGE.to_string().replace("\n", "\\n")));
+    assert!(body.contains("Continue."));
     assert!(body.contains("Preserved history."));
     assert!(body.contains("250-01-01:600"));
     assert!(body.contains("250-02-03:400"));
     server.abort();
+}
+
+#[test]
+fn should_queue_startup_orientation_when_fortress_has_no_saved_chat() {
+    let app = crate::app::tests::new_for_test();
+    let configuration = app
+        .ai
+        .configurations
+        .create(
+            "Test",
+            genai::adapter::AdapterKind::OpenAI,
+            "test-model",
+            "http://localhost/",
+            "Test Persona.",
+        )
+        .unwrap();
+    app.ai
+        .configurations
+        .set_active(Some(&configuration.id))
+        .unwrap();
+    app.set_paused(true);
+    app.update_lifecycle(true, true, Some("Bridgedmine".into()), Some("a".into()));
+    app.lifecycle_generation.store(1, Ordering::Relaxed);
+    let state = PersistedChatState::default()
+        .to_snapshot_json("250-01-01:0")
+        .unwrap();
+
+    assert!(app.finish_chat_restore(
+        1,
+        "a",
+        Ok(Some(LoadedChatState {
+            state,
+            current_game_date: "250-01-01:0".into(),
+            newly_initialized: true,
+        })),
+        true
+    ));
+
+    assert_eq!(app.pending_user_message_count(), 1);
 }
 
 #[test]
