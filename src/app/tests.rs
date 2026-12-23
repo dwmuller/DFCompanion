@@ -1,6 +1,8 @@
+use super::worker::INTERACTIVE_BURST_LIMIT;
 use super::*;
 use crate::notifications::{HistoryEvent, NotificationId};
 use tokio::sync::broadcast;
+use tokio::time::Instant;
 
 #[test]
 fn should_format_nested_tool_results_as_yaml() {
