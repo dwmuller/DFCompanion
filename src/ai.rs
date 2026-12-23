@@ -303,14 +303,17 @@ pub struct ChatHistorySnapshot {
 ///
 /// Snapshots written before automatic text lengths were introduced omit both
 /// fields; they load as zero, which treats the whole stored text as explicit.
+/// Earlier builds wrote the equivalent fields as `hidden_prefix_len` and
+/// `hidden_suffix_len`; those names are accepted on load and rewritten as the
+/// current names on save.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChatHistoryMessage {
     role: ChatRole,
     content: String,
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[serde(alias = "hidden_prefix_len", default, skip_serializing_if = "is_zero")]
     automatic_prefix_len: usize,
-    #[serde(default, skip_serializing_if = "is_zero")]
+    #[serde(alias = "hidden_suffix_len", default, skip_serializing_if = "is_zero")]
     automatic_suffix_len: usize,
 }
 

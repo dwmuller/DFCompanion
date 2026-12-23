@@ -888,8 +888,9 @@ next note ID. Each saved message may carry `automatic_prefix_len` and
 `automatic_suffix_len`, the byte lengths within `content` that were added by
 DFCompanion rather than typed by the player or written for the player; both
 default to zero and are omitted when zero, so snapshots written before these
-fields existed load as fully explicit without migration. The earlier
-`automatic_prefix_len` and `automatic_suffix_len` keys are not read. Assistant messages
+fields existed load as fully explicit without migration. Snapshots written by
+builds that used `hidden_prefix_len` and `hidden_suffix_len` are read through
+serde aliases and rewritten with the current names on save. Assistant messages
 are always fully explicit. Mixed turns where automatic context follows player
 text use a nonzero suffix; a prompt with no explicit text is fully automatic and
 skipped on replay. Offsets are validated against the content length and UTF-8

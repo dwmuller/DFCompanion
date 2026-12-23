@@ -1254,6 +1254,32 @@ fn should_load_messages_without_automatic_lengths_as_fully_explicit() {
 }
 
 #[test]
+fn should_load_legacy_hidden_length_fields_and_rewrite_them() {
+    let json = r#"{
+        "version": 2,
+        "game_date": "250-01-01:0",
+        "summary": "",
+        "messages": [{
+            "role": "user",
+            "content": "Player messages:\n\nquestion\n\nContext",
+            "hidden_prefix_len": 18,
+            "hidden_suffix_len": 9
+        }]
+    }"#;
+
+    let (restored, _) = History::from_snapshot_json(json).unwrap();
+
+    let message = &restored.messages()[0];
+    assert_eq!(message.automatic_prefix_len, 18);
+    assert_eq!(message.automatic_suffix_len, 9);
+    assert_eq!(message.explicit_text(), "question");
+    let resaved = restored.to_snapshot_json("250-01-01:0").unwrap();
+    assert!(resaved.contains(r#""automatic_prefix_len":18"#));
+    assert!(resaved.contains(r#""automatic_suffix_len":9"#));
+    assert!(!resaved.contains("hidden_"));
+}
+
+#[test]
 fn should_reject_snapshot_when_automatic_lengths_exceed_content() {
     let json = json!({
         "version": CHAT_HISTORY_SNAPSHOT_VERSION,
