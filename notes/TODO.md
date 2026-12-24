@@ -63,7 +63,8 @@ Items that are primarily about the mechanics of AI interactions.
   - Current categories are 'urgent' and 'mundane'.
   - Possibly add separate tools for battle reports.
   - See https://dwarffortresswiki.org/index.php/Announcements.txt
-
+  - Possibly flag "urgent" announcements based on presence of "interruptive flags":
+    - ``local f = df.global.d_init.announcements.flags[r.type]; if f.pause or f.recenter or f.box or f.alert then ...``
 - Add deterministic synthetic/captured-tool replay with a small memory/correction
   rubric. Missing replay coverage is not a model failure; preserved fortress
   saves can supplement rather than block this work.
