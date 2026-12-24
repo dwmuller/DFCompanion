@@ -48,8 +48,6 @@ prepare underlying infrastructure.
 ## AI interaction
 
 Items that are primarily about the mechanics of AI interactions.
-- Orientation prompts and reconnection notes are not needed or wanted when
-  connecting to a fortress that has a chat history already.
 - More than one orientation prompt should never be enqueued.
 - In each prompt, include these very brief indicators:
   - Game ticks since last prompt. (Determine last-prompt time from loaded saves if possible.)

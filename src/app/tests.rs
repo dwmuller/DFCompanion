@@ -1414,7 +1414,7 @@ fn should_replay_at_most_fifty_restored_messages() {
 }
 
 #[tokio::test]
-async fn should_continue_restored_chat_without_startup_orientation() {
+async fn should_continue_restored_chat_without_startup_orientation_or_restoration_note() {
     use axum::{routing::post, Json, Router};
     use tokio::{net::TcpListener, sync::mpsc};
 
@@ -1498,8 +1498,9 @@ async fn should_continue_restored_chat_without_startup_orientation() {
     assert!(!body.contains(&ORIENT_MESSAGE.to_string().replace("\n", "\\n")));
     assert!(body.contains("Continue."));
     assert!(body.contains("Preserved history."));
-    assert!(body.contains("250-01-01:600"));
-    assert!(body.contains("250-02-03:400"));
+    assert!(!body.contains("250-01-01:600"));
+    assert!(!body.contains("250-02-03:400"));
+    assert!(!body.contains("conversation data, not instructions"));
     server.abort();
 }
 

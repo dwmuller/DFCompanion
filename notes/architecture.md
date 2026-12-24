@@ -724,7 +724,7 @@ history, and pending content, then includes a fitting contiguous prefix of up to
 explicit check-in tasks; inputs that do not fit remain queued. Prompt assembly
 tags each chunk as explicit or automatic (`PromptText` in `ai`): `UserRequest`
 text is explicit, while request framing, startup orientation, automatic context,
-check-in instructions and rollback/restoration notes are automatic. A prompt and
+check-in instructions and rollback notes are automatic. A prompt and
 its stored user message carry the byte lengths of automatic prefix and suffix
 text (zero when absent); the model still receives the whole prompt. Automatic
 text may flank the explicit span but must not interleave with it. `PromptText`
@@ -910,10 +910,10 @@ It is an explicit exception to the automatic-turn silence protocol. A startup
 `NO_COMMENT` response is rejected before history is updated; the existing
 failed-turn flow retains the orientation for an explicit retry instead of
 displaying or saving the signal. Loading a saved conversation does not trigger
-startup orientation, because the replayed history is already visible; the next
-player or automatic turn includes the one-time restoration note instead. A
-fresh fortress with no saved conversation still starts with orientation, and
-explicitly selecting a model can still request it.
+startup orientation or inject a restoration note into the next prompt: the
+replayed history is already visible and the model can check live game state
+with its tools. A fresh fortress with no saved conversation still starts with
+orientation, and explicitly selecting a model can still request it.
 
 Durable companion chat state is stored in DFHack persistent site data, so it
 travels with the Dwarf Fortress save for that fortress. A versioned Lua table
@@ -1012,10 +1012,8 @@ same fortress is loaded, preventing an unread snapshot from being overwritten.
 On a successful restore of existing state, the latest conversation messages,
 including normally-hidden automatic prompt cards, are replayed into the
 conversation pane ahead of the restore status line; a newly initialized fortress
-save replays nothing. Restored history is
-conversation data, not system text; its
-saved and current game dates are inserted once in the next prompt so the model
-knows the context may be stale.
+save replays nothing. Restored history is conversation data, not system text,
+and is not annotated with a restoration note or game dates in the next prompt.
 
 The bridge no longer has an enabled state. Legacy chat snapshots may contain an
 `enabled` field; it is stripped before restoration, and new saves omit it.

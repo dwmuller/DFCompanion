@@ -1468,12 +1468,7 @@ fn should_restore_history_without_migrating_diaries_and_persist_player_clearing(
     .unwrap()])
     .unwrap();
     session
-        .restore_chat_state(
-            History::default(),
-            legacy,
-            "250-01-01:0".to_owned(),
-            "250-01-02:0".to_owned(),
-        )
+        .restore_chat_state(History::default(), legacy)
         .unwrap();
     assert_eq!(session.notes().find("n5").unwrap().text(), "old diary");
     assert!(session
@@ -1834,26 +1829,21 @@ fn a_rollback_note_is_sent_once_on_the_next_turn() {
 }
 
 #[test]
-fn a_restoration_note_is_sent_once_on_the_next_turn() {
+fn restored_history_does_not_add_a_restoration_note_to_the_next_turn() {
     let now = Instant::now();
     let mut session = ChatSession::new();
     session
         .restore_chat_state(
             History::with_test_summary("Durable strategy.", &History::default()),
             Notes::default(),
-            "250-01-01:0".to_owned(),
-            "250-02-03:400".to_owned(),
         )
         .unwrap();
 
     let effects = session.user_request(&context(now), "one".to_owned(), Some(NotificationId(1)));
-    let (turn_id, prompt, history, _) = started_turn(&effects).unwrap();
-    assert!(prompt.included_restoration_note);
-    session.turn_finished(&context(now), turn_id, answer(&history, &prompt, "a"));
-
-    let effects = session.user_request(&context(now), "two".to_owned(), Some(NotificationId(2)));
     let (_, prompt, _, _) = started_turn(&effects).unwrap();
-    assert!(!prompt.included_restoration_note);
+    assert!(!prompt.content().contains("restored"));
+    assert!(!prompt.content().contains("250-01-01:0"));
+    assert!(!prompt.content().contains("Note:"));
 }
 
 #[test]
@@ -2048,12 +2038,7 @@ fn a_turn_compacts_when_its_snapshot_exceeds_the_byte_limit() {
 
     let mut session = ChatSession::new();
     session
-        .restore_chat_state(
-            history,
-            Notes::default(),
-            "250-01-01:0".to_owned(),
-            "250-01-01:1".to_owned(),
-        )
+        .restore_chat_state(history, Notes::default())
         .unwrap();
     session.restore_announcement_progress(Some(5), None);
     let effects = session.user_request(&context, large_text.to_owned(), Some(NotificationId(2)));
@@ -2171,8 +2156,7 @@ fn a_successful_compaction_should_allow_two_growing_turns_before_soft_compaction
             .map(|i| format!("item{i} "))
             .collect::<String>();
         let candidate = History::with_test_summary(&summary, &before);
-        let first_prompt =
-            build_prompt(&candidate, &first_queue, &configuration, false, None).unwrap();
+        let first_prompt = build_prompt(&candidate, &first_queue, &configuration, false).unwrap();
         let after_first = crate::ai::history_after_turn(&candidate, &first_prompt, "answer");
         let hard_limit_reached = history_exceeds_hard_limit(&after_first, &configuration);
         if should_compact(&after_first, &configuration) && !hard_limit_reached {
@@ -2234,8 +2218,6 @@ fn hard_limit_should_override_cooldown_even_without_older_messages() {
                 &History::default(),
             ),
             Notes::default(),
-            "250-01-01:0".to_owned(),
-            "250-01-02:0".to_owned(),
         )
         .unwrap();
 

@@ -876,12 +876,7 @@ impl CompanionApp {
                             .unwrap_or_else(|| self.ai.knowledge.versions());
                         versions.and_then(|versions| {
                             if !saved.newly_initialized {
-                                session.restore_chat_state(
-                                    state.history,
-                                    state.notes,
-                                    saved_game_date.clone(),
-                                    saved.current_game_date.clone(),
-                                )?;
+                                session.restore_chat_state(state.history, state.notes)?;
                             }
                             session.restore_announcement_progress(newest_urgent, newest_mundane);
                             session.set_knowledge_versions(versions);

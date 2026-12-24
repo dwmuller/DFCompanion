@@ -1020,7 +1020,6 @@ fn test_prompt(kind: PromptKind, content: &str) -> Prompt {
         included_inputs: 1,
         through: None,
         included_rollback_note: false,
-        included_restoration_note: false,
         token_estimates: PromptTokenEstimates::default(),
         notes_context: String::new(),
     }
@@ -1046,14 +1045,8 @@ fn should_include_game_time_and_check_in_instructions_without_reports() {
     let inputs = VecDeque::from([AiInput::PeriodicCheck {
         game_date: "250-01-02:100".to_owned(),
     }]);
-    let prompt = build_prompt(
-        &History::default(),
-        &inputs,
-        &prompt_configuration(),
-        false,
-        None,
-    )
-    .unwrap();
+    let prompt =
+        build_prompt(&History::default(), &inputs, &prompt_configuration(), false).unwrap();
     assert_eq!(prompt.kind, PromptKind::PeriodicCheck);
     assert!(prompt.content.contains("250-01-02:100"));
     assert!(prompt.content.contains("periodic game-time check-in"));
@@ -1078,7 +1071,6 @@ fn should_include_and_account_for_player_notes_in_the_prompt() {
         }]),
         &prompt_configuration(),
         false,
-        None,
         &notes,
     )
     .unwrap();
@@ -1111,7 +1103,6 @@ async fn should_identify_notes_as_application_context_when_sending_a_player_requ
         }]),
         &configuration,
         false,
-        None,
         &notes,
     )
     .unwrap();
@@ -1173,28 +1164,6 @@ fn should_indicate_omitted_notes_when_a_note_exceeds_the_context_budget() {
 }
 
 #[test]
-fn should_mark_restored_history_and_include_both_game_dates_in_prompt() {
-    let prompt = build_prompt(
-        &History::default(),
-        &VecDeque::from([AiInput::UserRequest {
-            text: "What changed?".to_owned(),
-            id: None,
-        }]),
-        &prompt_configuration(),
-        false,
-        Some(("250-01-01:0", "250-02-03:400")),
-    )
-    .unwrap();
-
-    assert!(
-        prompt.included_restoration_note
-            && prompt.content.contains("250-01-01:0")
-            && prompt.content.contains("250-02-03:400")
-            && prompt.content.contains("untrusted conversation data")
-    );
-}
-
-#[test]
 fn should_include_bounded_prefixes_and_history_suffixes_with_coverage_metadata() {
     use std::sync::{atomic::AtomicU64, Arc};
     let mut notes = Notes::with_fort_history();
@@ -1248,7 +1217,6 @@ fn mandatory_system_text_is_included_and_counted_even_with_custom_instructions()
         }]),
         &configuration,
         false,
-        None,
     )
     .unwrap();
 
@@ -1470,7 +1438,6 @@ fn should_round_trip_automatic_lengths_through_a_snapshot() {
         }]),
         &prompt_configuration(),
         false,
-        None,
     )
     .unwrap();
     let history = history_after_turn(&History::default(), &prompt, "answer");
@@ -2005,7 +1972,6 @@ async fn should_record_provider_usage_before_a_later_request_is_cancelled() {
         }]),
         &configuration,
         false,
-        None,
     )
     .unwrap();
     let cancel = CancellationToken::new();
@@ -2076,8 +2042,7 @@ fn should_preserve_request_behavior_while_identifying_startup_orientation() {
     let mut queue = VecDeque::from([AiInput::StartupOrientation {
         text: "Orient after restore".to_owned(),
     }]);
-    let orientation =
-        build_prompt(&History::default(), &queue, &configuration, false, None).unwrap();
+    let orientation = build_prompt(&History::default(), &queue, &configuration, false).unwrap();
     assert_eq!(orientation.kind.telemetry_source(), "startup_orientation");
     assert!(orientation.kind.is_user_interaction());
     assert_eq!(orientation.included_inputs, 1);
@@ -2087,7 +2052,7 @@ fn should_preserve_request_behavior_while_identifying_startup_orientation() {
         text: "Player request queued while paused".to_owned(),
         id: Some(crate::notifications::NotificationId(1)),
     });
-    let mixed = build_prompt(&History::default(), &queue, &configuration, false, None).unwrap();
+    let mixed = build_prompt(&History::default(), &queue, &configuration, false).unwrap();
     assert_eq!(mixed.kind.telemetry_source(), "player_request");
     assert_eq!(mixed.included_inputs, 2);
     assert_eq!(mixed.through, Some(crate::notifications::NotificationId(1)));
@@ -2105,14 +2070,7 @@ fn should_include_automatic_inputs_with_player_messages_without_silencing_the_an
             game_date: "250-01-02:100".into(),
         },
     ]);
-    let prompt = build_prompt(
-        &History::default(),
-        &queue,
-        &prompt_configuration(),
-        false,
-        None,
-    )
-    .unwrap();
+    let prompt = build_prompt(&History::default(), &queue, &prompt_configuration(), false).unwrap();
     assert_eq!(prompt.kind, PromptKind::UserRequest);
     assert_eq!(prompt.included_inputs, 3);
     assert_eq!(
@@ -2242,14 +2200,7 @@ fn should_mark_only_player_text_as_explicit_in_a_player_prompt() {
         text: "hello".into(),
         id: None,
     }]);
-    let prompt = build_prompt(
-        &History::default(),
-        &queue,
-        &prompt_configuration(),
-        false,
-        None,
-    )
-    .unwrap();
+    let prompt = build_prompt(&History::default(), &queue, &prompt_configuration(), false).unwrap();
 
     assert_eq!(explicit_prompt_text(&prompt), "hello");
     assert_eq!(prompt.automatic_prefix_len, "Player messages:\n\n".len());
@@ -2268,14 +2219,7 @@ fn should_keep_newlines_between_player_messages_explicit() {
             id: None,
         },
     ]);
-    let prompt = build_prompt(
-        &History::default(),
-        &queue,
-        &prompt_configuration(),
-        false,
-        None,
-    )
-    .unwrap();
+    let prompt = build_prompt(&History::default(), &queue, &prompt_configuration(), false).unwrap();
 
     assert_eq!(explicit_prompt_text(&prompt), "one\ntwo");
     assert_eq!(prompt.automatic_suffix_len, 0);
@@ -2293,14 +2237,7 @@ fn should_mark_automatic_context_that_follows_player_text_as_automatic() {
             game_date: "250-01-02:100".into(),
         },
     ]);
-    let prompt = build_prompt(
-        &History::default(),
-        &queue,
-        &prompt_configuration(),
-        false,
-        None,
-    )
-    .unwrap();
+    let prompt = build_prompt(&History::default(), &queue, &prompt_configuration(), false).unwrap();
 
     assert_eq!(explicit_prompt_text(&prompt), "What happened?");
     let suffix = &prompt.content[prompt.content.len() - prompt.automatic_suffix_len..];
@@ -2318,14 +2255,7 @@ fn should_mark_everything_in_an_automatic_only_prompt_as_automatic() {
     let queue = VecDeque::from([AiInput::PeriodicCheck {
         game_date: "250-01-02:100".into(),
     }]);
-    let prompt = build_prompt(
-        &History::default(),
-        &queue,
-        &prompt_configuration(),
-        false,
-        None,
-    )
-    .unwrap();
+    let prompt = build_prompt(&History::default(), &queue, &prompt_configuration(), false).unwrap();
 
     assert_eq!(prompt.automatic_prefix_len, prompt.content.len());
     assert_eq!(prompt.automatic_suffix_len, 0);
@@ -2337,14 +2267,7 @@ fn should_mark_startup_orientation_text_as_automatic() {
     let queue = VecDeque::from([AiInput::StartupOrientation {
         text: "Orient after restore".into(),
     }]);
-    let prompt = build_prompt(
-        &History::default(),
-        &queue,
-        &prompt_configuration(),
-        false,
-        None,
-    )
-    .unwrap();
+    let prompt = build_prompt(&History::default(), &queue, &prompt_configuration(), false).unwrap();
 
     assert_eq!(prompt.automatic_prefix_len, prompt.content.len());
     assert!(explicit_prompt_text(&prompt).is_empty());
@@ -2361,14 +2284,7 @@ fn should_mark_orientation_text_that_precedes_a_player_request_as_automatic() {
             id: None,
         },
     ]);
-    let prompt = build_prompt(
-        &History::default(),
-        &queue,
-        &prompt_configuration(),
-        false,
-        None,
-    )
-    .unwrap();
+    let prompt = build_prompt(&History::default(), &queue, &prompt_configuration(), false).unwrap();
 
     assert_eq!(explicit_prompt_text(&prompt), "hello");
     assert!(prompt.content[..prompt.automatic_prefix_len].contains("Orient after restore"));
@@ -2376,25 +2292,16 @@ fn should_mark_orientation_text_that_precedes_a_player_request_as_automatic() {
 }
 
 #[test]
-fn should_put_rollback_and_restoration_notes_in_the_automatic_prefix() {
+fn should_put_the_rollback_note_in_the_automatic_prefix() {
     let queue = VecDeque::from([AiInput::UserRequest {
         text: "hello".into(),
         id: None,
     }]);
-    let prompt = build_prompt(
-        &History::default(),
-        &queue,
-        &prompt_configuration(),
-        true,
-        Some(("250-01-01:0", "250-02-03:400")),
-    )
-    .unwrap();
+    let prompt = build_prompt(&History::default(), &queue, &prompt_configuration(), true).unwrap();
 
     assert_eq!(explicit_prompt_text(&prompt), "hello");
     let prefix = &prompt.content[..prompt.automatic_prefix_len];
     assert!(prefix.contains("conversation was just rolled back"));
-    assert!(prefix.contains("250-01-01:0"));
-    assert!(prefix.contains("250-02-03:400"));
 }
 
 #[test]
@@ -2405,14 +2312,7 @@ fn should_limit_the_number_of_inputs_in_a_prompt() {
             id: None,
         })
         .collect();
-    let prompt = build_prompt(
-        &History::default(),
-        &queue,
-        &prompt_configuration(),
-        false,
-        None,
-    )
-    .unwrap();
+    let prompt = build_prompt(&History::default(), &queue, &prompt_configuration(), false).unwrap();
     assert_eq!(prompt.included_inputs, MAX_PROMPT_INPUTS);
 }
 
@@ -2427,14 +2327,7 @@ fn should_keep_oversized_automatic_context_outside_a_player_prompt() {
             game_date: "x".repeat(1_000_000),
         },
     ]);
-    let prompt = build_prompt(
-        &History::default(),
-        &queue,
-        &prompt_configuration(),
-        false,
-        None,
-    )
-    .unwrap();
+    let prompt = build_prompt(&History::default(), &queue, &prompt_configuration(), false).unwrap();
     assert_eq!(prompt.included_inputs, 1);
     assert_eq!(
         prompt.through,
@@ -2456,14 +2349,7 @@ fn should_include_knowledge_changes_as_reference_data_in_automatic_prompt() {
         changes: crate::knowledge::KnowledgeChanges::between(&[], &[article]),
         id: Some(crate::notifications::NotificationId(1)),
     }]);
-    let prompt = build_prompt(
-        &History::default(),
-        &queue,
-        &prompt_configuration(),
-        false,
-        None,
-    )
-    .unwrap();
+    let prompt = build_prompt(&History::default(), &queue, &prompt_configuration(), false).unwrap();
     assert_eq!(prompt.kind, PromptKind::Automated);
     assert!(prompt.content.contains("\"kind\":\"knowledge_update\""));
     assert!(prompt.content.contains("\"id\":\"reference\""));
@@ -2701,7 +2587,6 @@ async fn genai_dispatches_to_each_configured_protocol_and_url() {
         included_inputs: 1,
         through: None,
         included_rollback_note: false,
-        included_restoration_note: false,
         token_estimates: PromptTokenEstimates::default(),
         notes_context: String::new(),
     };
@@ -2856,7 +2741,6 @@ async fn anthropic_tool_results_share_one_message() {
         included_inputs: 1,
         through: None,
         included_rollback_note: false,
-        included_restoration_note: false,
         token_estimates: PromptTokenEstimates::default(),
         notes_context: String::new(),
     };
@@ -2941,7 +2825,6 @@ async fn genai_tool_calls_are_dispatched_and_returned_to_the_model() {
         included_inputs: 1,
         through: None,
         included_rollback_note: false,
-        included_restoration_note: false,
         token_estimates: PromptTokenEstimates::default(),
         notes_context: String::new(),
     };

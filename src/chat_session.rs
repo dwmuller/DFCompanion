@@ -216,9 +216,6 @@ pub(crate) struct ChatSession {
     /// Whether the next turn should carry the "the conversation was rolled
     /// back" note. Cleared once a turn that included it succeeds.
     rolled_back_note_due: bool,
-    /// The saved and current game dates for the one-time note after durable
-    /// history is restored.
-    restoration_note_dates: Option<(String, String)>,
     next_turn_id: u64,
     next_compaction_id: u64,
     periodic_enabled: bool,
@@ -258,7 +255,6 @@ impl ChatSession {
             paused: false,
             budget_paused: false,
             rolled_back_note_due: false,
-            restoration_note_dates: None,
             next_turn_id: 0,
             next_compaction_id: 0,
             periodic_enabled: false,
@@ -311,8 +307,7 @@ impl ChatSession {
         self.announcement_progress_unpersisted = false;
     }
 
-    /// Installs validated chat state for the current site and makes the next
-    /// prompt explain the possible gap between the saved and live game dates.
+    /// Installs validated chat state for the current site.
     ///
     /// Returns an error without replacing the state if the required fortress
     /// history note cannot be ensured.
@@ -320,13 +315,10 @@ impl ChatSession {
         &mut self,
         history: History,
         mut notes: Notes,
-        saved_game_date: String,
-        current_game_date: String,
     ) -> Result<(), String> {
         notes.ensure_fort_history()?;
         self.history = history;
         self.notes = notes;
-        self.restoration_note_dates = Some((saved_game_date, current_game_date));
         self.automatic_prompt_targets.clear();
         Ok(())
     }
@@ -1136,9 +1128,6 @@ impl ChatSession {
             &self.queue,
             &configuration,
             self.rolled_back_note_due,
-            self.restoration_note_dates
-                .as_ref()
-                .map(|(saved, current)| (saved.as_str(), current.as_str())),
             &self.notes,
         ) else {
             return;
@@ -1411,9 +1400,6 @@ impl ChatSession {
                 }
                 if prompt.included_rollback_note {
                     self.rolled_back_note_due = false;
-                }
-                if prompt.included_restoration_note {
-                    self.restoration_note_dates = None;
                 }
                 if exploration_limited {
                     effects.push(ChatEffect::Notify(DisplayMessage::new(
