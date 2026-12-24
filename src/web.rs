@@ -571,7 +571,10 @@ async fn save_global_settings(
         worker
             .ai
             .configurations
-            .set_global_selections(model_id, Some(&form.persona_id))
+            .set_global_selections(crate::ai_config::GlobalSelections {
+                active_model: model_id,
+                default_persona: Some(&form.persona_id),
+            })
             .map_err(GlobalSettingsSaveError::Selections)?;
         worker
             .settings

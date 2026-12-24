@@ -133,6 +133,33 @@ fn failure(error: String) -> Response {
     reply(StatusCode::SERVICE_UNAVAILABLE, json!({"error": error}))
 }
 
+/// Pages one retained tool-evidence part; a malformed payload is a service failure, while an
+/// out-of-range text offset remains a bad request.
+fn evidence_content(
+    event: &Value,
+    part: &str,
+    offset: usize,
+    length: usize,
+) -> Result<Value, (StatusCode, String)> {
+    let malformed = |field: &str| {
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("Retained tool evidence is missing its {part} {field}."),
+        )
+    };
+    let content = &event[part];
+    let text = content["text"].as_str().ok_or_else(|| malformed("text"))?;
+    let original_bytes = content["original_bytes"]
+        .as_u64()
+        .and_then(|bytes| usize::try_from(bytes).ok())
+        .ok_or_else(|| malformed("size"))?;
+    let truncated = content["truncated"]
+        .as_bool()
+        .ok_or_else(|| malformed("truncation state"))?;
+    text_page(text, original_bytes, truncated, offset, length)
+        .map_err(|error| (StatusCode::BAD_REQUEST, error))
+}
+
 fn paged(envelope: Value, field: &str, rows: &[Value], offset: usize, limit: usize) -> Response {
     match page(envelope, field, rows, offset, limit) {
         Ok(value) => reply(StatusCode::OK, value),
@@ -220,6 +247,9 @@ pub(super) async fn activity(
         Ok(value) => value,
         Err(error) => return failure(error),
     };
+    let Some(operations) = inspection["operations"].as_array() else {
+        return failure("Retained inspection operations are malformed.".to_owned());
+    };
     let lifecycle = app.lifecycle();
     let mut envelope = json!({
         "instance_id": app.inspection.instance_id,
@@ -251,7 +281,7 @@ pub(super) async fn activity(
             else if query.epoch.is_some_and(|epoch| epoch != snapshot.epoch) { Some("notification_epoch_changed") }
             else if snapshot.reset { Some("history_trimmed") } else { None },
         "inspection": {
-            "retained_operations": inspection["operations"].as_array().unwrap().len(),
+            "retained_operations": operations.len(),
             "evicted_operations": inspection["evicted_operations"],
             "tool_evidence_enabled": inspection["tool_evidence_enabled"],
         },
@@ -261,9 +291,7 @@ pub(super) async fn activity(
         ],
     });
     if query.view == ActivityView::Operations {
-        let rows: Vec<_> = inspection["operations"]
-            .as_array()
-            .unwrap()
+        let rows: Vec<_> = operations
             .iter()
             .map(summary)
             .filter(|op| {
@@ -312,7 +340,9 @@ pub(super) async fn activity(
     envelope["skipped_matching_messages"] = json!(rows.len());
     match page(envelope, "messages", &rows, query.offset, query.limit) {
         Ok(mut value) => {
-            let messages = value["messages"].as_array_mut().unwrap();
+            let Some(messages) = value["messages"].as_array_mut() else {
+                return failure("Paged inspection messages are malformed.".to_owned());
+            };
             if !forward {
                 messages.reverse();
             }
@@ -368,7 +398,9 @@ pub(super) async fn operation(
                 "operation": summary(&operation),
                 "limitations": ["Dropped events and capture-time truncation cannot be recovered by paging."],
             });
-            let events = operation["events"].as_array().unwrap();
+            let Some(events) = operation["events"].as_array() else {
+                return failure("Retained operation events are malformed.".to_owned());
+            };
             let rows = match query.view {
                 OperationView::Timeline => timeline(&operation, query.request),
                 OperationView::Summary => {
@@ -405,21 +437,19 @@ pub(super) async fn operation(
                             json!({"error":"No retained tool evidence at that event index."}),
                         );
                     };
-                    let content = &event[&query.part];
-                    let text = content["text"].as_str().unwrap();
-                    match text_page(
-                        text,
-                        content["original_bytes"].as_u64().unwrap() as usize,
-                        content["truncated"].as_bool().unwrap(),
+                    let content = match evidence_content(
+                        event,
+                        &query.part,
                         query.text_offset,
                         query.text_chars,
                     ) {
-                        Ok(content) => vec![json!({"event_index":index,"request":event["request"],
-                            "tool":event["tool"], "part":query.part, "content":content})],
-                        Err(error) => {
-                            return reply(StatusCode::BAD_REQUEST, json!({"error":error}))
+                        Ok(content) => content,
+                        Err((status, error)) => {
+                            return reply(status, json!({"error": error}));
                         }
-                    }
+                    };
+                    vec![json!({"event_index":index,"request":event["request"],
+                        "tool":event["tool"], "part":query.part, "content":content})]
                 }
             };
             paged(envelope, "items", &rows, query.offset, query.limit)

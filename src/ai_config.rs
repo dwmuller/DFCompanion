@@ -292,6 +292,14 @@ where
     }
 }
 
+/// Global selections to save together; named fields keep the model profile and Persona IDs
+/// from being swapped at the call site. `None` clears the selection.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct GlobalSelections<'a> {
+    pub active_model: Option<&'a str>,
+    pub default_persona: Option<&'a str>,
+}
+
 /// Persisted local provider, profile, Persona, and global-selection metadata; contains no keys.
 #[derive(Clone, Debug, Deserialize, Serialize, Default)]
 #[serde(deny_unknown_fields)]
@@ -736,19 +744,17 @@ impl ConfigurationRepository {
 
     /// Saves the global active model and default Persona together; validation or
     /// persistence failure leaves both unchanged.
-    pub fn set_global_selections(
-        &self,
-        active_model_id: Option<&str>,
-        persona_id: Option<&str>,
-    ) -> Result<(), String> {
+    pub fn set_global_selections(&self, selections: GlobalSelections<'_>) -> Result<(), String> {
         let mut current = self.write()?;
-        let selected_persona = persona_id.filter(|id| *id != DEFAULT_PERSONA_ID);
+        let selected_persona = selections
+            .default_persona
+            .filter(|id| *id != DEFAULT_PERSONA_ID);
         if selected_persona
             .is_some_and(|id| !current.personas.iter().any(|persona| persona.id == id))
         {
             return Err("Persona was not found. Choose another Persona.".to_owned());
         }
-        if active_model_id.is_some_and(|id| {
+        if selections.active_model.is_some_and(|id| {
             !current
                 .configurations
                 .iter()
@@ -757,7 +763,7 @@ impl ConfigurationRepository {
             return Err("AI configuration was not found. Choose another model profile.".to_owned());
         }
         let mut next = current.clone();
-        next.active_id = active_model_id.map(str::to_owned);
+        next.active_id = selections.active_model.map(str::to_owned);
         next.active_persona_id = selected_persona.map(str::to_owned);
         self.persist(&next)?;
         *current = next;
