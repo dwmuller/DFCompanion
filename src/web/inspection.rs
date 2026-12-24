@@ -140,7 +140,7 @@ enum EvidenceError {
     Range(String),
 }
 
-impl EvidenceError {
+impl IntoResponse for EvidenceError {
     fn into_response(self) -> Response {
         match self {
             Self::Malformed(error) => failure(error),

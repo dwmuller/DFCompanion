@@ -314,11 +314,14 @@ fn should_report_malformed_retained_evidence_as_a_service_failure() {
         error.into_response().status(),
         StatusCode::SERVICE_UNAVAILABLE
     );
+}
 
-    let oversized = json!({
+#[test]
+fn should_report_an_out_of_range_evidence_offset_as_a_bad_request() {
+    let evidence = json!({
         "arguments": {"text": "abc", "original_bytes": 3, "truncated": false},
     });
-    let error = evidence_content(&oversized, "arguments", 99, 10).unwrap_err();
+    let error = evidence_content(&evidence, "arguments", 99, 10).unwrap_err();
     assert_eq!(error.into_response().status(), StatusCode::BAD_REQUEST);
 }
 
@@ -339,8 +342,8 @@ async fn should_reject_an_out_of_range_evidence_text_offset() {
         "/api/inspect/operations/1?instance_id={}",
         app.inspection.instance_id
     );
-    let (_, timeline) = get(app.clone(), &uri).await;
-    let index = timeline["items"][0]["evidence_event_index"]
+    let (_, timeline_rows) = get(app.clone(), &uri).await;
+    let index = timeline_rows["items"][0]["evidence_event_index"]
         .as_u64()
         .unwrap();
     let (status, value) = get(

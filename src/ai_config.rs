@@ -296,8 +296,8 @@ where
 /// from being swapped at the call site. `None` clears the selection.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct GlobalSelections<'a> {
-    pub active_model: Option<&'a str>,
-    pub default_persona: Option<&'a str>,
+    pub(crate) active_model: Option<&'a str>,
+    pub(crate) default_persona: Option<&'a str>,
 }
 
 /// Persisted local provider, profile, Persona, and global-selection metadata; contains no keys.
