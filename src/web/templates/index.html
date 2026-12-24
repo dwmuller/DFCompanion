@@ -55,8 +55,21 @@
           <div id="chat-state" role="status" aria-live="polite">
             {% include "chat-state-content.html" %}
           </div>
-          <div id="lifecycle-state" role="status" aria-live="polite">
-            {% include "lifecycle-state-content.html" %}
+          <div class="estimated-cost">
+            <div id="estimated-cost" class="estimated-cost-values" role="status" aria-live="polite" aria-describedby="estimated-cost-help">
+              {% include "estimated-cost-content.html" %}
+            </div>
+            <span class="model-help">
+              <button class="model-help-button" type="button" popovertarget="estimated-cost-help" aria-label="Help: estimated AI cost">?</button>
+              <span id="estimated-cost-help" class="model-help-popover" popover role="region" aria-label="Estimated AI cost help" tabindex="-1" autofocus>
+                {% include "estimated-cost-help-content.html" %}
+              </span>
+            </span>
+          </div>
+          <div class="chat-heading-status">
+            <div id="lifecycle-state" role="status" aria-live="polite">
+              {% include "lifecycle-state-content.html" %}
+            </div>
           </div>
         </div>
         <fieldset class="composer-frame">

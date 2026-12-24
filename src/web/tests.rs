@@ -143,6 +143,123 @@ async fn should_share_chat_focus_preference_between_page_requests() {
 }
 
 #[tokio::test]
+async fn should_share_currency_symbol_across_cost_display_and_price_fields() {
+    let app = crate::app::tests::new_for_test();
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/settings/currency-symbol")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header("HX-Request", "true")
+                .body(Body::from("currency_symbol=%E2%82%AC"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let body = std::str::from_utf8(&body).unwrap();
+    assert!(body.contains("Saved."));
+    assert!(body.contains("€0.0000"));
+    assert_eq!(app.settings.currency_symbol().unwrap(), "€");
+
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .uri("/")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let index = scraper::Html::parse_document(std::str::from_utf8(&body).unwrap());
+    let selected = index
+        .select(&scraper::Selector::parse("#currency-symbol option[selected]").unwrap())
+        .next()
+        .unwrap();
+    assert_eq!(selected.value().attr("value"), Some("€"));
+    assert!(std::str::from_utf8(&body).unwrap().contains("€0.0000"));
+}
+
+#[tokio::test]
+async fn should_render_model_price_fields_with_the_saved_currency_symbol() {
+    let app = crate::app::tests::new_for_test();
+    app.ai
+        .configurations
+        .create(
+            "Priced",
+            genai::adapter::AdapterKind::OpenAI,
+            "gpt-test",
+            "https://api.openai.com/v1/",
+            "Use the provided evidence.",
+        )
+        .unwrap();
+    app.settings.set_currency_symbol("£").unwrap();
+
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .uri("/ai-configurations")
+                .header(header::HOST, HTTP_HOST)
+                .header("HX-Request", "true")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let document = scraper::Html::parse_fragment(std::str::from_utf8(&body).unwrap());
+    let symbols = document
+        .select(&scraper::Selector::parse("[data-currency-symbol]").unwrap())
+        .map(|element| element.text().collect::<String>())
+        .collect::<Vec<_>>();
+    assert!(!symbols.is_empty());
+    assert!(symbols.iter().all(|symbol| symbol == "£"), "{symbols:?}");
+}
+
+#[tokio::test]
+async fn should_reject_currency_symbol_changes_from_other_origins_and_read_only_mode() {
+    let response = router(crate::app::tests::new_for_test())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/settings/currency-symbol")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, "http://example.org")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("currency_symbol=%E2%82%AC"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
+    let app = crate::app::tests::new_for_test_with_mode(true);
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/settings/currency-symbol")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header("HX-Request", "true")
+                .body(Body::from("currency_symbol=%E2%82%AC"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(app.settings.currency_symbol().unwrap(), "$");
+}
+
+#[tokio::test]
 async fn should_share_saved_theme_across_all_pages() {
     let app = crate::app::tests::new_for_test();
     for theme in ["light", "dark", "light"] {
@@ -1886,6 +2003,7 @@ fn list_items_mark_the_active_configuration_in_selectors() {
             context_window_tokens: crate::ai_config::DEFAULT_CONTEXT_WINDOW_TOKENS,
             max_output_tokens: crate::ai_config::DEFAULT_MAX_OUTPUT_TOKENS,
             reasoning_mode: crate::ai_config::ReasoningMode::Default,
+            pricing: crate::ai_config::ModelPricing::default(),
         },
         AiConfiguration {
             id: "test-id-2".to_owned(),
@@ -1897,6 +2015,7 @@ fn list_items_mark_the_active_configuration_in_selectors() {
             context_window_tokens: crate::ai_config::DEFAULT_CONTEXT_WINDOW_TOKENS,
             max_output_tokens: crate::ai_config::DEFAULT_MAX_OUTPUT_TOKENS,
             reasoning_mode: crate::ai_config::ReasoningMode::Default,
+            pricing: crate::ai_config::ModelPricing::default(),
         },
     ]
     .into_iter()

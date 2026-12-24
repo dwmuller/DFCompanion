@@ -1,0 +1,3 @@
+<span class="estimated-cost-help-line">Estimated from provider-reported token usage and manually entered prices, not provider billing.</span>
+{% if estimated_cost.incomplete %}<span class="estimated-cost-help-line">* Incomplete: {{ estimated_cost.incomplete_note }}.</span>{% endif %}
+{% if estimated_cost.has_last_turn %}<span class="estimated-cost-help-line">Last completed turn: {{ estimated_cost.last_turn_text }}</span>{% endif %}

@@ -43,6 +43,7 @@ pub(crate) fn create_model_for_account(
                 max_output_tokens: DEFAULT_MAX_OUTPUT_TOKENS,
             },
             reasoning_mode: ReasoningMode::Default,
+            pricing: ModelPricing::default(),
         },
     )
 }
@@ -348,6 +349,7 @@ fn configuration_crud_tracks_selection_and_rename() {
                 model_id: "claude-model",
                 token_budget: second.token_budget(),
                 reasoning_mode: second.reasoning_mode,
+                pricing: ModelPricing::default(),
             },
         )
         .unwrap();
@@ -403,6 +405,7 @@ fn persisted_configuration_metadata_never_contains_api_keys() {
                 model_id: "gpt-test",
                 token_budget: configuration.token_budget(),
                 reasoning_mode: configuration.reasoning_mode,
+                pricing: ModelPricing::default(),
             },
         )
         .unwrap();
@@ -446,6 +449,111 @@ fn should_supply_default_token_budgets_when_loading_older_configuration() {
             DEFAULT_MAX_OUTPUT_TOKENS,
             (DEFAULT_CONTEXT_WINDOW_TOKENS - DEFAULT_MAX_OUTPUT_TOKENS) as usize
         )
+    );
+}
+
+#[test]
+fn should_load_existing_model_profiles_without_pricing_fields() {
+    let path = std::env::temp_dir().join(format!(
+        "dfcompanion-config-no-pricing-{}.json",
+        new_configuration_id().unwrap()
+    ));
+    let stored = serde_json::json!({
+        "accounts": [{
+            "id": "account",
+            "name": "Primary",
+            "interaction_method": "OpenAI",
+            "url": "https://api.openai.com/v1/"
+        }],
+        "configurations": [{
+            "id": "profile",
+            "name": "Existing profile",
+            "account_id": "account",
+            "model_id": "test-model",
+            "context_window_tokens": DEFAULT_CONTEXT_WINDOW_TOKENS,
+            "max_output_tokens": DEFAULT_MAX_OUTPUT_TOKENS,
+            "reasoning_mode": "default"
+        }],
+        "active_id": "profile"
+    });
+    fs::write(&path, serde_json::to_vec(&stored).unwrap()).unwrap();
+
+    let repository = ConfigurationRepository::load(path.clone()).unwrap();
+    let active = repository.active().unwrap().unwrap();
+
+    assert_eq!(active.pricing, ModelPricing::default());
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn should_persist_optional_model_pricing_and_reload_it() {
+    let path = std::env::temp_dir().join(format!(
+        "dfcompanion-config-pricing-{}.json",
+        new_configuration_id().unwrap()
+    ));
+    let repository = ConfigurationRepository::load(path.clone()).unwrap();
+    let profile = create(&repository, "Priced");
+    let pricing = ModelPricing {
+        input_per_million: Some(3.0),
+        cached_input_per_million: Some(0.3),
+        output_per_million: Some(15.0),
+    };
+    repository
+        .update_model_settings(
+            &profile.id,
+            ModelSettingsInput {
+                name: "Priced",
+                model_id: "test-model",
+                token_budget: profile.token_budget(),
+                reasoning_mode: profile.reasoning_mode,
+                pricing,
+            },
+        )
+        .unwrap();
+
+    let persisted: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let reloaded = ConfigurationRepository::load(path.clone()).unwrap();
+    let active = reloaded.try_get(&profile.id).unwrap().unwrap();
+
+    assert_eq!(active.pricing, pricing);
+    assert_eq!(
+        persisted["configurations"][0]["pricing"]["input_per_million"],
+        3.0
+    );
+    assert_eq!(
+        persisted["configurations"][0]["pricing"]["cached_input_per_million"],
+        0.3
+    );
+    assert_eq!(
+        persisted["configurations"][0]["pricing"]["output_per_million"],
+        15.0
+    );
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn should_reject_negative_model_pricing() {
+    let repository = test_repository();
+    let profile = create(&repository, "Priced");
+    let result = repository.update_model_settings(
+        &profile.id,
+        ModelSettingsInput {
+            name: "Priced",
+            model_id: "test-model",
+            token_budget: profile.token_budget(),
+            reasoning_mode: profile.reasoning_mode,
+            pricing: ModelPricing {
+                input_per_million: Some(-0.1),
+                cached_input_per_million: None,
+                output_per_million: None,
+            },
+        },
+    );
+
+    assert!(result.unwrap_err().contains("nonnegative"));
+    assert_eq!(
+        repository.try_get(&profile.id).unwrap().unwrap().pricing,
+        ModelPricing::default()
     );
 }
 
@@ -1163,6 +1271,9 @@ fn should_save_model_changes_and_a_duplicate_in_one_management_batch() {
         panic!("wrong draft kind")
     };
     rows[0].model_id = "edited-model".to_owned();
+    rows[0].input_per_million = Some(3.0);
+    rows[0].cached_input_per_million = Some(0.3);
+    rows[0].output_per_million = Some(15.0);
     let mut duplicate = rows[0].clone();
     duplicate.id.clear();
     duplicate.name = "Duplicate".to_owned();
@@ -1171,9 +1282,24 @@ fn should_save_model_changes_and_a_duplicate_in_one_management_batch() {
         .apply_management(ManagementKind::Models, draft)
         .unwrap();
     let (models, active) = repository.list().unwrap();
+    let expected_pricing = ModelPricing {
+        input_per_million: Some(3.0),
+        cached_input_per_million: Some(0.3),
+        output_per_million: Some(15.0),
+    };
     assert_eq!(active.as_deref(), Some(profile.id.as_str()));
     assert_eq!(models.len(), 2);
     assert!(models.iter().all(|m| m.model_id == "edited-model"));
+    assert!(models.iter().all(|m| m.pricing == expected_pricing));
+    let snapshot = repository
+        .management_snapshot(ManagementKind::Models)
+        .unwrap();
+    let ManagementRows::Models(rows) = snapshot.rows else {
+        panic!("wrong snapshot kind")
+    };
+    assert!(rows.iter().all(|row| row.input_per_million == Some(3.0)
+        && row.cached_input_per_million == Some(0.3)
+        && row.output_per_million == Some(15.0)));
 }
 
 #[test]
@@ -1205,6 +1331,7 @@ fn should_preserve_changed_account_connection_when_saving_an_open_profile() {
                 model_id: &profile.model_id,
                 token_budget: profile.token_budget(),
                 reasoning_mode: profile.reasoning_mode,
+                pricing: ModelPricing::default(),
             },
         )
         .unwrap();
@@ -1514,6 +1641,7 @@ fn should_reject_token_budgets_when_output_consumes_too_much_context() {
                 max_output_tokens: 8_000,
             },
             reasoning_mode: ReasoningMode::Default,
+            pricing: ModelPricing::default(),
         },
     );
 

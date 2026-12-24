@@ -1,5 +1,6 @@
 pub mod ai;
 pub mod ai_config;
+mod ai_cost;
 pub mod ai_providers;
 pub mod ai_tools;
 pub mod app;

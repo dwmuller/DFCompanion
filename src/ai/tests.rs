@@ -23,8 +23,22 @@ async fn run_turn_with_key(
     prompt: &Prompt,
     cancel: &CancellationToken,
 ) -> Result<TurnOutput, TurnError> {
-    runtime
-        .run_turn_with_workspace(
+    run_turn_with_key_accounted(runtime, configuration, key, history, prompt, cancel)
+        .await
+        .0
+}
+
+async fn run_turn_with_key_accounted(
+    runtime: &AiRuntime,
+    configuration: &AiConfiguration,
+    key: &str,
+    history: &History,
+    prompt: &Prompt,
+    cancel: &CancellationToken,
+) -> (Result<TurnOutput, TurnError>, TurnCost) {
+    let mut cost = TurnCostAccumulator::new(configuration.pricing);
+    let result = runtime
+        .run_turn_with_workspace_and_cost(
             configuration,
             key,
             history,
@@ -32,8 +46,25 @@ async fn run_turn_with_key(
             cancel,
             None,
             AnnouncementCursors::default(),
+            &mut cost,
         )
-        .await
+        .await;
+    (result, cost.finish())
+}
+
+fn test_pricing() -> crate::ai_config::ModelPricing {
+    crate::ai_config::ModelPricing {
+        input_per_million: Some(10.0),
+        cached_input_per_million: Some(1.0),
+        output_per_million: Some(20.0),
+    }
+}
+
+fn assert_cost_close(actual: f64, expected: f64) {
+    assert!(
+        (actual - expected).abs() < 1e-12,
+        "expected {expected}, got {actual}"
+    );
 }
 
 #[derive(Clone, Default)]
@@ -379,6 +410,234 @@ async fn should_estimate_retained_tool_turns_when_provider_omits_usage() {
     .unwrap();
     server.abort();
     assert!(!result.exploration_limited);
+}
+
+#[tokio::test]
+async fn should_price_tool_round_and_final_answer_with_cached_input_in_one_turn() {
+    let runtime = make_test_runtime();
+    let mut tool_response = tool_budget_response();
+    tool_response["choices"][0]["message"]["tool_calls"]
+        .as_array_mut()
+        .unwrap()
+        .truncate(1);
+    tool_response["usage"] = json!({
+        "prompt_tokens": 1000,
+        "prompt_tokens_details": {"cached_tokens": 200},
+        "completion_tokens": 100
+    });
+    let mut final_response = summary_response("Answer with evidence.");
+    final_response["usage"] = json!({
+        "prompt_tokens": 2000,
+        "prompt_tokens_details": {"cached_tokens": 500},
+        "completion_tokens": 200
+    });
+    let (url, _, server) = start_mock_provider(vec![tool_response, final_response]).await;
+    let mut configuration = compaction_configuration(url);
+    configuration.pricing = test_pricing();
+
+    let (result, cost) = run_turn_with_key_accounted(
+        &runtime,
+        &configuration,
+        "secret",
+        &History::default(),
+        &test_prompt(PromptKind::UserRequest, "question"),
+        &CancellationToken::new(),
+    )
+    .await;
+    server.abort();
+
+    assert_eq!(result.unwrap().answer, "Answer with evidence.");
+    assert!(cost.priced);
+    assert!(!cost.unpriced);
+    assert!(!cost.incomplete_usage);
+    // First request: 800*10 + 200*1 + 100*20 = 10,200
+    // Second request: 1500*10 + 500*1 + 200*20 = 19,500
+    assert_cost_close(cost.amount, 0.0297);
+}
+
+#[tokio::test]
+async fn should_include_output_recovery_retry_in_turn_cost() {
+    let runtime = make_test_runtime();
+    let mut truncated = summary_response("Unfinished answer");
+    truncated["choices"][0]["finish_reason"] = json!("length");
+    truncated["usage"] = json!({"prompt_tokens": 100, "completion_tokens": 50});
+    let mut recovered = summary_response("Complete concise answer.");
+    recovered["usage"] = json!({"prompt_tokens": 10, "completion_tokens": 5});
+    let (url, _, server) = start_mock_provider(vec![truncated, recovered]).await;
+    let mut configuration = compaction_configuration(url);
+    configuration.pricing = test_pricing();
+
+    let (result, cost) = run_turn_with_key_accounted(
+        &runtime,
+        &configuration,
+        "secret",
+        &History::default(),
+        &test_prompt(PromptKind::UserRequest, "question"),
+        &CancellationToken::new(),
+    )
+    .await;
+    server.abort();
+
+    assert_eq!(result.unwrap().answer, "Complete concise answer.");
+    assert!(cost.priced);
+    assert!(!cost.incomplete_usage);
+    // (100*10 + 50*20) + (10*10 + 5*20) = 2000 + 200 units
+    assert_cost_close(cost.amount, 0.0022);
+}
+
+#[tokio::test]
+async fn should_mark_turn_cost_incomplete_when_provider_omits_usage() {
+    let runtime = make_test_runtime();
+    let mut response = summary_response("Answer without usage.");
+    response.as_object_mut().unwrap().remove("usage");
+    let (url, _, server) = start_mock_provider(vec![response]).await;
+    let mut configuration = compaction_configuration(url);
+    configuration.pricing = test_pricing();
+
+    let (result, cost) = run_turn_with_key_accounted(
+        &runtime,
+        &configuration,
+        "secret",
+        &History::default(),
+        &test_prompt(PromptKind::UserRequest, "question"),
+        &CancellationToken::new(),
+    )
+    .await;
+    server.abort();
+
+    assert_eq!(result.unwrap().answer, "Answer without usage.");
+    assert!(cost.priced);
+    assert!(cost.incomplete_usage);
+    assert!(cost.amount > 0.0);
+}
+
+#[tokio::test]
+async fn should_not_fabricate_cost_when_model_profile_has_no_pricing() {
+    let runtime = make_test_runtime();
+    let (url, _, server) = start_mock_provider(vec![summary_response("Answer.")]).await;
+    let configuration = compaction_configuration(url);
+
+    let (result, cost) = run_turn_with_key_accounted(
+        &runtime,
+        &configuration,
+        "secret",
+        &History::default(),
+        &test_prompt(PromptKind::UserRequest, "question"),
+        &CancellationToken::new(),
+    )
+    .await;
+    server.abort();
+
+    assert_eq!(result.unwrap().answer, "Answer.");
+    assert_eq!(cost.amount, 0.0);
+    assert!(!cost.priced);
+    assert!(cost.unpriced);
+}
+
+#[tokio::test]
+async fn should_account_for_partial_usage_when_a_turn_fails_after_a_response() {
+    let runtime = make_test_runtime();
+    let mut tool_response = tool_budget_response();
+    tool_response["choices"][0]["message"]["tool_calls"]
+        .as_array_mut()
+        .unwrap()
+        .truncate(1);
+    tool_response["usage"] = json!({"prompt_tokens": 1000, "completion_tokens": 100});
+    let (url, _, server) = start_status_provider(vec![
+        (StatusCode::OK, tool_response),
+        (
+            StatusCode::BAD_REQUEST,
+            json!({"error": {"message": "bad request"}}),
+        ),
+    ])
+    .await;
+    let mut configuration = compaction_configuration(url);
+    configuration.pricing = test_pricing();
+
+    let (result, cost) = run_turn_with_key_accounted(
+        &runtime,
+        &configuration,
+        "secret",
+        &History::default(),
+        &test_prompt(PromptKind::UserRequest, "question"),
+        &CancellationToken::new(),
+    )
+    .await;
+    server.abort();
+
+    assert!(matches!(result, Err(TurnError::Failed(_))));
+    assert!(cost.priced);
+    assert!(cost.incomplete_usage);
+    // First response alone is (1000*10 + 100*20)/1M = 0.012.
+    assert!(cost.amount > 0.012);
+}
+
+#[tokio::test]
+async fn should_include_failed_transient_attempt_when_request_is_retried() {
+    let runtime = make_test_runtime();
+    let mut response = summary_response("Recovered.");
+    response["usage"] = json!({"prompt_tokens": 10, "completion_tokens": 5});
+    let (url, _, server) = start_status_provider(vec![
+        (
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({"error": {"message": "try later"}}),
+        ),
+        (StatusCode::OK, response),
+    ])
+    .await;
+    let mut configuration = compaction_configuration(url);
+    configuration.pricing = test_pricing();
+    let mut prompt = test_prompt(PromptKind::UserRequest, "question");
+    prompt.token_estimates.total_tokens = 1_000;
+
+    let (result, cost) = run_turn_with_key_accounted(
+        &runtime,
+        &configuration,
+        "secret",
+        &History::default(),
+        &prompt,
+        &CancellationToken::new(),
+    )
+    .await;
+    server.abort();
+
+    assert_eq!(result.unwrap().answer, "Recovered.");
+    assert!(cost.priced);
+    assert!(cost.incomplete_usage);
+    // Failed attempt estimate 1000*10 plus successful response (10*10 + 5*20).
+    assert_cost_close(cost.amount, 0.0102);
+}
+
+#[tokio::test]
+async fn should_account_for_compaction_provider_requests() {
+    let runtime = make_test_runtime();
+    let mut response = summary_response("SUMMARY TEXT");
+    response["usage"] = json!({"prompt_tokens": 10, "completion_tokens": 5});
+    let (url, _, server) = start_mock_provider(vec![response]).await;
+    let mut configuration = compaction_configuration(url);
+    configuration.pricing = test_pricing();
+    let history = long_history();
+    let (older, recent) = split_for_compaction(&history).unwrap();
+    let mut cost = TurnCostAccumulator::new(configuration.pricing);
+
+    let result = runtime
+        .compact_history_with_key_and_cost(
+            &configuration,
+            "test-secret",
+            history.summary(),
+            older,
+            recent,
+            &CancellationToken::new(),
+            &mut cost,
+        )
+        .await;
+    server.abort();
+
+    assert!(result.is_ok());
+    let cost = cost.finish();
+    assert!(cost.priced);
+    assert!(!cost.incomplete_usage);
+    assert_cost_close(cost.amount, 0.0002);
 }
 
 #[tokio::test]
@@ -778,6 +1037,7 @@ fn prompt_configuration() -> AiConfiguration {
         context_window_tokens: crate::ai_config::DEFAULT_CONTEXT_WINDOW_TOKENS,
         max_output_tokens: crate::ai_config::DEFAULT_MAX_OUTPUT_TOKENS,
         reasoning_mode: crate::ai_config::ReasoningMode::Default,
+        pricing: crate::ai_config::ModelPricing::default(),
     }
 }
 
@@ -1599,6 +1859,7 @@ async fn a_cancelled_turn_sends_nothing_and_reports_cancellation() {
         context_window_tokens: crate::ai_config::DEFAULT_CONTEXT_WINDOW_TOKENS,
         max_output_tokens: crate::ai_config::DEFAULT_MAX_OUTPUT_TOKENS,
         reasoning_mode: crate::ai_config::ReasoningMode::Default,
+        pricing: crate::ai_config::ModelPricing::default(),
     };
     let prompt = test_prompt(PromptKind::UserRequest, "Hello.");
     let cancel = CancellationToken::new();
@@ -1646,6 +1907,7 @@ async fn cancelling_while_waiting_for_the_provider_ends_the_turn() {
         context_window_tokens: crate::ai_config::DEFAULT_CONTEXT_WINDOW_TOKENS,
         max_output_tokens: crate::ai_config::DEFAULT_MAX_OUTPUT_TOKENS,
         reasoning_mode: crate::ai_config::ReasoningMode::Default,
+        pricing: crate::ai_config::ModelPricing::default(),
     };
     let prompt = test_prompt(PromptKind::UserRequest, "Hello.");
     let cancel = CancellationToken::new();
@@ -2511,6 +2773,7 @@ async fn genai_dispatches_to_each_configured_protocol_and_url() {
             context_window_tokens: crate::ai_config::DEFAULT_CONTEXT_WINDOW_TOKENS,
             max_output_tokens: crate::ai_config::DEFAULT_MAX_OUTPUT_TOKENS,
             reasoning_mode: crate::ai_config::ReasoningMode::Default,
+            pricing: crate::ai_config::ModelPricing::default(),
         };
         let result = run_turn_with_key(
             &runtime,
@@ -2583,6 +2846,7 @@ async fn anthropic_tool_results_share_one_message() {
         context_window_tokens: crate::ai_config::DEFAULT_CONTEXT_WINDOW_TOKENS,
         max_output_tokens: crate::ai_config::DEFAULT_MAX_OUTPUT_TOKENS,
         reasoning_mode: crate::ai_config::ReasoningMode::Default,
+        pricing: crate::ai_config::ModelPricing::default(),
     };
     let prompt = Prompt {
         kind: PromptKind::Automated,
@@ -2667,6 +2931,7 @@ async fn genai_tool_calls_are_dispatched_and_returned_to_the_model() {
         context_window_tokens: crate::ai_config::DEFAULT_CONTEXT_WINDOW_TOKENS,
         max_output_tokens: crate::ai_config::DEFAULT_MAX_OUTPUT_TOKENS,
         reasoning_mode: crate::ai_config::ReasoningMode::Default,
+        pricing: crate::ai_config::ModelPricing::default(),
     };
     let prompt = Prompt {
         kind: PromptKind::UserRequest,
@@ -2839,6 +3104,7 @@ fn compaction_configuration(url: String) -> AiConfiguration {
         context_window_tokens: crate::ai_config::DEFAULT_CONTEXT_WINDOW_TOKENS,
         max_output_tokens: crate::ai_config::DEFAULT_MAX_OUTPUT_TOKENS,
         reasoning_mode: crate::ai_config::ReasoningMode::Default,
+        pricing: crate::ai_config::ModelPricing::default(),
     }
 }
 

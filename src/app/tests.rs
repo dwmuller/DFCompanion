@@ -223,6 +223,55 @@ fn should_initialize_a_legacy_knowledge_baseline_without_changing_saved_chat_dat
 }
 
 #[test]
+fn should_preserve_running_cost_across_fortress_changes() {
+    let app = new_for_test();
+    let cost = crate::ai_cost::TurnCost {
+        amount: 0.0234,
+        priced: true,
+        unpriced: false,
+        incomplete_usage: false,
+    };
+    app.record_cost(cost, true);
+    let before = app.cost_snapshot();
+
+    app.update_lifecycle(true, true, Some("First".into()), Some("a".into()));
+    app.update_lifecycle(false, false, None, None);
+    app.update_lifecycle(true, true, Some("Second".into()), Some("b".into()));
+    let after = app.cost_snapshot();
+
+    assert_eq!(after, before);
+    assert_eq!(after.total, 0.0234);
+    assert_eq!(*app.subscribe_cost().borrow(), after);
+}
+
+#[test]
+fn should_accumulate_costs_across_turns_and_keep_the_latest_turn_cost() {
+    let app = new_for_test();
+    app.record_cost(
+        crate::ai_cost::TurnCost {
+            amount: 0.01,
+            priced: true,
+            unpriced: false,
+            incomplete_usage: false,
+        },
+        true,
+    );
+    app.record_cost(
+        crate::ai_cost::TurnCost {
+            amount: 0.02,
+            priced: true,
+            unpriced: false,
+            incomplete_usage: false,
+        },
+        true,
+    );
+    let snapshot = app.cost_snapshot();
+
+    assert_eq!(snapshot.total, 0.03);
+    assert_eq!(snapshot.last_turn.unwrap().amount, 0.02);
+}
+
+#[test]
 fn should_initialize_a_new_fortress_with_the_current_knowledge_baseline() {
     let knowledge = crate::knowledge::KnowledgeBase::load(None).unwrap();
     let (prepared, needs_save) =

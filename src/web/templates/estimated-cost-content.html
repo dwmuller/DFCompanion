@@ -1,0 +1,5 @@
+<span class="estimated-cost-line">
+  <span class="estimated-cost-label">Est. cost:</span>
+  <span class="estimated-cost-value">{{ estimated_cost.total_text }}</span>
+</span>
+{% if estimated_cost.incomplete %}<span class="estimated-cost-incomplete" title="{{ estimated_cost.incomplete_note }}">*</span>{% endif %}

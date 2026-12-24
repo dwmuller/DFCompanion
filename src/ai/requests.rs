@@ -8,6 +8,7 @@ use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use super::{TurnError, REQUEST_TIMEOUT_SECONDS};
+use crate::ai_cost::{estimate_response_output_tokens, TurnCostAccumulator};
 use crate::telemetry::{emit, RequestUsage};
 
 /// One transient retry is shared by all requests in an operation. Retrying a
@@ -42,6 +43,7 @@ impl<'a> Requests<'a> {
         options: &ChatOptions,
         purpose: &str,
         estimated_input: usize,
+        cost: &mut TurnCostAccumulator,
     ) -> Result<ChatResponse, TurnError> {
         let serialized_json_estimate = super::request_tokens(request);
         loop {
@@ -65,6 +67,7 @@ impl<'a> Requests<'a> {
             let result = tokio::select! {
                 biased;
                 _ = self.cancel.cancelled() => {
+                    cost.record_unaccounted_request(estimated_input);
                     emit("request_finished", json!({
                         "request": self.sequence, "outcome": "cancelled",
                         "purpose": purpose, "estimated_input": estimated_input,
@@ -81,6 +84,12 @@ impl<'a> Requests<'a> {
                 ) => result,
             };
             if let Ok(Ok(response)) = &result {
+                let estimated_output = response
+                    .usage
+                    .completion_tokens
+                    .is_none_or(|tokens| tokens < 0)
+                    .then(|| estimate_response_output_tokens(response));
+                cost.record_response(&response.usage, estimated_input, estimated_output);
                 let stop = match response.stop_reason {
                     Some(StopReason::Completed(_)) => "completed",
                     Some(StopReason::MaxTokens(_)) => "max_tokens",
@@ -127,6 +136,7 @@ impl<'a> Requests<'a> {
                     format!("AI request failed: {error}"),
                 ),
             };
+            cost.record_unaccounted_request(estimated_input);
             emit(
                 "request_finished",
                 json!({

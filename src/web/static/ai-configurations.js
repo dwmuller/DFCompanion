@@ -110,7 +110,8 @@ function managementDraft(list) {
     personas: ["name", "persona_text"],
     accounts: ["name", "interaction_method", "url", "discovery_url", "discovery_protocol",
       "confirm_connection_change", "confirm_external", "confirm_shared"],
-    models: ["account_id", "name", "model_id", "context_window_tokens", "max_output_tokens", "reasoning_mode"],
+    models: ["account_id", "name", "model_id", "context_window_tokens", "max_output_tokens", "reasoning_mode",
+      "input_per_million", "cached_input_per_million", "output_per_million"],
   };
   const rows = [];
   for (const row of list.querySelectorAll("[data-draft-row]")) {
@@ -126,6 +127,10 @@ function managementDraft(list) {
     for (const name of fields[kind]) {
       if (name.startsWith("confirm_")) values[name] = data.has(name);
       else if (name.endsWith("_tokens")) values[name] = Number(data.get(name));
+      else if (name.endsWith("_per_million")) {
+        const raw = data.get(name);
+        values[name] = raw === null || String(raw).trim() === "" ? null : Number(raw);
+      }
       else values[name] = data.get(name) ?? "";
     }
     rows.push(values);
