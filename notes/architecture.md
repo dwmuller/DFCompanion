@@ -278,7 +278,9 @@ Telemetry owns provider-usage normalization and preserves the JSONL field names.
 This keeps operational estimates independent of whether telemetry is enabled.
 
 Startup orientation is an explicit input variant, not inferred from a missing
-notification ID. Prompt kinds preserve their existing interaction semantics while
+notification ID. At most one orientation input is ever queued or in flight, so
+repeated orientation requests are ignored while one is queued or running. Prompt kinds
+preserve their existing interaction semantics while
 providing a separate telemetry source label. Report-only turns initiated by
 periodic checks are marked separately; no new periodic work is manufactured.
 Player requests take precedence in mixed orientation/request batches.

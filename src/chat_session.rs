@@ -655,11 +655,22 @@ impl ChatSession {
     }
 
     /// Queues a hidden orientation request and tries to start a turn.
+    ///
+    /// Orientation prompts never accumulate: a request is ignored while
+    /// another orientation is queued or in flight.
     pub(crate) fn startup_orientation(
         &mut self,
         context: &Context,
         text: String,
     ) -> Vec<ChatEffect> {
+        if self
+            .queue
+            .iter()
+            .any(|input| matches!(input, AiInput::StartupOrientation { .. }))
+        {
+            tracing::debug!("Ignoring orientation request; another orientation is already pending");
+            return self.transition("StartupOrientationIgnored", |_, _| {});
+        }
         self.queue_request(
             context,
             AiInput::StartupOrientation { text },

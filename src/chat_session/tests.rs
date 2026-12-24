@@ -1045,6 +1045,44 @@ fn cancelling_an_unnotified_turn_discards_its_hidden_input() {
 }
 
 #[test]
+fn should_ignore_an_orientation_request_while_another_is_queued() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new();
+    session.set_paused(&ctx, true);
+    session.startup_orientation(&ctx, "[Automatic session start]".to_owned());
+    session.startup_orientation(&ctx, "[Automatic session start]".to_owned());
+
+    assert_eq!(session.pending_request_count(), 1);
+    let (_, prompt, _, _) = started_turn(&session.set_paused(&ctx, false)).unwrap();
+    assert_eq!(prompt.kind, crate::ai::PromptKind::StartupOrientation);
+    assert_eq!(prompt.included_inputs, 1);
+    assert_eq!(
+        prompt
+            .content()
+            .matches("[Automatic session start]")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn should_ignore_an_orientation_request_while_another_is_in_flight() {
+    let now = Instant::now();
+    let ctx = context(now);
+    let mut session = ChatSession::new();
+    let (turn_id, prompt, history, _) =
+        started_turn(&session.startup_orientation(&ctx, "orientation".to_owned())).unwrap();
+
+    session.startup_orientation(&ctx, "orientation".to_owned());
+    let effects = session.turn_finished(&ctx, turn_id, answer(&history, &prompt, "Welcome."));
+
+    assert!(started_turn(&effects).is_none());
+    assert_eq!(session.pending_request_count(), 0);
+    assert_eq!(session.chat_state(), ChatState::Idle);
+}
+
+#[test]
 fn should_discard_deferred_orientation_without_losing_visible_inputs_when_unloaded() {
     let now = Instant::now();
     let ctx = context(now);
