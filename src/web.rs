@@ -181,6 +181,8 @@ pub fn router(app: Arc<CompanionApp>, port: u16) -> Router {
         .route("/assets/style.css", get(stylesheet))
         .route("/assets/preferences.js", get(preferences_script))
         .route("/assets/dfcompanion-logo.svg", get(logo))
+        .route("/assets/favicon.svg", get(favicon_svg))
+        .route("/assets/favicon.ico", get(favicon_ico))
         .layer(middleware::from_fn_with_state(
             format!("127.0.0.1:{port}"),
             validate_local_request,
@@ -854,6 +856,23 @@ async fn logo() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "image/svg+xml")],
         include_str!("web/static/dfcompanion-logo.svg"),
+    )
+}
+
+/// Serves the simplified, higher-contrast favicon derived from the logo.
+async fn favicon_svg() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "image/svg+xml")],
+        include_str!("web/static/favicon.svg"),
+    )
+}
+
+/// Fallback favicon with 16, 24, 32 and 48 px PNG frames for browsers that do
+/// not use SVG icons.
+async fn favicon_ico() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "image/x-icon")],
+        include_bytes!("web/static/favicon.ico"),
     )
 }
 

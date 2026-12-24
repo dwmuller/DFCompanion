@@ -734,7 +734,17 @@ async fn should_expose_shared_navigation_and_chat_controls_on_their_pages() {
             "{path}"
         );
         assert!(
+            html.contains("<link rel=\"icon\" type=\"image/x-icon\" href=\"/assets/favicon.ico\">"),
+            "{path}"
+        );
+        assert!(
             html.contains(
+                "<link rel=\"icon\" type=\"image/svg+xml\" href=\"/assets/favicon.svg\">"
+            ),
+            "{path}"
+        );
+        assert!(
+            !html.contains(
                 "<link rel=\"icon\" type=\"image/svg+xml\" href=\"/assets/dfcompanion-logo.svg\">"
             ),
             "{path}"
@@ -869,7 +879,63 @@ async fn should_serve_the_logo_as_an_svg_image() {
 }
 
 #[tokio::test]
-async fn should_link_the_logo_as_favicon_on_rendered_pages() {
+async fn should_serve_the_favicon_as_svg_and_ico() {
+    let app = crate::app::tests::new_for_test();
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .uri("/assets/favicon.svg")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CONTENT_TYPE], "image/svg+xml");
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert!(body.starts_with(b"<svg"));
+    let svg = std::str::from_utf8(&body).unwrap();
+    assert!(svg.contains("viewBox=\"0 0 64 64\""));
+    assert!(svg.contains("fill=\"#3a4750\""));
+
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .uri("/assets/favicon.ico")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CONTENT_TYPE], "image/x-icon");
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(&body[..6], &[0, 0, 1, 0, 4, 0]);
+    for (index, expected) in [16u8, 24, 32, 48].into_iter().enumerate() {
+        let entry = &body[6 + 16 * index..6 + 16 * (index + 1)];
+        assert_eq!(entry[0], expected, "frame width");
+        assert_eq!(entry[1], expected, "frame height");
+        assert_eq!(entry[2], 0, "no palette");
+        assert_eq!(entry[3], 0, "reserved");
+        let bpp = u16::from_le_bytes([entry[6], entry[7]]);
+        assert_eq!(bpp, 32, "frame bit depth");
+        let size = u32::from_le_bytes(entry[8..12].try_into().unwrap()) as usize;
+        let offset = u32::from_le_bytes(entry[12..16].try_into().unwrap()) as usize;
+        let frame = &body[offset..offset + size];
+        assert!(
+            frame.starts_with(b"\x89PNG"),
+            "frame {expected}px should be PNG"
+        );
+        let width = u32::from_be_bytes(frame[16..20].try_into().unwrap());
+        let height = u32::from_be_bytes(frame[20..24].try_into().unwrap());
+        assert_eq!((width, height), (u32::from(expected), u32::from(expected)));
+    }
+}
+
+#[tokio::test]
+async fn should_link_the_favicon_on_rendered_pages() {
     let app = crate::app::tests::new_for_test();
     for path in ["/", "/knowledge"] {
         let response = router(app.clone())
@@ -885,11 +951,15 @@ async fn should_link_the_logo_as_favicon_on_rendered_pages() {
         assert_eq!(response.status(), StatusCode::OK, "{path}");
         let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         let html = String::from_utf8_lossy(&body);
+        let ico = html
+            .find("<link rel=\"icon\" type=\"image/x-icon\" href=\"/assets/favicon.ico\">")
+            .unwrap_or_else(|| panic!("{path} should link the ico fallback"));
+        let svg = html
+            .find("<link rel=\"icon\" type=\"image/svg+xml\" href=\"/assets/favicon.svg\">")
+            .unwrap_or_else(|| panic!("{path} should link the svg favicon"));
         assert!(
-            html.contains(
-                "<link rel=\"icon\" type=\"image/svg+xml\" href=\"/assets/dfcompanion-logo.svg\">"
-            ),
-            "{path}"
+            ico < svg,
+            "{path}: the ico fallback should precede the svg icon"
         );
     }
 }

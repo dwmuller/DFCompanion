@@ -14,8 +14,11 @@ and legible - not a marketing page.
 - Logo concept: a chat bubble (conversation) holding a pickaxe (dwarven craft)
   and a cyan gem (the AI's insight). Palette comes from it: slate stone, forge
   amber, gem cyan.
-- The logo is in `assets/logo.svg`; reuse it as-is (favicon, header mark) rather
-  than redrawing it.
+- The logo is in `assets/logo.svg`; reuse it as-is for the header mark rather
+  than redrawing it. The favicon (`src/web/static/favicon.svg`, with PNG-frame
+  `favicon.ico` fallback) is a simplified, higher-contrast version of the same
+  mark tuned for small sizes: thicker amber bubble outline, lighter slate tile
+  for separation from dark tab bars, plain pickaxe and gem, no sparkle.
 - Do not copy Dwarf Fortress art, tilesets, sprites or its logo. Use original
   shapes only. Simple geometric icons are preferred.
 
