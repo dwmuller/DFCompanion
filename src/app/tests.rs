@@ -61,19 +61,24 @@ pub(crate) fn new_for_test_with_mode(read_only: bool) -> Arc<CompanionApp> {
     let history = NotificationHistory::new();
     let mut configurations = ai_config::ConfigurationRepository::in_memory();
     let mut settings = crate::settings::SettingsRepository::in_memory();
+    // Existing behavioral tests predate spending enforcement and use unpriced
+    // test profiles. Budget-specific tests enable enforcement explicitly.
+    let _ = settings.set_budget_enforcement_enabled(false);
     if read_only {
         configurations.set_read_only();
         settings.set_read_only();
     }
     let knowledge =
         Arc::new(crate::knowledge::KnowledgeBase::load(None).expect("Invalid bundled knowledge"));
-    CompanionApp::with_config_channels_and_knowledge(
+    let app = CompanionApp::with_config_channels_and_knowledge(
         configurations,
         history,
         knowledge,
         settings,
         read_only,
-    )
+    );
+    app.set_budget_for_test(0.0);
+    app
 }
 
 #[tokio::test]
@@ -222,53 +227,259 @@ fn should_initialize_a_legacy_knowledge_baseline_without_changing_saved_chat_dat
     );
 }
 
-#[test]
-fn should_preserve_running_cost_across_fortress_changes() {
+#[tokio::test]
+async fn should_publish_cumulative_expenditure_updates_across_fortress_changes() {
+    let path = std::env::temp_dir().join(format!(
+        "dfcompanion-app-budget-watch-{}/dfcompanion-budget.json",
+        rand::random::<u64>()
+    ));
     let app = new_for_test();
-    let cost = crate::ai_cost::TurnCost {
-        amount: 0.0234,
-        priced: true,
-        unpriced: false,
-        incomplete_usage: false,
-    };
-    app.record_cost(cost, true);
-    let before = app.cost_snapshot();
+    app.use_budget_file_for_test(path.clone()).unwrap();
+    let mut changes = app.subscribe_budget_status();
+    app.record_budget_spend(0.0234).await.unwrap();
 
+    assert_eq!(changes.borrow_and_update().expenditure, 0.0234);
     app.update_lifecycle(true, true, Some("First".into()), Some("a".into()));
     app.update_lifecycle(false, false, None, None);
     app.update_lifecycle(true, true, Some("Second".into()), Some("b".into()));
-    let after = app.cost_snapshot();
+    assert_eq!(app.budget_status().expenditure, 0.0234);
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
 
-    assert_eq!(after, before);
-    assert_eq!(after.total, 0.0234);
-    assert_eq!(*app.subscribe_cost().borrow(), after);
+pub(crate) fn create_profile_with_pricing(
+    app: &Arc<CompanionApp>,
+    name: &str,
+    pricing: crate::ai_config::ModelPricing,
+) -> ai_config::AiConfiguration {
+    let profile = app
+        .ai
+        .configurations
+        .create(
+            name,
+            genai::adapter::AdapterKind::OpenAI,
+            "priced-model",
+            "http://localhost/",
+            "Test Persona.",
+        )
+        .unwrap();
+    app.ai
+        .configurations
+        .update_model_settings(
+            &profile.id,
+            crate::ai_config::ModelSettingsInput {
+                name: &profile.name,
+                model_id: &profile.model_id,
+                token_budget: profile.token_budget(),
+                reasoning_mode: profile.reasoning_mode,
+                pricing,
+            },
+        )
+        .unwrap();
+    app.ai.configurations.try_get(&profile.id).unwrap().unwrap()
+}
+
+pub(crate) fn complete_pricing() -> crate::ai_config::ModelPricing {
+    crate::ai_config::ModelPricing {
+        input_per_million: Some(3.0),
+        cached_input_per_million: Some(0.3),
+        output_per_million: Some(15.0),
+    }
+}
+
+pub(crate) fn enable_budget(app: &Arc<CompanionApp>, limit: f64, expenditure: f64) {
+    app.settings.set_budget_enforcement_enabled(true).unwrap();
+    app.settings.set_spending_limit(limit).unwrap();
+    app.set_budget_for_test(expenditure);
 }
 
 #[test]
-fn should_accumulate_costs_across_turns_and_keep_the_latest_turn_cost() {
+fn should_compare_estimated_expenditure_with_the_spending_limit_inclusively() {
     let app = new_for_test();
-    app.record_cost(
-        crate::ai_cost::TurnCost {
-            amount: 0.01,
-            priced: true,
-            unpriced: false,
-            incomplete_usage: false,
-        },
-        true,
-    );
-    app.record_cost(
-        crate::ai_cost::TurnCost {
-            amount: 0.02,
-            priced: true,
-            unpriced: false,
-            incomplete_usage: false,
-        },
-        true,
-    );
-    let snapshot = app.cost_snapshot();
+    let profile = create_profile_with_pricing(&app, "Priced", complete_pricing());
+    app.ai.configurations.set_active(Some(&profile.id)).unwrap();
+    app.settings.set_budget_enforcement_enabled(true).unwrap();
+    app.settings.set_spending_limit(2.0).unwrap();
 
-    assert_eq!(snapshot.total, 0.03);
-    assert_eq!(snapshot.last_turn.unwrap().amount, 0.02);
+    app.set_budget_for_test(1.99);
+    assert_eq!(app.current_budget_violation(), None);
+    app.set_budget_for_test(2.0);
+    assert!(matches!(
+        app.current_budget_violation(),
+        Some(crate::budget::BudgetViolation::LimitReached { .. })
+    ));
+    app.set_budget_for_test(2.01);
+    assert!(matches!(
+        app.current_budget_violation(),
+        Some(crate::budget::BudgetViolation::LimitReached { .. })
+    ));
+}
+
+#[test]
+fn should_pause_for_missing_pricing_and_stay_paused_after_pricing_is_corrected() {
+    let app = new_for_test();
+    let profile =
+        create_profile_with_pricing(&app, "Unpriced", crate::ai_config::ModelPricing::default());
+    app.ai.configurations.set_active(Some(&profile.id)).unwrap();
+    enable_budget(&app, 2.0, 0.0);
+    let mut dialogs = app.subscribe_budget_dialog();
+
+    app.enforce_budget_policy();
+
+    assert!(app.is_paused());
+    assert!(app.is_budget_paused());
+    assert!(matches!(
+        dialogs.try_recv(),
+        Ok(BudgetDialogEvent::Violation(
+            crate::budget::BudgetViolation::MissingPricing { .. }
+        ))
+    ));
+
+    app.ai
+        .configurations
+        .update_model_settings(
+            &profile.id,
+            crate::ai_config::ModelSettingsInput {
+                name: &profile.name,
+                model_id: &profile.model_id,
+                token_budget: profile.token_budget(),
+                reasoning_mode: profile.reasoning_mode,
+                pricing: complete_pricing(),
+            },
+        )
+        .unwrap();
+    app.enforce_budget_policy();
+    assert_eq!(app.current_budget_violation(), None);
+    assert!(
+        app.is_paused(),
+        "correcting pricing must not resume processing"
+    );
+
+    app.set_paused(false);
+    assert!(!app.is_paused());
+}
+
+#[test]
+fn should_stay_paused_when_enforcement_is_disabled_with_missing_pricing_until_resumed() {
+    let app = new_for_test();
+    let profile =
+        create_profile_with_pricing(&app, "Unpriced", crate::ai_config::ModelPricing::default());
+    app.ai.configurations.set_active(Some(&profile.id)).unwrap();
+    enable_budget(&app, 2.0, 0.0);
+    app.enforce_budget_policy();
+    assert!(app.is_paused());
+
+    app.settings.set_budget_enforcement_enabled(false).unwrap();
+    app.evaluate_disabled_budget_warning();
+    assert_eq!(app.current_budget_violation(), None);
+    assert!(
+        app.is_paused(),
+        "disabling enforcement must not resume processing"
+    );
+
+    app.set_paused(false);
+    assert!(!app.is_paused());
+}
+
+#[tokio::test]
+async fn should_preserve_global_expenditure_across_fortresses_models_and_restarts() {
+    let path = std::env::temp_dir().join(format!(
+        "dfcompanion-app-budget-{}/dfcompanion-budget.json",
+        rand::random::<u64>()
+    ));
+    let app = new_for_test();
+    app.use_budget_file_for_test(path.clone()).unwrap();
+    app.settings.set_budget_enforcement_enabled(true).unwrap();
+    app.settings.set_spending_limit(2.0).unwrap();
+    let first = create_profile_with_pricing(&app, "First", complete_pricing());
+    let second = create_profile_with_pricing(&app, "Second", complete_pricing());
+    app.ai.configurations.set_active(Some(&first.id)).unwrap();
+    app.record_budget_spend(0.75).await.unwrap();
+
+    app.ai.configurations.set_active(Some(&second.id)).unwrap();
+    app.update_lifecycle(true, true, Some("First".into()), Some("a".into()));
+    app.update_lifecycle(false, false, None, None);
+    app.update_lifecycle(true, true, Some("Second".into()), Some("b".into()));
+    assert_eq!(app.budget_status().expenditure, 0.75);
+
+    let restarted = new_for_test();
+    restarted.use_budget_file_for_test(path.clone()).unwrap();
+    assert_eq!(restarted.budget_status().expenditure, 0.75);
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+#[tokio::test]
+async fn should_reject_prompt_submission_when_the_budget_file_is_corrupt_without_resetting_it() {
+    let path = std::env::temp_dir().join(format!(
+        "dfcompanion-app-corrupt-budget-{}/dfcompanion-budget.json",
+        rand::random::<u64>()
+    ));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "corrupt").unwrap();
+    let app = new_for_test();
+    let _ = app.use_budget_file_for_test(path.clone());
+    let profile = create_profile_with_pricing(&app, "Priced", complete_pricing());
+    app.ai.configurations.set_active(Some(&profile.id)).unwrap();
+    app.settings.set_budget_enforcement_enabled(true).unwrap();
+    app.settings.set_spending_limit(2.0).unwrap();
+    let mut dialogs = app.subscribe_budget_dialog();
+
+    let error = app
+        .submit_user_input_checked("Question".to_owned())
+        .await
+        .unwrap_err();
+
+    assert!(error.contains("stored reliably") || error.contains("left unchanged"));
+    assert_eq!(app.pending_user_message_count(), 0);
+    assert!(app.is_paused() && app.is_budget_paused());
+    assert!(matches!(
+        dialogs.try_recv(),
+        Ok(BudgetDialogEvent::Violation(
+            crate::budget::BudgetViolation::Storage(_)
+        ))
+    ));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "corrupt");
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+#[test]
+fn should_warn_only_when_budget_enforcement_is_disabled_with_automatic_prompting() {
+    let app = new_for_test();
+    app.update_lifecycle(true, true, Some("Fortress".into()), Some("a".into()));
+    let mut warnings = app.subscribe_budget_warning();
+    app.evaluate_disabled_budget_warning();
+    assert!(warnings.try_recv().is_err());
+
+    app.apply_checkin_settings(
+        "a",
+        CheckinSettings {
+            interval: Some(1200),
+            revision: 1,
+            event_turns: false,
+            event_revision: 0,
+        },
+    );
+    assert!(warnings.try_recv().is_ok());
+    assert!(
+        !app.is_paused(),
+        "disabled enforcement must not pause processing"
+    );
+
+    app.settings.set_budget_enforcement_enabled(true).unwrap();
+    app.evaluate_disabled_budget_warning();
+    assert!(warnings.try_recv().is_err());
+    app.settings.set_budget_enforcement_enabled(false).unwrap();
+    app.evaluate_disabled_budget_warning();
+    assert!(warnings.try_recv().is_ok());
+    assert!(!app.is_paused());
+}
+
+#[test]
+fn should_not_warn_about_disabled_enforcement_when_automatic_prompting_is_off() {
+    let app = new_for_test();
+    let mut warnings = app.subscribe_budget_warning();
+    app.settings.set_budget_enforcement_enabled(false).unwrap();
+    app.evaluate_disabled_budget_warning();
+    assert!(warnings.try_recv().is_err());
 }
 
 #[test]

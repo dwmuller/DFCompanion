@@ -1960,6 +1960,412 @@ async fn should_reject_chat_without_returning_a_clear_swap_when_companion_is_pau
     assert_eq!(crate::app::tests::test_pending_event_count(&app), 0);
 }
 
+fn chat_request(message: &str) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri("/chat")
+        .header(header::HOST, HTTP_HOST)
+        .header(header::ORIGIN, HTTP_ORIGIN)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(
+            url::form_urlencoded::Serializer::new(String::new())
+                .append_pair("message", message)
+                .finish(),
+        ))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn should_preserve_a_prompt_in_the_editor_and_pause_when_the_budget_is_exhausted() {
+    let app = crate::app::tests::new_for_test();
+    let profile = crate::app::tests::create_profile_with_pricing(
+        &app,
+        "Priced",
+        crate::app::tests::complete_pricing(),
+    );
+    app.ai.configurations.set_active(Some(&profile.id)).unwrap();
+    crate::app::tests::enable_budget(&app, 2.0, 2.0);
+    let mut dialogs = app.subscribe_budget_dialog();
+
+    let response = router(app.clone())
+        .oneshot(chat_request("keep this text"))
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let html = String::from_utf8(body.to_vec()).unwrap();
+    assert!(!html.contains("hx-swap-oob"), "editor must not be cleared");
+    assert!(html.contains("spending") || html.contains("limit"));
+    assert_eq!(crate::app::tests::test_pending_event_count(&app), 0);
+    assert!(app.is_paused() && app.is_budget_paused());
+    assert!(matches!(
+        dialogs.try_recv(),
+        Ok(BudgetDialogEvent::Violation(
+            crate::budget::BudgetViolation::LimitReached { .. }
+        ))
+    ));
+}
+
+#[tokio::test]
+async fn should_auto_unpause_when_submitting_after_the_budget_was_resolved() {
+    let app = crate::app::tests::new_for_test();
+    let profile = crate::app::tests::create_profile_with_pricing(
+        &app,
+        "Unpriced",
+        crate::ai_config::ModelPricing::default(),
+    );
+    app.ai.configurations.set_active(Some(&profile.id)).unwrap();
+    crate::app::tests::enable_budget(&app, 2.0, 2.0);
+    app.enforce_budget_policy();
+    assert!(app.is_paused() && app.is_budget_paused());
+    app.settings.set_budget_enforcement_enabled(false).unwrap();
+
+    let response = router(app.clone())
+        .oneshot(chat_request("continue"))
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(!app.is_paused());
+    assert_eq!(crate::app::tests::test_pending_event_count(&app), 1);
+}
+
+fn exhausted_budget_app() -> (Arc<CompanionApp>, std::path::PathBuf) {
+    let path = std::env::temp_dir().join(format!(
+        "dfcompanion-web-budget-{}/dfcompanion-budget.json",
+        rand::random::<u64>()
+    ));
+    let app = crate::app::tests::new_for_test();
+    app.use_budget_file_for_test(path.clone()).unwrap();
+    let profile = crate::app::tests::create_profile_with_pricing(
+        &app,
+        "Priced",
+        crate::app::tests::complete_pricing(),
+    );
+    app.ai.configurations.set_active(Some(&profile.id)).unwrap();
+    app.settings.set_budget_enforcement_enabled(true).unwrap();
+    app.settings.set_spending_limit(2.0).unwrap();
+    (app, path)
+}
+
+fn budget_dialog_request(body: &str) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri("/api/budget")
+        .header(header::HOST, HTTP_HOST)
+        .header(header::ORIGIN, HTTP_ORIGIN)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(body.to_owned()))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn should_save_budget_dialog_values_with_ok_without_resuming_processing() {
+    let (app, path) = exhausted_budget_app();
+    app.record_budget_spend(2.0).await.unwrap();
+    app.enforce_budget_policy();
+    assert!(app.is_paused() && app.is_budget_paused());
+
+    let response = router(app.clone())
+        .oneshot(budget_dialog_request(
+            "mode=exhausted&action=ok&expenditure=0.25&spending_limit=7.5",
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        response.headers().get("hx-trigger").unwrap(),
+        "budget-dialog-close"
+    );
+    assert_eq!(app.settings.spending_limit().unwrap(), 7.5);
+    assert_eq!(app.budget_status().expenditure, 0.25);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path).unwrap()).unwrap()
+            ["expenditure"],
+        0.25
+    );
+    assert!(app.is_paused() && app.is_budget_paused());
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+#[tokio::test]
+async fn should_unpause_after_continue_saves_budget_dialog_values() {
+    let (app, path) = exhausted_budget_app();
+    app.record_budget_spend(2.0).await.unwrap();
+    app.enforce_budget_policy();
+    assert!(app.is_paused() && app.is_budget_paused());
+
+    let response = router(app.clone())
+        .oneshot(budget_dialog_request(
+            "mode=exhausted&action=continue&expenditure=0.25&spending_limit=7.5",
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        response.headers().get("hx-trigger").unwrap(),
+        "budget-dialog-close"
+    );
+    assert_eq!(app.settings.spending_limit().unwrap(), 7.5);
+    assert_eq!(app.budget_status().expenditure, 0.25);
+    assert!(!app.is_paused());
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+#[tokio::test]
+async fn should_keep_budget_dialog_open_and_report_errors_when_saving_fails() {
+    let (app, path) = exhausted_budget_app();
+    app.record_budget_spend(2.0).await.unwrap();
+    app.enforce_budget_policy();
+    assert!(app.is_paused());
+
+    let response = router(app.clone())
+        .oneshot(budget_dialog_request(
+            "mode=exhausted&action=ok&expenditure=0.25&spending_limit=0",
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let html = String::from_utf8(body.to_vec()).unwrap();
+    assert!(html.contains("Spending limit must be a positive number."));
+    assert!(html.contains("value=\"0.25\""));
+    assert!(html.contains("value=\"0\""));
+    assert!(html.contains("id=\"budget-dialog-form\""));
+    assert_eq!(app.settings.spending_limit().unwrap(), 2.0);
+    assert_eq!(app.budget_status().expenditure, 2.0);
+    assert!(app.is_paused());
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+#[tokio::test]
+async fn should_render_spending_limit_dialog_with_shared_card_and_compact_actions() {
+    let (app, path) = exhausted_budget_app();
+    app.record_budget_spend(2.0).await.unwrap();
+    app.enforce_budget_policy();
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .uri("/")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let html = String::from_utf8(body.to_vec()).unwrap();
+    assert!(html.contains("class=\"budget-safeguard-card\""));
+    assert!(html.contains("<legend>Global spending safeguard</legend>"));
+    assert!(html.contains("class=\"budget-safeguard-number\""));
+    assert!(html.contains("data-saved-expenditure=\"2\""));
+    assert!(html.contains("data-saved-spending-limit=\"2\""));
+    assert!(html.contains(">Cancel</button>"));
+    assert!(html.contains("data-budget-continue disabled>Continue</button>"));
+    assert!(html.contains(">OK</button>"));
+    assert!(!html.contains(">Save budget</button>"));
+
+    let global_response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .uri("/fragments/global-settings")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let global_html = to_bytes(global_response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let global_html = String::from_utf8(global_html.to_vec()).unwrap();
+    assert!(global_html.contains("class=\"budget-safeguard-card\""));
+    assert!(global_html.contains("<legend>Global spending safeguard</legend>"));
+    assert!(global_html.contains("id=\"budget-enforcement-enabled\""));
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+#[tokio::test]
+async fn should_keep_processing_paused_when_enforcement_is_disabled_from_the_pricing_dialog() {
+    let app = crate::app::tests::new_for_test();
+    let profile = crate::app::tests::create_profile_with_pricing(
+        &app,
+        "Unpriced",
+        crate::ai_config::ModelPricing::default(),
+    );
+    app.ai.configurations.set_active(Some(&profile.id)).unwrap();
+    crate::app::tests::enable_budget(&app, 2.0, 0.0);
+    app.enforce_budget_policy();
+    assert!(app.is_paused() && app.is_budget_paused());
+
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/budget/disable-enforcement")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let html = String::from_utf8(body.to_vec()).unwrap();
+    assert!(html.contains("disabled"));
+    assert!(!app.settings.budget_enforcement_enabled().unwrap());
+    assert!(app.is_paused() && app.is_budget_paused());
+}
+
+#[tokio::test]
+async fn should_edit_budget_fields_in_global_settings_and_reject_invalid_limits() {
+    let app = crate::app::tests::new_for_test();
+    let body = |enabled: bool, limit: &str, action: &str| {
+        let mut serializer = url::form_urlencoded::Serializer::new(String::new());
+        serializer
+            .append_pair("currency_symbol", "$")
+            .append_pair("persona_id", "builtin-default")
+            .append_pair("model_id", "")
+            .append_pair("action", action)
+            .append_pair("budget_settings_present", "1")
+            .append_pair("budget_original_expenditure", "0");
+        if enabled {
+            serializer.append_pair("budget_enforcement_enabled", "true");
+        }
+        serializer
+            .append_pair("spending_limit", limit)
+            .append_pair("expenditure", "0")
+            .finish()
+    };
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/global-settings")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(body(true, "0", "apply")))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert!(!app.settings.budget_enforcement_enabled().unwrap());
+
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/global-settings")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(body(true, "7.5", "apply")))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let response_body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let html = String::from_utf8(response_body.to_vec()).unwrap();
+    assert!(html.contains("$0.0000 / $7.5000"));
+    assert!(app.settings.budget_enforcement_enabled().unwrap());
+    assert_eq!(app.settings.spending_limit().unwrap(), 7.5);
+
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/global-settings")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(body(false, "2", "apply")))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let html = String::from_utf8(body.to_vec()).unwrap();
+    assert!(html.contains("$0.0000"));
+    assert!(!html.contains("/ $2.0000"));
+    assert!(!app.settings.budget_enforcement_enabled().unwrap());
+    assert_eq!(app.settings.spending_limit().unwrap(), 2.0);
+}
+
+#[tokio::test]
+async fn should_warn_when_global_settings_disable_enforcement_with_automatic_prompting() {
+    let app = crate::app::tests::new_for_test();
+    app.settings.set_budget_enforcement_enabled(true).unwrap();
+    app.update_lifecycle(true, true, Some("Fortress".into()), Some("a".into()));
+    app.apply_checkin_settings_for_test(
+        "a",
+        crate::game_state::CheckinSettings {
+            interval: Some(1200),
+            revision: 1,
+            event_turns: true,
+            event_revision: 1,
+        },
+    );
+    let mut warnings = app.subscribe_budget_warning();
+    assert!(warnings.try_recv().is_err());
+
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/global-settings")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(
+                    "currency_symbol=%24&persona_id=builtin-default&model_id=&action=apply&budget_settings_present=1&budget_original_expenditure=0&spending_limit=2&expenditure=0",
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(!app.settings.budget_enforcement_enabled().unwrap());
+    assert!(warnings.try_recv().is_ok());
+    assert!(!app.is_paused());
+}
+
+#[tokio::test]
+async fn should_show_budget_fields_in_global_settings() {
+    let app = crate::app::tests::new_for_test();
+    app.settings.set_spending_limit(9.25).unwrap();
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .uri("/fragments/global-settings")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let html = String::from_utf8(body.to_vec()).unwrap();
+    assert!(html.contains("id=\"budget-enforcement-enabled\""));
+    assert!(html.contains("id=\"budget-spending-limit\""));
+    assert!(html.contains("id=\"budget-expenditure\""));
+    assert!(html.contains("value=\"9.25\""));
+    assert!(html.contains("renewable"));
+    assert!(html.contains("actual provider charges may differ"));
+}
+
 #[tokio::test]
 async fn should_require_local_origin_and_update_control_stream_when_toggling_pause() {
     let app = crate::app::tests::new_for_test();

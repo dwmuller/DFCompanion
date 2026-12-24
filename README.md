@@ -107,20 +107,24 @@ Model profiles can also include optional, manually entered prices per million
 tokens for input, cached input, and output tokens. Choose the currency symbol
 in **Settings** (default `$`); all price fields and displayed estimates are
 prefixed with it. Use one currency across all profiles; DFCompanion does not
-convert currencies or fetch prices. The chat heading shows a running
-**Estimated AI cost** for this DFCompanion process, plus the most recently
-completed turn. The total is in memory only, starts at
-zero at each restart, and is unaffected by fortress changes, model selection,
-or browser reconnects. It is an estimate based on provider-reported usage and
-your entered prices, not provider billing. If provider usage is missing,
-DFCompanion falls back to its existing token estimates and marks the estimate
-incomplete; if a rate needed for used tokens is missing, that usage is reported
-as unpriced/unavailable rather than counted as free. Cached input tokens are
-normalized so they are not counted twice; Anthropic cache-creation tokens are
-estimated at the ordinary input rate. Turn costs include tool-calling rounds,
-output-recovery and transient retries, failed/interrupted attempts where
-estimable, and history compaction. Spending limits, automatic pausing, and
-persistent cost history are not implemented.
+convert currencies or fetch prices. The chat heading shows **Est. cost** from
+the persistent, installation-global cumulative estimated expenditure. When
+budget enforcement is enabled the cumulative amount is followed by a slash and
+the configured spending limit; when enforcement is disabled only the cumulative
+amount is shown, but expenditure is still tracked. It is unaffected by
+fortress changes, model selection, restarts, or browser reconnects. It is an
+estimate based on provider-reported usage and your entered prices, not provider
+billing. If provider usage is missing, DFCompanion falls back to its existing
+token estimates; if a rate needed for used tokens is missing, that usage is
+reported as unpriced/unavailable rather than counted as free. Cached input
+tokens are normalized so they are not counted twice; Anthropic
+cache-creation tokens are estimated at the ordinary input rate. Turn costs
+include tool-calling rounds, output-recovery and transient retries,
+failed/interrupted attempts where estimable, and history compaction. Budget
+enforcement is enabled by default for new settings and left disabled when
+upgrading existing settings; it can be toggled, renewed by editing the limit or
+expenditure, and checked between turns. Actual provider charges may differ.
+Persistent per-turn cost history is not implemented.
 
 The provider-neutral [`genai` Rust library](https://github.com/jeremychone/rust-genai) supplies the adapters for the three interaction methods. API keys are stored in the operating system credential vault (Windows Credential Manager on Windows), under the provider account; they are never returned to the browser or written to the configuration file or a game save. Use **Delete API Key** to remove a key for every profile sharing the account.
 

@@ -4,13 +4,15 @@ use std::sync::{
 };
 use std::time::Duration;
 
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{broadcast, mpsc, watch};
 use tracing::debug;
 
 mod worker;
 
 use crate::ai::PersistedChatState;
-use crate::ai_cost::{CostLedger, CostSnapshot, TurnCost};
+use crate::budget::{
+    BudgetAssessment, BudgetRuntime, BudgetStatus, BudgetViolation, BUDGET_FILE_NAME,
+};
 use crate::chat_session::{ChatEffect, ChatSession, Context};
 use crate::game_state::{
     CheckinSettings, GameState, LifecycleSnapshot, LifecycleState, LifecycleStatus,
@@ -74,6 +76,12 @@ enum ExternalEvent {
         state: PersistedChatState,
         result: Result<(), String>,
     },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum BudgetDialogEvent {
+    Violation(BudgetViolation),
+    Cleared,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -274,9 +282,13 @@ pub struct CompanionApp {
     signal_cursor: Mutex<Option<SignalCursor>>,
     game_state: GameState,
     chat_state: watch::Sender<ChatState>,
-    /// Cumulative estimated AI cost for this process; never persisted.
-    cost_ledger: Mutex<CostLedger>,
-    cost_changed: watch::Sender<CostSnapshot>,
+    /// Installation-global cumulative estimated expenditure.
+    budget: BudgetRuntime,
+    budget_changed: watch::Sender<BudgetStatus>,
+    budget_dialog_tx: broadcast::Sender<BudgetDialogEvent>,
+    budget_warning_tx: broadcast::Sender<()>,
+    pending_budget_warning: Mutex<bool>,
+    disabled_budget_warning_active: Mutex<bool>,
     rollback_floor: watch::Sender<Option<NotificationId>>,
     knowledge_problem: Mutex<Option<String>>,
     knowledge_changed: watch::Sender<()>,
@@ -335,7 +347,8 @@ impl CompanionApp {
         let game_state =
             GameState::new_with_mode(notifier.clone(), lifecycle.subscribe(), read_only);
         let ai = ai::AiRuntime::with_knowledge(configurations, game_state.clone(), knowledge);
-        Arc::new(Self {
+        let budget = BudgetRuntime::new(read_only);
+        let app = Arc::new(Self {
             queue_tx: event_queue.clone(),
             interactive_event_receiver: Mutex::new(Some(interactive_rx)),
             normal_event_receiver: Mutex::new(Some(queue_rx)),
@@ -356,13 +369,19 @@ impl CompanionApp {
             signal_cursor: Mutex::new(None),
             game_state,
             chat_state: watch::channel(ChatState::Idle).0,
-            cost_ledger: Mutex::new(CostLedger::default()),
-            cost_changed: watch::channel(CostSnapshot::default()).0,
+            budget,
+            budget_changed: watch::channel(BudgetStatus::default()).0,
+            budget_dialog_tx: broadcast::channel(16).0,
+            budget_warning_tx: broadcast::channel(8).0,
+            pending_budget_warning: Mutex::new(false),
+            disabled_budget_warning_active: Mutex::new(false),
             rollback_floor: watch::channel(None).0,
             knowledge_problem: Mutex::new(None),
             knowledge_changed: watch::channel(()).0,
             lifecycle,
-        })
+        });
+        app.evaluate_disabled_budget_warning();
+        app
     }
 
     pub fn notifier(&self) -> &Notifier {
@@ -483,6 +502,242 @@ impl CompanionApp {
             .try_send_interactive(ExternalEvent::UserInput { text, session_id })
     }
 
+    /// Validates the spending safeguard before a player prompt is queued.
+    ///
+    /// A rejected prompt is not queued, which lets the web response leave the
+    /// editor text untouched. Resolving a budget pause and submitting normally
+    /// unpauses through the existing pause mechanism.
+    pub(crate) async fn submit_user_input_checked(
+        self: &Arc<Self>,
+        text: String,
+    ) -> Result<(), String> {
+        let _ = self.ensure_budget_loaded().await;
+        if let Some(violation) = self.current_budget_violation() {
+            if self.is_budget_paused() {
+                self.present_budget_violation(violation.clone());
+            } else {
+                self.dispatch(|session, context| session.enforce_budget(context));
+                if !self.is_paused() {
+                    self.present_budget_violation(violation.clone());
+                }
+            }
+            return Err(violation.notification_text());
+        }
+        if self.is_paused() && self.is_budget_paused() {
+            self.set_paused(false);
+            if self.is_paused() {
+                return Err(
+                    "AI processing is still paused at the spending safeguard. Check the budget dialog before sending."
+                        .to_owned(),
+                );
+            }
+        }
+        self.submit_user_input(text)
+    }
+
+    pub(crate) fn budget_status(&self) -> BudgetStatus {
+        self.budget.status()
+    }
+
+    fn publish_budget_status(&self) {
+        self.budget_changed.send_replace(self.budget.status());
+    }
+
+    pub(crate) fn refresh_budget_status(&self) {
+        self.publish_budget_status();
+    }
+
+    pub(crate) fn subscribe_budget_status(&self) -> watch::Receiver<BudgetStatus> {
+        self.budget_changed.subscribe()
+    }
+
+    pub(crate) fn subscribe_budget_dialog(&self) -> broadcast::Receiver<BudgetDialogEvent> {
+        self.budget_dialog_tx.subscribe()
+    }
+
+    pub(crate) fn subscribe_budget_warning(&self) -> broadcast::Receiver<()> {
+        self.budget_warning_tx.subscribe()
+    }
+
+    pub(crate) fn take_pending_budget_warning(&self) -> bool {
+        let mut pending = self.pending_budget_warning.lock().unwrap();
+        std::mem::take(&mut *pending)
+    }
+
+    /// Resolves the installation-local budget path through DFHack and loads it
+    /// once. Read errors are retained in the runtime state and never reset.
+    async fn ensure_budget_path(self: &Arc<Self>) -> Result<(), String> {
+        if self.budget.is_ready() {
+            return Ok(());
+        }
+        let result = self.game_state.run(|game| game.budget_directory()).await;
+        let outcome = match result {
+            Ok(directory) => match self.budget.initialize(directory.join(BUDGET_FILE_NAME)) {
+                Ok(()) => Ok(()),
+                Err(_) if self.budget.is_ready() => Ok(()),
+                Err(error) => Err(error),
+            },
+            Err(error) => {
+                self.budget.set_path_error(error.clone());
+                Err(error)
+            }
+        };
+        self.publish_budget_status();
+        outcome
+    }
+
+    pub(crate) async fn ensure_budget_loaded(self: &Arc<Self>) -> Result<(), String> {
+        match self.ensure_budget_path().await {
+            Ok(()) => {}
+            Err(error) => return Err(error),
+        }
+        match self.budget.status().error {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+
+    pub(crate) async fn record_budget_spend(self: &Arc<Self>, amount: f64) -> Result<(), String> {
+        if amount <= 0.0 {
+            return Ok(());
+        }
+        self.ensure_budget_loaded().await?;
+        let this = self.clone();
+        let result = tokio::task::spawn_blocking(move || this.budget.record_spend(amount))
+            .await
+            .map_err(|error| format!("Budget expenditure update task failed: {error}"))?;
+        self.publish_budget_status();
+        result
+    }
+
+    pub(crate) async fn set_budget_expenditure(
+        self: &Arc<Self>,
+        expenditure: f64,
+    ) -> Result<(), String> {
+        let _ = self.ensure_budget_path().await;
+        let this = self.clone();
+        let result = tokio::task::spawn_blocking(move || this.budget.set_expenditure(expenditure))
+            .await
+            .map_err(|error| format!("Budget expenditure save task failed: {error}"))?;
+        self.publish_budget_status();
+        result
+    }
+
+    fn assess_budget(
+        &self,
+        configuration: Option<&ai_config::AiConfiguration>,
+    ) -> BudgetAssessment {
+        let enforcement = match self.settings.budget_enforcement_enabled() {
+            Ok(enforced) => enforced,
+            Err(error) => return BudgetAssessment::Violation(BudgetViolation::Storage(error)),
+        };
+        if !enforcement {
+            return BudgetAssessment::Allowed;
+        }
+        let Some(configuration) = configuration else {
+            return BudgetAssessment::Allowed;
+        };
+        let limit = match self.settings.spending_limit() {
+            Ok(limit) => limit,
+            Err(error) => return BudgetAssessment::Violation(BudgetViolation::Storage(error)),
+        };
+        let status = self.budget.status();
+        if let Some(error) = status.error {
+            return BudgetAssessment::Violation(BudgetViolation::Storage(error));
+        }
+        if !status.loaded {
+            return BudgetAssessment::Violation(BudgetViolation::Storage(
+                "Cumulative estimated spending has not been loaded from storage.".to_owned(),
+            ));
+        }
+        if status.expenditure >= limit {
+            return BudgetAssessment::Violation(BudgetViolation::LimitReached {
+                expenditure: status.expenditure,
+                limit,
+            });
+        }
+        if !crate::budget::pricing_is_complete(configuration.pricing) {
+            return BudgetAssessment::Violation(BudgetViolation::MissingPricing {
+                model_name: configuration.name.clone(),
+                missing: crate::budget::missing_pricing_fields(configuration.pricing),
+            });
+        }
+        BudgetAssessment::Allowed
+    }
+
+    fn active_configuration_for_budget(
+        &self,
+    ) -> Result<Option<ai_config::AiConfiguration>, String> {
+        let lifecycle = self.lifecycle.borrow();
+        self.ai.configurations.active_for_persona(
+            (lifecycle.state == LifecycleState::MapLoaded)
+                .then_some(lifecycle.fortress_persona_id.as_deref())
+                .flatten(),
+        )
+    }
+
+    /// The current violation for the selected profile, or `None` when allowed.
+    pub(crate) fn current_budget_violation(&self) -> Option<BudgetViolation> {
+        let configuration = self.active_configuration_for_budget().ok().flatten();
+        self.assess_budget(configuration.as_ref())
+            .violation()
+            .cloned()
+    }
+
+    pub(crate) fn is_budget_paused(&self) -> bool {
+        self.session.lock().unwrap().is_budget_paused()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_budget_for_test(&self, expenditure: f64) {
+        self.budget.set_in_memory_for_test(expenditure);
+        self.publish_budget_status();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn use_budget_file_for_test(&self, path: std::path::PathBuf) -> Result<(), String> {
+        let result = self.budget.use_file_for_test(path);
+        self.publish_budget_status();
+        result
+    }
+
+    #[cfg(test)]
+    pub(crate) fn apply_checkin_settings_for_test(
+        self: &Arc<Self>,
+        session_id: &str,
+        settings: CheckinSettings,
+    ) -> bool {
+        self.apply_checkin_settings(session_id, settings)
+    }
+
+    /// Pauses idle processing if current settings and expenditure violate the
+    /// budget. Never resumes processing.
+    pub(crate) fn enforce_budget_policy(self: &Arc<Self>) {
+        if self.current_budget_violation().is_none()
+            || !self.session.lock().unwrap().can_enforce_budget()
+        {
+            return;
+        }
+        self.dispatch(|session, context| session.enforce_budget(context));
+    }
+
+    /// Evaluates the disabled-budget warning on a relevant state change.
+    pub(crate) fn evaluate_disabled_budget_warning(&self) {
+        let enforcement = self.settings.budget_enforcement_enabled().unwrap_or(true);
+        let automatic = self.event_turns_enabled() || self.periodic_turns_enabled();
+        let needed = !enforcement && automatic;
+        let mut active = self.disabled_budget_warning_active.lock().unwrap();
+        if needed && !*active {
+            *active = true;
+            if self.budget_warning_tx.send(()).is_err() {
+                *self.pending_budget_warning.lock().unwrap() = true;
+            }
+        } else if !needed {
+            *active = false;
+            *self.pending_budget_warning.lock().unwrap() = false;
+        }
+    }
+
     pub(crate) fn orient(&self) -> Result<(), String> {
         self.queue_tx.try_send_normal(ExternalEvent::Orient)
     }
@@ -559,29 +814,11 @@ impl CompanionApp {
         self.chat_state.subscribe()
     }
 
-    pub(crate) fn cost_snapshot(&self) -> CostSnapshot {
-        self.cost_ledger.lock().unwrap().snapshot()
-    }
-
-    pub(crate) fn subscribe_cost(&self) -> watch::Receiver<CostSnapshot> {
-        self.cost_changed.subscribe()
-    }
-
-    /// Adds a finalized turn or compaction's cost to the process-global total.
-    fn record_cost(&self, cost: TurnCost, is_turn: bool) {
-        let snapshot = {
-            let mut ledger = self.cost_ledger.lock().unwrap();
-            if is_turn {
-                ledger.record_turn(cost)
-            } else {
-                ledger.record_compaction(cost)
-            }
-        };
-        self.cost_changed.send_replace(snapshot);
-    }
-
     pub fn set_paused(self: &Arc<Self>, paused: bool) {
         self.dispatch(|session, context| session.set_paused(context, paused));
+        if !paused && !self.is_paused() {
+            let _ = self.budget_dialog_tx.send(BudgetDialogEvent::Cleared);
+        }
     }
 
     pub(crate) fn is_paused(&self) -> bool {
@@ -721,6 +958,7 @@ impl CompanionApp {
                 for effect in session.automatic_turns_changed(&self.session_context()) {
                     self.perform(effect);
                 }
+                self.evaluate_disabled_budget_warning();
             }
         }
     }
@@ -990,15 +1228,18 @@ impl CompanionApp {
     /// What the session needs to know about the world to handle an event.
     fn session_context(&self) -> Context {
         let lifecycle = self.lifecycle.borrow();
+        let configuration = self.ai.configurations.active_for_persona(
+            (lifecycle.state == LifecycleState::MapLoaded)
+                .then_some(lifecycle.fortress_persona_id.as_deref())
+                .flatten(),
+        );
+        let budget = self.assess_budget(configuration.as_ref().ok().and_then(Option::as_ref));
         Context {
-            configuration: self.ai.configurations.active_for_persona(
-                (lifecycle.state == LifecycleState::MapLoaded)
-                    .then_some(lifecycle.fortress_persona_id.as_deref())
-                    .flatten(),
-            ),
+            configuration,
             event_turns: self.event_turns_enabled(),
             periodic_turns: self.periodic_turns_enabled(),
             next_note_id: self.next_note_id.lock().unwrap().load(Ordering::Relaxed),
+            budget,
         }
     }
     /// Updates the session and carries out the effects it returns.
@@ -1147,8 +1388,15 @@ impl CompanionApp {
                                 ai::TurnError::Failed(message.clone())
                             }
                         });
-                        this.record_cost(cost, true);
+                        let budget_error = this.record_budget_spend(cost.amount).await.err();
                         this.dispatch(|session, context| session.turn_finished(context, turn_id, result));
+                        if let Some(error) = budget_error {
+                            this.notifier.notify(DisplayMessage::new(
+                                DisplayMessageKind::Warning,
+                                format!("Estimated spending could not be saved: {error}"),
+                            ));
+                            this.enforce_budget_policy();
+                        }
                         outcome
                     }))
                     .await;
@@ -1190,15 +1438,26 @@ impl CompanionApp {
                                             ai::TurnError::Failed(message.clone())
                                         }
                                     });
-                                this.record_cost(cost, false);
+                                let budget_error = this.record_budget_spend(cost.amount).await.err();
                                 this.dispatch(|session, context| {
                                     session.compaction_finished(context, compaction_id, result)
                                 });
+                                if let Some(error) = budget_error {
+                                    this.notifier.notify(DisplayMessage::new(
+                                        DisplayMessageKind::Warning,
+                                        format!("Estimated spending could not be saved: {error}"),
+                                    ));
+                                    this.enforce_budget_policy();
+                                }
                                 outcome
                             },
                         ))
                         .await;
                 });
+            }
+            ChatEffect::BudgetViolation(violation) => {
+                tracing::warn!(?violation, "AI processing paused by spending safeguard");
+                self.present_budget_violation(violation);
             }
             ChatEffect::Block { reason } => {
                 tracing::warn!(%reason, "AI processing blocked; pausing fortress");
@@ -1212,6 +1471,16 @@ impl CompanionApp {
                 });
             }
         }
+    }
+
+    fn present_budget_violation(&self, violation: BudgetViolation) {
+        self.notifier.notify(DisplayMessage::new(
+            DisplayMessageKind::Warning,
+            violation.notification_text(),
+        ));
+        let _ = self
+            .budget_dialog_tx
+            .send(BudgetDialogEvent::Violation(violation));
     }
 
     /// Pauses a running fortress if AI processing becomes blocked.
@@ -1291,6 +1560,7 @@ impl CompanionApp {
             for effect in effects {
                 self.perform(effect);
             }
+            self.evaluate_disabled_budget_warning();
         }
         true
     }

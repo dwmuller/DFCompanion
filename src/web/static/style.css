@@ -1804,6 +1804,153 @@ button {
   width: 100%;
 }
 
+.budget-safeguard-card {
+  border: 1px solid var(--df-border);
+  border-radius: var(--df-radius-panel);
+  box-sizing: border-box;
+  display: grid;
+  gap: 0.5rem;
+  margin: 1rem 0 0;
+  padding: 0.625rem 0.75rem 0.75rem;
+}
+
+.budget-safeguard-card legend {
+  font-weight: 600;
+  padding: 0 0.25rem;
+}
+
+.budget-safeguard-enforcement {
+  align-items: center;
+  display: flex;
+  gap: 0.5rem;
+}
+
+.budget-safeguard-enforcement input {
+  min-height: 1.5rem;
+  min-width: 1.5rem;
+}
+
+.budget-safeguard-field {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.5rem;
+}
+
+.budget-safeguard-field label {
+  font-weight: 600;
+}
+
+.budget-safeguard-number {
+  -moz-appearance: textfield;
+  appearance: textfield;
+  box-sizing: border-box;
+  flex: 0 0 auto;
+  font-size: 0.875rem;
+  inline-size: 6.5rem;
+  max-inline-size: 100%;
+  min-height: 1.5rem;
+  padding: 0.125rem 0.35rem;
+  text-align: right;
+}
+
+.budget-safeguard-number::-webkit-inner-spin-button,
+.budget-safeguard-number::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+
+.budget-safeguard-help {
+  color: var(--df-text-muted);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  margin: 0.25rem 0 0;
+}
+
+.budget-safeguard-error {
+  margin: 0.25rem 0 0;
+}
+
+.budget-dialog {
+  background: var(--df-surface);
+  border: 2px solid var(--df-border);
+  border-radius: var(--df-radius-panel);
+  box-shadow: 0 1rem 2.5rem color-mix(in srgb, var(--df-shadow) 30%, transparent);
+  color: var(--df-text);
+  max-height: calc(100vh - 2rem);
+  max-height: calc(100dvh - 2rem);
+  max-width: calc(100vw - 2rem);
+  overflow: auto;
+  padding: 1rem;
+  width: min(34rem, calc(100vw - 2rem));
+}
+
+.budget-dialog::backdrop {
+  background: color-mix(in srgb, var(--df-shadow) 45%, transparent);
+}
+
+.budget-dialog-body h2 {
+  margin: 0 0 0.75rem;
+}
+
+.budget-dialog-body p {
+  line-height: 1.45;
+}
+
+.budget-dialog-form {
+  display: grid;
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+
+.budget-dialog-form .budget-safeguard-card {
+  margin-top: 0;
+}
+
+.budget-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: flex-end;
+  margin-top: 1rem;
+}
+
+.budget-dialog-actions button,
+.budget-dialog-actions a {
+  align-items: center;
+  display: inline-flex;
+  min-height: 2rem;
+}
+
+.budget-dialog-actions .budget-primary {
+  background: var(--df-accent);
+  border-color: var(--df-accent);
+  color: var(--df-on-accent);
+}
+
+.budget-dialog-actions .budget-primary:not(:disabled):hover {
+  background: var(--df-accent-hover);
+}
+
+.budget-dialog-link {
+  font-weight: 600;
+}
+
+.budget-dialog-status {
+  background: var(--df-surface-2);
+  border-left: 3px solid var(--df-ok);
+  padding: 0.5rem 0.75rem;
+}
+
+.budget-dialog-error {
+  border-left: 3px solid var(--df-danger);
+  padding: 0.5rem 0.75rem;
+}
+
+.budget-missing-pricing {
+  margin: 0.5rem 0;
+}
+
 .management-row {
   background: var(--df-surface);
   border: 1px solid var(--df-border);

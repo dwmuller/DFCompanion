@@ -18,6 +18,7 @@ use crate::{
         TurnError, TurnOutput,
     },
     ai_config::AiConfiguration,
+    budget::{BudgetAssessment, BudgetViolation},
     notes::{Note, NoteSource, Notes},
     notifications::{DisplayMessage, DisplayMessageKind, InputState, NotificationId},
     telemetry::CancellationCause,
@@ -48,6 +49,8 @@ pub(crate) struct Context {
     pub periodic_turns: bool,
     /// The next fortress-scoped note ID, captured when the transition is handled.
     pub next_note_id: u64,
+    /// Whether the global spending safeguard permits starting another turn.
+    pub budget: BudgetAssessment,
 }
 
 impl Context {
@@ -98,6 +101,8 @@ pub(crate) enum ChatEffect {
     Block {
         reason: String,
     },
+    /// AI processing was paused before a turn because of a budget violation.
+    BudgetViolation(BudgetViolation),
     /// Show the chat state to the player.
     PublishChatState(ChatState),
     /// Show the rollback floor to the player: the id of the oldest
@@ -206,6 +211,8 @@ pub(crate) struct ChatSession {
     compaction_cooldown_turns: usize,
     blocked: bool,
     paused: bool,
+    /// Whether the current pause was imposed by the spending safeguard.
+    budget_paused: bool,
     /// Whether the next turn should carry the "the conversation was rolled
     /// back" note. Cleared once a turn that included it succeeds.
     rolled_back_note_due: bool,
@@ -249,6 +256,7 @@ impl ChatSession {
             compaction_cooldown_turns: 0,
             blocked: false,
             paused: false,
+            budget_paused: false,
             rolled_back_note_due: false,
             restoration_note_dates: None,
             next_turn_id: 0,
@@ -347,11 +355,13 @@ impl ChatSession {
             compaction.request_cancel(CancellationCause::FortressChanged);
         }
         let paused = self.paused;
+        let budget_paused = self.budget_paused;
         let periodic_enabled = self.periodic_enabled;
         let next_turn_id = self.next_turn_id;
         let next_compaction_id = self.next_compaction_id;
         *self = Self::new();
         self.paused = paused;
+        self.budget_paused = budget_paused;
         self.periodic_enabled = periodic_enabled;
         self.published = self.chat_state();
         self.next_turn_id = next_turn_id;
@@ -861,6 +871,7 @@ impl ChatSession {
                 return;
             }
             session.paused = paused;
+            session.budget_paused = false;
             if paused {
                 if let Some(in_flight) = session.in_flight.take() {
                     in_flight.request_cancel(CancellationCause::Paused);
@@ -879,10 +890,59 @@ impl ChatSession {
                 if let Some(compaction) = session.in_flight_compaction.take() {
                     compaction.request_cancel(CancellationCause::Paused);
                 }
+            } else if !session.budget_allows_processing(context, effects) {
+                // Stay paused at the budget gate.
             } else if !session.queue.is_empty() && !matches!(context.configuration, Ok(None)) {
                 session.try_start_turn(context, effects, "Companion resumed");
             }
         })
+    }
+
+    /// Pauses idle processing when a budget or pricing violation exists.
+    ///
+    /// A running turn is never interrupted; its completion re-evaluates the
+    /// next admission. Already-paused or blocked sessions are left alone.
+    pub(crate) fn enforce_budget(&mut self, context: &Context) -> Vec<ChatEffect> {
+        self.transition("EnforceBudget", |session, effects| {
+            if session.paused
+                || session.blocked
+                || session.in_flight.is_some()
+                || session.in_flight_compaction.is_some()
+            {
+                return;
+            }
+            if matches!(context.configuration, Ok(Some(_))) {
+                session.budget_allows_processing(context, effects);
+            }
+        })
+    }
+
+    pub(crate) fn is_budget_paused(&self) -> bool {
+        self.paused && self.budget_paused
+    }
+
+    /// Whether the session could pause now without interrupting active work.
+    pub(crate) fn can_enforce_budget(&self) -> bool {
+        !self.paused
+            && !self.blocked
+            && self.in_flight.is_none()
+            && self.in_flight_compaction.is_none()
+    }
+
+    /// Checks the spending safeguard before admitting a turn. Returns false and
+    /// leaves the session paused with the queue intact on violation.
+    fn budget_allows_processing(
+        &mut self,
+        context: &Context,
+        effects: &mut Vec<ChatEffect>,
+    ) -> bool {
+        let BudgetAssessment::Violation(violation) = &context.budget else {
+            return true;
+        };
+        self.paused = true;
+        self.budget_paused = true;
+        effects.push(ChatEffect::BudgetViolation(violation.clone()));
+        false
     }
 
     /// Clears the blocked state without starting queued work.
@@ -1026,6 +1086,9 @@ impl ChatSession {
                     "AI turn deferred after {trigger}: {reason}"
                 );
             }
+            return;
+        }
+        if !self.budget_allows_processing(context, effects) {
             return;
         }
         let configuration = match &context.configuration {

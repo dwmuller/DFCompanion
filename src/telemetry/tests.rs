@@ -347,6 +347,7 @@ fn should_record_known_session_cancellation_causes_without_input_payloads() {
         event_turns: true,
         periodic_turns: true,
         next_note_id: 1,
+        budget: crate::budget::BudgetAssessment::Allowed,
     };
     tracing::subscriber::with_default(tracing_subscriber::registry().with(layer), || {
         for cause in ["pause", "hidden"] {

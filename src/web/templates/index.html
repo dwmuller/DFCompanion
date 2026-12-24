@@ -113,5 +113,11 @@
       </div>
     </div>
     <div id="checkin-control" hidden>Loading check-in settings...</div>
+    <dialog id="budget-dialog" class="budget-dialog" aria-labelledby="budget-dialog-title"{% if budget_dialog.is_some() %} data-open="true"{% endif %}>
+      <div id="budget-dialog-content">{% if let Some(view) = budget_dialog %}{% include "budget-dialog-content.html" %}{% endif %}</div>
+    </dialog>
+    <dialog id="budget-warning-dialog" class="budget-dialog budget-warning-dialog" aria-labelledby="budget-warning-title">
+      <div id="budget-warning-content"></div>
+    </dialog>
   </body>
 </html>

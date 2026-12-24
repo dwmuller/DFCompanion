@@ -13,9 +13,9 @@ use crate::{
         supported_interaction_methods, AiConfiguration, PersonaSummary, ProviderAccountSummary,
         ReasoningMode, TokenBudget,
     },
-    ai_cost::{CostSnapshot, TurnCost},
     ai_providers::Provider,
     app::ChatState,
+    budget::{format_amount, BudgetStatus, BudgetViolation},
     game_state::{LifecycleState, LifecycleStatus},
     notifications::{DisplayMessage, DisplayMessageKind, InputState, NOTIFICATION_HISTORY_LIMIT},
     settings::{Theme, CURRENCY_SYMBOL_CHOICES},
@@ -579,39 +579,46 @@ struct RollbackReplyTemplate<'a> {
     chat_autofocus: bool,
 }
 
-#[derive(Clone)]
-struct EstimatedCostView {
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct EstimatedCostView {
     total_text: String,
+    enforcement_enabled: bool,
     incomplete: bool,
     incomplete_note: String,
-    has_last_turn: bool,
-    last_turn_text: String,
 }
 
 impl EstimatedCostView {
-    fn new(snapshot: &CostSnapshot, currency_symbol: &str) -> Self {
-        let unavailable = !snapshot.has_priced_requests && snapshot.has_unpriced_requests;
-        let total_text = if unavailable {
+    pub(super) fn new(
+        status: &BudgetStatus,
+        enforcement_enabled: bool,
+        spending_limit: f64,
+        currency_symbol: &str,
+    ) -> Self {
+        let total_text = if !status.loaded {
             "unavailable".to_owned()
         } else {
-            format!("{currency_symbol}{}", format_cost(snapshot.total))
+            let expenditure = format!("{currency_symbol}{}", format_cost(status.expenditure));
+            if enforcement_enabled {
+                format!(
+                    "{expenditure} / {currency_symbol}{}",
+                    format_cost(spending_limit)
+                )
+            } else {
+                expenditure
+            }
         };
-        let mut notes = Vec::new();
-        if snapshot.has_unpriced_requests {
-            notes.push("some usage could not be priced");
-        }
-        if snapshot.has_incomplete_usage {
-            notes.push("some usage was estimated or missing");
-        }
+        let incomplete_note = status.error.clone().unwrap_or_else(|| {
+            if status.loaded {
+                String::new()
+            } else {
+                "saved spending has not been loaded".to_owned()
+            }
+        });
         Self {
             total_text,
-            incomplete: !notes.is_empty(),
-            incomplete_note: notes.join("; "),
-            has_last_turn: snapshot.last_turn.is_some(),
-            last_turn_text: snapshot
-                .last_turn
-                .map(|cost| last_turn_text(cost, currency_symbol))
-                .unwrap_or_default(),
+            enforcement_enabled,
+            incomplete: !incomplete_note.is_empty(),
+            incomplete_note,
         }
     }
 }
@@ -629,23 +636,6 @@ fn format_cost(value: f64) -> String {
     format!("{value:.decimals$}")
 }
 
-fn last_turn_text(cost: TurnCost, currency_symbol: &str) -> String {
-    let base = if !cost.priced && cost.unpriced {
-        "unavailable".to_owned()
-    } else {
-        format!("{currency_symbol}{}", format_cost(cost.amount))
-    };
-    if cost.priced && cost.unpriced {
-        format!("{base} (incomplete: some usage not priced)")
-    } else if cost.unpriced {
-        format!("{base} (pricing missing)")
-    } else if cost.incomplete_usage {
-        format!("{base} (incomplete: usage estimated)")
-    } else {
-        base
-    }
-}
-
 #[derive(Template)]
 #[template(path = "estimated-cost-content.html")]
 struct EstimatedCostContentTemplate {
@@ -659,13 +649,184 @@ struct EstimatedCostUpdateTemplate {
 }
 
 pub(super) fn render_estimated_cost_update(
-    snapshot: &CostSnapshot,
-    currency_symbol: &str,
+    view: &EstimatedCostView,
 ) -> Result<String, RenderError> {
     Ok(EstimatedCostUpdateTemplate {
-        estimated_cost: EstimatedCostView::new(snapshot, currency_symbol),
+        estimated_cost: view.clone(),
     }
     .render()?)
+}
+
+#[derive(Clone)]
+pub(super) struct BudgetSafeguardView {
+    pub show_enforcement: bool,
+    pub enforcement_id: &'static str,
+    pub spending_limit_id: &'static str,
+    pub expenditure_id: &'static str,
+    pub help_id: &'static str,
+    pub enabled: bool,
+    pub spending_limit: String,
+    pub expenditure: String,
+    pub currency_symbol: String,
+    pub error: String,
+}
+
+impl BudgetSafeguardView {
+    pub(super) fn global(
+        enabled: bool,
+        spending_limit: f64,
+        expenditure: f64,
+        currency_symbol: &str,
+        error: Option<String>,
+    ) -> Self {
+        Self {
+            show_enforcement: true,
+            enforcement_id: "budget-enforcement-enabled",
+            spending_limit_id: "budget-spending-limit",
+            expenditure_id: "budget-expenditure",
+            help_id: "budget-settings-help",
+            enabled,
+            spending_limit: format_amount(spending_limit),
+            expenditure: format_amount(expenditure),
+            currency_symbol: currency_symbol.to_owned(),
+            error: error.unwrap_or_default(),
+        }
+    }
+
+    fn dialog(
+        enabled: bool,
+        spending_limit: String,
+        expenditure: String,
+        currency_symbol: &str,
+    ) -> Self {
+        Self {
+            show_enforcement: false,
+            enforcement_id: "budget-dialog-enforcement-enabled",
+            spending_limit_id: "budget-dialog-limit",
+            expenditure_id: "budget-dialog-expenditure",
+            help_id: "budget-dialog-budget-help",
+            enabled,
+            spending_limit,
+            expenditure,
+            currency_symbol: currency_symbol.to_owned(),
+            error: String::new(),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct BudgetDialogView {
+    mode: &'static str,
+    title: &'static str,
+    explanation: String,
+    safeguard: Option<BudgetSafeguardView>,
+    saved_expenditure: String,
+    saved_spending_limit: String,
+    missing_pricing: Vec<&'static str>,
+    model_name: String,
+    show_open_models: bool,
+    show_disable_enforcement: bool,
+    error: String,
+    status: String,
+}
+
+impl BudgetDialogView {
+    pub(super) fn from_violation(
+        violation: &BudgetViolation,
+        status: &BudgetStatus,
+        currency_symbol: &str,
+        spending_limit: f64,
+    ) -> Self {
+        let (mode, title, explanation, missing_pricing, model_name) = match violation {
+            BudgetViolation::LimitReached { .. } => (
+                "exhausted",
+                "Spending limit reached",
+                "Estimated spending has reached the configured global limit, so AI processing is paused before the next turn. Edit either value to renew the budget. Actual provider charges may differ from these estimates.".to_owned(),
+                Vec::new(),
+                String::new(),
+            ),
+            BudgetViolation::MissingPricing { model_name, missing } => (
+                "pricing",
+                "Model pricing required",
+                "Budget enforcement requires pricing for the selected model so estimated spending can be tracked reliably. Add the missing prices to this model profile, or disable budget enforcement. Processing remains paused until you resume it.".to_owned(),
+                missing.clone(),
+                model_name.clone(),
+            ),
+            BudgetViolation::Storage(error) => (
+                "storage",
+                "Spending storage unavailable",
+                format!("Cumulative estimated spending could not be read or written reliably, so budget enforcement cannot continue safely. {error} You can repair the saved expenditure below or disable budget enforcement. Processing remains paused until you resume it."),
+                Vec::new(),
+                String::new(),
+            ),
+        };
+        let saved_expenditure = format_amount(status.expenditure);
+        let saved_spending_limit = format_amount(spending_limit);
+        let safeguard = matches!(mode, "exhausted" | "storage").then(|| {
+            BudgetSafeguardView::dialog(
+                true,
+                saved_spending_limit.clone(),
+                saved_expenditure.clone(),
+                currency_symbol,
+            )
+        });
+        Self {
+            mode,
+            title,
+            explanation,
+            safeguard,
+            saved_expenditure,
+            saved_spending_limit,
+            missing_pricing,
+            model_name,
+            show_open_models: mode == "pricing",
+            show_disable_enforcement: mode != "exhausted",
+            error: String::new(),
+            status: String::new(),
+        }
+    }
+
+    pub(super) fn with_error(mut self, error: String) -> Self {
+        self.error = error;
+        self.status.clear();
+        self
+    }
+
+    pub(super) fn with_inputs(mut self, expenditure: &str, spending_limit: &str) -> Self {
+        if let Some(safeguard) = &mut self.safeguard {
+            safeguard.expenditure = expenditure.to_owned();
+            safeguard.spending_limit = spending_limit.to_owned();
+        }
+        self
+    }
+
+    pub(super) fn with_saved(mut self, expenditure: f64, spending_limit: f64) -> Self {
+        self.saved_expenditure = format_amount(expenditure);
+        self.saved_spending_limit = format_amount(spending_limit);
+        if let Some(safeguard) = &mut self.safeguard {
+            safeguard.expenditure = self.saved_expenditure.clone();
+            safeguard.spending_limit = self.saved_spending_limit.clone();
+        }
+        self.error.clear();
+        self.status =
+            "Saved. Companion remains paused until you resume AI processing or submit a new prompt."
+                .to_owned();
+        self
+    }
+
+    pub(super) fn with_disabled(mut self) -> Self {
+        self.mode = "disabled";
+        self.title = "Budget enforcement disabled";
+        self.explanation =
+            "Budget enforcement is now disabled. Companion remains paused until you resume AI processing or submit a new prompt."
+                .to_owned();
+        self.safeguard = None;
+        self.show_open_models = false;
+        self.show_disable_enforcement = false;
+        self.error.clear();
+        self.status.clear();
+        self
+    }
 }
 
 #[derive(Template)]
@@ -680,6 +841,7 @@ struct IndexTemplate<'a> {
     persona: PersonaSelectorView<'a>,
     lifecycle: LifecycleStateView,
     estimated_cost: EstimatedCostView,
+    budget_dialog: Option<BudgetDialogView>,
     oob: bool,
     value: &'a str,
     chat_autofocus: bool,
@@ -694,7 +856,26 @@ struct GlobalSettingsTemplate<'a> {
     personas: &'a [PersonaSummary],
     persona_id: &'a str,
     currency: CurrencySettingView,
+    budget: BudgetSafeguardView,
     error: &'a str,
+}
+
+#[derive(Template)]
+#[template(path = "budget-dialog-content.html")]
+struct BudgetDialogTemplate<'a> {
+    view: &'a BudgetDialogView,
+}
+
+#[derive(Template)]
+#[template(path = "budget-warning-content.html")]
+struct BudgetWarningTemplate {}
+
+pub(super) fn render_budget_dialog(view: &BudgetDialogView) -> Result<String, RenderError> {
+    Ok(BudgetDialogTemplate { view }.render()?)
+}
+
+pub(super) fn render_budget_warning() -> Result<String, RenderError> {
+    Ok(BudgetWarningTemplate {}.render()?)
 }
 
 #[derive(Template)]
@@ -1031,6 +1212,7 @@ pub fn render_rollback_reply(value: &str) -> Result<String, RenderError> {
 }
 
 /// Renders the main page with the configuration selector already in place.
+#[allow(clippy::too_many_arguments)]
 pub fn render_index(
     configurations: &[ConfigurationListItem],
     active_id: Option<&str>,
@@ -1038,7 +1220,8 @@ pub fn render_index(
     lifecycle: &LifecycleStatus,
     personas: &[PersonaSummary],
     global_persona_id: Option<&str>,
-    (chat_autofocus, theme, cost, currency_symbol): (bool, Theme, &CostSnapshot, &str),
+    (chat_autofocus, theme, estimated_cost): (bool, Theme, EstimatedCostView),
+    budget_dialog: Option<BudgetDialogView>,
 ) -> Result<String, RenderError> {
     let (chat_state_message, chat_state_blocked) = chat_state_content(chat_state);
     Ok(IndexTemplate {
@@ -1051,7 +1234,8 @@ pub fn render_index(
         chat_paused: chat_state == ChatState::Paused,
         persona: PersonaSelectorView::new(personas, global_persona_id, lifecycle, ""),
         lifecycle: LifecycleStateView::new(lifecycle),
-        estimated_cost: EstimatedCostView::new(cost, currency_symbol),
+        estimated_cost,
+        budget_dialog,
         oob: false,
         value: "",
         chat_autofocus,
@@ -1065,6 +1249,7 @@ pub(super) fn render_global_settings(
     personas: &[PersonaSummary],
     persona_id: &str,
     currency_symbol: &str,
+    budget: BudgetSafeguardView,
     error: &str,
 ) -> Result<String, RenderError> {
     Ok(GlobalSettingsTemplate {
@@ -1073,6 +1258,7 @@ pub(super) fn render_global_settings(
         personas,
         persona_id,
         currency: CurrencySettingView::new(currency_symbol),
+        budget,
         error,
     }
     .render()?)
@@ -1441,7 +1627,21 @@ mod test {
             &LifecycleStatus::default(),
             &[],
             None,
-            (true, Theme::Light, &CostSnapshot::default(), "$"),
+            (
+                true,
+                Theme::Light,
+                EstimatedCostView::new(
+                    &BudgetStatus {
+                        expenditure: 0.0,
+                        loaded: true,
+                        error: None,
+                    },
+                    false,
+                    2.0,
+                    "$",
+                ),
+            ),
+            None,
         )
         .expect("index should render");
         assert!(index.contains("id=\"active-configuration\""));
@@ -1528,51 +1728,55 @@ mod test {
     }
 
     #[test]
-    fn should_render_estimated_cost_updates_with_incomplete_and_last_turn_details() {
-        let snapshot = CostSnapshot {
-            total: 0.0234,
-            has_priced_requests: true,
-            has_unpriced_requests: true,
-            has_incomplete_usage: false,
-            last_turn: Some(TurnCost {
-                amount: 0.000123,
-                priced: true,
-                unpriced: false,
-                incomplete_usage: false,
-            }),
+    fn should_render_cumulative_expenditure_with_limit_when_enforcement_is_enabled() {
+        let status = BudgetStatus {
+            expenditure: 0.0234,
+            loaded: true,
+            error: None,
         };
-        let html = render_estimated_cost_update(&snapshot, "$").expect("cost should render");
+        let view = EstimatedCostView::new(&status, true, 2.0, "$");
+        let html = render_estimated_cost_update(&view).expect("cost should render");
 
         assert!(html.contains("id=\"estimated-cost\""));
         assert!(html.contains("hx-swap-oob=\"innerHTML\""));
         assert!(html.contains("Est. cost:"));
-        assert!(html.contains("$0.0234"));
+        assert!(html.contains("$0.0234 / $2.0000"));
         assert!(html.contains("id=\"estimated-cost-help\""));
-        assert!(html.contains("some usage could not be priced"));
-        assert!(html.contains("Last completed turn: $0.000123"));
+        assert!(html.contains("amount after the slash is the configured global spending limit"));
         assert!(html.contains("not provider billing"));
-        assert!(html.contains("class=\"estimated-cost-incomplete\""));
+        assert!(!html.contains("Last completed turn"));
+        assert!(!html.contains("class=\"estimated-cost-incomplete\""));
     }
 
     #[test]
-    fn should_show_estimated_cost_unavailable_when_no_usage_could_be_priced() {
-        let snapshot = CostSnapshot {
-            total: 0.0,
-            has_priced_requests: false,
-            has_unpriced_requests: true,
-            has_incomplete_usage: false,
-            last_turn: Some(TurnCost {
-                amount: 0.0,
-                priced: false,
-                unpriced: true,
-                incomplete_usage: false,
-            }),
+    fn should_render_only_cumulative_expenditure_when_enforcement_is_disabled() {
+        let status = BudgetStatus {
+            expenditure: 0.0234,
+            loaded: true,
+            error: None,
         };
-        let html = render_estimated_cost_update(&snapshot, "$").expect("cost should render");
+        let view = EstimatedCostView::new(&status, false, 2.0, "$");
+        let html = render_estimated_cost_update(&view).expect("cost should render");
+
+        assert!(html.contains("$0.0234"));
+        assert!(!html.contains("/ $2.0000"));
+        assert!(html.contains("Budget enforcement is disabled, so no spending limit is shown"));
+    }
+
+    #[test]
+    fn should_show_unavailable_cumulative_expenditure_when_storage_failed() {
+        let status = BudgetStatus {
+            expenditure: 0.0,
+            loaded: false,
+            error: Some("saved spending could not be read".to_owned()),
+        };
+        let view = EstimatedCostView::new(&status, true, 2.0, "$");
+        let html = render_estimated_cost_update(&view).expect("cost should render");
 
         assert!(html.contains("Est. cost:"));
         assert!(html.contains("unavailable"));
-        assert!(html.contains("Last completed turn: unavailable (pricing missing)"));
+        assert!(html.contains("saved spending could not be read"));
+        assert!(html.contains("class=\"estimated-cost-incomplete\""));
         assert!(!html.contains("Est. cost: $0.0000"));
     }
 
@@ -1628,7 +1832,16 @@ mod test {
                 built_in: false,
             },
         ];
-        let menu = render_global_settings(&[], None, &personas, "custom", "$", "").unwrap();
+        let menu = render_global_settings(
+            &[],
+            None,
+            &personas,
+            "custom",
+            "$",
+            BudgetSafeguardView::global(true, 2.0, 0.0, "$", None),
+            "",
+        )
+        .unwrap();
         assert!(menu.contains(">None</option>"));
         assert!(menu.contains(">None (custom)</option>"));
         let selector = render_persona_selector(

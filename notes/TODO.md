@@ -48,10 +48,9 @@ prepare underlying infrastructure.
 ## AI interaction
 
 Items that are primarily about the mechanics of AI interactions.
-
-- Consider optional budget limits or spending alerts built on the estimated
-  per-turn AI cost accounting. Phase 1 deliberately records estimates only and
-  does not persist or enforce totals.
+- Orientation prompts and reconnection notes are not needed or wanted when
+  connecting to a fortress that has a chat history already.
+- More than one orientation prompt should never be enqueued.
 - In each prompt, include these very brief indicators:
   - Game ticks since last prompt. (Determine last-prompt time from loaded saves if possible.)
   - New unprocessed urgent announcements: yes or no

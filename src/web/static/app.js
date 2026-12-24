@@ -259,6 +259,90 @@ document.getElementById("copy-dfhack-command").addEventListener("click", async (
   }
 });
 
+const budgetDialog = document.getElementById("budget-dialog");
+const budgetWarningDialog = document.getElementById("budget-warning-dialog");
+
+function updateBudgetDialogActions() {
+  const form = document.getElementById("budget-dialog-form");
+  if (!form) return;
+  const continueButton = form.querySelector("[data-budget-continue]");
+  if (!continueButton) return;
+  const expenditure = form.elements.namedItem("expenditure");
+  const spendingLimit = form.elements.namedItem("spending_limit");
+  continueButton.disabled =
+    !expenditure || !spendingLimit ||
+    (expenditure.value === form.dataset.savedExpenditure &&
+      spendingLimit.value === form.dataset.savedSpendingLimit);
+}
+
+function showBudgetDialogContent(html) {
+  const content = document.getElementById("budget-dialog-content");
+  if (!budgetDialog || !content) return;
+  if (!html) {
+    if (budgetDialog.open) budgetDialog.close();
+    content.replaceChildren();
+    return;
+  }
+  content.innerHTML = html;
+  htmx.process(content);
+  updateBudgetDialogActions();
+  if (!budgetDialog.open) budgetDialog.showModal();
+  content.querySelector("#budget-dialog-title")?.focus();
+}
+
+document.addEventListener("budget-dialog", (event) => {
+  showBudgetDialogContent(event.detail?.data || "");
+});
+
+document.addEventListener("budget-dialog-close", () => {
+  if (budgetDialog?.open) budgetDialog.close();
+});
+
+document.addEventListener("budget-warning", (event) => {
+  const content = document.getElementById("budget-warning-content");
+  if (!budgetWarningDialog || !content || !event.detail?.data) return;
+  content.innerHTML = event.detail.data;
+  htmx.process(content);
+  if (!budgetWarningDialog.open) budgetWarningDialog.showModal();
+  content.querySelector("#budget-warning-title")?.focus();
+});
+
+document.addEventListener("click", (event) => {
+  if (event.target.closest?.("[data-budget-dialog-close]")) {
+    budgetDialog?.close();
+  }
+  if (event.target.closest?.("[data-budget-warning-close]")) {
+    budgetWarningDialog?.close();
+  }
+});
+
+document.addEventListener("input", (event) => {
+  if (event.target.closest?.("#budget-dialog-form")) updateBudgetDialogActions();
+});
+
+document.addEventListener("change", (event) => {
+  if (event.target.closest?.("#budget-dialog-form")) updateBudgetDialogActions();
+});
+
+document.addEventListener("DOMContentLoaded", () => {
+  updateBudgetDialogActions();
+  if (budgetDialog?.dataset.open === "true" && !budgetDialog.open) {
+    budgetDialog.showModal();
+    budgetDialog.querySelector("#budget-dialog-title")?.focus();
+  }
+});
+
+document.addEventListener("htmx:after:swap", (event) => {
+  const rawTarget = event.detail?.ctx?.target;
+  const target = typeof rawTarget === "string" ? document.querySelector(rawTarget) : rawTarget;
+  if (target?.id !== "budget-dialog-content" && event.target?.id !== "budget-dialog-content") return;
+  updateBudgetDialogActions();
+  const content = document.getElementById("budget-dialog-content");
+  (content?.querySelector('[role="alert"]') ||
+    content?.querySelector('[role="status"]') ||
+    content?.querySelector("#budget-dialog-title"))?.focus();
+});
+
 document.getElementById("copy-conversation").addEventListener("click", async () => {
   const status = document.getElementById("copy-conversation-status");
   try {

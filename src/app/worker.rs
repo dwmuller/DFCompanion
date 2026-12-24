@@ -182,6 +182,10 @@ impl CompanionWorker {
             if self.restoring_chat.is_none()
                 && self.app.lifecycle.borrow().state == LifecycleState::MapLoaded
             {
+                if !self.app.is_paused() {
+                    let _ = self.app.ensure_budget_loaded().await;
+                    self.app.enforce_budget_policy();
+                }
                 self.app.deliver_pending_knowledge();
             }
             let restore_retry_at = self

@@ -267,10 +267,9 @@ output-recovery/transient retries, failed or cancelled attempts, and compaction,
 using the profile that started each operation. Missing provider usage falls back
 to the application's existing token estimates and is marked incomplete; a
 missing rate for a used token category leaves that request unpriced rather than
-zero. `CostLedger` holds a process-global cumulative total and last completed
-turn cost in memory only. The app publishes snapshots over SSE; the total resets
-on restart and survives fortress, model, and browser changes. No enforcement,
-persistence, or provider billing integration exists.
+zero. The chat heading displays the persistent cumulative estimated expenditure
+from the spending safeguard, always including it even when enforcement is
+disabled and appending `/ limit` when enforcement is enabled.
 
 Prompt construction and budgeting own the private `ai::PromptTokenEstimates`
 record and tool-schema estimator. Prepared prompts retain the component breakdown
@@ -435,8 +434,29 @@ unchanged. Both builds accept the development policy's snapshot message count so
 switching build modes does not invalidate saved conversations.
 
 Dynamic model selection, deliberate replay captures and quality evaluation
-remain future work. Pricing is manual and estimate-only; spending limits and
-automatic cost-based pausing are not implemented.
+remain future work. Pricing is manual and estimate-only.
+
+The optional global spending safeguard reuses the same turn-cost accumulator
+and its incomplete-estimate indication. A separate JSON file in DFHack's
+installation configuration directory (resolved through the `budget_directory`
+RPC, named `dfcompanion-budget.json`) holds only the global estimated
+expenditure, replaced through a temporary sibling file. It is independent of
+global settings, fortresses, models and providers; a missing file initializes
+to zero and an unreadable file is retained as a storage violation. At most one
+turn runs, and the safeguard is checked between turns: before the worker
+dequeues work, before a prompt enters the queue, when unpausing or changing
+relevant settings. A violation pauses the existing session pause mechanism,
+leaves queued work and the composed prompt intact, and sends a modal budget
+dialog using the same "Global spending safeguard" card as Global settings.
+Editing budget values in Global settings never resumes processing. On the
+spending-limit dialog, Cancel leaves processing paused; OK saves edits and
+leaves processing paused; Continue is available only after an edit and, after
+a successful save, closes the dialog and explicitly resumes processing when
+the violation is cleared. Missing complete model
+pricing is a violation when enforcement is enabled. Disabling enforcement while
+urgent or periodic prompting is enabled produces a one-shot, dismissible
+informational warning on startup or relevant settings changes, not on browser
+reconnect.
 
 The conversation window retains the same maximum of 500 notifications as the
 service history, including unfiltered notifications. Browser-local filters hide

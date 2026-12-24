@@ -1,8 +1,8 @@
 //! Estimated monetary cost accounting for AI provider requests.
 //!
 //! Costs are estimates based on provider-reported token usage and manually
-//! configured per-million-token prices. They are never used for enforcement
-//! and are not persisted.
+//! configured per-million-token prices. Completed turn and compaction totals
+//! are accumulated into the installation-global spending file by the app.
 
 use genai::chat::{ChatResponse, Usage};
 use tokenx_rs::estimate_token_count;
@@ -41,25 +41,9 @@ pub(crate) struct TurnCost {
 }
 
 impl TurnCost {
-    /// Whether any provider request was accounted for at all (even zero-token).
-    pub fn has_requests(self) -> bool {
-        self.priced || self.unpriced || self.incomplete_usage
-    }
-
-    #[cfg(test)]
     pub fn incomplete(self) -> bool {
         self.unpriced || self.incomplete_usage
     }
-}
-
-/// Process-global running cost summary. Never persisted.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct CostSnapshot {
-    pub total: f64,
-    pub has_priced_requests: bool,
-    pub has_unpriced_requests: bool,
-    pub has_incomplete_usage: bool,
-    pub last_turn: Option<TurnCost>,
 }
 
 /// Accumulates request costs for a single logical turn or compaction.
@@ -151,6 +135,24 @@ impl TurnCostAccumulator {
     }
 }
 
+/// Whether the prices can account for every token category without leaving a
+/// request unpriced. Uses the same pricing path as real requests.
+pub(crate) fn pricing_is_complete(pricing: ModelPricing) -> bool {
+    let mut accumulator = TurnCostAccumulator::new(pricing);
+    let usage = Usage {
+        prompt_tokens: Some(2),
+        prompt_tokens_details: Some(genai::chat::PromptTokensDetails {
+            cached_tokens: Some(1),
+            ..Default::default()
+        }),
+        completion_tokens: Some(1),
+        completion_tokens_details: None,
+        total_tokens: None,
+    };
+    accumulator.record_response(&usage, 0, None);
+    !accumulator.finish().incomplete()
+}
+
 fn price_category(tokens: f64, rate: Option<f64>, units: &mut f64, unpriced: &mut bool) {
     if tokens <= 0.0 {
         return;
@@ -225,38 +227,6 @@ pub(crate) fn estimate_response_output_tokens(response: &ChatResponse) -> usize 
         }
     }
     tokens
-}
-
-/// In-memory cumulative cost ledger. The total is global to the DFC process.
-#[derive(Debug, Default)]
-pub(crate) struct CostLedger {
-    snapshot: CostSnapshot,
-}
-
-impl CostLedger {
-    pub fn record_turn(&mut self, cost: TurnCost) -> CostSnapshot {
-        if cost.has_requests() {
-            self.record(cost);
-            self.snapshot.last_turn = Some(cost);
-        }
-        self.snapshot
-    }
-
-    pub fn record_compaction(&mut self, cost: TurnCost) -> CostSnapshot {
-        self.record(cost);
-        self.snapshot
-    }
-
-    fn record(&mut self, cost: TurnCost) {
-        self.snapshot.total += cost.amount;
-        self.snapshot.has_priced_requests |= cost.priced;
-        self.snapshot.has_unpriced_requests |= cost.unpriced;
-        self.snapshot.has_incomplete_usage |= cost.incomplete_usage;
-    }
-
-    pub fn snapshot(&self) -> CostSnapshot {
-        self.snapshot
-    }
 }
 
 #[cfg(test)]
@@ -415,69 +385,5 @@ mod tests {
         assert!(cost.incomplete_usage);
         // Cached is clamped to total input, so all input is priced at cached rate.
         assert_close(cost.amount, 0.00001);
-    }
-
-    #[test]
-    fn should_accumulate_cumulative_total_across_model_changes() {
-        let mut ledger = CostLedger::default();
-        let mut first = TurnCostAccumulator::new(pricing(1.0, 0.1, 2.0));
-        first.record_response(&usage(1_000_000, None, Some(500_000)), 0, None);
-        let snapshot = ledger.record_turn(first.finish());
-        assert_close(snapshot.total, 2.0);
-
-        let mut second = TurnCostAccumulator::new(pricing(10.0, 1.0, 20.0));
-        second.record_response(&usage(1_000_000, None, Some(500_000)), 0, None);
-        let snapshot = ledger.record_turn(second.finish());
-        assert_close(snapshot.total, 22.0);
-        assert_close(snapshot.last_turn.unwrap().amount, 20.0);
-        // Earlier turns are not recalculated when pricing changes.
-        assert_close(ledger.snapshot().total, 22.0);
-    }
-
-    #[test]
-    fn should_preserve_priced_total_while_flagging_unpriced_usage() {
-        let mut ledger = CostLedger::default();
-        let mut priced = TurnCostAccumulator::new(pricing(1.0, 0.1, 1.0));
-        priced.record_response(&usage(1_000_000, None, Some(0)), 0, None);
-        ledger.record_turn(priced.finish());
-
-        let mut unpriced = TurnCostAccumulator::new(ModelPricing::default());
-        unpriced.record_response(&usage(500_000, None, Some(100)), 0, None);
-        let snapshot = ledger.record_turn(unpriced.finish());
-
-        assert_close(snapshot.total, 1.0);
-        assert!(snapshot.has_priced_requests);
-        assert!(snapshot.has_unpriced_requests);
-        assert!(!snapshot.has_incomplete_usage);
-        assert_eq!(snapshot.last_turn.unwrap().amount, 0.0);
-    }
-
-    #[test]
-    fn should_not_replace_last_turn_when_turn_made_no_provider_requests() {
-        let mut ledger = CostLedger::default();
-        let mut priced = TurnCostAccumulator::new(pricing(1.0, 0.1, 1.0));
-        priced.record_response(&usage(1_000, None, Some(0)), 0, None);
-        ledger.record_turn(priced.finish());
-        let before = ledger.snapshot();
-
-        let snapshot = ledger.record_turn(TurnCost::default());
-
-        assert_eq!(snapshot, before);
-        assert_close(snapshot.last_turn.unwrap().amount, 0.001);
-    }
-
-    #[test]
-    fn should_record_compaction_cost_without_replacing_last_turn() {
-        let mut ledger = CostLedger::default();
-        let mut turn = TurnCostAccumulator::new(pricing(1.0, 0.1, 1.0));
-        turn.record_response(&usage(1_000_000, None, Some(0)), 0, None);
-        ledger.record_turn(turn.finish());
-
-        let mut compaction = TurnCostAccumulator::new(pricing(1.0, 0.1, 1.0));
-        compaction.record_response(&usage(2_000_000, None, Some(0)), 0, None);
-        let snapshot = ledger.record_compaction(compaction.finish());
-
-        assert_close(snapshot.total, 3.0);
-        assert_close(snapshot.last_turn.unwrap().amount, 1.0);
     }
 }

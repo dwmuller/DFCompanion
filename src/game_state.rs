@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
     io::Read,
+    path::PathBuf,
     sync::{Arc, Mutex},
 };
 use tokio::sync::watch;
@@ -1347,6 +1348,30 @@ impl GameState {
             .reply
             .value;
         KnownCreatures::parse(&reply.concat())
+    }
+
+    /// Returns DFHack's installation configuration directory, where the
+    /// installation-global spending file lives.
+    pub(crate) fn budget_directory(&self) -> Result<PathBuf, String> {
+        let reply = self
+            .with_client(
+                "Could not locate the Dwarf Fortress installation budget file",
+                |client| {
+                    client.core().run_lua(CoreRunLuaRequest {
+                        module: LUA_MODULE.to_owned(),
+                        function: "budget_directory".to_owned(),
+                        arguments: Vec::new(),
+                    })
+                },
+            )?
+            .reply
+            .value
+            .concat();
+        let path = reply.trim();
+        if path.is_empty() {
+            return Err("DFHack returned an empty installation data path.".to_owned());
+        }
+        Ok(PathBuf::from(path))
     }
 
     pub(crate) fn game_date(&self) -> Result<String, String> {

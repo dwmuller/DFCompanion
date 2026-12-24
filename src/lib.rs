@@ -4,6 +4,7 @@ mod ai_cost;
 pub mod ai_providers;
 pub mod ai_tools;
 pub mod app;
+mod budget;
 pub mod chat_commands;
 pub mod chat_session;
 mod dfhack_docs;

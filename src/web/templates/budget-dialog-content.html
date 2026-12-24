@@ -1,0 +1,39 @@
+<div class="budget-dialog-body" data-budget-mode="{{ view.mode }}">
+<h2 id="budget-dialog-title" tabindex="-1">{{ view.title }}</h2>
+{% if !view.status.is_empty() %}<p class="budget-dialog-status" role="status">{{ view.status }}</p>{% endif %}
+{% if !view.error.is_empty() %}<p class="budget-dialog-error" role="alert" tabindex="-1">{{ view.error }}</p>{% endif %}
+<p>{{ view.explanation }}</p>
+{% if view.mode == "pricing" %}
+<p>Selected model profile: <strong>{{ view.model_name }}</strong>.</p>
+<ul class="budget-missing-pricing">
+{% for field in view.missing_pricing %}<li>{{ field }}</li>{% endfor %}
+</ul>
+{% endif %}
+{% if let Some(budget) = view.safeguard %}
+<form id="budget-dialog-form" class="budget-dialog-form" method="post" action="/api/budget" hx-post="/api/budget" hx-target="#budget-dialog-content" hx-swap="innerHTML" hx-sync="this:drop" hx-disable="find button, input"
+  data-saved-expenditure="{{ view.saved_expenditure }}" data-saved-spending-limit="{{ view.saved_spending_limit }}">
+  <input type="hidden" name="mode" value="{{ view.mode }}">
+  {% include "budget-safeguard-card.html" %}
+  <div class="budget-dialog-actions">
+  {% if view.mode == "exhausted" %}
+    <button type="button" data-budget-dialog-close>Cancel</button>
+    <button type="submit" name="action" value="continue" data-budget-continue disabled>Continue</button>
+    <button type="submit" name="action" value="ok" class="budget-primary">OK</button>
+  {% else %}
+    <button type="submit" name="action" value="save" class="budget-primary">Save budget</button>
+  {% endif %}
+  </div>
+</form>
+{% endif %}
+{% if view.show_open_models || view.show_disable_enforcement || view.mode != "exhausted" %}
+<div class="budget-dialog-actions">
+{% if view.show_open_models %}<a class="budget-dialog-link" href="/ai-configurations" data-budget-open-models>Open model profiles…</a>{% endif %}
+{% if view.show_disable_enforcement %}
+<form method="post" action="/api/budget/disable-enforcement" hx-post="/api/budget/disable-enforcement" hx-target="#budget-dialog-content" hx-swap="innerHTML" hx-sync="this:drop" hx-disable="find button">
+  <button type="submit">Disable budget enforcement</button>
+</form>
+{% endif %}
+{% if view.mode != "exhausted" %}<button type="button" data-budget-dialog-close>Close</button>{% endif %}
+</div>
+{% endif %}
+</div>

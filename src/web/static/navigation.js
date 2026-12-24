@@ -182,9 +182,15 @@ if (globalSettings && globalSettingsTrigger) {
       currency_symbol: current.dataset.savedCurrency,
       persona_id: current.dataset.savedPersona,
       model_id: current.dataset.savedModel,
+      budget_enforcement_enabled: current.dataset.savedBudgetEnabled,
+      spending_limit: current.dataset.savedSpendingLimit,
+      expenditure: current.dataset.savedExpenditure,
     };
-    return Array.from(current.querySelectorAll("select")).some(
-      (control) => saved[control.name] !== undefined && control.value !== saved[control.name]);
+    return Array.from(current.querySelectorAll("select, input:not([type=hidden])")).some((control) => {
+      if (saved[control.name] === undefined) return false;
+      if (control.type === "checkbox") return String(control.checked) !== saved[control.name];
+      return control.value !== saved[control.name];
+    });
   };
   const updateButtons = () => {
     const current = form();
@@ -231,7 +237,7 @@ if (globalSettings && globalSettingsTrigger) {
     saving = true;
     globalSettings.setAttribute("aria-busy", "true");
     updateButtons();
-    event.target.querySelectorAll("select").forEach((control) => { control.disabled = true; });
+    event.target.querySelectorAll("select, input:not([type=hidden])").forEach((control) => { control.disabled = true; });
     const error = event.target.querySelector("#global-settings-error");
     if (error) error.textContent = "";
   });
@@ -252,7 +258,7 @@ if (globalSettings && globalSettingsTrigger) {
     saving = false;
     globalSettings.removeAttribute("aria-busy");
     const currentForm = form();
-    currentForm?.querySelectorAll("select").forEach((control) => { control.disabled = false; });
+    currentForm?.querySelectorAll("select, input:not([type=hidden])").forEach((control) => { control.disabled = false; });
     updateButtons();
     const response = event.detail.ctx.response;
     if (!response) {

@@ -61,6 +61,7 @@ pub(super) async fn apply(
     .await
     {
         Ok(Ok(())) => {
+            app.enforce_budget_policy();
             let rendered: Result<String, RenderError> = (|| {
                 let snapshot = app
                     .ai

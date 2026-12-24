@@ -27,11 +27,102 @@ fn context(_now: Instant) -> Context {
         event_turns: true,
         periodic_turns: true,
         next_note_id: 1,
+        budget: crate::budget::BudgetAssessment::Allowed,
     }
 }
 
 fn checkin(day: u32) -> String {
     format!("250-01-{day:02}:100")
+}
+
+fn limit_reached() -> crate::budget::BudgetAssessment {
+    crate::budget::BudgetAssessment::Violation(crate::budget::BudgetViolation::LimitReached {
+        expenditure: 2.0,
+        limit: 2.0,
+    })
+}
+
+#[test]
+fn should_pause_and_keep_the_prompt_queued_when_the_spending_limit_is_reached() {
+    let now = Instant::now();
+    let mut ctx = context(now);
+    ctx.budget = limit_reached();
+    let mut session = ChatSession::new();
+
+    let effects = session.user_request(&ctx, "Question".to_owned(), Some(NotificationId(1)));
+
+    assert!(started_turn(&effects).is_none());
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        ChatEffect::BudgetViolation(crate::budget::BudgetViolation::LimitReached { .. })
+    )));
+    assert_eq!(session.pending_request_count(), 1);
+    assert_eq!(session.chat_state(), ChatState::Paused);
+    assert!(session.is_budget_paused());
+}
+
+#[test]
+fn should_not_start_the_next_queued_turn_when_a_completed_turn_overshoots_the_limit() {
+    let now = Instant::now();
+    let mut ctx = context(now);
+    let mut session = ChatSession::new();
+    let (id, prompt, history, _) =
+        started_turn(&session.user_request(&ctx, "First".to_owned(), Some(NotificationId(1))))
+            .unwrap();
+    assert!(started_turn(&session.user_request(
+        &ctx,
+        "Second".to_owned(),
+        Some(NotificationId(2))
+    ))
+    .is_none());
+
+    ctx.budget = limit_reached();
+    let effects = session.turn_finished(&ctx, id, answer(&history, &prompt, "Answer"));
+
+    assert!(started_turn(&effects).is_none());
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        ChatEffect::BudgetViolation(crate::budget::BudgetViolation::LimitReached { .. })
+    )));
+    assert_eq!(session.pending_request_count(), 1);
+    assert_eq!(session.chat_state(), ChatState::Paused);
+}
+
+#[test]
+fn should_keep_processing_paused_when_budget_values_change_until_explicit_resume() {
+    let now = Instant::now();
+    let mut ctx = context(now);
+    ctx.budget = limit_reached();
+    let mut session = ChatSession::new();
+    session.user_request(&ctx, "Question".to_owned(), Some(NotificationId(1)));
+
+    ctx.budget = crate::budget::BudgetAssessment::Allowed;
+    let effects = session.enforce_budget(&ctx);
+    assert!(started_turn(&effects).is_none());
+    assert_eq!(session.chat_state(), ChatState::Paused);
+
+    let effects = session.set_paused(&ctx, false);
+    assert!(started_turn(&effects).is_some());
+    assert!(!session.is_budget_paused());
+}
+
+#[test]
+fn should_refuse_to_resume_a_budget_pause_while_the_violation_remains() {
+    let now = Instant::now();
+    let mut ctx = context(now);
+    ctx.budget = limit_reached();
+    let mut session = ChatSession::new();
+    session.user_request(&ctx, "Question".to_owned(), Some(NotificationId(1)));
+
+    let effects = session.set_paused(&ctx, false);
+
+    assert!(started_turn(&effects).is_none());
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        ChatEffect::BudgetViolation(crate::budget::BudgetViolation::LimitReached { .. })
+    )));
+    assert_eq!(session.chat_state(), ChatState::Paused);
+    assert!(session.is_budget_paused());
 }
 
 #[test]
@@ -255,6 +346,7 @@ fn context_with_large_input_budget(_now: Instant) -> Context {
         event_turns: true,
         periodic_turns: true,
         next_note_id: 1,
+        budget: crate::budget::BudgetAssessment::Allowed,
     }
 }
 

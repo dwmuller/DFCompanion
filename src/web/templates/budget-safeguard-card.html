@@ -1,0 +1,21 @@
+<fieldset class="budget-safeguard-card">
+  <legend>Global spending safeguard</legend>
+  {% if budget.show_enforcement %}
+  <input type="hidden" name="budget_settings_present" value="1">
+  <input type="hidden" name="budget_original_expenditure" value="{{ budget.expenditure }}">
+  <div class="budget-safeguard-enforcement">
+    <input id="{{ budget.enforcement_id }}" type="checkbox" name="budget_enforcement_enabled" value="true"{% if budget.enabled %} checked{% endif %}>
+    <label for="{{ budget.enforcement_id }}">Enable budget enforcement</label>
+  </div>
+  {% endif %}
+  <div class="budget-safeguard-field">
+    <label for="{{ budget.spending_limit_id }}">Spending limit ({{ budget.currency_symbol }})</label>
+    <input id="{{ budget.spending_limit_id }}" class="budget-safeguard-number" name="spending_limit" type="number" inputmode="decimal" min="0" step="any" value="{{ budget.spending_limit }}" required aria-describedby="{{ budget.help_id }}">
+  </div>
+  <div class="budget-safeguard-field">
+    <label for="{{ budget.expenditure_id }}">Cumulative estimated expenditure ({{ budget.currency_symbol }})</label>
+    <input id="{{ budget.expenditure_id }}" class="budget-safeguard-number" name="expenditure" type="number" inputmode="decimal" min="0" step="any" value="{{ budget.expenditure }}" required aria-describedby="{{ budget.help_id }}">
+  </div>
+  {% if !budget.error.is_empty() %}<p class="budget-safeguard-error" role="alert" tabindex="-1">{{ budget.error }}</p>{% endif %}
+  <p id="{{ budget.help_id }}" class="budget-safeguard-help">The spending limit is renewable by editing either value. Expenditure is estimated from configured model pricing and provider usage; actual provider charges may differ. This safeguard applies globally across models and fortresses. The limit is checked between turns, so expenditure can exceed it.</p>
+</fieldset>

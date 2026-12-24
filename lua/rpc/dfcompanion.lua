@@ -23,6 +23,7 @@ local exports = {
     load_chat_state = modules.lifecycle,
     save_chat_state = modules.lifecycle,
     lifecycle_state = modules.lifecycle,
+    budget_directory = modules.lifecycle,
     known_creatures = modules.creatures,
     list_deities = modules.creatures,
     find_candidates = modules.creatures,
@@ -57,6 +58,7 @@ local exports = {
 local session_exempt = {
     -- Session bootstrap: DFC learns the session from this call.
     lifecycle_state = true,
+    budget_directory = true,
     -- These check the session themselves.
     load_chat_state = true,
     save_chat_state = true,

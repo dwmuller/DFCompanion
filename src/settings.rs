@@ -53,6 +53,12 @@ struct Settings {
     theme: Theme,
     #[serde(default = "default_currency_symbol")]
     currency_symbol: String,
+    /// Existing settings files predate budget enforcement. Defaulting them to
+    /// disabled avoids unexpectedly blocking previously working AI use.
+    #[serde(default = "default_budget_enforcement_for_existing")]
+    budget_enforcement_enabled: bool,
+    #[serde(default = "default_spending_limit")]
+    spending_limit: f64,
     #[serde(flatten)]
     other: BTreeMap<String, serde_json::Value>,
 }
@@ -61,12 +67,22 @@ fn default_chat_autofocus() -> bool {
     true
 }
 
+fn default_budget_enforcement_for_existing() -> bool {
+    false
+}
+
+fn default_spending_limit() -> f64 {
+    crate::budget::DEFAULT_SPENDING_LIMIT
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
             chat_autofocus: true,
             theme: Theme::Light,
             currency_symbol: default_currency_symbol(),
+            budget_enforcement_enabled: true,
+            spending_limit: default_spending_limit(),
             other: BTreeMap::new(),
         }
     }
@@ -88,12 +104,14 @@ impl SettingsRepository {
     }
 
     fn load(path: PathBuf) -> Result<Self, String> {
-        let settings = match fs::read(&path) {
+        let settings: Settings = match fs::read(&path) {
             Ok(data) => serde_json::from_slice(&data)
                 .map_err(|error| format!("Could not read settings: {error}"))?,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Settings::default(),
             Err(error) => return Err(format!("Could not read settings: {error}")),
         };
+        crate::budget::validate_spending_limit(settings.spending_limit)
+            .map_err(|error| format!("Could not read settings: {error}"))?;
         Ok(Self {
             path: Some(path),
             settings: Mutex::new(settings),
@@ -146,6 +164,29 @@ impl SettingsRepository {
     pub(crate) fn set_currency_symbol(&self, symbol: &str) -> Result<(), String> {
         let symbol = normalize_currency_symbol(symbol)?;
         self.update(|settings| settings.currency_symbol = symbol)
+    }
+
+    pub(crate) fn budget_enforcement_enabled(&self) -> Result<bool, String> {
+        self.settings
+            .lock()
+            .map(|settings| settings.budget_enforcement_enabled)
+            .map_err(|_| "Settings are unavailable.".to_owned())
+    }
+
+    pub(crate) fn set_budget_enforcement_enabled(&self, enabled: bool) -> Result<(), String> {
+        self.update(|settings| settings.budget_enforcement_enabled = enabled)
+    }
+
+    pub(crate) fn spending_limit(&self) -> Result<f64, String> {
+        self.settings
+            .lock()
+            .map(|settings| settings.spending_limit)
+            .map_err(|_| "Settings are unavailable.".to_owned())
+    }
+
+    pub(crate) fn set_spending_limit(&self, limit: f64) -> Result<(), String> {
+        crate::budget::validate_spending_limit(limit)?;
+        self.update(|settings| settings.spending_limit = limit)
     }
 
     fn update(&self, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
@@ -271,6 +312,58 @@ mod tests {
         assert!(settings.set_currency_symbol("€").is_err());
         assert_eq!(settings.currency_symbol().unwrap(), "$");
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn should_default_new_configurations_to_budget_enforcement_with_a_two_unit_limit() {
+        let settings = SettingsRepository::in_memory();
+        assert!(settings.budget_enforcement_enabled().unwrap());
+        assert_eq!(settings.spending_limit().unwrap(), 2.0);
+    }
+
+    #[test]
+    fn should_leave_budget_enforcement_disabled_when_migrating_existing_settings() {
+        let path = std::env::temp_dir().join(format!(
+            "dfcompanion-settings-no-budget-{}.json",
+            rand::random::<u64>()
+        ));
+        fs::write(&path, r#"{"currency_symbol":"€"}"#).unwrap();
+
+        let settings = SettingsRepository::load(path.clone()).unwrap();
+
+        assert!(!settings.budget_enforcement_enabled().unwrap());
+        assert_eq!(settings.spending_limit().unwrap(), 2.0);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn should_persist_enabling_and_disabling_budget_enforcement() {
+        let path = std::env::temp_dir().join(format!(
+            "dfcompanion-settings-budget-{}.json",
+            rand::random::<u64>()
+        ));
+        let settings = SettingsRepository::load(path.clone()).unwrap();
+        settings.set_budget_enforcement_enabled(false).unwrap();
+        settings.set_spending_limit(7.5).unwrap();
+        let reloaded = SettingsRepository::load(path.clone()).unwrap();
+        assert!(!reloaded.budget_enforcement_enabled().unwrap());
+        assert_eq!(reloaded.spending_limit().unwrap(), 7.5);
+        reloaded.set_budget_enforcement_enabled(true).unwrap();
+        assert!(SettingsRepository::load(path.clone())
+            .unwrap()
+            .budget_enforcement_enabled()
+            .unwrap());
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn should_reject_invalid_spending_limits_without_changing_the_saved_value() {
+        let settings = SettingsRepository::in_memory();
+        settings.set_spending_limit(3.5).unwrap();
+        for invalid in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert!(settings.set_spending_limit(invalid).is_err(), "{invalid}");
+        }
+        assert_eq!(settings.spending_limit().unwrap(), 3.5);
     }
 
     #[test]

@@ -1,3 +1,4 @@
-<span class="estimated-cost-help-line">Estimated from provider-reported token usage and manually entered prices, not provider billing.</span>
+<span class="estimated-cost-help-line">Estimated cumulative expenditure from provider-reported token usage and manually entered prices, not provider billing.</span>
+{% if estimated_cost.enforcement_enabled %}<span class="estimated-cost-help-line">The amount after the slash is the configured global spending limit. Expenditure and limit are shared across models and fortresses.</span>{% else %}<span class="estimated-cost-help-line">Budget enforcement is disabled, so no spending limit is shown. Cumulative estimated expenditure is still tracked.</span>{% endif %}
 {% if estimated_cost.incomplete %}<span class="estimated-cost-help-line">* Incomplete: {{ estimated_cost.incomplete_note }}.</span>{% endif %}
-{% if estimated_cost.has_last_turn %}<span class="estimated-cost-help-line">Last completed turn: {{ estimated_cost.last_turn_text }}</span>{% endif %}
+<span class="estimated-cost-help-line">Actual provider charges may differ. The limit is checked between turns, so expenditure can exceed it.</span>

@@ -390,6 +390,13 @@ local function lifecycle_state(read_only)
     })
 end
 
+-- Installation-global budget storage belongs with lifecycle paths.
+-- TODO(module-proposal): move path resolution into a dedicated spending module
+-- if budget file handling grows beyond this single lookup.
+local function budget_directory()
+    return dfhack.getConfigPath()
+end
+
 return {
     start_session = start_session,
     clear_session = clear_session,
@@ -407,4 +414,5 @@ return {
     chat_data_summary = chat_data_summary,
     clear_chat_data = clear_chat_data,
     lifecycle_state = lifecycle_state,
+    budget_directory = budget_directory,
 }

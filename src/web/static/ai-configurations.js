@@ -364,6 +364,9 @@ if (managementPopover) {
     if (!select) return;
     event.preventDefault();
     event.stopImmediatePropagation();
+    if (link.hasAttribute("data-budget-open-models")) {
+      document.getElementById("budget-dialog")?.close();
+    }
     openManagement(url, link);
   }, true);
 
