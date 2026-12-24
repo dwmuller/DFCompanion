@@ -44,11 +44,6 @@ prepare underlying infrastructure.
   store its automatic and explicit parts separately rather than as one assembled
   string plus lengths. Evaluate whether the allocation savings justify the
   added ownership complexity.
-- Continue cleaning up legacy HTTP endpoints, such as those still referenced by
-  `src/web/static/ai-configurations.js`. Audit routes in `src/web.rs`, templates,
-  static JavaScript, and tests to find endpoints no longer used by the live UI
-  (for example superseded by the unified `/management/:kind` flow), then remove
-  obsolete handlers, templates, client code, and tests.
 
 ## AI interaction
 

@@ -89,7 +89,7 @@ pub(super) async fn apply(
                     .map_err(|e| RenderError::new(&e))?;
                 let items: Vec<_> = profiles
                     .iter()
-                    .map(|p| ConfigurationListItem::from_configuration(p, String::new(), false))
+                    .map(|p| ConfigurationListItem::from_configuration(p, false))
                     .collect();
                 let model_selector =
                     templates::render_active_configuration(&items, active_id.as_deref(), true)?;

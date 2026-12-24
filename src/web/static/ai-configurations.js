@@ -233,84 +233,11 @@ window.addEventListener("beforeunload", (event) => {
   }
 });
 
-function updateEditors() {
-  updateManagementDrafts();
-  document.querySelectorAll("[data-editor]").forEach((editor) => {
-    const form = editor.querySelector("[data-editor-form]");
-    const save = editor.querySelector("[data-editor-save]");
-    if (form && save) save.disabled = !formHasChanges(form);
-    const keyForm = editor.querySelector("form[data-editor-extra] input[type=password]");
-    const keySave = editor.querySelector("[data-key-save]");
-    if (keyForm && keySave) keySave.disabled = keyForm.value.length === 0;
-  });
-}
-
-document.addEventListener("DOMContentLoaded", updateEditors);
-document.addEventListener("input", updateEditors);
-document.addEventListener("change", updateEditors);
-document.addEventListener("htmx:after:swap", updateEditors);
-document.addEventListener("htmx:finally:request", updateEditors);
-
-document.addEventListener("click", (event) => {
-  const target = event.target;
-  if (!(target instanceof Element)) return;
-  const close = target.closest("[data-editor-close]");
-  const summary = target.closest("summary");
-  const editor = (close || summary)?.closest("[data-editor]");
-  const summaryClose = summary && editor instanceof HTMLDetailsElement &&
-    summary.parentElement === editor && editor.open;
-  if (!editor || (!close && !summaryClose)) return;
-  const forms = editor.querySelectorAll("[data-editor-form], [data-editor-extra]");
-  if (Array.from(forms).some((form) => formHasChanges(form, true)) &&
-      !window.confirm("Discard unsaved edits and close?")) {
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    return;
-  }
-  if (editor instanceof HTMLDetailsElement) {
-    forms.forEach((form) => form.reset());
-    if (close) {
-      editor.open = false;
-      editor.querySelector("summary")?.focus();
-    }
-    updateEditors();
-  }
-}, true);
-
-document.addEventListener("submit", (event) => {
-  const form = event.target;
-  const editor = form.closest?.("tr.model-profile-row[data-editor]");
-  if (form.matches?.("[data-editor-form]") && editor &&
-      Array.from(editor.querySelectorAll("[data-editor-extra]")).some((extra) => formHasChanges(extra, true)) &&
-      !window.confirm("Save this profile and discard the unsaved duplicate?")) {
-    event.preventDefault();
-    event.stopImmediatePropagation();
-  }
-}, true);
-
-document.addEventListener("htmx:after:swap", (event) => {
-  const target = event.target;
-  if (document.body.classList.contains("accounts-page") ||
-      target instanceof Element && target.closest(".account-table")) {
-    if (target instanceof Element && target.matches("tr.account-row")) {
-      target.querySelector("button")?.focus();
-    } else if (target instanceof Element && target.id === "account-empty") {
-      target.previousElementSibling?.querySelector("button")?.focus();
-    } else if (target instanceof Element && target.matches(".account-section")) {
-      target.querySelector("summary, button")?.focus();
-    }
-    return;
-  }
-  if (!document.body.classList.contains("models-page") &&
-      !(target instanceof Element && target.closest("#configuration-list"))) {
-    return;
-  }
-  const row = event.target;
-  if (!(row instanceof Element) || !row.matches("tr.model-profile-row, tr.model-create-row")) {
-    return;
-  }
-  row.querySelector(".row-disclosure, .model-form [name=account_id], .model-form [name=name], button")?.focus();
-});
+document.addEventListener("DOMContentLoaded", updateManagementDrafts);
+document.addEventListener("input", updateManagementDrafts);
+document.addEventListener("change", updateManagementDrafts);
+document.addEventListener("htmx:after:swap", updateManagementDrafts);
+document.addEventListener("htmx:finally:request", updateManagementDrafts);
 
 const managementPopover = document.getElementById("management-popover");
 if (managementPopover) {
@@ -741,7 +668,7 @@ document.addEventListener("change", async (event) => {
     const provider = providers.find((item) => item.name === target.value);
     if (provider) {
       applyProvider(form, provider);
-      updateEditors();
+      updateManagementDrafts();
     }
   }
 });

@@ -8,7 +8,6 @@
   <div id="management-error" role="alert" tabindex="-1"></div>
   <p role="status">{% if saved %}Saved at {{ saved_at }}.{% endif %}</p>
   <div class="management-rows">
-    {% let inline_name = true %}
     {% if kind == "personas" %}
       {% for persona in personas %}
       <article class="management-row" data-draft-row data-id="{{ persona.id }}" data-row-name="{{ persona.name }}">

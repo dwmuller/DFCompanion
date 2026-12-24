@@ -1127,64 +1127,9 @@ body > section {
   padding-top: 1rem;
 }
 
-.models-page main {
-  margin-top: 1.5rem;
-}
-
 .models-page-heading h2,
 .models-page-heading p {
   margin: 0 0 0.6rem;
-}
-
-.models-active,
-.models-list {
-  margin-top: 1.5rem;
-}
-
-.models-active > h3,
-.models-list > h3 {
-  font-size: 1.2rem;
-  margin: 0 0 0.5rem;
-}
-
-.models-list > p {
-  margin: 0 0 0.75rem;
-}
-
-.models-active {
-  align-items: baseline;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem 1rem;
-}
-
-.model-table-scroll {
-  overflow-x: auto;
-}
-
-.model-table {
-  background: var(--df-surface);
-  border: 1px solid var(--df-border);
-  border-collapse: collapse;
-  width: 100%;
-}
-
-.model-table th,
-.model-table td {
-  border-bottom: 1px solid var(--df-border);
-  overflow-wrap: anywhere;
-  padding: 0.65rem 0.75rem;
-  text-align: left;
-  vertical-align: top;
-}
-
-.model-table thead th {
-  background: var(--df-bg);
-  font-size: 0.875rem;
-}
-
-.model-table .model-profile-name {
-  font-weight: 650;
 }
 
 .model-secondary {
@@ -1233,45 +1178,6 @@ details[open] > summary.row-disclosure::before {
   outline-offset: 2px;
 }
 
-.model-table button {
-  margin-top: 0;
-}
-
-.model-profile-row ~ .model-empty,
-.account-row ~ .account-empty {
-  display: none;
-}
-
-.account-header h3 {
-  margin: 0 0 0.25rem;
-}
-
-.account-header p {
-  margin: 0 0 0.75rem;
-}
-
-.persona-row > td,
-.model-create-row > td {
-  padding: 0;
-}
-
-.persona-row summary,
-.model-create-row > td > .row-disclosure {
-  cursor: pointer;
-  display: flex;
-  list-style: none;
-  padding: 0.65rem 0.75rem;
-}
-
-.model-create-row > td > .row-disclosure {
-  box-sizing: border-box;
-  width: 100%;
-}
-
-.persona-row summary::-webkit-details-marker {
-  display: none;
-}
-
 .persona-editor {
   border-top: 1px solid var(--df-border);
   padding: 0.75rem;
@@ -1287,15 +1193,6 @@ details[open] > summary.row-disclosure::before {
 .account-section h3,
 .account-section h4 {
   margin: 0;
-}
-
-.account-key-frame {
-  border: 1px solid var(--df-border);
-  padding: 0.75rem;
-}
-
-.account-editor > .model-form {
-  max-width: none;
 }
 
 .editor-actions {
@@ -1320,30 +1217,17 @@ details[open] > summary.row-disclosure::before {
   font-weight: 600;
 }
 
-.account-editor > [role="status"]:empty,
 .account-danger > [role="alert"]:empty,
 .account-section > [role="alert"]:empty {
   display: none;
 }
 
-.model-expanded-row > td {
-  padding: 1rem 0.75rem;
-}
-
-.model-form,
-.model-duplicate {
+.model-form {
   max-width: 42rem;
 }
 
 .model-form h3 {
   margin: 0 0 0.5rem;
-}
-
-.model-form-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin: 0.75rem 0 1rem;
 }
 
 .model-form > label,
@@ -1402,7 +1286,6 @@ details[open] > summary.row-disclosure::before {
   display: inline-flex;
 }
 
-.model-table .model-help-button,
 .navigation-preference-row .model-help-button,
 .navigation-fortress-settings .model-help-button,
 .fortress-settings-popover .model-help-button {
@@ -1537,20 +1420,6 @@ details[open] > summary.row-disclosure::before {
 
 .model-form > [role="alert"]:empty {
   display: none;
-}
-
-.model-duplicate {
-  border-top: 1px solid var(--df-border);
-  margin-top: 1.25rem;
-  padding-top: 0.75rem;
-}
-
-.model-duplicate summary {
-  cursor: pointer;
-}
-
-.model-duplicate button {
-  margin-top: 0.75rem;
 }
 
 button {

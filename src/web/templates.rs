@@ -117,7 +117,6 @@ pub(super) fn render_management(
             interaction_method: "OpenAI".to_owned(),
             interaction_label: String::new(),
             profile_count: 0,
-            api_key_saved: false,
             interaction_methods: account_method_options(),
             discovery_url: String::new(),
             discovery_protocol: String::new(),
@@ -247,33 +246,19 @@ impl From<askama::Error> for RenderError {
     }
 }
 
-/// A configuration as shown in the list and the active-configuration selector.
+/// A configuration as shown in the navigation and active-configuration selector.
 #[derive(Debug)]
 pub struct ConfigurationListItem {
     pub id: String,
     name: String,
-    account_name: String,
-    interaction_method: String,
-    model_id: String,
     api_key_saved: bool,
 }
 
 impl ConfigurationListItem {
-    pub fn from_configuration(
-        configuration: &AiConfiguration,
-        account_name: String,
-        api_key_saved: bool,
-    ) -> Self {
+    pub fn from_configuration(configuration: &AiConfiguration, api_key_saved: bool) -> Self {
         Self {
             id: configuration.id.clone(),
             name: configuration.name.clone(),
-            account_name,
-            interaction_method: crate::ai_config::supported_interaction_method_name(
-                configuration.interaction_method,
-            )
-            .unwrap_or_default()
-            .to_owned(),
-            model_id: configuration.model_id.clone(),
             api_key_saved,
         }
     }
@@ -292,7 +277,6 @@ pub struct AccountListItem {
     interaction_method: String,
     interaction_label: String,
     profile_count: usize,
-    api_key_saved: bool,
     interaction_methods: Vec<InteractionMethodOption>,
     discovery_url: String,
     discovery_protocol: String,
@@ -317,7 +301,6 @@ impl AccountListItem {
             interaction_method: interaction_method.to_owned(),
             interaction_label: interaction_label.to_owned(),
             profile_count: account.profile_count,
-            api_key_saved: account.api_key_saved,
             interaction_methods: account_method_options(),
             discovery_url: account
                 .discovery
@@ -719,90 +702,11 @@ struct NavigationPersonasTemplate<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "account-summary.html")]
-struct AccountSummaryTemplate<'a> {
-    account: &'a AccountListItem,
-}
-
-#[derive(Template)]
-#[template(path = "account-editor.html")]
-struct AccountEditorTemplate<'a> {
-    account: &'a AccountListItem,
-}
-
-#[derive(Template)]
-#[template(path = "account-settings-updated.html")]
-struct AccountSettingsUpdatedTemplate<'a> {
-    account: &'a AccountListItem,
-}
-
-#[derive(Template)]
-#[template(path = "account-updated.html")]
-struct AccountUpdatedTemplate<'a> {
-    account: &'a AccountListItem,
-    message: &'a str,
-}
-
-#[derive(Template)]
-#[template(path = "account-created.html")]
-struct AccountCreatedTemplate<'a> {
-    account: &'a AccountListItem,
-    interaction_methods: Vec<InteractionMethodOption>,
-    providers: Vec<ProviderOption>,
-}
-
-#[derive(Template)]
-#[template(path = "account-error.html")]
-struct AccountErrorTemplate<'a> {
-    id: &'a str,
-    error: &'a str,
-}
-
-#[derive(Template)]
 #[template(path = "active-configuration.html")]
 struct ActiveConfigurationTemplate<'a> {
     configurations: &'a [ConfigurationListItem],
     active_id: Option<&'a str>,
     oob: bool,
-}
-
-#[derive(Template)]
-#[template(path = "configuration-summary.html")]
-struct ConfigurationSummaryTemplate<'a> {
-    configuration: &'a ConfigurationListItem,
-}
-
-#[derive(Template)]
-#[template(path = "configuration-create-closed.html")]
-struct ConfigurationCreateClosedTemplate;
-
-#[derive(Template)]
-#[template(path = "configuration-create-form.html")]
-struct ConfigurationCreateFormTemplate<'a> {
-    values: FormFieldValues,
-    accounts: &'a [AccountListItem],
-    error: &'a str,
-}
-
-#[derive(Template)]
-#[template(path = "configuration-create-success.html")]
-struct ConfigurationCreateSuccessTemplate<'a> {
-    configuration: &'a ConfigurationListItem,
-}
-
-#[derive(Template)]
-#[template(path = "configuration-edit-form.html")]
-struct ConfigurationEditFormTemplate<'a> {
-    values: FormFieldValues,
-    account_name: &'a str,
-    error: &'a str,
-}
-
-#[derive(Template)]
-#[template(path = "configuration-form-error.html")]
-struct ConfigurationFormErrorTemplate {
-    id: String,
-    error_message: String,
 }
 
 pub fn render_notification(
@@ -1062,43 +966,6 @@ pub(super) fn render_navigation_fortress_personas(
     .render()?)
 }
 
-pub fn render_account_summary(account: &AccountListItem) -> Result<String, RenderError> {
-    Ok(AccountSummaryTemplate { account }.render()?)
-}
-
-pub(super) fn render_account_editor(account: &AccountListItem) -> Result<String, RenderError> {
-    Ok(AccountEditorTemplate { account }.render()?)
-}
-
-pub(super) fn render_account_settings_updated(
-    account: &AccountListItem,
-) -> Result<String, RenderError> {
-    Ok(AccountSettingsUpdatedTemplate { account }.render()?)
-}
-
-pub(super) fn render_account_updated(
-    account: &AccountListItem,
-    message: &str,
-) -> Result<String, RenderError> {
-    Ok(AccountUpdatedTemplate { account, message }.render()?)
-}
-
-pub fn render_created_account(
-    account: &AccountListItem,
-    providers: &[Provider],
-) -> Result<String, RenderError> {
-    Ok(AccountCreatedTemplate {
-        account,
-        interaction_methods: account_method_options(),
-        providers: provider_options(providers),
-    }
-    .render()?)
-}
-
-pub fn render_account_error(id: &str, error: &str) -> Result<String, RenderError> {
-    Ok(AccountErrorTemplate { id, error }.render()?)
-}
-
 /// Renders the active-configuration selector. With `oob` set, the fragment is
 /// marked to replace the selector already on the page.
 pub fn render_active_configuration(
@@ -1112,17 +979,6 @@ pub fn render_active_configuration(
         oob,
     }
     .render()?)
-}
-
-/// Renders a model profile list item.
-pub fn render_configuration_summary(
-    configuration: &ConfigurationListItem,
-) -> Result<String, RenderError> {
-    Ok(ConfigurationSummaryTemplate { configuration }.render()?)
-}
-
-pub fn render_create_closed() -> Result<String, RenderError> {
-    Ok(ConfigurationCreateClosedTemplate.render()?)
 }
 
 pub fn render_model_discovery_result(
@@ -1146,72 +1002,6 @@ pub fn render_model_discovery_result(
         models,
         status: &status,
         failed: !error.is_empty(),
-    }
-    .render()?)
-}
-
-pub fn render_empty_create_form(
-    accounts: &[AccountListItem],
-    error: &str,
-) -> Result<String, RenderError> {
-    Ok(ConfigurationCreateFormTemplate {
-        values: FormFieldValues::new(ModelOptions {
-            id: "new",
-            name: "",
-            interaction_method: "",
-            url: "",
-            model_id: "",
-            token_budget: TokenBudget {
-                context_window_tokens: crate::ai_config::DEFAULT_CONTEXT_WINDOW_TOKENS,
-                max_output_tokens: crate::ai_config::DEFAULT_MAX_OUTPUT_TOKENS,
-            },
-            reasoning_mode: ReasoningMode::Default,
-        }),
-        accounts,
-        error,
-    }
-    .render()?)
-}
-
-/// Renders a newly created configuration's list item followed by the closed
-/// "Create new model profile" row.
-pub fn render_created_configuration(
-    configuration: &ConfigurationListItem,
-) -> Result<String, RenderError> {
-    Ok(ConfigurationCreateSuccessTemplate { configuration }.render()?)
-}
-
-pub fn render_edit_form(
-    configuration: &AiConfiguration,
-    account_name: &str,
-    error: &str,
-) -> Result<String, RenderError> {
-    let interaction_method =
-        crate::ai_config::supported_interaction_method_name(configuration.interaction_method)
-            .unwrap_or_default();
-    Ok(ConfigurationEditFormTemplate {
-        values: FormFieldValues::new(ModelOptions {
-            id: &configuration.id,
-            name: &configuration.name,
-            interaction_method,
-            url: &configuration.url,
-            model_id: &configuration.model_id,
-            token_budget: configuration.token_budget(),
-            reasoning_mode: configuration.reasoning_mode,
-        }),
-        account_name,
-        error,
-    }
-    .render()?)
-}
-
-pub fn render_configuration_form_error(
-    id: &str,
-    error_message: &str,
-) -> Result<String, RenderError> {
-    Ok(ConfigurationFormErrorTemplate {
-        id: id.to_owned(),
-        error_message: error_message.to_owned(),
     }
     .render()?)
 }
@@ -1259,70 +1049,8 @@ mod test {
         ConfigurationListItem {
             id: id.to_owned(),
             name: name.to_owned(),
-            account_name: name.to_owned(),
-            interaction_method: "Anthropic".to_owned(),
-            model_id: "test-model".to_owned(),
             api_key_saved: key_saved,
         }
-    }
-
-    fn editable_configuration() -> AiConfiguration {
-        AiConfiguration {
-            id: "edit-id".to_owned(),
-            name: "My config".to_owned(),
-            interaction_method: genai::adapter::AdapterKind::OpenAI,
-            model_id: "model".to_owned(),
-            url: "https://api.openai.com/v1/".to_owned(),
-            persona_text: "System".to_owned(),
-            context_window_tokens: crate::ai_config::DEFAULT_CONTEXT_WINDOW_TOKENS,
-            max_output_tokens: crate::ai_config::DEFAULT_MAX_OUTPUT_TOKENS,
-            reasoning_mode: crate::ai_config::ReasoningMode::Default,
-        }
-    }
-
-    #[test]
-    fn should_render_model_disclosure_for_collapsed_and_expanded_rows() {
-        let closed = render_configuration_summary(&item("edit-id", "My config", false)).unwrap();
-        let open = render_edit_form(&editable_configuration(), "Account", "").unwrap();
-
-        assert!(closed.contains("class=\"row-disclosure\" aria-expanded=\"false\""));
-        assert!(open.contains("class=\"row-disclosure\" aria-expanded=\"true\" data-editor-close"));
-        assert!(!closed.contains("View / edit"));
-        assert!(!open.contains("View / edit"));
-    }
-
-    #[test]
-    fn should_show_key_actions_for_the_saved_state_without_a_model_shortcut() {
-        let mut account = AccountListItem {
-            id: "account-1".to_owned(),
-            name: "Account".to_owned(),
-            url: "https://example.com/".to_owned(),
-            interaction_method: "OpenAI".to_owned(),
-            interaction_label: "OpenAI Chat Completions".to_owned(),
-            profile_count: 0,
-            api_key_saved: false,
-            interaction_methods: account_method_options(),
-            discovery_url: String::new(),
-            discovery_protocol: String::new(),
-        };
-        let without_key = render_account_editor(&account).unwrap();
-        assert!(without_key.contains(">Save API Key</button>"));
-        assert!(!without_key.contains(">Delete API Key</button>"));
-        assert!(!without_key.contains("Add model profile using this account"));
-
-        account.api_key_saved = true;
-        let with_key = render_account_editor(&account).unwrap();
-        assert!(with_key.contains(">Replace API Key</button>"));
-        assert!(with_key.contains(">Delete API Key</button>"));
-        assert!(!with_key.contains(">Save API Key</button>"));
-        assert!(with_key.contains("type=\"password\""));
-        assert!(!with_key.contains("Add model profile using this account"));
-        assert!(
-            with_key
-                .find("hx-delete=\"/fragments/ai-accounts/account-1/key\"")
-                .unwrap()
-                < with_key.find("id=\"account-key-form-account-1\"").unwrap()
-        );
     }
 
     #[test]
@@ -1471,7 +1199,6 @@ mod test {
                 max_output_tokens: crate::ai_config::DEFAULT_MAX_OUTPUT_TOKENS,
                 reasoning_mode: ReasoningMode::Default,
             },
-            "First".to_owned(),
             true,
         )];
 
@@ -1704,7 +1431,7 @@ mod test {
                     &repository,
                     &id,
                     &configuration.name,
-                    &configuration.model_id,
+                    "test-model",
                 )
                 .unwrap();
             }
@@ -1806,15 +1533,12 @@ mod test {
 
     #[test]
     fn configuration_list_renders_and_escapes_configuration() {
-        let mut configuration = item("test-id", "<script>bad</script>", true);
-        configuration.interaction_method = "OpenAI Responses".to_owned();
-        configuration.model_id = "deepseek-flash".to_owned();
+        let configuration = item("test-id", "<script>bad</script>", true);
         let rendered = model_management(&[configuration]);
 
         assert!(rendered.contains("&#60;script&#62;bad&#60;/script&#62;"));
         assert!(!rendered.contains("<script>bad</script>"));
-        assert!(rendered.contains("OpenAI Responses"));
-        assert!(rendered.contains("deepseek-flash"));
+        assert!(rendered.contains("test-model"));
         assert!(!rendered.contains(">Select</button>"));
         assert!(rendered.contains("data-draft-row"));
         assert!(rendered.contains("data-management-apply"));
@@ -1849,41 +1573,6 @@ mod test {
     }
 
     #[test]
-    fn should_keep_duplicate_action_inside_the_open_profile() {
-        let rendered = render_edit_form(&editable_configuration(), "Account", "").unwrap();
-
-        assert!(rendered.contains("<summary>Duplicate profile</summary>"));
-        assert!(rendered.contains("hx-target=\"#model-empty\""));
-        assert!(rendered.contains("hx-swap=\"beforebegin\""));
-    }
-
-    #[test]
-    fn create_form_has_no_api_key_field() {
-        let rendered = render_empty_create_form(&[], "").expect("form should render");
-
-        assert!(!rendered.contains("name=\"api_key\""));
-        assert!(rendered.contains("name=\"reasoning_mode\""));
-        assert!(rendered.contains("value=\"default\""));
-        assert!(rendered.contains("selected"));
-    }
-
-    #[test]
-    fn edit_form_has_no_api_key_field() {
-        let rendered =
-            render_edit_form(&editable_configuration(), "Account", "").expect("form should render");
-
-        assert!(!rendered.contains("name=\"api_key\""));
-    }
-
-    #[test]
-    fn should_show_account_without_linking_to_account_management_when_editing_a_model() {
-        let rendered = render_edit_form(&editable_configuration(), "Account", "").unwrap();
-        assert!(!rendered.contains("href=\"/ai-accounts\""));
-        assert!(rendered.contains("Account"));
-        assert!(!rendered.contains("data-configuration-method"));
-    }
-
-    #[test]
     fn active_configuration_marks_active_and_flags_missing_key() {
         let configurations = [item("id-1", "First", false), item("id-2", "Second", true)];
 
@@ -1903,37 +1592,15 @@ mod test {
     }
 
     #[test]
-    fn create_form_prefills_values_and_shows_error() {
-        let rendered = render_empty_create_form(&[], "Bad key").expect("form should render");
-
-        assert!(rendered.contains("Bad key"));
-        assert!(rendered.contains("data-editor-form data-unsaved"));
-    }
-
-    #[test]
-    fn should_render_the_new_profile_as_an_expanded_guarded_row() {
-        let rendered = render_empty_create_form(&[], "").expect("form should render");
-
-        assert!(
-            rendered.contains("class=\"row-disclosure\" aria-expanded=\"true\" data-editor-close")
-        );
-        assert!(rendered.contains("data-editor-form"));
-        assert!(!rendered.contains("data-unsaved"));
-    }
-
-    #[test]
-    fn edit_form_prefills_values_and_shows_error() {
-        let rendered = render_edit_form(&editable_configuration(), "Account", "Bad key")
-            .expect("form should render");
-
-        assert!(rendered.contains("value=\"My config\""));
-        assert!(rendered.contains("Bad key"));
+    fn should_not_offer_an_api_key_field_in_model_management() {
+        let rendered = model_management(&[item("id", "My config", false)]);
+        assert!(!rendered.contains("name=\"api_key\""));
+        assert!(rendered.contains("name=\"reasoning_mode\""));
     }
 
     #[test]
     fn model_configuration_should_combine_manual_entry_and_lazy_suggestions() {
-        let rendered =
-            render_edit_form(&editable_configuration(), "Account", "").expect("form should render");
+        let rendered = model_management(&[item("id", "My config", false)]);
 
         assert!(rendered.contains("name=\"model_id\""));
         assert!(rendered.contains("type=\"text\""));
@@ -1941,57 +1608,92 @@ mod test {
         assert!(rendered.contains("data-configuration-model"));
         assert!(rendered.contains("data-configuration-models"));
         assert!(rendered.contains("role=\"combobox\""));
-        assert!(rendered.contains("aria-controls=\"edit-id-configuration-models\""));
         assert!(rendered.contains("hx-trigger=\"model-suggestions\""));
         let document = scraper::Html::parse_fragment(&rendered);
         let picker = document
             .select(&scraper::Selector::parse("[data-model-picker]").unwrap())
             .next()
             .unwrap();
+        let input = picker
+            .select(&scraper::Selector::parse("[name=model_id]").unwrap())
+            .next()
+            .unwrap();
+        let controls = input.value().attr("aria-controls").unwrap();
+        assert_eq!(
+            document
+                .select(&scraper::Selector::parse(&format!("[id=\"{controls}\"]")).unwrap())
+                .count(),
+            1
+        );
         assert_eq!(
             picker
-                .select(&scraper::Selector::parse("[name=model_id]").unwrap())
+                .select(&scraper::Selector::parse("select").unwrap())
+                .count(),
+            0
+        );
+        let toggle = picker
+            .select(&scraper::Selector::parse("[data-model-suggestions-toggle]").unwrap())
+            .next()
+            .unwrap();
+        let target = toggle
+            .value()
+            .attr("hx-target")
+            .unwrap()
+            .trim_start_matches('#');
+        assert_eq!(
+            document
+                .select(&scraper::Selector::parse(&format!("[id=\"{target}\"]")).unwrap())
                 .count(),
             1
         );
         assert!(!rendered.contains("Refresh models"));
         assert!(!rendered.contains("data-model-refresh"));
-        assert!(!rendered.contains("<select id=\"edit-id-configuration-models\""));
         assert!(!rendered.contains("list=\""));
     }
 
     #[test]
     fn model_forms_should_use_distinct_help_targets_and_describe_the_input_limit() {
-        let edit = render_edit_form(&editable_configuration(), "Account", "").unwrap();
-        let create = render_empty_create_form(&[], "").unwrap();
-
-        for (html, id) in [(&edit, "edit-id"), (&create, "new")] {
-            for topic in ["suggestions", "context", "output", "reasoning"] {
-                let target = format!("{id}-{topic}-help");
-                assert!(html.contains(&format!("popovertarget=\"{target}\"")));
-                assert!(html.contains(&format!("id=\"{target}\" popover")));
-            }
-            assert_eq!(
-                html.matches(&format!("aria-describedby=\"{id}-input-budget-hint\""))
-                    .count(),
-                2
-            );
-            assert!(html.contains("At least 4,096 tokens must remain for input."));
-        }
-    }
-
-    #[test]
-    fn should_resolve_the_discovery_target_when_a_profile_id_starts_with_a_digit() {
-        let mut configuration = editable_configuration();
-        configuration.id = "123abc".into();
-        let rendered = render_edit_form(&configuration, "Account", "").unwrap();
+        let rendered = model_management(&[item("id", "My config", false)]);
         let document = scraper::Html::parse_fragment(&rendered);
-        let toggle = document
-            .select(&scraper::Selector::parse("[data-model-suggestions-toggle]").unwrap())
+        let row = document
+            .select(&scraper::Selector::parse("[data-draft-row][data-id]").unwrap())
             .next()
             .unwrap();
-        let target = scraper::Selector::parse(toggle.value().attr("hx-target").unwrap()).unwrap();
-        assert_eq!(document.select(&target).count(), 1);
+        let mut targets = Vec::new();
+        for button in row
+            .select(&scraper::Selector::parse("button.model-help-button[popovertarget]").unwrap())
+        {
+            let target = button.value().attr("popovertarget").unwrap().to_owned();
+            assert!(!targets.contains(&target), "{target}");
+            targets.push(target.clone());
+            let target = scraper::Selector::parse(&format!("[id=\"{target}\"]")).unwrap();
+            let help = document.select(&target).next().unwrap();
+            assert!(help.value().attr("popover").is_some());
+        }
+        assert_eq!(targets.len(), 4);
+        let inputs_selector =
+            scraper::Selector::parse("[name=context_window_tokens], [name=max_output_tokens]")
+                .unwrap();
+        let inputs = row.select(&inputs_selector);
+        let mut input_count = 0;
+        for input in inputs {
+            input_count += 1;
+            let hint = input.value().attr("aria-describedby").unwrap();
+            assert_eq!(
+                document
+                    .select(
+                        &scraper::Selector::parse(&format!(
+                            "[id=\"{}\"]",
+                            hint.split_whitespace().next().unwrap()
+                        ))
+                        .unwrap()
+                    )
+                    .count(),
+                1
+            );
+        }
+        assert_eq!(input_count, 2);
+        assert!(rendered.contains("At least 4,096 tokens must remain for input."));
     }
 
     #[test]
@@ -2031,14 +1733,5 @@ mod test {
         assert!(rendered.contains("data-state=\"ready\""));
         assert!(rendered.contains("no model IDs"));
         assert!(!rendered.contains("data-model-refresh"));
-    }
-
-    #[test]
-    fn created_configuration_includes_closed_create_row() {
-        let rendered = render_created_configuration(&item("new-id", "New", false))
-            .expect("success should render");
-
-        assert!(rendered.contains("id=\"configuration-new-id\""));
-        assert!(rendered.contains("Create new model profile"));
     }
 }

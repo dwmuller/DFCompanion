@@ -1,6 +1,0 @@
-<div id="account-header-{{ account.id }}" class="account-header">
-  <h3><button type="button" class="row-disclosure" aria-expanded="true" data-editor-close
-    hx-get="/fragments/ai-accounts/{{ account.id }}/closed"
-    hx-target="#account-{{ account.id }}" hx-swap="outerHTML">{{ account.name }}</button></h3>
-  <p>{{ account.interaction_label }} · {{ account.profile_count }} model profile(s) · API key {% if account.api_key_saved %}saved{% else %}not saved{% endif %}</p>
-</div>

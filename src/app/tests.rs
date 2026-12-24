@@ -1933,20 +1933,18 @@ async fn web_chat_rejects_cross_origin_request() {
 }
 
 #[tokio::test]
-async fn configuration_routes_reject_cross_origin_requests() {
+async fn management_routes_reject_cross_origin_requests() {
     let app = crate::app::tests::new_for_test();
     let router = crate::web::router(app.clone(), 3000);
     let settings_response = router
         .oneshot(
             HttpRequest::builder()
                 .method("POST")
-                .uri("/fragments/ai-configurations/new")
+                .uri("/management/models")
                 .header(header::HOST, "127.0.0.1:3000")
                 .header(header::ORIGIN, "https://attacker.example")
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from(
-                    "name=Profile&interaction_method=Anthropic&model_id=model&url=https%3A%2F%2Fapi.anthropic.com%2F&context_window_tokens=32768&max_output_tokens=8192&reasoning_mode=default",
-                ))
+                .body(Body::from("draft=%7B%7D&action=apply"))
                 .unwrap(),
         )
         .await
@@ -2004,15 +2002,9 @@ async fn rollback_recovers_a_queued_request_then_rejects_the_same_target() {
 }
 
 #[tokio::test]
-async fn configuration_api_supports_rename_and_delete() {
+async fn management_api_supports_rename_and_delete() {
     let app = crate::app::tests::new_for_test();
-    let router = crate::web::router(app.clone(), 3000);
     let configurations = &app.ai.configurations;
-    let create_body = |name: &str| {
-        format!(
-            "name={name}&interaction_method=OpenAI&model_id=gpt-test&url=https%3A%2F%2Fapi.openai.com%2Fv1%2F&original_method=OpenAI&original_url=https%3A%2F%2Fapi.openai.com%2Fv1%2F&context_window_tokens=32768&max_output_tokens=8192&reasoning_mode=default"
-        )
-    };
     let create = |name: &str| {
         configurations
             .create(
@@ -2028,36 +2020,37 @@ async fn configuration_api_supports_rename_and_delete() {
     let first_id = create("Primary");
     let second_id = create("Secondary");
     configurations.set_active(Some(&second_id)).unwrap();
+    let snapshot = configurations
+        .management_snapshot(crate::ai_config::ManagementKind::Models)
+        .unwrap();
+    let mut draft = serde_json::to_value(snapshot.rows).unwrap();
+    draft["baseline"] = snapshot.baseline.into();
+    draft["rows"][0]["name"] = "Renamed".into();
+    draft["rows"][1]["deleted"] = true.into();
+    let body = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("draft", &draft.to_string())
+        .append_pair("action", "apply")
+        .finish();
 
-    let rename = router
-        .clone()
+    let response = crate::web::router(app.clone(), 3000)
         .oneshot(
             HttpRequest::builder()
-                .method("PUT")
-                .uri(format!("/fragments/ai-configurations/{first_id}"))
+                .method("POST")
+                .uri("/management/models")
                 .header(header::HOST, "127.0.0.1:3000")
                 .header(header::ORIGIN, "http://127.0.0.1:3000")
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from(create_body("Renamed")))
+                .body(Body::from(body))
                 .unwrap(),
         )
         .await
         .unwrap();
-    assert_eq!(rename.status(), StatusCode::OK);
-
-    let delete = router
-        .oneshot(
-            HttpRequest::builder()
-                .method("DELETE")
-                .uri(format!("/fragments/ai-configurations/{second_id}"))
-                .header(header::HOST, "127.0.0.1:3000")
-                .header(header::ORIGIN, "http://127.0.0.1:3000")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(delete.status(), StatusCode::OK);
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        configurations.try_get(&first_id).unwrap().unwrap().name,
+        "Renamed"
+    );
+    assert!(configurations.try_get(&second_id).unwrap().is_none());
 }
 
 #[tokio::test]

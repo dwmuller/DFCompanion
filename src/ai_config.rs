@@ -121,19 +121,6 @@ pub struct ModelSettingsInput<'a> {
     pub reasoning_mode: ReasoningMode,
 }
 
-/// Account settings submitted together by the management UI.
-pub(crate) struct AccountSettingsInput<'a> {
-    pub name: &'a str,
-    pub interaction_method: AdapterKind,
-    pub url: &'a str,
-    pub expected_connection: (AdapterKind, &'a str),
-    pub confirm_connection_change: bool,
-    pub discovery_url: &'a str,
-    pub discovery_protocol: Option<AdapterKind>,
-    pub confirm_external: bool,
-    pub confirm_shared: bool,
-}
-
 #[derive(Clone, Copy, Debug)]
 pub struct SupportedAdapter {
     pub kind: AdapterKind,
@@ -813,50 +800,6 @@ impl ConfigurationRepository {
         Ok(id)
     }
 
-    /// Validates and persists connection and discovery changes as one transaction.
-    pub(crate) fn update_account_settings(
-        &self,
-        id: &str,
-        input: AccountSettingsInput<'_>,
-    ) -> Result<(), String> {
-        let mut current = self.write()?;
-        let mut next = current.clone();
-        apply_account_connection(
-            &mut next,
-            id,
-            input.name,
-            input.interaction_method,
-            input.url,
-            input.confirm_connection_change,
-            Some(input.expected_connection),
-        )?;
-        let unchanged_discovery = next
-            .accounts
-            .iter()
-            .find(|account| account.id == id)
-            .is_some_and(|account| match &account.discovery {
-                Some(discovery) => {
-                    discovery.url == input.discovery_url.trim()
-                        && Some(discovery.protocol) == input.discovery_protocol
-                }
-                None => input.discovery_url.trim().is_empty() && input.discovery_protocol.is_none(),
-            });
-        if !unchanged_discovery {
-            apply_account_discovery(
-                &mut next,
-                id,
-                input.discovery_url,
-                input.discovery_protocol,
-                input.confirm_external,
-                input.confirm_shared,
-                None,
-            )?;
-        }
-        self.persist(&next)?;
-        *current = next;
-        Ok(())
-    }
-
     /// Deletes an unused account; its credential remains available in API key management.
     pub fn delete_account(&self, id: &str) -> Result<(), String> {
         let mut current = self.write()?;
@@ -1060,17 +1003,6 @@ impl ConfigurationRepository {
         let current = self.read()?;
         let account_id = current.account_id_for_profile(id)?;
         Ok(self.vault.get(account_id)?.is_some())
-    }
-
-    pub fn account_name_for_profile(&self, id: &str) -> Result<String, String> {
-        let current = self.read()?;
-        let account_id = current.account_id_for_profile(id)?;
-        current
-            .accounts
-            .iter()
-            .find(|account| account.id == account_id)
-            .map(|account| account.name.clone())
-            .ok_or_else(|| "AI model profile refers to a missing provider account.".to_owned())
     }
 
     #[cfg(test)]

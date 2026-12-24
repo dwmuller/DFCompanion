@@ -1,9 +1,0 @@
-<tr id="configuration-{{ configuration.id }}" class="model-profile-row">
-  <th scope="row">
-    <button type="button" class="row-disclosure" aria-expanded="false"
-      hx-get="/fragments/ai-configurations/{{ configuration.id }}"
-      hx-target="#configuration-{{ configuration.id }}" hx-swap="outerHTML">{{ configuration.name }}</button>
-  </th>
-  <td>{{ configuration.account_name }}<span class="model-secondary">{{ configuration.interaction_method }}</span></td>
-  <td><code>{{ configuration.model_id }}</code></td>
-</tr>
