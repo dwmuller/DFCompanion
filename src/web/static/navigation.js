@@ -170,6 +170,32 @@ function closeNavigation() {
   document.getElementById("navigation-toggle").checked = false;
 }
 
+// Help dialogs open from the Help menu but live outside it. The trigger is
+// hidden when the menu closes, so return focus to the Help summary if the
+// dialog closes without the player having moved focus elsewhere.
+let helpDialogMenuOwner = null;
+let helpDialogTrigger = null;
+document.querySelectorAll(".navigation-dialog-trigger").forEach((trigger) => {
+  trigger.addEventListener("click", () => {
+    helpDialogMenuOwner = trigger.closest(".navigation-menu")?.querySelector(":scope > summary") || null;
+    helpDialogTrigger = trigger;
+    closeNavigation();
+  });
+});
+document.querySelectorAll(".help-dialog").forEach((dialog) => {
+  dialog.addEventListener("toggle", () => {
+    if (dialog.matches(":popover-open")) return;
+    const owner = helpDialogMenuOwner;
+    const trigger = helpDialogTrigger;
+    helpDialogMenuOwner = null;
+    helpDialogTrigger = null;
+    const active = document.activeElement;
+    if (owner && (!active || active === document.body || active === trigger || dialog.contains(active))) {
+      owner.focus();
+    }
+  });
+});
+
 navigation.addEventListener("toggle", (event) => {
   const menu = event.target;
   if (menu.matches?.(".navigation-menu") && !menu.open) {

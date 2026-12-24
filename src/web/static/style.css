@@ -558,8 +558,10 @@ button:disabled {
 body:has(#show-status:not(:checked)) [data-kind="status"],
 body:has(#show-diagnostic:not(:checked)) [data-kind="diagnostic"],
 body:has(#show-tracing:not(:checked)) [data-kind="tracing"],
-body:has(#show-automatic:not(:checked)) .notification-automatic,
-body:has(#show-automatic:not(:checked)) [data-kind="automatic"] {
+/* Scoped to the conversation so the same automatic-text styling can be reused
+   in Help dialogs regardless of the filter. */
+body:has(#show-automatic:not(:checked)) #notifications .notification-automatic,
+body:has(#show-automatic:not(:checked)) #notifications [data-kind="automatic"] {
   display: none;
 }
 
@@ -648,7 +650,8 @@ body:has(#show-automatic:not(:checked)) [data-kind="automatic"] {
 .navigation-popup a,
 .navigation-popup > details > summary,
 .navigation-submenu-trigger,
-.navigation-menu-action {
+.navigation-menu-action,
+.navigation-dialog-trigger {
   border-radius: 0.2rem;
   color: inherit;
   cursor: pointer;
@@ -656,10 +659,20 @@ body:has(#show-automatic:not(:checked)) [data-kind="automatic"] {
   padding: 0.4rem;
 }
 
+.navigation-popup .navigation-dialog-trigger {
+  background: transparent;
+  border: 0;
+  font: inherit;
+  margin: 0;
+  text-align: left;
+  width: 100%;
+}
+
 .navigation-popup a:hover,
 .navigation-popup > details > summary:hover,
 .navigation-submenu-trigger:hover,
 .navigation-menu-action:not(:disabled):hover,
+.navigation-dialog-trigger:hover,
 .navigation-submenu-trigger[data-popover-active] {
   background: var(--df-surface-hover);
 }
@@ -807,6 +820,73 @@ body:has(#show-automatic:not(:checked)) [data-kind="automatic"] {
 
 .navigation-popover p {
   margin: 0.4rem;
+}
+
+/* Help dialogs show text that DFCompanion sends to the AI outside the
+   conversation. The text blocks reuse the automatic prompt text styling. */
+.help-dialog {
+  background: var(--df-surface);
+  border: 1px solid var(--df-border);
+  border-radius: var(--df-radius-panel);
+  box-shadow: 0 0.25rem 0.5rem color-mix(in srgb, var(--df-shadow) 18%, transparent),
+    0 1rem 2.5rem color-mix(in srgb, var(--df-shadow) 22%, transparent);
+  box-sizing: border-box;
+  color: var(--df-text);
+  height: fit-content;
+  max-height: min(85vh, 48rem);
+  max-height: min(85dvh, 48rem);
+  max-width: calc(100vw - 1.5rem);
+  overflow: auto;
+  padding: 0;
+  width: min(48rem, calc(100vw - 1.5rem));
+}
+
+.help-dialog::backdrop {
+  background: color-mix(in srgb, var(--df-shadow) 40%, transparent);
+}
+
+.help-dialog-header {
+  align-items: center;
+  background: var(--df-surface);
+  border-bottom: 1px solid var(--df-border);
+  display: flex;
+  gap: 0.75rem;
+  justify-content: space-between;
+  padding: 0.65rem 1rem;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.help-dialog-header h2 {
+  font-size: 1.125rem;
+  margin: 0;
+}
+
+.help-dialog-close {
+  flex: none;
+  min-height: 1.5rem;
+}
+
+.help-dialog-content {
+  padding: 0.75rem 1rem 1rem;
+}
+
+.help-dialog-explanation {
+  margin: 0 0 0.75rem;
+}
+
+.help-dialog-explanation code {
+  font-family: ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
+  font-size: 0.9em;
+}
+
+.help-dialog-tool + .help-dialog-tool {
+  margin-top: 0.75rem;
+}
+
+.help-dialog-sublabel {
+  margin-top: 0.4rem;
 }
 
 .navigation-submenu-content hr {

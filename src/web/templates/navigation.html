@@ -60,6 +60,10 @@
             <p>Create a provider account and model profile in Settings, select a model, then ask a question in Chat. Review your provider's privacy terms and pricing: chat, game observations and notes may be sent to it, and calls can cost money.</p>
           </div>
         </details>
+        <button class="navigation-dialog-trigger" type="button" popovertarget="help-system-text-popover" aria-haspopup="dialog"
+          hx-get="/fragments/help/system-text" hx-target="#help-system-text-content" hx-swap="innerHTML">System text sent to the AI…</button>
+        <button class="navigation-dialog-trigger" type="button" popovertarget="help-tool-descriptions-popover" aria-haspopup="dialog"
+          hx-get="/fragments/help/tool-descriptions" hx-target="#help-tool-descriptions-content" hx-swap="innerHTML">Tool descriptions sent to the AI…</button>
         <details>
           <summary>DFHack connection</summary>
           <div class="navigation-section">
@@ -90,4 +94,18 @@
 </div>
 <div id="navigation-persona-popover" class="navigation-popover" popover>
   <div id="navigation-persona-content" class="navigation-submenu-content" aria-live="polite"><a href="/ai-personas">Persona management…</a><p>Loading Personas...</p></div>
+</div>
+<div id="help-system-text-popover" class="help-dialog" popover role="dialog" aria-labelledby="help-system-text-title" tabindex="-1" autofocus>
+  <div class="help-dialog-header">
+    <h2 id="help-system-text-title">System text sent to the AI</h2>
+    <button class="help-dialog-close" type="button" popovertarget="help-system-text-popover" popovertargetaction="hide" aria-label="Close system text dialog">Close</button>
+  </div>
+  <div id="help-system-text-content" class="help-dialog-content">Loading system text…</div>
+</div>
+<div id="help-tool-descriptions-popover" class="help-dialog" popover role="dialog" aria-labelledby="help-tool-descriptions-title" tabindex="-1" autofocus>
+  <div class="help-dialog-header">
+    <h2 id="help-tool-descriptions-title">Tool descriptions sent to the AI</h2>
+    <button class="help-dialog-close" type="button" popovertarget="help-tool-descriptions-popover" popovertargetaction="hide" aria-label="Close tool descriptions dialog">Close</button>
+  </div>
+  <div id="help-tool-descriptions-content" class="help-dialog-content">Loading tool descriptions…</div>
 </div>

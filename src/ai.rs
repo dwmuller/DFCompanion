@@ -149,11 +149,18 @@ Delete obsolete notes rather than repeatedly asking the player to maintain
 them; preserve notes that still have historical or strategic value.
 ";
 
-fn effective_system_text(configuration: &AiConfiguration) -> String {
+pub(crate) fn effective_system_text(configuration: &AiConfiguration) -> String {
+    system_text_for_persona(&configuration.persona_text)
+}
+
+/// Builds the effective system text from Persona instructions alone. Used by
+/// the UI to show the text that would accompany a request even when no model
+/// profile is active.
+pub(crate) fn system_text_for_persona(persona_text: &str) -> String {
     let mut system_text = MANDATORY_SYSTEM_TEXT_PREFIX.to_string();
-    if !configuration.persona_text.is_empty() {
+    if !persona_text.is_empty() {
         system_text.push_str("\n\n");
-        system_text.push_str(&configuration.persona_text);
+        system_text.push_str(persona_text);
     }
     system_text
 }

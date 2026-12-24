@@ -464,6 +464,55 @@ pub fn render_chat_help_clear() -> Result<String, RenderError> {
 }
 
 #[derive(Template)]
+#[template(path = "help-system-text.html")]
+struct HelpSystemTextTemplate<'a> {
+    system_text: &'a str,
+}
+
+/// Renders the dialog body showing the system text sent with every
+/// conversation request.
+pub(super) fn render_help_system_text(system_text: &str) -> Result<String, RenderError> {
+    Ok(HelpSystemTextTemplate {
+        system_text: system_text.trim(),
+    }
+    .render()?)
+}
+
+struct ToolDefinitionView {
+    name: String,
+    description: String,
+    schema: String,
+}
+
+#[derive(Template)]
+#[template(path = "help-tool-descriptions.html")]
+struct HelpToolDescriptionsTemplate<'a> {
+    tools: &'a [ToolDefinitionView],
+}
+
+/// Renders the dialog body showing the tool definitions sent with every
+/// conversation request, as the model receives them.
+pub(super) fn render_help_tool_descriptions(
+    definitions: &[genai::chat::Tool],
+) -> Result<String, RenderError> {
+    let tools = definitions
+        .iter()
+        .map(|definition| ToolDefinitionView {
+            name: definition.name.as_str().to_owned(),
+            description: definition.description.clone().unwrap_or_default(),
+            schema: definition
+                .schema
+                .as_ref()
+                .map(|schema| {
+                    serde_json::to_string_pretty(schema).unwrap_or_else(|_| schema.to_string())
+                })
+                .unwrap_or_default(),
+        })
+        .collect::<Vec<_>>();
+    Ok(HelpToolDescriptionsTemplate { tools: &tools }.render()?)
+}
+
+#[derive(Template)]
 #[template(path = "rollback-reply.html")]
 struct RollbackReplyTemplate<'a> {
     oob: bool,
@@ -1043,6 +1092,38 @@ mod test {
         };
         let html = render_checkin_control(Some(&settings)).unwrap();
         assert!(html.contains("id=\"periodic-turns\" name=\"periodic_turns\">"));
+    }
+
+    #[test]
+    fn help_system_text_uses_automatic_text_styling_and_escapes_instructions() {
+        let rendered =
+            render_help_system_text("\nBuilt-in rules.\n\nUse <em>care</em> & be brief.\n")
+                .expect("help fragment should render");
+
+        assert!(rendered.contains("with every conversation request"));
+        assert!(rendered.contains("<div class=\"notification-automatic help-dialog-block\">"));
+        assert!(rendered.contains("<div class=\"notification-automatic-label\">System text</div>"));
+        assert!(rendered.contains(
+            "<pre class=\"notification-automatic-text\">Built-in rules.\n\nUse &#60;em&#62;care&#60;/em&#62; &#38; be brief.</pre>"
+        ));
+    }
+
+    #[test]
+    fn help_tool_descriptions_render_exposed_definitions_with_their_schemas() {
+        let definitions = crate::ai_tools::definitions();
+        let rendered =
+            render_help_tool_descriptions(&definitions).expect("help fragment should render");
+
+        assert!(rendered.contains("with every conversation request"));
+        assert!(
+            rendered.contains("<div class=\"notification-automatic-label\">list_work_orders</div>")
+        );
+        assert!(rendered.contains("tool_help"));
+        assert!(rendered.contains("&#34;additionalProperties&#34;: false"));
+        assert_eq!(
+            rendered.matches("help-dialog-tool").count(),
+            definitions.len()
+        );
     }
 
     fn item(id: &str, name: &str, key_saved: bool) -> ConfigurationListItem {

@@ -149,6 +149,11 @@ pub fn router(app: Arc<CompanionApp>, port: u16) -> Router {
         )
         .route("/fragments/fortress-settings", get(fortress_settings))
         .route("/api/fortress-settings", post(save_fortress_settings))
+        .route("/fragments/help/system-text", get(help_system_text))
+        .route(
+            "/fragments/help/tool-descriptions",
+            get(help_tool_descriptions),
+        )
         .route("/chat", post(chat))
         .route("/settings/chat-focus", post(save_chat_focus))
         .route("/settings/theme", post(save_theme))
@@ -417,6 +422,38 @@ async fn navigation_accounts(State(app): State<Arc<CompanionApp>>) -> Response {
 
 async fn navigation_personas(State(app): State<Arc<CompanionApp>>) -> Response {
     navigation_personas_response(&app, StatusCode::OK, "", false)
+}
+
+/// Serves the Help dialog showing the system text sent with conversation
+/// requests, including the Persona that applies to the current fortress.
+async fn help_system_text(State(app): State<Arc<CompanionApp>>) -> Response {
+    let lifecycle = app.lifecycle();
+    let fortress_persona_id = (lifecycle.state == crate::game_state::LifecycleState::MapLoaded)
+        .then_some(lifecycle.fortress_persona_id.as_deref())
+        .flatten();
+    let persona_text = match app
+        .ai
+        .configurations
+        .active_persona_text(fortress_persona_id)
+    {
+        Ok(text) => text,
+        Err(error) => return (StatusCode::SERVICE_UNAVAILABLE, error).into_response(),
+    };
+    fragment_response(
+        StatusCode::OK,
+        templates::render_help_system_text(&crate::ai::system_text_for_persona(&persona_text)),
+        "system text help",
+    )
+}
+
+/// Serves the Help dialog showing the tool definitions sent with conversation
+/// requests.
+async fn help_tool_descriptions() -> Response {
+    fragment_response(
+        StatusCode::OK,
+        templates::render_help_tool_descriptions(&crate::ai_tools::definitions()),
+        "tool descriptions help",
+    )
 }
 
 fn navigation_personas_response(

@@ -509,6 +509,106 @@ async fn should_validate_the_persona_before_saving_other_fortress_settings() {
 }
 
 #[tokio::test]
+async fn should_show_the_effective_system_text_for_the_current_persona() {
+    let app = crate::app::tests::new_for_test();
+    let global_persona = app
+        .ai
+        .configurations
+        .create_persona("Global voice", "Global instructions.")
+        .unwrap();
+    app.ai
+        .configurations
+        .set_active_persona(Some(&global_persona))
+        .unwrap();
+    let fortress_persona = app
+        .ai
+        .configurations
+        .create_persona("Fortress voice", "Fortress instructions.")
+        .unwrap();
+
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .uri("/fragments/help/system-text")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(
+        html.contains("Your role is to act as a companion to a player of the game Dwarf Fortress")
+    );
+    assert!(html.contains("Global instructions."));
+    assert!(!html.contains("Fortress instructions."));
+
+    crate::app::tests::load_fortress_for_test(
+        &app,
+        crate::game_state::LifecycleSnapshot {
+            world_loaded: true,
+            map_loaded: true,
+            fortress_name: "Test fortress".into(),
+            session_id: Some("a".into()),
+            fortress_persona_id: Some(fortress_persona),
+            checkin: None,
+        },
+    );
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .uri("/fragments/help/system-text")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("Fortress instructions."));
+    assert!(!html.contains("Global instructions."));
+}
+
+#[tokio::test]
+async fn should_show_the_tool_definitions_sent_with_every_request() {
+    let response = router(crate::app::tests::new_for_test())
+        .oneshot(
+            Request::builder()
+                .uri("/fragments/help/tool-descriptions")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("with every conversation request"));
+    assert!(html.contains("<div class=\"notification-automatic-label\">tool_help</div>"));
+    assert!(html.contains("&#34;additionalProperties&#34;: false"));
+}
+
+#[tokio::test]
 async fn should_expose_shared_navigation_and_chat_controls_on_their_pages() {
     let app = crate::app::tests::new_for_test();
     for path in [
@@ -557,6 +657,19 @@ async fn should_expose_shared_navigation_and_chat_controls_on_their_pages() {
         assert!(html.contains("href=\"/ai-accounts\""), "{path}");
         assert!(html.contains("href=\"/ai-personas\""), "{path}");
         assert!(html.contains("href=\"/knowledge\""), "{path}");
+        assert!(
+            html.contains("hx-get=\"/fragments/help/system-text\""),
+            "{path}"
+        );
+        assert!(
+            html.contains("hx-get=\"/fragments/help/tool-descriptions\""),
+            "{path}"
+        );
+        assert!(html.contains("id=\"help-system-text-popover\""), "{path}");
+        assert!(
+            html.contains("id=\"help-tool-descriptions-popover\""),
+            "{path}"
+        );
         assert!(
             html.find("<summary>Settings</summary>").unwrap()
                 < html.find("<summary>Help</summary>").unwrap(),

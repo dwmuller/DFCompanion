@@ -686,14 +686,20 @@ impl ConfigurationRepository {
         Ok(())
     }
 
-    pub fn active_for_persona(
-        &self,
-        fortress_persona_id: Option<&str>,
-    ) -> Result<Option<AiConfiguration>, String> {
+    /// Returns the instructions of the Persona in effect for the given
+    /// fortress, or an empty string when the built-in "None" Persona applies.
+    pub fn active_persona_text(&self, fortress_persona_id: Option<&str>) -> Result<String, String> {
         let current = self.read()?;
+        Self::persona_text(&current, fortress_persona_id)
+    }
+
+    fn persona_text(
+        current: &ConfigurationFile,
+        fortress_persona_id: Option<&str>,
+    ) -> Result<String, String> {
         let persona_id = fortress_persona_id.or(current.active_persona_id.as_deref());
-        let persona_text = match persona_id {
-            None | Some(DEFAULT_PERSONA_ID) => String::new(),
+        match persona_id {
+            None | Some(DEFAULT_PERSONA_ID) => Ok(String::new()),
             Some(id) => current
                 .personas
                 .iter()
@@ -701,8 +707,16 @@ impl ConfigurationRepository {
                 .map(|persona| persona.persona_text.clone())
                 .ok_or_else(|| {
                     "The selected Persona no longer exists. Choose another Persona.".to_owned()
-                })?,
-        };
+                }),
+        }
+    }
+
+    pub fn active_for_persona(
+        &self,
+        fortress_persona_id: Option<&str>,
+    ) -> Result<Option<AiConfiguration>, String> {
+        let current = self.read()?;
+        let persona_text = Self::persona_text(&current, fortress_persona_id)?;
         current
             .active_id
             .as_deref()

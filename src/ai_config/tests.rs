@@ -1570,6 +1570,29 @@ fn should_resolve_fortress_personas_independently_of_the_global_persona() {
 }
 
 #[test]
+fn should_report_the_active_persona_text_without_an_active_model() {
+    let repository = test_repository();
+    assert!(repository.active_persona_text(None).unwrap().is_empty());
+    let id = repository
+        .create_persona("Chronicler", "Write carefully.")
+        .unwrap();
+    repository.set_active_persona(Some(&id)).unwrap();
+
+    assert_eq!(
+        repository.active_persona_text(None).unwrap(),
+        "Write carefully."
+    );
+    assert!(repository
+        .active_persona_text(Some("builtin-default"))
+        .unwrap()
+        .is_empty());
+    assert!(repository
+        .active_persona_text(Some("deleted-persona"))
+        .unwrap_err()
+        .contains("no longer exists"));
+}
+
+#[test]
 fn should_allow_a_fortress_to_select_the_default_over_a_custom_global_persona() {
     let repository = test_repository();
     let profile = create(&repository, "Active");

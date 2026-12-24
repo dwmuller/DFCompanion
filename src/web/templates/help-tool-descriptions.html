@@ -1,0 +1,9 @@
+<p class="help-dialog-explanation">DFCompanion sends these tool definitions to the AI model with every conversation request so it knows what information it can request and how to ask for it. They are instructions to the model, not actions shown here; the model can call <code>tool_help</code> for fuller documentation when a short description is not enough.</p>
+{% for tool in tools %}
+<div class="notification-automatic help-dialog-block help-dialog-tool">
+  <div class="notification-automatic-label">{{ tool.name }}</div>
+  <pre class="notification-automatic-text">{{ tool.description }}</pre>
+  <div class="notification-automatic-label help-dialog-sublabel">Arguments (JSON schema)</div>
+  <pre class="notification-automatic-text">{{ tool.schema }}</pre>
+</div>
+{% endfor %}
