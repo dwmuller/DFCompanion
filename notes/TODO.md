@@ -59,29 +59,11 @@ Items that are primarily about the mechanics of AI interactions.
     more initial input tokens than estimated, causing even small roster results
     to be omitted at the 32,768-token context setting. Compare protocols
     separately before attributing the difference to the model.
-- Investigate reducing redundant automatic report-turn requests while preserving
-  timely important alerts and queued context, for example through bounded
-  batching or later model selection. Two Haiku captures suppressed 58 of 81 and
-  67 of 72 report turns, with about 1.30 million and 1.38 million reported prompt
-  tokens respectively on those turns. Cache usage and monetary cost are unknown;
-  compare response quality and latency before choosing a change.
-  - Consider being much more selective about which game reports are sent
-    unsolicited to the AI, preserving important alerts and useful notebook
-    updates. Coordinate this with the game-time-based check-in so routine
-    activity can be reviewed periodically rather than report by report.
-  - In the 2026-12-06 DeepSeek capture, 12 report turns produced `NO_COMMENT`;
-    only one changed notes. The other eleven changed neither notes nor history.
-    This is processing overhead, separate from the compaction failure: those
-    silent turns did not increase the history message count or token size.
-  - In the 2026-12-04/05 low-reasoning DeepSeek run, 28 of 41 report turns
-    were suppressed, with 734,924 reported prompt tokens across their requests.
-    Most report turns were quick (1.9-second median), but operation 48 spent
-    15 seconds, five provider requests and eight tools rechecking steel inputs,
-    then committed without commentary or notebook changes. Distinguish useful
-    silent maintenance from unnecessary exploration; evaluate early triage,
-    bounded grouped queries and exploration limits for routine completions
-    while preserving important alerts and queued context. Do not infer
-    monetary cost from prompt totals; cache observations are separate.
+- Tune categorization of announcements.
+  - Current categories are 'urgent' and 'mundane'.
+  - Possibly add separate tools for battle reports.
+  - See https://dwarffortresswiki.org/index.php/Announcements.txt
+
 - Add deterministic synthetic/captured-tool replay with a small memory/correction
   rubric. Missing replay coverage is not a model failure; preserved fortress
   saves can supplement rather than block this work.
