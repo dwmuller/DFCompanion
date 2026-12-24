@@ -546,6 +546,12 @@ async fn should_expose_shared_navigation_and_chat_controls_on_their_pages() {
             html.contains("src=\"/assets/dfcompanion-logo.svg\" alt=\"\""),
             "{path}"
         );
+        assert!(
+            html.contains(
+                "<link rel=\"icon\" type=\"image/svg+xml\" href=\"/assets/dfcompanion-logo.svg\">"
+            ),
+            "{path}"
+        );
         assert!(html.contains("href=\"/ai-configurations\""), "{path}");
         assert!(html.contains("href=\"/ai-accounts\""), "{path}");
         assert!(html.contains("href=\"/ai-personas\""), "{path}");
@@ -660,6 +666,32 @@ async fn should_serve_the_logo_as_an_svg_image() {
     assert_eq!(response.headers()[header::CONTENT_TYPE], "image/svg+xml");
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     assert!(body.starts_with(b"<svg"));
+}
+
+#[tokio::test]
+async fn should_link_the_logo_as_favicon_on_rendered_pages() {
+    let app = crate::app::tests::new_for_test();
+    for path in ["/", "/knowledge"] {
+        let response = router(app.clone())
+            .oneshot(
+                Request::builder()
+                    .uri(path)
+                    .header(header::HOST, HTTP_HOST)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let html = String::from_utf8_lossy(&body);
+        assert!(
+            html.contains(
+                "<link rel=\"icon\" type=\"image/svg+xml\" href=\"/assets/dfcompanion-logo.svg\">"
+            ),
+            "{path}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -1185,35 +1217,6 @@ async fn should_reject_stale_combined_account_settings_without_saving_either_cha
 }
 
 #[tokio::test]
-async fn should_select_a_global_persona_via_http() {
-    let app = crate::app::tests::new_for_test();
-    let persona_id = app
-        .ai
-        .configurations
-        .create_persona("Chronicler", "Write as a careful chronicler.")
-        .unwrap();
-    let response = router(app.clone())
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/ai-personas/global")
-                .header(header::HOST, HTTP_HOST)
-                .header(header::ORIGIN, HTTP_ORIGIN)
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from(format!("id={persona_id}")))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(
-        app.ai.configurations.list_personas().unwrap().1.as_deref(),
-        Some(persona_id.as_str())
-    );
-}
-
-#[tokio::test]
 async fn should_select_global_persona_from_navigation_without_replacing_editors() {
     let app = crate::app::tests::new_for_test();
     let id = app
@@ -1514,105 +1517,6 @@ async fn should_select_model_from_navigation_and_update_the_quick_selector() {
         app.ai.configurations.list().unwrap().1.as_deref(),
         Some(profile.id.as_str())
     );
-}
-
-#[tokio::test]
-async fn should_create_a_persona_from_the_persona_text_form_field() {
-    let app = crate::app::tests::new_for_test();
-    let response = router(app.clone())
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/ai-personas")
-                .header(header::HOST, HTTP_HOST)
-                .header(header::ORIGIN, HTTP_ORIGIN)
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from(
-                    "name=Chronicler&persona_text=Write+as+a+careful+chronicler.",
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), StatusCode::OK);
-    let personas = app.ai.configurations.list_personas().unwrap().0;
-    assert!(personas.iter().any(|persona| {
-        persona.name == "Chronicler" && persona.persona_text == "Write as a careful chronicler."
-    }));
-}
-
-#[tokio::test]
-async fn should_return_an_inline_error_without_replacing_a_persona_creation_draft() {
-    let app = crate::app::tests::new_for_test();
-    let response = router(app)
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/ai-personas")
-                .header(header::HOST, HTTP_HOST)
-                .header(header::ORIGIN, HTTP_ORIGIN)
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .header("HX-Request", "true")
-                .body(Body::from("name=+&persona_text=Keep+this+draft"))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    let html = String::from_utf8_lossy(&body);
-    assert!(html.contains("hx-target=\"#persona-create-error\""));
-    assert!(html.contains("Persona name must contain"));
-    assert!(!html.contains("<main"));
-}
-
-#[tokio::test]
-async fn should_update_a_persona_from_the_persona_text_form_field() {
-    let app = crate::app::tests::new_for_test();
-    let persona_id = app
-        .ai
-        .configurations
-        .create_persona("Chronicler", "Write as a careful chronicler.")
-        .unwrap();
-    let response = router(app.clone())
-        .oneshot(
-            Request::builder()
-                .method("PUT")
-                .uri(format!("/ai-personas/{persona_id}"))
-                .header(header::HOST, HTTP_HOST)
-                .header(header::ORIGIN, HTTP_ORIGIN)
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from(
-                    "name=Chronicler&persona_text=Write+in+a+concise+style.",
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), StatusCode::OK);
-    assert_eq!(
-        response
-            .headers()
-            .get(header::REFERRER_POLICY)
-            .and_then(|value| value.to_str().ok()),
-        Some("no-referrer")
-    );
-    let html = String::from_utf8(
-        to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap()
-            .to_vec(),
-    )
-    .unwrap();
-    assert!(html.contains("<details data-editor open>"));
-    assert!(html.contains("Write in a concise style."));
-    let personas = app.ai.configurations.list_personas().unwrap().0;
-    assert!(personas.iter().any(|persona| {
-        persona.id == persona_id && persona.persona_text == "Write in a concise style."
-    }));
 }
 
 #[tokio::test]

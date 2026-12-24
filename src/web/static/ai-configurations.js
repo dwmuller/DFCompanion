@@ -494,18 +494,7 @@ if (managementPopover) {
     }
     if (target === personaSelector) {
       personaStatus.textContent = "";
-      return;
     }
-    if (target?.id !== "personas-page" || event.detail.ctx.response.status >= 400 ||
-        !managementPopover.contains(content.querySelector("#personas-page"))) return;
-    if (event.detail.ctx.sourceElement?.matches('form[action="/ai-personas"]')) {
-      content.querySelector("#new-persona summary")?.focus();
-    }
-    htmx.ajax("GET", "/fragments/persona-selector", {
-      source: personaSelector,
-      target: personaSelector,
-      swap: "innerHTML",
-    });
   });
 
   document.addEventListener("htmx:before:swap", (event) => {

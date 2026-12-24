@@ -71,12 +71,6 @@ struct ModelSettingsForm {
 }
 
 #[derive(Deserialize)]
-struct PersonaForm {
-    name: String,
-    persona_text: String,
-}
-
-#[derive(Deserialize)]
 struct PersonaSelectionForm {
     id: String,
     session_id: Option<String>,
@@ -187,9 +181,8 @@ pub fn router(app: Arc<CompanionApp>, port: u16) -> Router {
         )
         .route("/ai-keys/:id/delete", post(management::delete_key))
         .route("/ai-accounts", get(accounts_page))
-        .route("/ai-personas", get(personas_page).post(create_persona))
+        .route("/ai-personas", get(personas_page))
         .route("/knowledge", get(knowledge_page))
-        .route("/ai-personas/global", post(select_global_persona))
         .route(
             "/fragments/navigation/models",
             get(navigation_models).put(select_navigation_model),
@@ -206,12 +199,6 @@ pub fn router(app: Arc<CompanionApp>, port: u16) -> Router {
         .route("/fragments/persona-selector", get(persona_selector))
         .route("/fragments/fortress-settings", get(fortress_settings))
         .route("/api/fortress-settings", post(save_fortress_settings))
-        .route("/ai-personas/fortress", post(select_fortress_persona))
-        .route("/ai-personas/:id", post(update_persona).put(update_persona))
-        .route(
-            "/ai-personas/:id/delete",
-            post(delete_persona).delete(delete_persona),
-        )
         .route(
             "/fragments/ai-accounts",
             post(create_account_fragment).layer(DefaultBodyLimit::max(8_192)),
@@ -599,49 +586,6 @@ async fn knowledge_page(State(app): State<Arc<CompanionApp>>) -> Response {
     )
 }
 
-fn personas_page_response(app: &CompanionApp, status: StatusCode, error: &str) -> Response {
-    personas_page_response_with_open_persona(app, status, error, None)
-}
-
-fn personas_page_response_with_open_persona(
-    app: &CompanionApp,
-    status: StatusCode,
-    error: &str,
-    open_persona_id: Option<&str>,
-) -> Response {
-    let (personas, _) = match app.ai.configurations.list_personas() {
-        Ok(personas) => personas,
-        Err(error) => return (StatusCode::SERVICE_UNAVAILABLE, error).into_response(),
-    };
-    fragment_response(
-        status,
-        app.settings
-            .theme()
-            .map_err(|error| RenderError::new(&error))
-            .and_then(|theme| {
-                templates::render_personas_page(&personas, open_persona_id, error, theme)
-            }),
-        "Personas page",
-    )
-}
-
-fn persona_create_error_response(
-    app: &CompanionApp,
-    headers: &HeaderMap,
-    status: StatusCode,
-    error: &str,
-) -> Response {
-    if is_htmx_request(headers) {
-        fragment_response(
-            status,
-            templates::render_persona_create_error(error),
-            "Persona creation error",
-        )
-    } else {
-        personas_page_response(app, status, error)
-    }
-}
-
 async fn personas_page(State(app): State<Arc<CompanionApp>>, headers: HeaderMap) -> Response {
     if !is_htmx_request(&headers) {
         return management_redirect("/ai-personas", None);
@@ -653,107 +597,6 @@ async fn personas_page(State(app): State<Arc<CompanionApp>>, headers: HeaderMap)
         false,
         false,
     ))
-}
-
-async fn create_persona(
-    State(app): State<Arc<CompanionApp>>,
-    headers: HeaderMap,
-    Form(form): Form<PersonaForm>,
-) -> Response {
-    if let Err(status) = validate_local_origin(&headers) {
-        return persona_create_error_response(
-            &app,
-            &headers,
-            status,
-            "Request origin not allowed.",
-        );
-    }
-    if let Err(error) = app
-        .ai
-        .configurations
-        .create_persona(&form.name, &form.persona_text)
-    {
-        return persona_create_error_response(&app, &headers, StatusCode::BAD_REQUEST, &error);
-    }
-    personas_page_response(&app, StatusCode::OK, "")
-}
-
-async fn update_persona(
-    State(app): State<Arc<CompanionApp>>,
-    Path(id): Path<String>,
-    headers: HeaderMap,
-    Form(form): Form<PersonaForm>,
-) -> Response {
-    if let Err(status) = validate_local_origin(&headers) {
-        return personas_page_response_with_open_persona(
-            &app,
-            status,
-            "Request origin not allowed.",
-            Some(&id),
-        );
-    }
-    if let Err(error) = app
-        .ai
-        .configurations
-        .update_persona(&id, &form.name, &form.persona_text)
-    {
-        return personas_page_response_with_open_persona(
-            &app,
-            StatusCode::BAD_REQUEST,
-            &error,
-            Some(&id),
-        );
-    }
-    personas_page_response_with_open_persona(&app, StatusCode::OK, "", Some(&id))
-}
-
-async fn delete_persona(
-    State(app): State<Arc<CompanionApp>>,
-    Path(id): Path<String>,
-    headers: HeaderMap,
-) -> Response {
-    if let Err(status) = validate_local_origin(&headers) {
-        return personas_page_response(&app, status, "Request origin not allowed.");
-    }
-    if let Err(error) = app.ai.configurations.delete_persona(&id) {
-        return personas_page_response(&app, StatusCode::BAD_REQUEST, &error);
-    }
-    personas_page_response(&app, StatusCode::OK, "")
-}
-
-async fn select_global_persona(
-    State(app): State<Arc<CompanionApp>>,
-    headers: HeaderMap,
-    Form(form): Form<PersonaSelectionForm>,
-) -> Response {
-    if let Err(status) = validate_local_origin(&headers) {
-        return personas_page_response(&app, status, "Request origin not allowed.");
-    }
-    if let Err(error) = app.ai.configurations.set_active_persona(Some(&form.id)) {
-        return personas_page_response(&app, StatusCode::BAD_REQUEST, &error);
-    }
-    personas_page_response(&app, StatusCode::OK, "")
-}
-
-async fn select_fortress_persona(
-    State(app): State<Arc<CompanionApp>>,
-    headers: HeaderMap,
-    Form(form): Form<PersonaSelectionForm>,
-) -> Response {
-    if let Err(status) = validate_local_origin(&headers) {
-        return personas_page_response(&app, status, "Request origin not allowed.");
-    }
-    let Some(session_id) = form.session_id.as_deref().filter(|id| !id.is_empty()) else {
-        return personas_page_response(
-            &app,
-            StatusCode::CONFLICT,
-            "The fortress session is missing. Reopen the Persona page.",
-        );
-    };
-    match apply_fortress_persona(&app, &form.id, session_id).await {
-        Ok(()) => personas_page_response(&app, StatusCode::OK, ""),
-        Err((status, error)) => personas_page_response(&app, status, &error),
-    }
 }
 
 async fn apply_fortress_persona(

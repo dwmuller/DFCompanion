@@ -719,21 +719,6 @@ struct NavigationPersonasTemplate<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "ai-personas.html")]
-struct PersonasPageTemplate<'a> {
-    theme: &'static str,
-    personas: &'a [PersonaSummary],
-    open_persona_id: Option<&'a str>,
-    error: &'a str,
-}
-
-#[derive(Template)]
-#[template(path = "persona-create-error.html")]
-struct PersonaCreateErrorTemplate<'a> {
-    error: &'a str,
-}
-
-#[derive(Template)]
 #[template(path = "account-summary.html")]
 struct AccountSummaryTemplate<'a> {
     account: &'a AccountListItem,
@@ -1075,25 +1060,6 @@ pub(super) fn render_navigation_fortress_personas(
         error,
     }
     .render()?)
-}
-
-pub(super) fn render_personas_page(
-    personas: &[PersonaSummary],
-    open_persona_id: Option<&str>,
-    error: &str,
-    theme: Theme,
-) -> Result<String, RenderError> {
-    Ok(PersonasPageTemplate {
-        theme: theme.key(),
-        personas,
-        open_persona_id,
-        error,
-    }
-    .render()?)
-}
-
-pub(super) fn render_persona_create_error(error: &str) -> Result<String, RenderError> {
-    Ok(PersonaCreateErrorTemplate { error }.render()?)
 }
 
 pub fn render_account_summary(account: &AccountListItem) -> Result<String, RenderError> {
@@ -1543,81 +1509,6 @@ mod test {
     }
 
     #[test]
-    fn persona_page_should_list_only_editable_personas_and_offer_creation() {
-        let personas = [
-            PersonaSummary {
-                id: "builtin-default".to_owned(),
-                name: "None".to_owned(),
-                persona_text: String::new(),
-                built_in: true,
-            },
-            PersonaSummary {
-                id: "persona-1".to_owned(),
-                name: "Chronicler".to_owned(),
-                persona_text: "Write carefully.".to_owned(),
-                built_in: false,
-            },
-        ];
-
-        let rendered = render_personas_page(&personas, None, "", Theme::Light).unwrap();
-
-        assert!(rendered.contains("name=\"persona_text\""));
-        let document = scraper::Html::parse_document(&rendered);
-        let help_buttons = scraper::Selector::parse(
-            "button[aria-label='Help: Persona instructions'][type=button]",
-        )
-        .unwrap();
-        let help_targets: Vec<_> = document
-            .select(&help_buttons)
-            .map(|button| button.value().attr("popovertarget").unwrap())
-            .collect();
-        assert_eq!(
-            help_targets,
-            [
-                "persona-instructions-help-persona-1",
-                "new-persona-instructions-help"
-            ]
-        );
-        for id in help_targets {
-            let help = document
-                .select(
-                    &scraper::Selector::parse(&format!("#{id}[popover][tabindex='-1'][autofocus]"))
-                        .unwrap(),
-                )
-                .next()
-                .expect("each help button should target its own focusable popover");
-            let text = help.text().collect::<String>();
-            assert!(text.contains("appended to DFCompanion's built-in system instructions"));
-            assert!(text.contains("Use short, clear, consistent instructions"));
-            assert!(text.contains("does not add tools or game access"));
-            assert_eq!(
-                document
-                    .select(
-                        &scraper::Selector::parse(&format!("textarea[aria-describedby~='{id}']"))
-                            .unwrap()
-                    )
-                    .count(),
-                1
-            );
-        }
-        assert!(!rendered.contains("name=\"system_text\""));
-        assert!(rendered.contains("hx-put=\"/ai-personas/persona-1\""));
-        assert!(rendered.contains("Chronicler"));
-        assert!(rendered.contains("<summary class=\"row-disclosure\">Chronicler</summary>"));
-        let main = rendered
-            .split("<main id=\"personas-page\">")
-            .nth(1)
-            .unwrap();
-        assert!(!main.contains("Global Persona</h3>"));
-        assert!(!main.contains("Fortress Persona</h3>"));
-        assert!(!main.contains("persona-builtin"));
-        assert!(
-            main.find("Chronicler</summary>").unwrap()
-                < main.find("Create new persona</summary>").unwrap()
-        );
-    }
-
-    #[test]
     fn should_render_the_fortress_persona_selector_only_when_loaded() {
         let personas = [
             PersonaSummary {
@@ -1683,21 +1574,6 @@ mod test {
         )
         .unwrap();
         assert!(selector.contains("Persona: None (custom) (global)"));
-    }
-
-    #[test]
-    fn persona_page_should_keep_the_requested_persona_editor_open() {
-        let personas = [PersonaSummary {
-            id: "persona-1".to_owned(),
-            name: "Chronicler".to_owned(),
-            persona_text: "Write carefully.".to_owned(),
-            built_in: false,
-        }];
-
-        let rendered =
-            render_personas_page(&personas, Some("persona-1"), "", Theme::Light).unwrap();
-
-        assert!(rendered.contains("<details data-editor open>"));
     }
 
     #[test]
