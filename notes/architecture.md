@@ -1030,7 +1030,6 @@ and is not annotated with a restoration note or game dates in the next prompt.
 
 The bridge no longer has an enabled state. Legacy chat snapshots may contain an
 `enabled` field; it is stripped before restoration, and new saves omit it.
-Old status announcements remain distinguishable from game announcements.
 
 ## Learning goals
 
