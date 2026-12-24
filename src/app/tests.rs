@@ -82,6 +82,29 @@ pub(crate) fn new_for_test_with_mode(read_only: bool) -> Arc<CompanionApp> {
 }
 
 #[tokio::test]
+async fn should_not_advance_announcement_cursors_when_a_chat_command_calls_an_announcement_tool() {
+    let app = new_for_test();
+    app.session
+        .lock()
+        .unwrap()
+        .restore_announcement_progress(Some(11), Some(5));
+
+    run_chat_command(
+        &app,
+        chat_commands::ChatCommand::parse("/call get_next_urgent_announcements").unwrap(),
+    )
+    .await;
+
+    assert_eq!(
+        app.session
+            .lock()
+            .unwrap()
+            .processed_urgent_announcement_id(),
+        Some(11)
+    );
+}
+
+#[tokio::test]
 async fn should_disable_automatic_turns_and_note_commands_in_read_only_mode() {
     let app = new_for_test_with_mode(true);
     app.event_turns.store(true, Ordering::Relaxed);

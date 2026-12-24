@@ -443,6 +443,12 @@ impl ChatSession {
     }
 
     #[cfg(test)]
+    /// Returns the AI's newest processed urgent-announcement cursor.
+    pub(crate) fn processed_urgent_announcement_id(&self) -> Option<i64> {
+        self.newest_processed_urgent_announcement_id
+    }
+
+    #[cfg(test)]
     /// Merges the queued knowledge changes, including in-flight inputs.
     pub(crate) fn pending_knowledge_changes(&self) -> crate::knowledge::KnowledgeChanges {
         let mut changes = crate::knowledge::KnowledgeChanges::default();
