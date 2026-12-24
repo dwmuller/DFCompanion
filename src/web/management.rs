@@ -7,22 +7,11 @@ pub(super) struct ApplyForm {
     action: String,
 }
 
-pub(super) fn page(
-    app: &CompanionApp,
-    kind: ManagementKind,
-    open: Option<&str>,
-    saved: bool,
-    close: bool,
-) -> Response {
+pub(super) fn page(app: &CompanionApp, kind: ManagementKind, saved: bool, close: bool) -> Response {
     let snapshot = match app.ai.configurations.management_snapshot(kind) {
         Ok(snapshot) => snapshot,
         Err(error) => return error_response(StatusCode::SERVICE_UNAVAILABLE, &error),
     };
-    if kind == ManagementKind::Accounts
-        && open.is_some_and(|id| !snapshot.accounts.iter().any(|a| a.id == id))
-    {
-        return error_response(StatusCode::NOT_FOUND, "Provider account was not found.");
-    }
     let providers = match built_in_providers() {
         Ok(providers) => providers,
         Err(error) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, &error),
@@ -33,7 +22,7 @@ pub(super) fn page(
     };
     fragment_response(
         StatusCode::OK,
-        templates::render_management(snapshot, &providers, open, saved, close, &currency_symbol),
+        templates::render_management(snapshot, &providers, saved, close, &currency_symbol),
         "management",
     )
 }
@@ -86,7 +75,6 @@ pub(super) async fn apply(
                 let list = templates::render_management(
                     snapshot,
                     &providers,
-                    None,
                     true,
                     form.action == "ok",
                     &currency_symbol,
@@ -141,7 +129,7 @@ pub(super) async fn keys_page(
     headers: HeaderMap,
 ) -> Response {
     if !is_htmx_request(&headers) {
-        return management_redirect("/ai-keys", None);
+        return management_redirect("/ai-keys");
     }
     vary_management_response(keys_response(app, "", "").await)
 }

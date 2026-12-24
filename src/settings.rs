@@ -177,7 +177,7 @@ impl SettingsRepository {
     }
 }
 
-fn normalize_currency_symbol(symbol: &str) -> Result<String, String> {
+pub(crate) fn normalize_currency_symbol(symbol: &str) -> Result<String, String> {
     let trimmed = symbol.trim();
     if trimmed.is_empty() || trimmed.len() > MAX_CURRENCY_SYMBOL_BYTES {
         return Err(format!(

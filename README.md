@@ -12,7 +12,7 @@ The Lua bridge targets Dwarf Fortress 53.16 and DFHack 53.16-r2 on Windows. You 
 1. Start DFCompanion. The local web app is at <http://127.0.0.1:3000/>.
 2. Start Dwarf Fortress with DFHack and load a fortress. DFCompanion loads the plugin while polling DFHack; use **Help → DFHack connection** for status and troubleshooting.
 3. Open **Settings → Provider accounts** and create an account. Save its key in **Settings → API keys**, then create a model profile (see [Getting AI API access](#getting-ai-api-access)).
-4. Select the model below Chat or through **Settings → Active model**. Review the selected service's privacy policy, data-use terms and pricing before chatting.
+4. Select the model below Chat, or choose the global default in **Settings → Global settings…** or **Settings → Models…**. Review the selected service's privacy policy, data-use terms and pricing before chatting.
 5. Ask a question in the web app's Chat box. Use **Settings → Fortress…** for check-ins and the fortress Persona; changes are saved with **Apply** or **OK**, and **Cancel** discards edits since the last save after confirmation. Clicking outside a settings dialog closes it, with confirmation if it has unsaved edits. Use the filter icon above Conversation to show or hide notification categories.
 
 Drag the divider above Chat to resize the message editor, or focus it and use

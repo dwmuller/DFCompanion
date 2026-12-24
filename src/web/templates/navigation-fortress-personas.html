@@ -1,11 +1,9 @@
 <a href="/ai-personas">Persona management…</a>
 <hr>
-<form hx-post="{% if fortress %}/fragments/ai-personas/fortress{% else %}/fragments/navigation/personas{% endif %}" hx-target="closest .navigation-submenu-content" hx-swap="innerHTML" hx-disable="find button"
+<form hx-post="/fragments/ai-personas/fortress" hx-target="closest .navigation-submenu-content" hx-swap="innerHTML" hx-disable="find button"
   hx-confirm="Changing the Persona may prevent reuse of cached prompt context, increasing the cost of subsequent requests. Continue?">
-  {% if fortress %}
   <input type="hidden" name="session_id" value="{{ session_id }}">
   <button type="submit" name="id" value="" class="navigation-choice">{% if selected_id == "" %}<span aria-label="Selected">✓</span>{% else %}<span aria-hidden="true"></span>{% endif %} Use global Persona ({{ global_name }})</button>
-  {% endif %}
   {% for persona in personas %}
   <button type="submit" name="id" value="{{ persona.id }}" class="navigation-choice">{% if persona.id == selected_id %}<span aria-label="Selected">✓</span>{% else %}<span aria-hidden="true"></span>{% endif %} {{ persona.display_name() }}</button>
   {% endfor %}

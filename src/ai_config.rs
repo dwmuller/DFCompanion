@@ -36,7 +36,7 @@ pub const MAX_API_KEY_BYTES: usize = 4_096;
 pub const DEFAULT_CONTEXT_WINDOW_TOKENS: u32 = 32_768;
 pub const DEFAULT_MAX_OUTPUT_TOKENS: u32 = 8_192;
 const MIN_REQUEST_INPUT_TOKENS: u32 = 4_096;
-const DEFAULT_PERSONA_ID: &str = "builtin-default";
+pub(crate) const DEFAULT_PERSONA_ID: &str = "builtin-default";
 
 pub(crate) const fn default_context_window_tokens() -> u32 {
     DEFAULT_CONTEXT_WINDOW_TOKENS
@@ -729,6 +729,36 @@ impl ConfigurationRepository {
         }
         let mut next = current.clone();
         next.active_persona_id = selected.map(str::to_owned);
+        self.persist(&next)?;
+        *current = next;
+        Ok(())
+    }
+
+    /// Saves the global active model and default Persona together; validation or
+    /// persistence failure leaves both unchanged.
+    pub fn set_global_selections(
+        &self,
+        active_model_id: Option<&str>,
+        persona_id: Option<&str>,
+    ) -> Result<(), String> {
+        let mut current = self.write()?;
+        let selected_persona = persona_id.filter(|id| *id != DEFAULT_PERSONA_ID);
+        if selected_persona
+            .is_some_and(|id| !current.personas.iter().any(|persona| persona.id == id))
+        {
+            return Err("Persona was not found. Choose another Persona.".to_owned());
+        }
+        if active_model_id.is_some_and(|id| {
+            !current
+                .configurations
+                .iter()
+                .any(|configuration| configuration.id == id)
+        }) {
+            return Err("AI configuration was not found. Choose another model profile.".to_owned());
+        }
+        let mut next = current.clone();
+        next.active_id = active_model_id.map(str::to_owned);
+        next.active_persona_id = selected_persona.map(str::to_owned);
         self.persist(&next)?;
         *current = next;
         Ok(())

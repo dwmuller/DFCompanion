@@ -251,7 +251,6 @@ if (managementPopover) {
   const personaSelector = document.getElementById("persona-selector");
   const personaStatus = document.getElementById("persona-refresh-status");
   let returnFocus = null;
-  let pendingAccount = null;
   const views = {
     "/ai-configurations": "#management-list",
     "/ai-accounts": "#management-list",
@@ -296,9 +295,7 @@ if (managementPopover) {
       ? (getComputedStyle(toggle).display === "none" ? menu.querySelector(":scope > summary") : toggle)
       : trigger;
     managementPopover.showPopover();
-    link?.closest(".navigation-popover")?.hidePopover();
     closeNavigation();
-    pendingAccount = url.pathname === "/ai-accounts" ? url.searchParams.get("open") : null;
     content.replaceChildren();
     status.textContent = "Loading...";
     managementPopover.focus();
@@ -375,7 +372,6 @@ if (managementPopover) {
     const initialView = params.get("manage");
     if (initialView && Object.hasOwn(views, initialView)) {
       const url = new URL(initialView, location.origin);
-      if (params.has("open")) url.searchParams.set("open", params.get("open"));
       history.replaceState(null, "", location.pathname + location.hash);
       openManagement(url, null);
     }
@@ -386,13 +382,6 @@ if (managementPopover) {
     if (target === content) {
       status.textContent = "";
       content.querySelector("[data-key-error], h2")?.focus();
-      if (pendingAccount) {
-        const row = document.getElementById(`account-${pendingAccount}`);
-        const disclosure = row?.querySelector(".row-disclosure");
-        disclosure?.scrollIntoView({ block: "nearest" });
-        disclosure?.focus();
-        pendingAccount = null;
-      }
       return;
     }
     if (["management-list", "api-keys"].includes(target?.id) || target?.id?.startsWith("credential-")) {

@@ -50,8 +50,11 @@ struct ThemeForm {
 }
 
 #[derive(Deserialize)]
-struct CurrencyForm {
+struct GlobalSettingsForm {
     currency_symbol: String,
+    persona_id: String,
+    model_id: String,
+    action: String,
 }
 
 #[derive(Deserialize)]
@@ -64,11 +67,6 @@ struct RollbackForm {
 struct PersonaSelectionForm {
     id: String,
     session_id: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct AccountsPageQuery {
-    open: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -143,17 +141,14 @@ pub fn router(app: Arc<CompanionApp>, port: u16) -> Router {
             "/fragments/navigation/models",
             get(navigation_models).put(select_navigation_model),
         )
-        .route("/fragments/navigation/accounts", get(navigation_accounts))
-        .route(
-            "/fragments/navigation/personas",
-            get(navigation_personas).post(select_navigation_persona),
-        )
         .route(
             "/fragments/navigation/fortress-personas",
             get(navigation_fortress_personas),
         )
         .route("/fragments/fortress-settings", get(fortress_settings))
         .route("/api/fortress-settings", post(save_fortress_settings))
+        .route("/fragments/global-settings", get(global_settings))
+        .route("/api/global-settings", post(save_global_settings))
         .route("/fragments/help/system-text", get(help_system_text))
         .route(
             "/fragments/help/tool-descriptions",
@@ -162,7 +157,6 @@ pub fn router(app: Arc<CompanionApp>, port: u16) -> Router {
         .route("/chat", post(chat))
         .route("/settings/chat-focus", post(save_chat_focus))
         .route("/settings/theme", post(save_theme))
-        .route("/settings/currency-symbol", post(save_currency_symbol))
         .route("/chat/resume", post(resume_chat))
         .route("/api/companion-pause", put(set_companion_pause))
         .route(
@@ -279,7 +273,7 @@ async fn save_chat_focus(
     match app.settings.set_chat_autofocus(form.enabled) {
         Ok(()) if !is_htmx_request(&headers) => Redirect::to("/").into_response(),
         Ok(()) => Html(format!(
-            "<span data-preference-value=\"{}\">Saved. Other open pages use this setting after refresh.</span><span id=\"chat-focus-preference\" data-enabled=\"{}\" hx-swap-oob=\"outerHTML\" hidden></span>",
+            "<span data-preference-value=\"{}\"></span><span id=\"chat-focus-preference\" data-enabled=\"{}\" hx-swap-oob=\"outerHTML\" hidden></span>",
             form.enabled, form.enabled
         ))
         .into_response(),
@@ -305,56 +299,22 @@ async fn save_theme(
     match app.settings.set_theme(form.theme) {
         Ok(()) if !is_htmx_request(&headers) => Redirect::to("/").into_response(),
         Ok(()) => Html(format!(
-            "<span data-preference-value=\"{}\">Saved. Other open pages use this theme after refresh.</span>",
+            "<span data-preference-value=\"{}\"></span>",
             form.theme.key()
         ))
         .into_response(),
         Err(error) => {
             eprintln!("Could not save theme setting: {error}");
             if app.is_read_only() {
-                (StatusCode::FORBIDDEN, "The theme cannot be changed in read-only mode.").into_response()
-            } else {
-                (StatusCode::INTERNAL_SERVER_ERROR, "Could not save the theme. Your previous theme is still active.").into_response()
-            }
-        }
-    }
-}
-
-async fn save_currency_symbol(
-    State(app): State<Arc<CompanionApp>>,
-    headers: HeaderMap,
-    Form(form): Form<CurrencyForm>,
-) -> Response {
-    if let Err(status) = validate_local_origin(&headers) {
-        return (status, "Request origin not allowed.").into_response();
-    }
-    match app.settings.set_currency_symbol(&form.currency_symbol) {
-        Ok(()) if !is_htmx_request(&headers) => Redirect::to("/").into_response(),
-        Ok(()) => {
-            let symbol = app
-                .settings
-                .currency_symbol()
-                .unwrap_or_else(|_| crate::settings::DEFAULT_CURRENCY_SYMBOL.to_owned());
-            let mut html =
-                "<span>Saved. Other open pages use this currency after refresh.</span>".to_owned();
-            if let Ok(cost) = templates::render_estimated_cost_update(&app.cost_snapshot(), &symbol)
-            {
-                html.push_str(&cost);
-            }
-            Html(html).into_response()
-        }
-        Err(error) => {
-            eprintln!("Could not save currency symbol: {error}");
-            if app.is_read_only() {
                 (
                     StatusCode::FORBIDDEN,
-                    "The currency symbol cannot be changed in read-only mode.",
+                    "The theme cannot be changed in read-only mode.",
                 )
                     .into_response()
             } else {
                 (
-                    StatusCode::BAD_REQUEST,
-                    "Could not save the currency symbol. Choose one of the listed symbols.",
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Could not save the theme. Your previous theme is still active.",
                 )
                     .into_response()
             }
@@ -368,12 +328,9 @@ fn is_htmx_request(headers: &HeaderMap) -> bool {
         .is_some_and(|value| value == "true")
 }
 
-fn management_redirect(view: &str, open: Option<&str>) -> Response {
+fn management_redirect(view: &str) -> Response {
     let mut query = url::form_urlencoded::Serializer::new(String::new());
     query.append_pair("manage", view);
-    if let Some(id) = open {
-        query.append_pair("open", id);
-    }
     let mut response = Redirect::to(&format!("/?{}", query.finish())).into_response();
     response
         .headers_mut()
@@ -394,29 +351,23 @@ fn vary_management_response(mut response: Response) -> Response {
 /// Handles GET requests for the AI configurations page.
 async fn configurations_page(State(app): State<Arc<CompanionApp>>, headers: HeaderMap) -> Response {
     if !is_htmx_request(&headers) {
-        return management_redirect("/ai-configurations", None);
+        return management_redirect("/ai-configurations");
     }
     vary_management_response(management::page(
         &app,
         crate::ai_config::ManagementKind::Models,
-        None,
         false,
         false,
     ))
 }
 
-async fn accounts_page(
-    State(app): State<Arc<CompanionApp>>,
-    Query(query): Query<AccountsPageQuery>,
-    headers: HeaderMap,
-) -> Response {
+async fn accounts_page(State(app): State<Arc<CompanionApp>>, headers: HeaderMap) -> Response {
     if !is_htmx_request(&headers) {
-        return management_redirect("/ai-accounts", query.open.as_deref());
+        return management_redirect("/ai-accounts");
     }
     vary_management_response(management::page(
         &app,
         crate::ai_config::ManagementKind::Accounts,
-        query.open.as_deref(),
         false,
         false,
     ))
@@ -470,21 +421,6 @@ async fn select_navigation_model(
     navigation_models_response(&app, StatusCode::OK, "", true)
 }
 
-async fn navigation_accounts(State(app): State<Arc<CompanionApp>>) -> Response {
-    match app.ai.configurations.list_accounts() {
-        Ok(accounts) => fragment_response(
-            StatusCode::OK,
-            templates::render_navigation_accounts(&accounts),
-            "account navigation",
-        ),
-        Err(error) => (StatusCode::SERVICE_UNAVAILABLE, error).into_response(),
-    }
-}
-
-async fn navigation_personas(State(app): State<Arc<CompanionApp>>) -> Response {
-    navigation_personas_response(&app, StatusCode::OK, "", false)
-}
-
 /// Serves the Help dialog showing the system text sent with conversation
 /// requests, including the Persona that applies to the current fortress.
 async fn help_system_text(State(app): State<Arc<CompanionApp>>) -> Response {
@@ -517,49 +453,153 @@ async fn help_tool_descriptions() -> Response {
     )
 }
 
-fn navigation_personas_response(
+fn render_global_settings(
     app: &CompanionApp,
-    status: StatusCode,
+    saved: bool,
     error: &str,
-    update_selectors: bool,
-) -> Response {
-    let (personas, global_id) = match app.ai.configurations.list_personas() {
-        Ok(personas) => personas,
-        Err(error) => return (StatusCode::SERVICE_UNAVAILABLE, error).into_response(),
-    };
-    let global_id = global_id.as_deref().unwrap_or("builtin-default");
-    let rendered =
-        templates::render_navigation_personas(&personas, global_id, error).and_then(|menu| {
-            if update_selectors {
-                let selector = templates::render_persona_selector(
-                    &personas,
-                    Some(global_id),
-                    &app.lifecycle(),
-                    "",
-                )?;
-                Ok(format!(
-                    "{}{menu}",
-                    as_partial(&selector, "#persona-selector", "innerHTML"),
-                ))
-            } else {
-                Ok(menu)
-            }
-        });
-    fragment_response(status, rendered, "Persona navigation")
+) -> Result<String, RenderError> {
+    let (configurations, active_id) = configuration_items(&app.ai.configurations)?;
+    let (personas, global_id) = app
+        .ai
+        .configurations
+        .list_personas()
+        .map_err(|error| RenderError::new(&error))?;
+    let currency_symbol = app
+        .settings
+        .currency_symbol()
+        .map_err(|error| RenderError::new(&error))?;
+    templates::render_global_settings(
+        &configurations,
+        active_id.as_deref(),
+        &personas,
+        global_id
+            .as_deref()
+            .unwrap_or(crate::ai_config::DEFAULT_PERSONA_ID),
+        &currency_symbol,
+        saved,
+        error,
+    )
 }
 
-async fn select_navigation_persona(
+async fn global_settings(State(app): State<Arc<CompanionApp>>) -> Response {
+    fragment_response(
+        StatusCode::OK,
+        render_global_settings(&app, false, ""),
+        "global settings",
+    )
+}
+
+fn global_settings_error_response(app: &CompanionApp, status: StatusCode, error: &str) -> Response {
+    fragment_response(
+        status,
+        render_global_settings(app, false, error),
+        "global settings",
+    )
+}
+
+fn update_chat_after_global_settings(app: &CompanionApp) -> Result<String, RenderError> {
+    let (configurations, active_id) = configuration_items(&app.ai.configurations)?;
+    let mut html =
+        templates::render_active_configuration(&configurations, active_id.as_deref(), true)?;
+    let (personas, global_id) = app
+        .ai
+        .configurations
+        .list_personas()
+        .map_err(|error| RenderError::new(&error))?;
+    let persona_selector =
+        templates::render_persona_selector(&personas, global_id.as_deref(), &app.lifecycle(), "")?;
+    html.push_str(&as_partial(
+        &persona_selector,
+        "#persona-selector",
+        "innerHTML",
+    ));
+    let currency_symbol = app
+        .settings
+        .currency_symbol()
+        .map_err(|error| RenderError::new(&error))?;
+    html.push_str(&templates::render_estimated_cost_update(
+        &app.cost_snapshot(),
+        &currency_symbol,
+    )?);
+    Ok(html)
+}
+
+async fn save_global_settings(
     State(app): State<Arc<CompanionApp>>,
     headers: HeaderMap,
-    Form(form): Form<PersonaSelectionForm>,
+    Form(form): Form<GlobalSettingsForm>,
 ) -> Response {
     if let Err(status) = validate_local_origin(&headers) {
-        return navigation_personas_response(&app, status, "Request origin not allowed.", false);
+        return (status, "Request origin not allowed.").into_response();
     }
-    if let Err(error) = app.ai.configurations.set_active_persona(Some(&form.id)) {
-        return navigation_personas_response(&app, StatusCode::BAD_REQUEST, &error, false);
+    if !matches!(form.action.as_str(), "apply" | "ok") {
+        return global_settings_error_response(
+            &app,
+            StatusCode::BAD_REQUEST,
+            "Choose Apply or OK.",
+        );
     }
-    navigation_personas_response(&app, StatusCode::OK, "", true)
+    if app.is_read_only() {
+        return global_settings_error_response(
+            &app,
+            StatusCode::FORBIDDEN,
+            "Global settings cannot be changed in read-only mode.",
+        );
+    }
+    let currency_symbol = match crate::settings::normalize_currency_symbol(&form.currency_symbol) {
+        Ok(symbol) => symbol,
+        Err(_) => {
+            return global_settings_error_response(
+                &app,
+                StatusCode::BAD_REQUEST,
+                "Choose one of the listed currency symbols.",
+            )
+        }
+    };
+    let model_id = (!form.model_id.is_empty()).then_some(form.model_id.as_str());
+    if let Err(error) = app
+        .ai
+        .configurations
+        .set_global_selections(model_id, Some(&form.persona_id))
+    {
+        return global_settings_error_response(&app, StatusCode::BAD_REQUEST, &error);
+    }
+    if let Err(error) = app.settings.set_currency_symbol(&currency_symbol) {
+        eprintln!("Could not save currency symbol: {error}");
+        return global_settings_error_response(
+            &app,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "The currency symbol could not be saved. Other global settings may have been saved; reopen the dialog to check.",
+        );
+    }
+    if model_id.is_some() {
+        let _ = app.orient();
+    }
+    let include_chat_updates = headers
+        .get("hx-current-url")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| url::Url::parse(value).ok())
+        .is_none_or(|url| url.path() == "/");
+    match render_global_settings(&app, true, "").and_then(|form_html| {
+        if include_chat_updates {
+            Ok(format!(
+                "{form_html}{}",
+                update_chat_after_global_settings(&app)?
+            ))
+        } else {
+            Ok(form_html)
+        }
+    }) {
+        Ok(html) => (StatusCode::OK, Html(html)).into_response(),
+        Err(error) => {
+            eprintln!("Could not render global settings: {error}");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Changes were saved, but the dialog could not refresh. Close and reopen it before making further changes.",
+            )
+                .into_response()
+        }
+    }
 }
 
 async fn knowledge_page(State(app): State<Arc<CompanionApp>>) -> Response {
@@ -573,15 +613,10 @@ async fn knowledge_page(State(app): State<Arc<CompanionApp>>) -> Response {
             .theme()
             .map_err(|error| RenderError::new(&error))
             .and_then(|theme| {
-                let currency_symbol = app
-                    .settings
-                    .currency_symbol()
-                    .map_err(|error| RenderError::new(&error))?;
                 templates::render_knowledge_page(
                     &articles,
                     app.ai.knowledge.live_loading_enabled(),
                     theme,
-                    &currency_symbol,
                 )
             }),
         "knowledge page",
@@ -590,12 +625,11 @@ async fn knowledge_page(State(app): State<Arc<CompanionApp>>) -> Response {
 
 async fn personas_page(State(app): State<Arc<CompanionApp>>, headers: HeaderMap) -> Response {
     if !is_htmx_request(&headers) {
-        return management_redirect("/ai-personas", None);
+        return management_redirect("/ai-personas");
     }
     vary_management_response(management::page(
         &app,
         crate::ai_config::ManagementKind::Personas,
-        None,
         false,
         false,
     ))

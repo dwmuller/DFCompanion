@@ -7,7 +7,7 @@
   <label class="navigation-toggle-label" for="navigation-toggle">Menu</label>
   <div class="navigation-menus">
     <details class="navigation-menu" name="main-navigation">
-      <summary>Settings</summary>
+      <summary>View</summary>
       <div class="navigation-popup navigation-ai">
         <form id="theme-form" class="navigation-preference-form" data-saved-value="{{ theme }}"
           method="post" action="/settings/theme" hx-post="/settings/theme" hx-trigger="change"
@@ -18,19 +18,6 @@
             <label class="navigation-checkable" for="theme-dark"><input id="theme-dark" type="radio" name="theme" value="dark"{% if theme == "dark" %} checked{% endif %}>Dark theme</label>
           </fieldset>
           <span id="theme-setting-status" class="navigation-preference-status" role="status" aria-live="polite"></span>
-        </form>
-        <form id="currency-form" class="navigation-preference-form" data-saved-value="{{ currency.symbol }}" data-preference-kind="currency"
-          method="post" action="/settings/currency-symbol" hx-post="/settings/currency-symbol" hx-trigger="change"
-          hx-target="#currency-setting-status" hx-swap="innerHTML" hx-sync="this:drop" hx-disable="find select">
-          <div class="navigation-preference-row navigation-currency-row">
-            <label for="currency-symbol">Currency symbol</label>
-            <select id="currency-symbol" name="currency_symbol">
-              {% for option in currency.options %}
-              <option value="{{ option.value }}"{% if option.selected %} selected{% endif %}>{{ option.label }}</option>
-              {% endfor %}
-            </select>
-          </div>
-          <span id="currency-setting-status" class="navigation-preference-status" role="status" aria-live="polite"></span>
         </form>
         {% if chat_navigation %}
         <form id="chat-focus-form" class="navigation-preference-form" data-saved-value="{{ chat_autofocus }}"
@@ -45,6 +32,15 @@
           </div>
           <span id="chat-focus-setting-status" class="navigation-preference-status" role="status" aria-live="polite"></span>
         </form>
+        {% endif %}
+      </div>
+    </details>
+    <details id="settings-menu" class="navigation-menu" name="main-navigation">
+      <summary>Settings</summary>
+      <div class="navigation-popup">
+        <button id="global-settings-trigger" class="navigation-menu-action" type="button" aria-haspopup="dialog"
+          hx-get="/fragments/global-settings" hx-target="#global-settings-content" hx-swap="innerHTML" hx-sync="#global-settings-content:replace">Global settings…</button>
+        {% if chat_navigation %}
         <div class="navigation-fortress-settings">
           <button id="fortress-settings-trigger" class="navigation-menu-action" type="button" disabled
             hx-get="/fragments/fortress-settings" hx-target="#fortress-settings-content" hx-swap="innerHTML" hx-sync="#fortress-settings-content:replace">Fortress…</button>
@@ -54,12 +50,9 @@
           </span>
         </div>
         {% endif %}
-        <button id="navigation-persona-trigger" class="navigation-submenu-trigger" type="button" popovertarget="navigation-persona-popover"
-          hx-get="/fragments/navigation/personas" hx-target="#navigation-persona-content" hx-swap="innerHTML" hx-sync="#navigation-persona-popover:replace">Personas (global default)</button>
-        <button id="navigation-model-trigger" class="navigation-submenu-trigger" type="button" popovertarget="navigation-model-popover"
-          hx-get="/fragments/navigation/models" hx-target="#navigation-model-content" hx-swap="innerHTML" hx-sync="#navigation-model-popover:replace">Active model (global)</button>
-        <button id="navigation-account-trigger" class="navigation-submenu-trigger" type="button" popovertarget="navigation-account-popover"
-          hx-get="/fragments/navigation/accounts" hx-target="#navigation-account-content" hx-swap="innerHTML">Provider accounts</button>
+        <a href="/ai-personas">Personas…</a>
+        <a href="/ai-configurations">Models…</a>
+        <a href="/ai-accounts">Provider accounts…</a>
         <a href="/ai-keys">API keys…</a>
       </div>
     </details>
@@ -81,11 +74,17 @@
 <div id="navigation-model-popover" class="navigation-popover" popover>
   <div id="navigation-model-content" class="navigation-submenu-content" aria-live="polite"><a href="/ai-configurations">AI model management…</a><p>Loading models...</p></div>
 </div>
-<div id="navigation-account-popover" class="navigation-popover" popover>
-  <div id="navigation-account-content" class="navigation-submenu-content" aria-live="polite"><a href="/ai-accounts">Provider Management…</a><p>Loading accounts...</p></div>
-</div>
 <div id="navigation-persona-popover" class="navigation-popover" popover>
   <div id="navigation-persona-content" class="navigation-submenu-content" aria-live="polite"><a href="/ai-personas">Persona management…</a><p>Loading Personas...</p></div>
+</div>
+<div id="global-settings-popover" class="management-popover global-settings-popover" popover="manual" role="dialog" aria-labelledby="global-settings-heading" tabindex="-1">
+  <h2 id="global-settings-heading" tabindex="-1">Global settings</h2>
+  <div id="global-settings-content" aria-live="polite">Loading global settings...</div>
+  <div class="global-settings-actions">
+    <button id="global-settings-cancel" type="button">Cancel</button>
+    <button id="global-settings-apply" type="submit" form="global-settings-form" name="action" value="apply" disabled>Apply</button>
+    <button id="global-settings-ok" type="submit" form="global-settings-form" name="action" value="ok" disabled>OK</button>
+  </div>
 </div>
 <div id="help-getting-started-popover" class="help-dialog help-dialog-compact" popover role="dialog" aria-labelledby="help-getting-started-title" tabindex="-1" autofocus>
   <div class="help-dialog-header">

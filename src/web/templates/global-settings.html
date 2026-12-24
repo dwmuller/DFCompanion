@@ -1,0 +1,31 @@
+<form id="global-settings-form" method="post" action="/api/global-settings" hx-post="/api/global-settings"
+  hx-target="this" hx-swap="outerHTML" hx-sync="this:drop"
+  data-saved-currency="{{ currency.symbol }}" data-saved-persona="{{ persona_id }}" data-saved-model="{% if let Some(id) = active_id %}{{ id }}{% endif %}">
+  <div class="global-settings-field">
+    <label for="currency-symbol">Currency symbol</label>
+    <select id="currency-symbol" name="currency_symbol">
+      {% for option in currency.options %}
+      <option value="{{ option.value }}"{% if option.selected %} selected{% endif %}>{{ option.label }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="global-settings-field">
+    <label for="global-persona">Global default Persona</label>
+    <select id="global-persona" name="persona_id">
+      {% for persona in personas %}
+      <option value="{{ persona.id }}"{% if persona.id == persona_id %} selected{% endif %}>{{ persona.display_name() }}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <div class="global-settings-field">
+    <label for="global-model">Global active model</label>
+    <select id="global-model" name="model_id">
+      <option value=""{% if active_id.is_none() %} selected{% endif %}>None</option>
+      {% for configuration in configurations %}
+      <option value="{{ configuration.id }}"{% if active_id == Some(configuration.id.as_str()) %} selected{% endif %}>{{ configuration.name }}{% if !configuration.api_key_saved %} (API key needed){% endif %}</option>
+      {% endfor %}
+    </select>
+  </div>
+  <p id="global-settings-error" role="alert" tabindex="-1">{{ error }}</p>
+  <p id="global-settings-status" role="status">{% if saved %}Saved.{% endif %}</p>
+</form>

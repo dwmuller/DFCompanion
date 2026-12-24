@@ -115,6 +115,7 @@ async fn should_share_chat_focus_preference_between_page_requests() {
     assert!(std::str::from_utf8(&body)
         .unwrap()
         .contains("data-preference-value=\"false\""));
+    assert!(!std::str::from_utf8(&body).unwrap().contains("Saved"));
 
     let response = router(app)
         .oneshot(
@@ -142,6 +143,20 @@ async fn should_share_chat_focus_preference_between_page_requests() {
     );
 }
 
+fn global_settings_body(
+    currency_symbol: &str,
+    persona_id: &str,
+    model_id: &str,
+    action: &str,
+) -> String {
+    url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("currency_symbol", currency_symbol)
+        .append_pair("persona_id", persona_id)
+        .append_pair("model_id", model_id)
+        .append_pair("action", action)
+        .finish()
+}
+
 #[tokio::test]
 async fn should_share_currency_symbol_across_cost_display_and_price_fields() {
     let app = crate::app::tests::new_for_test();
@@ -149,12 +164,18 @@ async fn should_share_currency_symbol_across_cost_display_and_price_fields() {
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri("/settings/currency-symbol")
+                .uri("/api/global-settings")
                 .header(header::HOST, HTTP_HOST)
                 .header(header::ORIGIN, HTTP_ORIGIN)
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
                 .header("HX-Request", "true")
-                .body(Body::from("currency_symbol=%E2%82%AC"))
+                .header("HX-Current-URL", "http://127.0.0.1:3000/")
+                .body(Body::from(global_settings_body(
+                    "€",
+                    "builtin-default",
+                    "",
+                    "apply",
+                )))
                 .unwrap(),
         )
         .await
@@ -162,8 +183,9 @@ async fn should_share_currency_symbol_across_cost_display_and_price_fields() {
     assert_eq!(response.status(), StatusCode::OK);
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let body = std::str::from_utf8(&body).unwrap();
-    assert!(body.contains("Saved."));
+    assert!(body.contains("data-saved-currency=\"€\""));
     assert!(body.contains("€0.0000"));
+    assert!(body.contains("id=\"estimated-cost\""));
     assert_eq!(app.settings.currency_symbol().unwrap(), "€");
 
     let response = router(app.clone())
@@ -177,13 +199,26 @@ async fn should_share_currency_symbol_across_cost_display_and_price_fields() {
         .await
         .unwrap();
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    let index = scraper::Html::parse_document(std::str::from_utf8(&body).unwrap());
-    let selected = index
+    assert!(std::str::from_utf8(&body).unwrap().contains("€0.0000"));
+
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .uri("/fragments/global-settings")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let dialog = scraper::Html::parse_fragment(std::str::from_utf8(&body).unwrap());
+    let selected = dialog
         .select(&scraper::Selector::parse("#currency-symbol option[selected]").unwrap())
         .next()
         .unwrap();
     assert_eq!(selected.value().attr("value"), Some("€"));
-    assert!(std::str::from_utf8(&body).unwrap().contains("€0.0000"));
 }
 
 #[tokio::test]
@@ -224,16 +259,21 @@ async fn should_render_model_price_fields_with_the_saved_currency_symbol() {
 }
 
 #[tokio::test]
-async fn should_reject_currency_symbol_changes_from_other_origins_and_read_only_mode() {
+async fn should_reject_global_settings_changes_from_other_origins_and_read_only_mode() {
     let response = router(crate::app::tests::new_for_test())
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri("/settings/currency-symbol")
+                .uri("/api/global-settings")
                 .header(header::HOST, HTTP_HOST)
                 .header(header::ORIGIN, "http://example.org")
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from("currency_symbol=%E2%82%AC"))
+                .body(Body::from(global_settings_body(
+                    "€",
+                    "builtin-default",
+                    "",
+                    "apply",
+                )))
                 .unwrap(),
         )
         .await
@@ -245,18 +285,193 @@ async fn should_reject_currency_symbol_changes_from_other_origins_and_read_only_
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri("/settings/currency-symbol")
+                .uri("/api/global-settings")
                 .header(header::HOST, HTTP_HOST)
                 .header(header::ORIGIN, HTTP_ORIGIN)
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
                 .header("HX-Request", "true")
-                .body(Body::from("currency_symbol=%E2%82%AC"))
+                .body(Body::from(global_settings_body(
+                    "€",
+                    "builtin-default",
+                    "",
+                    "apply",
+                )))
                 .unwrap(),
         )
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert!(String::from_utf8_lossy(&body).contains("read-only"));
     assert_eq!(app.settings.currency_symbol().unwrap(), "$");
+}
+
+#[tokio::test]
+async fn should_save_all_global_settings_together_and_reject_unknown_choices() {
+    let app = crate::app::tests::new_for_test();
+    let account = app
+        .ai
+        .configurations
+        .create_account(
+            "Example",
+            genai::adapter::AdapterKind::OpenAI,
+            "https://example.com/",
+        )
+        .unwrap();
+    let profile = crate::ai_config::tests::create_model_for_account(
+        &app.ai.configurations,
+        &account,
+        "My Profile",
+        "example-model",
+    )
+    .unwrap();
+    let persona = app
+        .ai
+        .configurations
+        .create_persona("Chronicler", "Record events.")
+        .unwrap();
+
+    for (currency_symbol, persona_id, model_id, expected) in [
+        (
+            "not a symbol",
+            persona.as_str(),
+            profile.id.as_str(),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            "€",
+            "missing-persona",
+            profile.id.as_str(),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            "€",
+            persona.as_str(),
+            "missing-model",
+            StatusCode::BAD_REQUEST,
+        ),
+        ("€", "", "", StatusCode::BAD_REQUEST),
+    ] {
+        let mut body = global_settings_body(currency_symbol, persona_id, model_id, "apply");
+        if currency_symbol == "€" && persona_id.is_empty() {
+            body = body.replace("action=apply", "action=close");
+        }
+        let response = router(app.clone())
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/global-settings")
+                    .header(header::HOST, HTTP_HOST)
+                    .header(header::ORIGIN, HTTP_ORIGIN)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .header("HX-Request", "true")
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            expected,
+            "{currency_symbol} {persona_id} {model_id}"
+        );
+        assert_eq!(app.settings.currency_symbol().unwrap(), "$");
+        assert_eq!(
+            app.ai.configurations.list_personas().unwrap().1.as_deref(),
+            Some("builtin-default")
+        );
+        assert_eq!(app.ai.configurations.list().unwrap().1, None);
+    }
+
+    for action in ["apply", "ok"] {
+        let response = router(app.clone())
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/global-settings")
+                    .header(header::HOST, HTTP_HOST)
+                    .header(header::ORIGIN, HTTP_ORIGIN)
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .header("HX-Request", "true")
+                    .body(Body::from(global_settings_body(
+                        "€",
+                        &persona,
+                        &profile.id,
+                        action,
+                    )))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let html = String::from_utf8(body.to_vec()).unwrap();
+        let document = scraper::Html::parse_fragment(&html);
+        assert_eq!(
+            document
+                .select(&scraper::Selector::parse("#global-persona option[selected]").unwrap())
+                .next()
+                .unwrap()
+                .value()
+                .attr("value"),
+            Some(persona.as_str())
+        );
+        assert_eq!(
+            document
+                .select(&scraper::Selector::parse("#global-model option[selected]").unwrap())
+                .next()
+                .unwrap()
+                .value()
+                .attr("value"),
+            Some(profile.id.as_str())
+        );
+        assert_eq!(
+            document
+                .select(&scraper::Selector::parse("#currency-symbol option[selected]").unwrap())
+                .next()
+                .unwrap()
+                .value()
+                .attr("value"),
+            Some("€")
+        );
+        assert!(html.contains("Saved."));
+        assert!(html.contains("id=\"global-settings-form\""));
+        assert_eq!(app.settings.currency_symbol().unwrap(), "€");
+        assert_eq!(
+            app.ai.configurations.list_personas().unwrap().1.as_deref(),
+            Some(persona.as_str())
+        );
+        assert_eq!(
+            app.ai.configurations.list().unwrap().1.as_deref(),
+            Some(profile.id.as_str())
+        );
+    }
+
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/global-settings")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header("HX-Request", "true")
+                .header("HX-Current-URL", "http://127.0.0.1:3000/")
+                .body(Body::from(global_settings_body(
+                    "€",
+                    &persona,
+                    &profile.id,
+                    "apply",
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let html = String::from_utf8(body.to_vec()).unwrap();
+    assert!(html.contains("hx-target=\"#active-configuration\""));
+    assert!(html.contains("hx-target=\"#persona-selector\""));
+    assert!(html.contains("id=\"estimated-cost\""));
 }
 
 #[tokio::test]
@@ -283,6 +498,7 @@ async fn should_share_saved_theme_across_all_pages() {
             assert!(std::str::from_utf8(&body)
                 .unwrap()
                 .contains(&format!("data-preference-value=\"{theme}\"")));
+            assert!(!std::str::from_utf8(&body).unwrap().contains("Saved"));
         }
         for page in [
             "/",
@@ -884,12 +1100,22 @@ async fn should_expose_shared_navigation_and_chat_controls_on_their_pages() {
             "{path}"
         );
         assert!(
+            html.find("<summary>View</summary>").unwrap()
+                < html.find("<summary>Settings</summary>").unwrap(),
+            "{path}"
+        );
+        assert!(
             html.find("<summary>Settings</summary>").unwrap()
                 < html.find("<summary>Help</summary>").unwrap(),
             "{path}"
         );
+        assert!(html.contains("id=\"global-settings-popover\""), "{path}");
+        assert!(
+            html.contains("hx-get=\"/fragments/global-settings\""),
+            "{path}"
+        );
+        assert!(!html.contains("id=\"currency-form\""), "{path}");
         assert!(!html.contains("<summary>Fortress</summary>"), "{path}");
-        assert!(!html.contains("<summary>View</summary>"), "{path}");
         if path == "/" {
             assert!(
                 html.contains("<label class=\"visually-hidden\" for=\"message\">Message</label>")
@@ -1117,10 +1343,7 @@ async fn should_redirect_direct_management_visits_to_chat() {
         ("/ai-configurations", "/?manage=%2Fai-configurations"),
         ("/ai-personas", "/?manage=%2Fai-personas"),
         ("/ai-keys", "/?manage=%2Fai-keys"),
-        (
-            "/ai-accounts?open=account-1",
-            "/?manage=%2Fai-accounts&open=account-1",
-        ),
+        ("/ai-accounts", "/?manage=%2Fai-accounts"),
     ] {
         let response = router(app.clone())
             .oneshot(
@@ -1158,6 +1381,10 @@ async fn should_not_expose_removed_management_fragments() {
         ("DELETE", "/fragments/ai-configurations/example"),
         ("GET", "/fragments/ai-configurations/example/closed"),
         ("POST", "/fragments/ai-configurations/example/shared-model"),
+        ("GET", "/fragments/navigation/accounts"),
+        ("GET", "/fragments/navigation/personas"),
+        ("POST", "/fragments/navigation/personas"),
+        ("POST", "/settings/currency-symbol"),
     ] {
         let response = router(app.clone())
             .oneshot(
@@ -1280,22 +1507,42 @@ async fn should_keep_the_accessible_add_button_after_saved_account_drafts() {
 }
 
 #[tokio::test]
-async fn should_select_global_persona_from_navigation_without_replacing_editors() {
+async fn should_open_global_settings_dialog_with_current_global_selections() {
     let app = crate::app::tests::new_for_test();
-    let id = app
+    let persona = app
         .ai
         .configurations
         .create_persona("Chronicler", "Record events.")
         .unwrap();
-    let response = router(app.clone())
+    app.ai
+        .configurations
+        .set_active_persona(Some(&persona))
+        .unwrap();
+    let account = app
+        .ai
+        .configurations
+        .create_account(
+            "Example",
+            genai::adapter::AdapterKind::OpenAI,
+            "https://example.com/",
+        )
+        .unwrap();
+    let profile = crate::ai_config::tests::create_model_for_account(
+        &app.ai.configurations,
+        &account,
+        "My Profile",
+        "example-model",
+    )
+    .unwrap();
+    app.ai.configurations.set_active(Some(&profile.id)).unwrap();
+    app.settings.set_currency_symbol("£").unwrap();
+
+    let response = router(app)
         .oneshot(
             Request::builder()
-                .method("POST")
-                .uri("/fragments/navigation/personas")
+                .uri("/fragments/global-settings")
                 .header(header::HOST, HTTP_HOST)
-                .header(header::ORIGIN, HTTP_ORIGIN)
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from(format!("id={id}")))
+                .body(Body::empty())
                 .unwrap(),
         )
         .await
@@ -1308,46 +1555,34 @@ async fn should_select_global_persona_from_navigation_without_replacing_editors(
             .to_vec(),
     )
     .unwrap();
-    assert!(html.contains("aria-label=\"Selected\">✓</span> Chronicler"));
-    assert!(html.contains("hx-target=\"#persona-selector\""));
-    assert!(!html.contains("hx-target=\"#global-persona\""));
-    assert!(!html.contains("hx-target=\"#personas-page\""));
-    assert_eq!(
-        app.ai.configurations.list_personas().unwrap().1.as_deref(),
-        Some(id.as_str())
-    );
-}
-
-#[tokio::test]
-async fn should_show_none_and_reject_an_unknown_global_persona_in_navigation() {
-    let app = crate::app::tests::new_for_test();
-    let response = router(app.clone())
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/fragments/navigation/personas")
-                .header(header::HOST, HTTP_HOST)
-                .header(header::ORIGIN, HTTP_ORIGIN)
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from("id=missing&session_id=a"))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    let html = String::from_utf8(
-        to_bytes(response.into_body(), usize::MAX)
-            .await
+    let document = scraper::Html::parse_fragment(&html);
+    let selected = |control: &str| {
+        document
+            .select(&scraper::Selector::parse(&format!("{control} option[selected]")).unwrap())
+            .next()
             .unwrap()
-            .to_vec(),
-    )
-    .unwrap();
-    assert!(html.contains("aria-label=\"Selected\">✓</span> None"));
-    assert!(html.contains("role=\"alert\""));
+            .value()
+            .attr("value")
+            .map(str::to_owned)
+    };
     assert_eq!(
-        app.ai.configurations.list_personas().unwrap().1.as_deref(),
-        Some("builtin-default")
+        selected("#global-persona").as_deref(),
+        Some(persona.as_str())
     );
+    assert_eq!(
+        selected("#global-model").as_deref(),
+        Some(profile.id.as_str())
+    );
+    assert_eq!(selected("#currency-symbol").as_deref(), Some("£"));
+    assert!(document
+        .select(
+            &scraper::Selector::parse("#global-settings-form[action='/api/global-settings']")
+                .unwrap()
+        )
+        .next()
+        .is_some());
+    assert!(html.contains("Global active model"));
+    assert!(html.contains("Global default Persona"));
 }
 
 #[tokio::test]
@@ -1470,68 +1705,73 @@ fn should_reserve_none_for_the_builtin_persona() {
 }
 
 #[tokio::test]
-async fn should_open_the_selected_provider_account_from_its_navigation_link() {
-    let app = crate::app::tests::new_for_test();
-    let id = app
-        .ai
-        .configurations
-        .create_account(
-            "Example",
-            genai::adapter::AdapterKind::OpenAI,
-            "https://example.com/",
-        )
-        .unwrap();
-    let response = router(app.clone())
+async fn should_link_settings_menu_directly_to_management_views_and_global_settings() {
+    let response = router(crate::app::tests::new_for_test())
         .oneshot(
             Request::builder()
-                .uri("/fragments/navigation/accounts")
+                .uri("/")
                 .header(header::HOST, HTTP_HOST)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    let menu = String::from_utf8(
-        to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap()
-            .to_vec(),
-    )
-    .unwrap();
-    assert!(menu.contains(&format!(
-        "href=\"/ai-accounts?open={id}#account-{id}\">Example…</a>"
-    )));
-    let response = router(app)
-        .oneshot(
-            Request::builder()
-                .uri(format!("/ai-accounts?open={id}"))
-                .header(header::HOST, HTTP_HOST)
-                .header("HX-Request", "true")
                 .body(Body::empty())
                 .unwrap(),
         )
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
-    let page = String::from_utf8(
+    let html = String::from_utf8(
         to_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap()
             .to_vec(),
     )
     .unwrap();
-    let document = scraper::Html::parse_fragment(&page);
+    let document = scraper::Html::parse_document(&html);
+    let select = |selector: &str| scraper::Selector::parse(selector).unwrap();
+    let settings = document
+        .select(&select("#settings-menu .navigation-popup"))
+        .next()
+        .expect("settings menu should exist");
+    let settings_html = settings.html();
+    for link in [
+        "<a href=\"/ai-personas\">Personas…</a>",
+        "<a href=\"/ai-configurations\">Models…</a>",
+        "<a href=\"/ai-accounts\">Provider accounts…</a>",
+        "<a href=\"/ai-keys\">API keys…</a>",
+    ] {
+        assert!(settings_html.contains(link), "{link}");
+    }
     assert_eq!(
         document
-            .select(
-                &scraper::Selector::parse(&format!(
-                    "#account-{id} > form[data-draft-form] > details[open]"
-                ))
-                .unwrap()
-            )
+            .select(&select(
+                "#global-settings-trigger[aria-haspopup=dialog][hx-get='/fragments/global-settings']"
+            ))
             .count(),
         1
     );
+    for removed in [
+        "#navigation-persona-trigger",
+        "#navigation-model-trigger",
+        "#navigation-account-trigger",
+        "#navigation-account-popover",
+        "#currency-form",
+    ] {
+        assert_eq!(document.select(&select(removed)).count(), 0, "{removed}");
+    }
+    let view = document
+        .select(&select(".navigation-menu > summary"))
+        .map(|summary| summary.text().collect::<String>())
+        .collect::<Vec<_>>();
+    assert_eq!(view, ["View", "Settings", "Help"]);
+    let view_menu = document
+        .select(&select(".navigation-menu .navigation-ai"))
+        .next()
+        .expect("view menu should exist");
+    let view_html = view_menu.html();
+    assert!(view_html.contains("id=\"theme-form\""));
+    assert!(view_html.contains("id=\"chat-focus-form\""));
+    assert!(!view_html.contains("fortress-settings-trigger"));
+    assert!(!html.contains("currency-form"));
+    assert!(html.contains("id=\"global-settings-popover\""));
+    assert!(html.contains("Loading global settings..."));
 }
 
 #[tokio::test]

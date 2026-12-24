@@ -648,7 +648,6 @@ body:has(#show-automatic:not(:checked)) #notifications [data-kind="automatic"] {
 }
 
 .navigation-popup a,
-.navigation-submenu-trigger,
 .navigation-menu-action,
 .navigation-dialog-trigger {
   border-radius: 0.2rem;
@@ -686,10 +685,8 @@ body:has(#show-automatic:not(:checked)) #notifications [data-kind="automatic"] {
 }
 
 .navigation-popup a:hover,
-.navigation-submenu-trigger:hover,
 .navigation-menu-action:not(:disabled):hover,
-.navigation-dialog-trigger:hover,
-.navigation-submenu-trigger[data-popover-active] {
+.navigation-dialog-trigger:hover {
   background: var(--df-surface-hover);
 }
 
@@ -742,20 +739,6 @@ body:has(#show-automatic:not(:checked)) #notifications [data-kind="automatic"] {
   margin-right: 0.4rem;
 }
 
-.navigation-currency-row {
-  padding: 0.25rem 0.4rem;
-}
-
-.navigation-currency-row label {
-  flex: 1;
-  min-width: 0;
-}
-
-.navigation-currency-row select {
-  flex: none;
-  max-width: 9rem;
-}
-
 .navigation-preference-row .model-help-button {
   min-height: 1.5rem;
   min-width: 1.5rem;
@@ -776,7 +759,6 @@ body:has(#show-automatic:not(:checked)) #notifications [data-kind="automatic"] {
   color: var(--df-danger);
 }
 
-.navigation-submenu-trigger,
 .navigation-menu-action {
   background: transparent;
   border: 0;
@@ -802,16 +784,6 @@ body:has(#show-automatic:not(:checked)) #notifications [data-kind="automatic"] {
 .navigation-fortress-settings .navigation-menu-action {
   flex: 1;
   min-width: 0;
-}
-
-.navigation-submenu-trigger[data-popover-active] {
-  border-left-color: currentColor;
-}
-
-.navigation-submenu-trigger::after {
-  content: "›";
-  position: absolute;
-  right: 0.5rem;
 }
 
 .navigation-popover {
@@ -1783,12 +1755,14 @@ button {
   width: min(60rem, calc(100vw - 1rem));
 }
 
-.fortress-settings-popover {
+.fortress-settings-popover,
+.global-settings-popover {
   height: fit-content;
   width: min(32rem, calc(100vw - 1rem));
 }
 
-.fortress-settings-actions {
+.fortress-settings-actions,
+.global-settings-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
@@ -1796,12 +1770,38 @@ button {
   margin-top: 1rem;
 }
 
-.fortress-settings-actions button {
+.fortress-settings-actions button,
+.global-settings-actions button {
   margin: 0;
 }
 
-.fortress-settings-popover p:empty {
+.fortress-settings-popover p:empty,
+.global-settings-popover p:empty {
   display: none;
+}
+
+.global-settings-popover h2 {
+  margin-top: 0;
+}
+
+.global-settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-top: 0.75rem;
+}
+
+.global-settings-field:first-child {
+  margin-top: 0;
+}
+
+.global-settings-field label {
+  font-weight: 600;
+}
+
+.global-settings-field select {
+  max-width: 100%;
+  width: 100%;
 }
 
 .management-row {

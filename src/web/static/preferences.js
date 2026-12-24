@@ -26,28 +26,16 @@ document.querySelectorAll(".navigation-preference-form").forEach((form) => {
     const response = event.detail.ctx?.response;
     const confirmed = status.querySelector("[data-preference-value]")?.dataset.preferenceValue;
     const succeeded = response && response.status >= 200 && response.status < 300;
-    let value;
-    let valid;
-    if (kind === "currency") {
-      value = form.querySelector("select")?.value;
-      valid = succeeded && typeof value === "string" && value.length > 0;
-    } else {
-      value = confirmed;
-      valid = succeeded && (kind === "theme-form"
-        ? confirmed === "light" || confirmed === "dark"
-        : confirmed === "true" || confirmed === "false");
-    }
+    const valid = succeeded && (kind === "theme-form"
+      ? confirmed === "light" || confirmed === "dark"
+      : confirmed === "true" || confirmed === "false");
     if (valid) {
-      savedValue = value;
-      form.dataset.savedValue = value;
+      savedValue = confirmed;
+      form.dataset.savedValue = confirmed;
       if (form.id === "theme-form") {
-        document.documentElement.dataset.theme = value;
+        document.documentElement.dataset.theme = confirmed;
       }
-      if (kind === "currency") {
-        document.querySelectorAll("[data-currency-symbol]").forEach((element) => {
-          element.textContent = value;
-        });
-      }
+      status.textContent = "";
     } else {
       status.setAttribute("role", "alert");
       status.setAttribute("aria-live", "assertive");

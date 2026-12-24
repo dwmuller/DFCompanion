@@ -49,7 +49,7 @@
       {% for account in accounts %}
       <article class="management-row" id="account-{{ account.id }}" data-draft-row data-id="{{ account.id }}" data-row-name="{{ account.name }}">
         <form data-draft-form>
-        <details{% if open_id == Some(account.id.as_str()) %} open{% endif %}>
+        <details>
           <summary class="row-disclosure">
             {% let row_id = account.id %}{% let row_name = account.name %}
             <span data-dirty-marker hidden><span aria-hidden="true">* </span><span class="visually-hidden">Unsaved changes: </span></span><span data-row-label>{{ row_name }}</span>
@@ -133,7 +133,7 @@
               <option value="">Choose an account</option>
               {% for account in accounts %}<option value="{{ account.id }}" data-method="{{ account.interaction_method }}" data-url="{{ account.url }}">{{ account.name }} — {{ account.interaction_label }}</option>{% endfor %}
             </select>
-            {% if accounts.is_empty() %}<p>Add an account using Settings &gt; Provider accounts.</p>{% endif %}
+            {% if accounts.is_empty() %}<p>Add an account using Settings &gt; Provider accounts…</p>{% endif %}
             {% include "configuration-form-fields.html" %}
             <div class="account-danger"><button type="button" data-stage-delete>Discard new profile</button></div>
           </div>

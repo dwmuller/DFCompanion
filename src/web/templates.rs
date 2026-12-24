@@ -28,7 +28,7 @@ struct CurrencySymbolOption {
     selected: bool,
 }
 
-/// Global currency dropdown shown in the Settings navigation.
+/// Global currency dropdown shown in the Global settings dialog.
 #[derive(Clone)]
 struct CurrencySettingView {
     symbol: String,
@@ -67,12 +67,11 @@ struct ManagementModelView {
 
 #[derive(Template)]
 #[template(path = "management-list.html")]
-struct ManagementListTemplate<'a> {
+struct ManagementListTemplate {
     kind: &'static str,
     title: &'static str,
     add_label: &'static str,
     baseline: String,
-    open_id: Option<&'a str>,
     personas: Vec<PersonaDraft>,
     new_persona: PersonaDraft,
     accounts: Vec<AccountListItem>,
@@ -88,7 +87,6 @@ struct ManagementListTemplate<'a> {
 pub(super) fn render_management(
     snapshot: ManagementSnapshot,
     providers: &[Provider],
-    open_id: Option<&str>,
     saved: bool,
     close: bool,
     currency_symbol: &str,
@@ -149,7 +147,6 @@ pub(super) fn render_management(
         title,
         add_label,
         baseline: snapshot.baseline,
-        open_id,
         personas,
         new_persona: PersonaDraft {
             id: "new".to_owned(),
@@ -260,20 +257,17 @@ struct KnowledgePageTemplate<'a> {
     theme: &'static str,
     articles: &'a [crate::knowledge::Article],
     live_loading: bool,
-    currency: CurrencySettingView,
 }
 
 pub fn render_knowledge_page(
     articles: &[crate::knowledge::Article],
     live_loading: bool,
     theme: Theme,
-    currency_symbol: &str,
 ) -> Result<String, RenderError> {
     Ok(KnowledgePageTemplate {
         theme: theme.key(),
         articles,
         live_loading,
-        currency: CurrencySettingView::new(currency_symbol),
     }
     .render()?)
 }
@@ -688,11 +682,22 @@ struct IndexTemplate<'a> {
     persona: PersonaSelectorView<'a>,
     lifecycle: LifecycleStateView,
     estimated_cost: EstimatedCostView,
-    currency: CurrencySettingView,
     oob: bool,
     value: &'a str,
     chat_autofocus: bool,
     notification_history_limit: usize,
+}
+
+#[derive(Template)]
+#[template(path = "global-settings.html")]
+struct GlobalSettingsTemplate<'a> {
+    configurations: &'a [ConfigurationListItem],
+    active_id: Option<&'a str>,
+    personas: &'a [PersonaSummary],
+    persona_id: &'a str,
+    currency: CurrencySettingView,
+    saved: bool,
+    error: &'a str,
 }
 
 #[derive(Template)]
@@ -892,18 +897,11 @@ struct NavigationModelsTemplate<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "navigation-accounts.html")]
-struct NavigationAccountsTemplate<'a> {
-    accounts: &'a [ProviderAccountSummary],
-}
-
-#[derive(Template)]
-#[template(path = "navigation-personas.html")]
-struct NavigationPersonasTemplate<'a> {
+#[template(path = "navigation-fortress-personas.html")]
+struct NavigationFortressPersonasTemplate<'a> {
     personas: &'a [PersonaSummary],
     selected_id: &'a str,
     global_name: &'a str,
-    fortress: bool,
     session_id: &'a str,
     error: &'a str,
 }
@@ -1057,10 +1055,30 @@ pub fn render_index(
         persona: PersonaSelectorView::new(personas, global_persona_id, lifecycle, ""),
         lifecycle: LifecycleStateView::new(lifecycle),
         estimated_cost: EstimatedCostView::new(cost, currency_symbol),
-        currency: CurrencySettingView::new(currency_symbol),
         oob: false,
         value: "",
         chat_autofocus,
+    }
+    .render()?)
+}
+
+pub(super) fn render_global_settings(
+    configurations: &[ConfigurationListItem],
+    active_id: Option<&str>,
+    personas: &[PersonaSummary],
+    persona_id: &str,
+    currency_symbol: &str,
+    saved: bool,
+    error: &str,
+) -> Result<String, RenderError> {
+    Ok(GlobalSettingsTemplate {
+        configurations,
+        active_id,
+        personas,
+        persona_id,
+        currency: CurrencySettingView::new(currency_symbol),
+        saved,
+        error,
     }
     .render()?)
 }
@@ -1135,28 +1153,6 @@ pub(super) fn render_navigation_models(
     .render()?)
 }
 
-pub(super) fn render_navigation_accounts(
-    accounts: &[ProviderAccountSummary],
-) -> Result<String, RenderError> {
-    Ok(NavigationAccountsTemplate { accounts }.render()?)
-}
-
-pub(super) fn render_navigation_personas(
-    personas: &[PersonaSummary],
-    global_id: &str,
-    error: &str,
-) -> Result<String, RenderError> {
-    Ok(NavigationPersonasTemplate {
-        personas,
-        selected_id: global_id,
-        global_name: "",
-        fortress: false,
-        session_id: "",
-        error,
-    }
-    .render()?)
-}
-
 pub(super) fn render_navigation_fortress_personas(
     personas: &[PersonaSummary],
     global_id: Option<&str>,
@@ -1164,11 +1160,10 @@ pub(super) fn render_navigation_fortress_personas(
     error: &str,
 ) -> Result<String, RenderError> {
     let persona = PersonaSelectorView::new(personas, global_id, lifecycle, error);
-    Ok(NavigationPersonasTemplate {
+    Ok(NavigationFortressPersonasTemplate {
         personas,
         selected_id: persona.selected_id,
         global_name: &persona.global_name,
-        fortress: true,
         session_id: lifecycle.session_id.as_deref().unwrap_or(""),
         error,
     }
@@ -1523,9 +1518,10 @@ mod test {
             .collect::<String>();
         assert!(help.contains("not provider billing"));
         assert!(!help.contains("Last completed turn"));
-        assert!(index.contains("id=\"currency-form\""));
-        assert!(index.contains("name=\"currency_symbol\""));
-        assert!(index.contains("value=\"$\" selected"));
+        assert!(index.contains("id=\"global-settings-popover\""));
+        assert!(index.contains("aria-labelledby=\"global-settings-heading\""));
+        assert!(index.contains("id=\"global-settings-trigger\""));
+        assert!(!index.contains("id=\"currency-form\""));
     }
 
     #[test]
@@ -1637,9 +1633,9 @@ mod test {
                 built_in: false,
             },
         ];
-        let menu = render_navigation_personas(&personas, "custom", "").unwrap();
-        assert!(menu.contains("> None</button>"));
-        assert!(menu.contains("> None (custom)</button>"));
+        let menu = render_global_settings(&[], None, &personas, "custom", "$", false, "").unwrap();
+        assert!(menu.contains(">None</option>"));
+        assert!(menu.contains(">None (custom)</option>"));
         let selector = render_persona_selector(
             &personas,
             Some("custom"),
@@ -1791,7 +1787,6 @@ mod test {
                 .management_snapshot(crate::ai_config::ManagementKind::Models)
                 .unwrap(),
             &[],
-            None,
             false,
             false,
             "$",
@@ -1822,7 +1817,6 @@ mod test {
             let list = render_management(
                 repository.management_snapshot(kind).unwrap(),
                 &[],
-                None,
                 false,
                 false,
                 "$",
@@ -1977,7 +1971,6 @@ mod test {
                 .management_snapshot(crate::ai_config::ManagementKind::Models)
                 .unwrap(),
             &[],
-            None,
             false,
             false,
             "€",
@@ -2015,7 +2008,7 @@ mod test {
         assert!(help
             .text()
             .collect::<String>()
-            .contains("currency selected in Settings"));
+            .contains("currency selected in Settings > Global settings"));
         for (name, value) in [
             ("input_per_million", "3"),
             ("cached_input_per_million", "0.3"),
