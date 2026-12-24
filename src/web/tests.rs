@@ -609,6 +609,92 @@ async fn should_show_the_tool_definitions_sent_with_every_request() {
 }
 
 #[tokio::test]
+async fn should_open_help_topics_as_dialogs_and_game_knowledge_in_a_new_tab() {
+    let response = router(crate::app::tests::new_for_test())
+        .oneshot(
+            Request::builder()
+                .uri("/")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    let document = scraper::Html::parse_document(&html);
+    let select = |selector: &str| scraper::Selector::parse(selector).unwrap();
+    assert!(!html.contains("<summary>Getting started</summary>"));
+    assert!(!html.contains("<summary>DFHack connection</summary>"));
+    for (dialog_id, title, expected_text) in [
+        (
+            "help-getting-started-popover",
+            "Getting started",
+            "You remain in control of the game.",
+        ),
+        (
+            "help-dfhack-connection-popover",
+            "DFHack connection",
+            "inspect saved chat data",
+        ),
+    ] {
+        let trigger = format!(
+            "button.navigation-dialog-trigger[popovertarget={dialog_id}][aria-haspopup=dialog]"
+        );
+        assert_eq!(document.select(&select(&trigger)).count(), 1, "{dialog_id}");
+        let dialog = document
+            .select(&select(&format!("#{dialog_id}[popover][role=dialog]")))
+            .next()
+            .expect("help dialog should exist");
+        let title_id = dialog.value().attr("aria-labelledby").unwrap();
+        let heading = document
+            .select(&select(&format!("#{title_id}")))
+            .next()
+            .unwrap();
+        assert_eq!(heading.value().name(), "h2");
+        assert_eq!(heading.text().collect::<String>().trim(), title);
+        let content = document
+            .select(&select(&format!("#{dialog_id} .help-dialog-content")))
+            .next()
+            .unwrap();
+        assert!(content.text().collect::<String>().contains(expected_text));
+    }
+    assert_eq!(
+        document
+            .select(&select(
+                "#help-dfhack-connection-popover #copy-dfhack-command"
+            ))
+            .count(),
+        1
+    );
+
+    let link = document
+        .select(&select("a.navigation-external-link"))
+        .next()
+        .expect("game knowledge link should exist");
+    assert_eq!(link.value().attr("href"), Some("/knowledge"));
+    assert_eq!(link.value().attr("target"), Some("_blank"));
+    let rel = link.value().attr("rel").unwrap();
+    assert!(rel.split_whitespace().any(|value| value == "noopener"));
+    assert!(rel.split_whitespace().any(|value| value == "noreferrer"));
+    let link_text = link.text().collect::<String>();
+    assert!(link_text.starts_with("Game knowledge"));
+    assert!(link_text.contains("(opens in a new tab)"));
+    let serialized = link.html();
+    let text_position = serialized.find("Game knowledge").unwrap();
+    let icon_position = serialized.find("<svg").unwrap();
+    assert!(text_position < icon_position);
+    assert!(serialized[icon_position..].contains("navigation-external-icon"));
+    assert!(serialized[icon_position..].contains("aria-hidden=\"true\""));
+}
+
+#[tokio::test]
 async fn should_expose_shared_navigation_and_chat_controls_on_their_pages() {
     let app = crate::app::tests::new_for_test();
     for path in [

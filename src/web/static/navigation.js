@@ -173,22 +173,23 @@ function closeNavigation() {
 // Help dialogs open from the Help menu but live outside it. The trigger is
 // hidden when the menu closes, so return focus to the Help summary if the
 // dialog closes without the player having moved focus elsewhere.
-let helpDialogMenuOwner = null;
-let helpDialogTrigger = null;
 document.querySelectorAll(".navigation-dialog-trigger").forEach((trigger) => {
   trigger.addEventListener("click", () => {
-    helpDialogMenuOwner = trigger.closest(".navigation-menu")?.querySelector(":scope > summary") || null;
-    helpDialogTrigger = trigger;
+    const dialog = document.getElementById(trigger.getAttribute("popovertarget"));
+    if (dialog) {
+      dialog.menuOwner = trigger.closest(".navigation-menu")?.querySelector(":scope > summary") || null;
+      dialog.trigger = trigger;
+    }
     closeNavigation();
   });
 });
 document.querySelectorAll(".help-dialog").forEach((dialog) => {
   dialog.addEventListener("toggle", () => {
     if (dialog.matches(":popover-open")) return;
-    const owner = helpDialogMenuOwner;
-    const trigger = helpDialogTrigger;
-    helpDialogMenuOwner = null;
-    helpDialogTrigger = null;
+    const owner = dialog.menuOwner;
+    const trigger = dialog.trigger;
+    dialog.menuOwner = null;
+    dialog.trigger = null;
     const active = document.activeElement;
     if (owner && (!active || active === document.body || active === trigger || dialog.contains(active))) {
       owner.focus();
@@ -241,6 +242,10 @@ document.addEventListener("click", (event) => {
     return;
   }
   const link = event.target.closest("a");
+  if (link?.classList.contains("navigation-external-link")) {
+    closeNavigation();
+    return;
+  }
   if (!link || link.pathname !== "/" || !link.hash || location.pathname !== "/") {
     return;
   }

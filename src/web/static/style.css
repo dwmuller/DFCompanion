@@ -648,7 +648,6 @@ body:has(#show-automatic:not(:checked)) #notifications [data-kind="automatic"] {
 }
 
 .navigation-popup a,
-.navigation-popup > details > summary,
 .navigation-submenu-trigger,
 .navigation-menu-action,
 .navigation-dialog-trigger {
@@ -668,8 +667,25 @@ body:has(#show-automatic:not(:checked)) #notifications [data-kind="automatic"] {
   width: 100%;
 }
 
+.navigation-popup .navigation-external-link {
+  align-items: center;
+  display: flex;
+  gap: 0.35rem;
+  text-decoration: none;
+}
+
+.navigation-external-icon {
+  fill: none;
+  flex: none;
+  height: 0.9rem;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.75;
+  width: 0.9rem;
+}
+
 .navigation-popup a:hover,
-.navigation-popup > details > summary:hover,
 .navigation-submenu-trigger:hover,
 .navigation-menu-action:not(:disabled):hover,
 .navigation-dialog-trigger:hover,
@@ -841,6 +857,10 @@ body:has(#show-automatic:not(:checked)) #notifications [data-kind="automatic"] {
   width: min(48rem, calc(100vw - 1.5rem));
 }
 
+.help-dialog-compact {
+  width: min(32rem, calc(100vw - 1.5rem));
+}
+
 .help-dialog::backdrop {
   background: color-mix(in srgb, var(--df-shadow) 40%, transparent);
 }
@@ -872,11 +892,15 @@ body:has(#show-automatic:not(:checked)) #notifications [data-kind="automatic"] {
   padding: 0.75rem 1rem 1rem;
 }
 
-.help-dialog-explanation {
+.help-dialog-content > p {
   margin: 0 0 0.75rem;
 }
 
-.help-dialog-explanation code {
+.help-dialog-content > p:last-child {
+  margin-bottom: 0;
+}
+
+.help-dialog-content code {
   font-family: ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace;
   font-size: 0.9em;
 }
@@ -920,10 +944,6 @@ body:has(#show-automatic:not(:checked)) #notifications [data-kind="automatic"] {
 
 .navigation-choice:hover {
   background: var(--df-bg);
-}
-
-.navigation-section {
-  padding: 0 0.4rem 0.4rem;
 }
 
 .navigation-fortress {
