@@ -187,11 +187,22 @@ function M.poll_urgent_announcements(since_id)
         i = i + 1
         if scanned >= 256 or #ids >= 50 then break end
     end
+    -- The prompt indicator only needs the newest mundane announcement. Walk
+    -- backward a bounded number of reports; mundane reports are common.
+    local newest_mundane_id = nil
+    for index = count - 1, math.max(0, count - 256), -1 do
+        local report = reports[index]
+        if report.flags.announcement and not is_urgent_announcement(report) then
+            newest_mundane_id = report.id
+            break
+        end
+    end
     return {
         ids = ids,
         last_scanned_id = last_scanned,
         newest_id = newest_id,
         oldest_id = oldest_id,
+        newest_mundane_id = newest_mundane_id,
         has_more = i < count,
         retention_gap = since_id ~= nil and oldest_id ~= nil and since_id < oldest_id,
     }

@@ -56,6 +56,14 @@ fn should_reject_checkin_with_a_pending_tick_but_no_date() {
 }
 
 #[test]
+fn should_convert_game_dates_to_year_relative_ticks() {
+    assert_eq!(game_date_to_tick("250-01-01:600"), Some(100_800_600));
+    assert_eq!(game_date_to_tick("250-02-01"), Some(100_800_000 + 33_600));
+    assert_eq!(game_date_to_tick("250-12-28:1199"), Some(251 * 403_200 - 1));
+    assert_eq!(game_date_to_tick("invalid"), None);
+}
+
+#[test]
 fn should_round_trip_chat_state_when_compressed_for_rpc() {
     let state = "{\"message\":\"Dwarves: \u{00e5}, \u{2603}, \\u0000\"}".repeat(64);
     let encoded = encode_chat_state(&state).unwrap();
@@ -100,6 +108,7 @@ fn should_round_trip_large_append_only_history_through_snapshot_codec() {
         knowledge_versions: None,
         newest_processed_urgent_announcement_id: None,
         newest_processed_mundane_announcement_id: None,
+        last_prompt_game_tick: None,
     };
     let json = state.to_snapshot_json("250-01-01:0").unwrap();
     assert!(json.len() > 1024 * 1024);

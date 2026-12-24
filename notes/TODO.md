@@ -48,15 +48,6 @@ prepare underlying infrastructure.
 ## AI interaction
 
 Items that are primarily about the mechanics of AI interactions.
-- Start each prompt except the new fort orientation with a succinct statement of
-  game state. For the orientation text, append this information instead of
-  prepending it. Include this game state information:
-  - Game ticks since last prompt. (Determine last-prompt time from loaded saves if possible.)
-  - New unprocessed urgent announcements: yes or no
-  - New unprocessed mundane announcements: yes or no
-  - Game pause state.
-  - Also, verify that other automatic prompt text does not contain redundant
-    information after adding this.
 - Review live Companion telemetry distributions and quality before tightening
   development limits. Use the [analysis workflow](../tools/analyze-telemetry.ps1)
   for estimator error, per-tool contribution, compaction savings/cache effects

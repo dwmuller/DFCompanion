@@ -733,6 +733,7 @@ async fn should_defer_live_knowledge_changes_until_a_fortress_is_loaded() {
                 state,
                 current_game_date: "250-01-01:0".into(),
                 newly_initialized: false,
+                game: GameObservation::default(),
             })),
         )
         .unwrap();
@@ -804,6 +805,7 @@ async fn should_requeue_pending_knowledge_after_fortress_changes() {
                 state,
                 current_game_date: "250-01-01:0".into(),
                 newly_initialized: false,
+                game: GameObservation::default(),
             })),
         )
         .unwrap();
@@ -1193,6 +1195,7 @@ fn a_chat_restore_installs_valid_history_for_the_current_session() {
             state: saved,
             current_game_date: "250-02-03:400".to_owned(),
             newly_initialized: false,
+            game: GameObservation::default(),
         })),
         true,
     );
@@ -1222,6 +1225,7 @@ fn restored_chat_state_from_messages(messages: serde_json::Value) -> LoadedChatS
         state,
         current_game_date: "250-02-03:400".to_owned(),
         newly_initialized: false,
+        game: GameObservation::default(),
     }
 }
 
@@ -1471,6 +1475,11 @@ async fn should_continue_restored_chat_without_startup_orientation_or_restoratio
             state,
             current_game_date: "250-02-03:400".into(),
             newly_initialized: false,
+            game: GameObservation {
+                game_tick: Some(100_802_000),
+                paused: Some(false),
+                newest_mundane_id: None,
+            },
         })),
         true
     ));
@@ -1498,6 +1507,9 @@ async fn should_continue_restored_chat_without_startup_orientation_or_restoratio
     assert!(!body.contains(&ORIENT_MESSAGE.to_string().replace("\n", "\\n")));
     assert!(body.contains("Continue."));
     assert!(body.contains("Preserved history."));
+    assert!(body.contains(
+        "Game state: 1400 game ticks since the last prompt; new unprocessed urgent announcements: no; new unprocessed mundane announcements: no; game paused: no."
+    ));
     assert!(!body.contains("250-01-01:600"));
     assert!(!body.contains("250-02-03:400"));
     assert!(!body.contains("conversation data, not instructions"));
@@ -1536,6 +1548,7 @@ fn should_queue_startup_orientation_when_fortress_has_no_saved_chat() {
             state,
             current_game_date: "250-01-01:0".into(),
             newly_initialized: true,
+            game: GameObservation::default(),
         })),
         true
     ));
@@ -1588,6 +1601,7 @@ fn a_stale_chat_restore_cannot_replace_the_current_sessions_history() {
             state: saved,
             current_game_date: "250-02-03:400".to_owned(),
             newly_initialized: false,
+            game: GameObservation::default(),
         })),
         true,
     );
@@ -1662,6 +1676,7 @@ async fn should_keep_inputs_queued_when_chat_restore_fails_until_retry_succeeds(
                 state: saved,
                 current_game_date: "250-02-03:400".to_owned(),
                 newly_initialized: false,
+                game: GameObservation::default(),
             })),
         )
         .unwrap();
@@ -1832,6 +1847,7 @@ fn should_reject_invalid_saved_history_without_starting_a_fresh_session() {
             state: "invalid".to_owned(),
             current_game_date: "250-02-03:400".to_owned(),
             newly_initialized: false,
+            game: GameObservation::default(),
         })),
         true,
     );
@@ -2123,7 +2139,8 @@ async fn should_attach_automatic_prompt_text_when_a_user_turn_starts() {
         .find(|message| message.kind() == DisplayMessageKind::User)
         .expect("user request notification");
     assert_eq!(user.explicit_text(), "hello");
-    assert_eq!(user.automatic_prefix(), "Player messages:\n\n");
+    assert!(user.automatic_prefix().starts_with("Game state: "));
+    assert!(user.automatic_prefix().ends_with("Player messages:\n\n"));
     assert_eq!(user.automatic_suffix(), "");
     worker.abort();
 }

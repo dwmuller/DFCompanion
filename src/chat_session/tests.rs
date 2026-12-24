@@ -28,11 +28,18 @@ fn context(_now: Instant) -> Context {
         periodic_turns: true,
         next_note_id: 1,
         budget: crate::budget::BudgetAssessment::Allowed,
+        game: GameObservation::default(),
     }
 }
 
 fn checkin(day: u32) -> String {
     format!("250-01-{day:02}:100")
+}
+
+fn game_state_line(ticks: &str, urgent: &str, mundane: &str, paused: &str) -> String {
+    format!(
+        "Game state: {ticks}; new unprocessed urgent announcements: {urgent}; new unprocessed mundane announcements: {mundane}; game paused: {paused}.\n"
+    )
 }
 
 fn limit_reached() -> crate::budget::BudgetAssessment {
@@ -347,6 +354,7 @@ fn context_with_large_input_budget(_now: Instant) -> Context {
         periodic_turns: true,
         next_note_id: 1,
         budget: crate::budget::BudgetAssessment::Allowed,
+        game: GameObservation::default(),
     }
 }
 
@@ -834,7 +842,10 @@ fn should_attach_prefix_and_suffix_to_a_single_user_request_notification() {
         automatic_texts(&effects),
         vec![(
             7,
-            "Player messages:\n\n".to_owned(),
+            format!(
+                "{}Player messages:\n\n",
+                game_state_line("ticks since the last prompt unknown", "yes", "no", "unknown")
+            ),
             "\n\nAutomatic context (not player messages):\nUrgent announcements are available through ID 42. Call get_next_urgent_announcements and continue while has_more is true.".to_owned()
         )]
     );
@@ -855,7 +866,19 @@ fn should_attach_prefix_to_first_and_suffix_to_last_batched_user_request_notific
     assert_eq!(automatic.len(), 2);
     assert_eq!(
         automatic[0],
-        (1, "Player messages:\n\n".to_owned(), String::new())
+        (
+            1,
+            format!(
+                "{}Player messages:\n\n",
+                game_state_line(
+                    "ticks since the last prompt unknown",
+                    "yes",
+                    "no",
+                    "unknown"
+                )
+            ),
+            String::new()
+        )
     );
     assert_eq!(automatic[1].0, 2);
     assert_eq!(automatic[1].1, "");
@@ -1506,7 +1529,7 @@ fn should_restore_history_without_migrating_diaries_and_persist_player_clearing(
     .unwrap()])
     .unwrap();
     session
-        .restore_chat_state(History::default(), legacy)
+        .restore_chat_state(History::default(), legacy, None)
         .unwrap();
     assert_eq!(session.notes().find("n5").unwrap().text(), "old diary");
     assert!(session
@@ -1843,6 +1866,114 @@ fn rolling_back_clears_a_block() {
 }
 
 #[test]
+fn should_report_ticks_since_the_last_prompt() {
+    let now = Instant::now();
+    let mut ctx = context(now);
+    ctx.game = GameObservation {
+        game_tick: Some(1_000),
+        paused: Some(false),
+        newest_mundane_id: None,
+    };
+    let mut session = ChatSession::new();
+    let effects = session.user_request(&ctx, "one".to_owned(), Some(NotificationId(1)));
+    let (turn_id, prompt, history, _) = started_turn(&effects).unwrap();
+    assert!(prompt
+        .content()
+        .starts_with(&game_state_line("no previous prompt", "no", "no", "no")));
+    let effects = session.turn_finished(&ctx, turn_id, answer(&history, &prompt, "a"));
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        ChatEffect::PersistChatState(state) if state.last_prompt_game_tick == Some(1_000)
+    )));
+
+    ctx.game.game_tick = Some(4_600);
+    let effects = session.user_request(&ctx, "two".to_owned(), Some(NotificationId(2)));
+    let (_, prompt, _, _) = started_turn(&effects).unwrap();
+    assert!(prompt.content().starts_with(&game_state_line(
+        "3600 game ticks since the last prompt",
+        "no",
+        "no",
+        "no"
+    )));
+}
+
+#[test]
+fn should_report_unprocessed_announcements_until_the_model_processes_them() {
+    let now = Instant::now();
+    let mut ctx = context(now);
+    ctx.event_turns = false;
+    ctx.game = GameObservation {
+        game_tick: Some(10),
+        paused: Some(true),
+        newest_mundane_id: Some(7),
+    };
+    let mut session = ChatSession::new();
+    session.urgent_announcement(&ctx, 42);
+    let effects = session.user_request(&ctx, "what changed?".to_owned(), Some(NotificationId(1)));
+    let (turn_id, prompt, history, _) = started_turn(&effects).unwrap();
+    assert!(prompt.content().starts_with(&game_state_line(
+        "no previous prompt",
+        "yes",
+        "yes",
+        "yes"
+    )));
+
+    let mut output = answer(&history, &prompt, "done").unwrap();
+    output
+        .announcement_progress
+        .push(crate::ai::AnnouncementProgress {
+            urgent: true,
+            highest_id: Some(42),
+        });
+    output
+        .announcement_progress
+        .push(crate::ai::AnnouncementProgress {
+            urgent: false,
+            highest_id: Some(7),
+        });
+    session.turn_finished(&ctx, turn_id, Ok(output));
+
+    ctx.game = GameObservation {
+        game_tick: Some(20),
+        paused: Some(false),
+        newest_mundane_id: Some(7),
+    };
+    let effects = session.user_request(&ctx, "again".to_owned(), Some(NotificationId(2)));
+    let (_, prompt, _, _) = started_turn(&effects).unwrap();
+    assert!(prompt.content().starts_with(&game_state_line(
+        "10 game ticks since the last prompt",
+        "no",
+        "no",
+        "no"
+    )));
+}
+
+#[test]
+fn should_restore_the_last_prompt_tick_for_ticks_since_last_prompt() {
+    let now = Instant::now();
+    let mut session = ChatSession::new();
+    session
+        .restore_chat_state(History::default(), Notes::default(), Some(2_000))
+        .unwrap();
+    let mut ctx = context(now);
+    ctx.game = GameObservation {
+        game_tick: Some(3_250),
+        paused: Some(false),
+        newest_mundane_id: None,
+    };
+
+    let effects = session.user_request(&ctx, "continue".to_owned(), Some(NotificationId(1)));
+    let (_, prompt, _, _) = started_turn(&effects).unwrap();
+
+    assert!(prompt.content().starts_with(&game_state_line(
+        "1250 game ticks since the last prompt",
+        "no",
+        "no",
+        "no"
+    )));
+}
+
+#[test]
 fn a_rollback_note_is_sent_once_on_the_next_turn() {
     let now = Instant::now();
     let mut session = ChatSession::new();
@@ -1874,6 +2005,7 @@ fn restored_history_does_not_add_a_restoration_note_to_the_next_turn() {
         .restore_chat_state(
             History::with_test_summary("Durable strategy.", &History::default()),
             Notes::default(),
+            None,
         )
         .unwrap();
 
@@ -2076,7 +2208,7 @@ fn a_turn_compacts_when_its_snapshot_exceeds_the_byte_limit() {
 
     let mut session = ChatSession::new();
     session
-        .restore_chat_state(history, Notes::default())
+        .restore_chat_state(history, Notes::default(), None)
         .unwrap();
     session.restore_announcement_progress(Some(5), None);
     let effects = session.user_request(&context, large_text.to_owned(), Some(NotificationId(2)));
@@ -2256,6 +2388,7 @@ fn hard_limit_should_override_cooldown_even_without_older_messages() {
                 &History::default(),
             ),
             Notes::default(),
+            None,
         )
         .unwrap();
 

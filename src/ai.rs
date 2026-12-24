@@ -197,8 +197,8 @@ corrections first.
 
 const REQUESTS_PREFIX: &str = "Player messages:\n";
 const PERIODIC_PROMPT: &str = "
-No player message. This is an automatic turn while the game runs; its
-triggers follow below. Use relevant game-state or knowledge tools when
+No player message. This is an automatic turn; its triggers follow below. Use
+relevant game-state or knowledge tools when
 evidence would help assess a potentially important concern, and use note
 tools to maintain companion notes when appropriate. Not every announcement
 needs investigation. Speak to the player only about something important and
@@ -292,6 +292,10 @@ pub struct ChatHistorySnapshot {
     pub newest_processed_urgent_announcement_id: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub newest_processed_mundane_announcement_id: Option<i64>,
+    /// Game tick at which the most recent prompt started. Omitted by older
+    /// snapshots; restoration falls back to the snapshot's save game date.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_prompt_game_tick: Option<u64>,
 }
 
 /// One recent conversation message in a persisted chat snapshot.
@@ -329,6 +333,7 @@ pub struct PersistedChatState {
     pub knowledge_versions: Option<crate::knowledge::KnowledgeVersions>,
     pub newest_processed_urgent_announcement_id: Option<i64>,
     pub newest_processed_mundane_announcement_id: Option<i64>,
+    pub last_prompt_game_tick: Option<u64>,
 }
 
 impl Default for PersistedChatState {
@@ -340,6 +345,7 @@ impl Default for PersistedChatState {
             knowledge_versions: None,
             newest_processed_urgent_announcement_id: None,
             newest_processed_mundane_announcement_id: None,
+            last_prompt_game_tick: None,
         }
     }
 }
@@ -363,6 +369,7 @@ impl PersistedChatState {
             self.newest_processed_urgent_announcement_id;
         snapshot.newest_processed_mundane_announcement_id =
             self.newest_processed_mundane_announcement_id;
+        snapshot.last_prompt_game_tick = self.last_prompt_game_tick;
         validate_snapshot(&snapshot)?;
         let json = serde_json::to_string(&snapshot)
             .map_err(|error| format!("Could not serialize chat history: {error}"))?;
@@ -404,6 +411,7 @@ impl PersistedChatState {
                     .newest_processed_urgent_announcement_id,
                 newest_processed_mundane_announcement_id: snapshot
                     .newest_processed_mundane_announcement_id,
+                last_prompt_game_tick: snapshot.last_prompt_game_tick,
             },
             saved_game_date,
         ))
@@ -425,6 +433,7 @@ impl PersistedChatState {
             self.newest_processed_urgent_announcement_id;
         snapshot.newest_processed_mundane_announcement_id =
             self.newest_processed_mundane_announcement_id;
+        snapshot.last_prompt_game_tick = self.last_prompt_game_tick;
         serde_json::to_vec(&snapshot)
             .expect("chat history snapshot is serializable")
             .len()
@@ -524,6 +533,7 @@ impl History {
             knowledge_versions: None,
             newest_processed_urgent_announcement_id: None,
             newest_processed_mundane_announcement_id: None,
+            last_prompt_game_tick: None,
         }
     }
 
@@ -546,6 +556,7 @@ impl History {
             knowledge_versions: None,
             newest_processed_urgent_announcement_id: None,
             newest_processed_mundane_announcement_id: None,
+            last_prompt_game_tick: None,
         }
         .to_snapshot_json(game_date)
     }
@@ -830,6 +841,44 @@ impl PromptKind {
     }
 }
 
+/// Game-state indicators prepended to every prompt, or appended for startup
+/// orientation.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TicksSinceLastPrompt {
+    #[default]
+    Unknown,
+    /// No prompt has been sent in this conversation yet.
+    NoPreviousPrompt,
+    Ticks(u64),
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PromptGameState {
+    pub(crate) ticks_since_last_prompt: TicksSinceLastPrompt,
+    pub(crate) new_unprocessed_urgent_announcements: bool,
+    pub(crate) new_unprocessed_mundane_announcements: bool,
+    pub(crate) paused: Option<bool>,
+}
+
+fn prompt_game_state_line(state: &PromptGameState) -> String {
+    let ticks = match state.ticks_since_last_prompt {
+        TicksSinceLastPrompt::Ticks(ticks) => format!("{ticks} game ticks since the last prompt"),
+        TicksSinceLastPrompt::NoPreviousPrompt => "no previous prompt".to_owned(),
+        TicksSinceLastPrompt::Unknown => "ticks since the last prompt unknown".to_owned(),
+    };
+    let yes_no = |value: bool| if value { "yes" } else { "no" };
+    let paused = match state.paused {
+        Some(true) => "yes",
+        Some(false) => "no",
+        None => "unknown",
+    };
+    format!(
+        "Game state: {ticks}; new unprocessed urgent announcements: {}; new unprocessed mundane announcements: {}; game paused: {paused}.\n",
+        yes_no(state.new_unprocessed_urgent_announcements),
+        yes_no(state.new_unprocessed_mundane_announcements),
+    )
+}
+
 #[derive(Clone, Copy, Debug, Default, Serialize)]
 struct PromptTokenEstimates {
     system_text_tokens: usize,
@@ -944,6 +993,7 @@ fn format_queued_inputs(
     inputs: &[&AiInput],
     pending_request: bool,
     prefix: &str,
+    game_state_line: &str,
 ) -> (PromptKind, String, usize, usize) {
     let has_player = inputs
         .iter()
@@ -970,6 +1020,10 @@ fn format_queued_inputs(
     };
 
     let mut content = PromptText::default();
+    let orientation_only = kind == PromptKind::StartupOrientation;
+    if !orientation_only {
+        content.push_automatic(game_state_line);
+    }
     content.push_automatic(prefix);
     content.push_automatic(if has_request {
         REQUESTS_PREFIX
@@ -1031,6 +1085,10 @@ fn format_queued_inputs(
         content.push_automatic("\n");
         content.push_automatic(&line);
     }
+    if orientation_only {
+        content.push_automatic("\n");
+        content.push_automatic(game_state_line);
+    }
     let (text, automatic_prefix_len, automatic_suffix_len) = content.finish();
     (kind, text, automatic_prefix_len, automatic_suffix_len)
 }
@@ -1050,6 +1108,7 @@ pub(crate) fn build_prompt(
         pending_input,
         configuration,
         rollback_note_due,
+        &PromptGameState::default(),
         &Notes::default(),
     )
 }
@@ -1059,8 +1118,10 @@ pub fn build_prompt_with_notes(
     pending_input: &VecDeque<AiInput>,
     configuration: &AiConfiguration,
     rollback_note_due: bool,
+    game_state: &PromptGameState,
     notes: &Notes,
 ) -> Option<Prompt> {
+    let game_state_line = prompt_game_state_line(game_state);
     let mut prefix = String::new();
     if rollback_note_due {
         prefix.push_str(ROLLBACK_NOTE);
@@ -1090,7 +1151,7 @@ pub fn build_prompt_with_notes(
             .skip(included.len())
             .any(AiInput::is_request);
         let (kind, content, automatic_prefix_len, automatic_suffix_len) =
-            format_queued_inputs(&included, pending_request, &prefix);
+            format_queued_inputs(&included, pending_request, &prefix, &game_state_line);
         let content_tokens = estimate_token_count(&content);
         if content_tokens >= content_tokens_limit {
             included.pop();

@@ -2,6 +2,11 @@
 
 ## Current Focus
 
+- Playtest prompt game-state indicators in live play: verify ticks since the
+  last prompt (including restored saves), unprocessed urgent/mundane
+  announcement flags, pause state, and the appended startup-orientation
+  statement. Install the updated Lua reports module before testing the
+  mundane-announcement flag.
 - Playtest candidate searches with exact skill keys and labor-coverage evidence.
   Verify that the AI distinguishes enabled labor and recorded skills from
   actual replacement availability or appointment eligibility. Install/reload

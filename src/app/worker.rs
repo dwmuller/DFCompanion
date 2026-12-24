@@ -12,7 +12,7 @@ use tracing::debug;
 
 use super::{
     prepare_knowledge_baseline, run_chat_command, ChatSaveRequest, CompanionApp, ExternalEvent,
-    LifecycleEvent, LoadedChatState, SignalCursor,
+    GameObservation, LifecycleEvent, LoadedChatState, SignalCursor,
 };
 use crate::ai::PersistedChatState;
 use crate::chat_commands;
@@ -737,8 +737,17 @@ impl CompanionApp {
                     let result = (|| {
                         let saved = game.load_chat_state(&query_session_id)?;
                         let current_game_date = game.game_date()?;
-                        let (state, needs_save) =
+                        let observation = game
+                            .poll_signals(&query_session_id, None)
+                            .map(|signals| GameObservation {
+                                game_tick: Some(signals.game_tick),
+                                paused: Some(signals.paused),
+                                newest_mundane_id: signals.newest_mundane_id,
+                            })
+                            .unwrap_or_default();
+                        let (mut state, needs_save) =
                             prepare_knowledge_baseline(saved, &current_game_date, &knowledge)?;
+                        state.game = observation;
                         if needs_save && !read_only {
                             game.save_chat_state(&query_session_id, &state.state)?;
                         }
@@ -832,6 +841,7 @@ impl CompanionApp {
         }
 
         let mut initial_urgent_cursor = None;
+        let mut initial_game = GameObservation::default();
         let mut restored_saved_chat = false;
         let result = match result {
             Ok(None) => {
@@ -851,39 +861,49 @@ impl CompanionApp {
                         .set_knowledge_versions(versions);
                 })
             }
-            Ok(Some(saved)) => match PersistedChatState::from_snapshot_json(&saved.state) {
-                Ok((state, saved_game_date)) => {
-                    let newest_urgent = state.newest_processed_urgent_announcement_id;
-                    initial_urgent_cursor = newest_urgent;
-                    let newest_mundane = state.newest_processed_mundane_announcement_id;
-                    tracing::info!(
-                        generation,
-                        history_messages = state.history.len(),
-                        summary_bytes = state.history.summary().len(),
-                        note_count = state.notes.iter().count(),
-                        next_note_id = state.next_note_id,
-                        snapshot_bytes = saved.state.len(),
-                        "Restored chat state"
-                    );
-                    let replay = state
-                        .history
-                        .recent_display_messages(RESTORED_MESSAGE_LIMIT);
-                    let restored = {
-                        let mut session = self.session.lock().unwrap();
-                        let versions = state
-                            .knowledge_versions
-                            .map(Ok)
-                            .unwrap_or_else(|| self.ai.knowledge.versions());
-                        versions.and_then(|versions| {
-                            if !saved.newly_initialized {
-                                session.restore_chat_state(state.history, state.notes)?;
-                            }
-                            session.restore_announcement_progress(newest_urgent, newest_mundane);
-                            session.set_knowledge_versions(versions);
-                            Ok(())
-                        })
-                    };
-                    restored.map(|()| {
+            Ok(Some(saved)) => {
+                initial_game = saved.game.clone();
+                match PersistedChatState::from_snapshot_json(&saved.state) {
+                    Ok((state, saved_game_date)) => {
+                        let newest_urgent = state.newest_processed_urgent_announcement_id;
+                        initial_urgent_cursor = newest_urgent;
+                        let newest_mundane = state.newest_processed_mundane_announcement_id;
+                        let last_prompt_game_tick = state
+                            .last_prompt_game_tick
+                            .or_else(|| crate::game_state::game_date_to_tick(&saved_game_date));
+                        tracing::info!(
+                            generation,
+                            history_messages = state.history.len(),
+                            summary_bytes = state.history.summary().len(),
+                            note_count = state.notes.iter().count(),
+                            next_note_id = state.next_note_id,
+                            snapshot_bytes = saved.state.len(),
+                            "Restored chat state"
+                        );
+                        let replay = state
+                            .history
+                            .recent_display_messages(RESTORED_MESSAGE_LIMIT);
+                        let restored = {
+                            let mut session = self.session.lock().unwrap();
+                            let versions = state
+                                .knowledge_versions
+                                .map(Ok)
+                                .unwrap_or_else(|| self.ai.knowledge.versions());
+                            versions.and_then(|versions| {
+                                if !saved.newly_initialized {
+                                    session.restore_chat_state(
+                                        state.history,
+                                        state.notes,
+                                        last_prompt_game_tick,
+                                    )?;
+                                }
+                                session
+                                    .restore_announcement_progress(newest_urgent, newest_mundane);
+                                session.set_knowledge_versions(versions);
+                                Ok(())
+                            })
+                        };
+                        restored.map(|()| {
                         self.next_note_id
                             .lock()
                             .unwrap()
@@ -904,11 +924,12 @@ impl CompanionApp {
                         };
                         self.notifier.notify(DisplayMessage::new(DisplayMessageKind::Status, message));
                     }).map_err(|error| format!("Saved companion chat state could not be restored: {error}"))
+                    }
+                    Err(error) => Err(format!(
+                        "Saved companion chat state could not be restored: {error}"
+                    )),
                 }
-                Err(error) => Err(format!(
-                    "Saved companion chat state could not be restored: {error}"
-                )),
-            },
+            }
             Err(error) => Err(format!(
                 "Saved companion chat state could not be loaded: {error}"
             )),
@@ -935,7 +956,9 @@ impl CompanionApp {
             session_id: session_id.to_owned(),
             last_read: initial_urgent_cursor,
             warned_gap: false,
-            paused: None,
+            paused: initial_game.paused,
+            game_tick: initial_game.game_tick,
+            newest_mundane_id: initial_game.newest_mundane_id,
         });
         true
     }

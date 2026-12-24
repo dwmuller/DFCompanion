@@ -325,7 +325,7 @@ async fn should_correlate_concurrent_operations_and_record_failed_attempts_witho
 #[test]
 fn should_record_known_session_cancellation_causes_without_input_payloads() {
     use crate::{
-        chat_session::{ChatSession, Context},
+        chat_session::{ChatSession, Context, GameObservation},
         notifications::NotificationId,
     };
     let directory = Directory::new();
@@ -348,6 +348,7 @@ fn should_record_known_session_cancellation_causes_without_input_payloads() {
         periodic_turns: true,
         next_note_id: 1,
         budget: crate::budget::BudgetAssessment::Allowed,
+        game: GameObservation::default(),
     };
     tracing::subscriber::with_default(tracing_subscriber::registry().with(layer), || {
         for cause in ["pause", "hidden"] {

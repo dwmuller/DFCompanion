@@ -831,6 +831,8 @@ pub(crate) struct PolledSignals {
     pub last_scanned_id: Option<i64>,
     pub newest_id: Option<i64>,
     pub oldest_id: Option<i64>,
+    #[serde(default)]
+    pub newest_mundane_id: Option<i64>,
     pub has_more: bool,
     pub retention_gap: bool,
     pub game_tick: u64,
@@ -851,6 +853,7 @@ impl PolledSignals {
             || self.last_scanned_id.is_some_and(|id| id < 0)
             || self.newest_id.is_some_and(|id| id < 0)
             || self.oldest_id.is_some_and(|id| id < 0)
+            || self.newest_mundane_id.is_some_and(|id| id < 0)
             || self
                 .ids
                 .last()
@@ -2448,6 +2451,22 @@ fn version_mismatch_warning(
 /// Checks a "YYYY-MM-DD" or "YYYY-MM-DD:T" game date.
 pub(crate) fn validate_game_date(value: &str) -> Result<(), String> {
     parse_game_day(value).map(|_| ())
+}
+
+/// Converts a validated "YYYY-MM-DD" or "YYYY-MM-DD:T" game date to ticks
+/// since year 0, matching the game's `cur_year * 403200 + cur_year_tick`.
+pub(crate) fn game_date_to_tick(value: &str) -> Option<u64> {
+    let (year, month, day) = parse_game_day(value).ok()?;
+    let ticks = match value.split_once(':') {
+        Some((_, ticks)) => ticks.parse::<u32>().ok()?,
+        None => 0,
+    };
+    Some(
+        u64::from(year) * 403200
+            + u64::from(month - 1) * 33600
+            + u64::from(day - 1) * 1200
+            + u64::from(ticks),
+    )
 }
 
 pub(crate) fn parse_game_day(value: &str) -> Result<(u32, u32, u32), String> {

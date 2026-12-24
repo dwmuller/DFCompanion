@@ -15,7 +15,7 @@ use crate::{
         build_prompt_with_notes, history_exceeds_hard_limit_with_notes,
         history_exceeds_snapshot_budget, is_no_comment, should_compact_with_notes,
         trace_compaction_decision, AiInput, CompactionOutput, History, PersistedChatState, Prompt,
-        TurnError, TurnOutput,
+        PromptGameState, TicksSinceLastPrompt, TurnError, TurnOutput,
     },
     ai_config::AiConfiguration,
     budget::{BudgetAssessment, BudgetViolation},
@@ -38,6 +38,14 @@ pub(crate) enum ChatState {
     Paused,
 }
 
+/// The latest game-state observation supplied to prompts.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct GameObservation {
+    pub game_tick: Option<u64>,
+    pub paused: Option<bool>,
+    pub newest_mundane_id: Option<i64>,
+}
+
 /// What the session needs to know about the world for a transition.
 #[derive(Clone, Debug)]
 pub(crate) struct Context {
@@ -51,6 +59,7 @@ pub(crate) struct Context {
     pub next_note_id: u64,
     /// Whether the global spending safeguard permits starting another turn.
     pub budget: BudgetAssessment,
+    pub game: GameObservation,
 }
 
 impl Context {
@@ -197,6 +206,9 @@ pub(crate) struct ChatSession {
     saved_newest_processed_urgent_announcement_id: Option<i64>,
     saved_newest_processed_mundane_announcement_id: Option<i64>,
     announcement_progress_unpersisted: bool,
+    /// Game tick at which the last prompt started, restored from saves when
+    /// available.
+    last_prompt_game_tick: Option<u64>,
     /// Completed turns, oldest first, for rollback. At most
     /// [`MAX_TURN_RECORDS`].
     records: VecDeque<TurnRecord>,
@@ -246,6 +258,7 @@ impl ChatSession {
             saved_newest_processed_urgent_announcement_id: None,
             saved_newest_processed_mundane_announcement_id: None,
             announcement_progress_unpersisted: false,
+            last_prompt_game_tick: None,
             records: VecDeque::new(),
             automatic_prompt_targets: Vec::new(),
             in_flight: None,
@@ -315,10 +328,12 @@ impl ChatSession {
         &mut self,
         history: History,
         mut notes: Notes,
+        last_prompt_game_tick: Option<u64>,
     ) -> Result<(), String> {
         notes.ensure_fort_history()?;
         self.history = history;
         self.notes = notes;
+        self.last_prompt_game_tick = last_prompt_game_tick;
         self.automatic_prompt_targets.clear();
         Ok(())
     }
@@ -331,6 +346,33 @@ impl ChatSession {
             knowledge_versions: self.knowledge_versions.as_deref().cloned(),
             newest_processed_urgent_announcement_id: self.newest_processed_urgent_announcement_id,
             newest_processed_mundane_announcement_id: self.newest_processed_mundane_announcement_id,
+            last_prompt_game_tick: self.last_prompt_game_tick,
+        }
+    }
+
+    fn prompt_game_state(&self, context: &Context) -> PromptGameState {
+        let ticks_since_last_prompt = match context.game.game_tick {
+            None => TicksSinceLastPrompt::Unknown,
+            Some(current) => match self.last_prompt_game_tick {
+                Some(last) => TicksSinceLastPrompt::Ticks(current.saturating_sub(last)),
+                None => TicksSinceLastPrompt::NoPreviousPrompt,
+            },
+        };
+        let newest_urgent = self.highest_observed_urgent_announcement_id;
+        let unprocessed = |newest: Option<i64>, processed: Option<i64>| {
+            newest.is_some_and(|id| processed.is_none_or(|done| id > done))
+        };
+        PromptGameState {
+            ticks_since_last_prompt,
+            new_unprocessed_urgent_announcements: unprocessed(
+                newest_urgent,
+                self.newest_processed_urgent_announcement_id,
+            ),
+            new_unprocessed_mundane_announcements: unprocessed(
+                context.game.newest_mundane_id,
+                self.newest_processed_mundane_announcement_id,
+            ),
+            paused: context.game.paused,
         }
     }
 
@@ -1134,15 +1176,20 @@ impl ChatSession {
             self.start_compaction(configuration, effects);
             return;
         }
+        let game_state = self.prompt_game_state(context);
         let Some(prompt) = build_prompt_with_notes(
             &self.history,
             &self.queue,
             &configuration,
             self.rolled_back_note_due,
+            &game_state,
             &self.notes,
         ) else {
             return;
         };
+        if let Some(tick) = context.game.game_tick {
+            self.last_prompt_game_tick = Some(tick);
+        }
         let turn_id = self.next_turn_id;
         self.next_turn_id += 1;
         let attached_to_request = self.attach_automatic_text(&prompt, effects);
@@ -1364,6 +1411,7 @@ impl ChatSession {
                         knowledge_versions: knowledge_versions.as_deref().cloned(),
                         newest_processed_urgent_announcement_id: newest_processed_urgent,
                         newest_processed_mundane_announcement_id: newest_processed_mundane,
+                        last_prompt_game_tick: self.last_prompt_game_tick,
                     };
                     if candidate.exceeds_snapshot_limit() {
                         crate::telemetry::emit(

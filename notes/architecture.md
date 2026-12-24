@@ -723,10 +723,21 @@ budget. Prompt construction subtracts the output reservation and accounts for
 the selected Persona instructions, mandatory game-entity ID guidance, tool definitions,
 history, and pending content, then includes a fitting contiguous prefix of up to
 50 inputs. Player requests can share a turn with pending automatic context and
-explicit check-in tasks; inputs that do not fit remain queued. Prompt assembly
+explicit check-in tasks; inputs that do not fit remain queued. Every prompt
+starts with a brief game-state statement giving game ticks since the last
+prompt, whether new unprocessed urgent and mundane announcements exist, and the
+game's pause state. Startup orientation appends the same statement at the end
+instead of prepending it. The last prompt's game tick is persisted in the chat
+snapshot; snapshots written before that field existed use the snapshot's saved
+game date as the last-prompt baseline. Urgent-announcement and mundane status
+compare the latest polled observation with the AI's persisted processed
+cursors; the Lua signal poll reports the newest mundane announcement ID found
+in a bounded backward scan of retained reports. Prompt text avoids repeating
+the game's running or paused state elsewhere. Prompt assembly
 tags each chunk as explicit or automatic (`PromptText` in `ai`): `UserRequest`
-text is explicit, while request framing, startup orientation, automatic context,
-check-in instructions and rollback notes are automatic. A prompt and
+text is explicit, while request framing, game-state statements, startup
+orientation, automatic context, check-in instructions and rollback notes are
+automatic. A prompt and
 its stored user message carry the byte lengths of automatic prefix and suffix
 text (zero when absent); the model still receives the whole prompt. Automatic
 text may flank the explicit span but must not interleave with it. `PromptText`

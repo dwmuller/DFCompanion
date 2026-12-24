@@ -1071,6 +1071,7 @@ fn should_include_and_account_for_player_notes_in_the_prompt() {
         }]),
         &prompt_configuration(),
         false,
+        &PromptGameState::default(),
         &notes,
     )
     .unwrap();
@@ -1103,6 +1104,7 @@ async fn should_identify_notes_as_application_context_when_sending_a_player_requ
         }]),
         &configuration,
         false,
+        &PromptGameState::default(),
         &notes,
     )
     .unwrap();
@@ -1131,7 +1133,10 @@ async fn should_identify_notes_as_application_context_when_sending_a_player_requ
     assert_eq!(player_message["role"], "user");
     assert_eq!(
         player_message["content"],
-        "Player messages:\n\nWhere is the metalworks?"
+        format!(
+            "{}Player messages:\n\nWhere is the metalworks?",
+            prompt_game_state_line(&PromptGameState::default())
+        )
     );
 }
 
@@ -1311,6 +1316,7 @@ fn should_round_trip_notes_and_the_next_note_id_in_snapshot_version_two() {
         knowledge_versions: None,
         newest_processed_urgent_announcement_id: Some(140),
         newest_processed_mundane_announcement_id: Some(200),
+        last_prompt_game_tick: None,
     };
 
     let json = state.to_snapshot_json("251-01-01:0").unwrap();
@@ -1320,6 +1326,19 @@ fn should_round_trip_notes_and_the_next_note_id_in_snapshot_version_two() {
     assert_eq!(date, "251-01-01:0");
     assert!(json.contains(r#""version":2"#));
     assert!(json.contains(r#""next_note_id":19"#));
+}
+
+#[test]
+fn should_round_trip_the_last_prompt_game_tick_in_snapshots() {
+    let state = PersistedChatState {
+        last_prompt_game_tick: Some(100_801_234),
+        ..PersistedChatState::default()
+    };
+    let json = state.to_snapshot_json("251-01-01:0").unwrap();
+    let (restored, _) = PersistedChatState::from_snapshot_json(&json).unwrap();
+
+    assert_eq!(restored.last_prompt_game_tick, Some(100_801_234));
+    assert!(json.contains(r#""last_prompt_game_tick":100801234"#));
 }
 
 #[test]
@@ -1389,6 +1408,7 @@ fn should_reject_a_snapshot_whose_next_note_id_would_reuse_an_existing_id() {
         knowledge_versions: None,
         newest_processed_urgent_announcement_id: None,
         newest_processed_mundane_announcement_id: None,
+        last_prompt_game_tick: None,
     };
 
     let error = state.to_snapshot_json("250-01-01:0").unwrap_err();
@@ -2203,7 +2223,14 @@ fn should_mark_only_player_text_as_explicit_in_a_player_prompt() {
     let prompt = build_prompt(&History::default(), &queue, &prompt_configuration(), false).unwrap();
 
     assert_eq!(explicit_prompt_text(&prompt), "hello");
-    assert_eq!(prompt.automatic_prefix_len, "Player messages:\n\n".len());
+    assert_eq!(
+        prompt.automatic_prefix_len,
+        format!(
+            "{}Player messages:\n\n",
+            prompt_game_state_line(&PromptGameState::default())
+        )
+        .len()
+    );
     assert_eq!(prompt.automatic_suffix_len, 0);
 }
 
@@ -2246,7 +2273,10 @@ fn should_mark_automatic_context_that_follows_player_text_as_automatic() {
     assert!(suffix.contains("periodic game-time check-in"));
     assert_eq!(
         &prompt.content[..prompt.automatic_prefix_len],
-        "Player messages:\n\n"
+        format!(
+            "{}Player messages:\n\n",
+            prompt_game_state_line(&PromptGameState::default())
+        )
     );
 }
 
@@ -2289,6 +2319,80 @@ fn should_mark_orientation_text_that_precedes_a_player_request_as_automatic() {
     assert_eq!(explicit_prompt_text(&prompt), "hello");
     assert!(prompt.content[..prompt.automatic_prefix_len].contains("Orient after restore"));
     assert_eq!(prompt.automatic_suffix_len, 0);
+}
+
+#[test]
+fn should_prepend_game_state_to_regular_prompts() {
+    let queue = VecDeque::from([
+        AiInput::UrgentAnnouncements { through_id: 42 },
+        AiInput::UserRequest {
+            text: "hello".into(),
+            id: None,
+        },
+    ]);
+    let game_state = PromptGameState {
+        ticks_since_last_prompt: TicksSinceLastPrompt::Ticks(3600),
+        new_unprocessed_urgent_announcements: true,
+        new_unprocessed_mundane_announcements: false,
+        paused: Some(false),
+    };
+    let prompt = build_prompt_with_notes(
+        &History::default(),
+        &queue,
+        &prompt_configuration(),
+        false,
+        &game_state,
+        &Notes::default(),
+    )
+    .unwrap();
+
+    assert_eq!(explicit_prompt_text(&prompt), "hello");
+    assert!(prompt.content.starts_with(
+        "Game state: 3600 game ticks since the last prompt; new unprocessed urgent announcements: yes; new unprocessed mundane announcements: no; game paused: no.\nPlayer messages:\n\n"
+    ));
+}
+
+#[test]
+fn should_append_game_state_to_startup_orientation_prompts() {
+    let queue = VecDeque::from([AiInput::StartupOrientation {
+        text: "Orient now.".into(),
+    }]);
+    let game_state = PromptGameState {
+        ticks_since_last_prompt: TicksSinceLastPrompt::NoPreviousPrompt,
+        new_unprocessed_urgent_announcements: false,
+        new_unprocessed_mundane_announcements: true,
+        paused: Some(true),
+    };
+    let prompt = build_prompt_with_notes(
+        &History::default(),
+        &queue,
+        &prompt_configuration(),
+        false,
+        &game_state,
+        &Notes::default(),
+    )
+    .unwrap();
+
+    assert!(prompt
+        .content
+        .starts_with("Player messages:\n\nOrient now."));
+    assert!(prompt.content.ends_with(
+        "\nGame state: no previous prompt; new unprocessed urgent announcements: no; new unprocessed mundane announcements: yes; game paused: yes.\n"
+    ));
+    assert_eq!(prompt.automatic_prefix_len, prompt.content.len());
+}
+
+#[test]
+fn should_not_repeat_game_running_state_in_periodic_prompts() {
+    let queue = VecDeque::from([AiInput::PeriodicCheck {
+        game_date: "250-01-02:100".into(),
+    }]);
+    let prompt = build_prompt(&History::default(), &queue, &prompt_configuration(), false).unwrap();
+
+    assert!(prompt.content.starts_with(
+        "Game state: ticks since the last prompt unknown; new unprocessed urgent announcements: no; new unprocessed mundane announcements: no; game paused: unknown.\n"
+    ));
+    assert!(!prompt.content.contains("while the game runs"));
 }
 
 #[test]

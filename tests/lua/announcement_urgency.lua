@@ -50,6 +50,7 @@ assert(json.decode(module.next_urgent_announcements('10', '99')).retention_gap =
 local recent = module.poll_urgent_announcements('')
 assert(#recent.ids == 3 and recent.ids[1] == 10 and recent.ids[3] == 14)
 assert(recent.last_scanned_id == 15 and not recent.has_more)
+assert(recent.newest_mundane_id == 15)
 local forward = module.poll_urgent_announcements('10')
 assert(#forward.ids == 2 and forward.ids[1] == 13 and forward.ids[2] == 14)
 assert(forward.last_scanned_id == 15 and not forward.has_more and not forward.retention_gap)
@@ -62,8 +63,10 @@ for i = 16, 320 do
 end
 local bounded = module.poll_urgent_announcements('15')
 assert(#bounded.ids == 0 and bounded.last_scanned_id == 271 and bounded.has_more)
+assert(bounded.newest_mundane_id == 320)
 local remainder = module.poll_urgent_announcements(tostring(bounded.last_scanned_id))
 assert(remainder.last_scanned_id == 320 and not remainder.has_more)
+assert(remainder.newest_mundane_id == 320)
 for i = #entries, 7, -1 do entries[i] = nil end
 for index = #entries, 1, -1 do entries[index] = nil end
 assert(#module.poll_urgent_announcements('').ids == 0)

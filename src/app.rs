@@ -13,7 +13,7 @@ use crate::ai::PersistedChatState;
 use crate::budget::{
     BudgetAssessment, BudgetRuntime, BudgetStatus, BudgetViolation, BUDGET_FILE_NAME,
 };
-use crate::chat_session::{ChatEffect, ChatSession, Context};
+use crate::chat_session::{ChatEffect, ChatSession, Context, GameObservation};
 use crate::game_state::{
     CheckinSettings, GameState, LifecycleSnapshot, LifecycleState, LifecycleStatus,
 };
@@ -95,6 +95,7 @@ struct LoadedChatState {
     pub state: String,
     pub current_game_date: String,
     pub newly_initialized: bool,
+    pub game: GameObservation,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -216,6 +217,18 @@ struct SignalCursor {
     last_read: Option<i64>,
     warned_gap: bool,
     paused: Option<bool>,
+    game_tick: Option<u64>,
+    newest_mundane_id: Option<i64>,
+}
+
+impl SignalCursor {
+    fn observation(&self) -> GameObservation {
+        GameObservation {
+            game_tick: self.game_tick,
+            paused: self.paused,
+            newest_mundane_id: self.newest_mundane_id,
+        }
+    }
 }
 
 fn prepare_knowledge_baseline(
@@ -248,6 +261,7 @@ fn prepare_knowledge_baseline(
             state,
             current_game_date: current_game_date.to_owned(),
             newly_initialized,
+            game: GameObservation::default(),
         },
         needs_save,
     ))
@@ -1176,6 +1190,8 @@ impl CompanionApp {
                 active.last_read = signals.last_scanned_id.or(active.last_read);
                 active.warned_gap |= signals.retention_gap;
                 active.paused = Some(signals.paused);
+                active.game_tick = Some(signals.game_tick);
+                active.newest_mundane_id = signals.newest_mundane_id;
             }
         }
 
@@ -1234,12 +1250,21 @@ impl CompanionApp {
                 .flatten(),
         );
         let budget = self.assess_budget(configuration.as_ref().ok().and_then(Option::as_ref));
+        let game = self
+            .signal_cursor
+            .lock()
+            .unwrap()
+            .as_ref()
+            .filter(|cursor| lifecycle.session_id.as_deref() == Some(cursor.session_id.as_str()))
+            .map(SignalCursor::observation)
+            .unwrap_or_default();
         Context {
             configuration,
             event_turns: self.event_turns_enabled(),
             periodic_turns: self.periodic_turns_enabled(),
             next_note_id: self.next_note_id.lock().unwrap().load(Ordering::Relaxed),
             budget,
+            game,
         }
     }
     /// Updates the session and carries out the effects it returns.
