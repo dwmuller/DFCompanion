@@ -524,6 +524,11 @@ fn update_chat_after_global_settings(app: &CompanionApp) -> Result<String, Rende
     Ok(html)
 }
 
+enum GlobalSettingsSaveError {
+    Selections(String),
+    Currency(String),
+}
+
 async fn save_global_settings(
     State(app): State<Arc<CompanionApp>>,
     headers: HeaderMap,
@@ -556,23 +561,44 @@ async fn save_global_settings(
             )
         }
     };
-    let model_id = (!form.model_id.is_empty()).then_some(form.model_id.as_str());
-    if let Err(error) = app
-        .ai
-        .configurations
-        .set_global_selections(model_id, Some(&form.persona_id))
-    {
-        return global_settings_error_response(&app, StatusCode::BAD_REQUEST, &error);
+    let model_selected = !form.model_id.is_empty();
+    let worker = app.clone();
+    let result = tokio::task::spawn_blocking(move || -> Result<(), GlobalSettingsSaveError> {
+        let model_id = model_selected.then_some(form.model_id.as_str());
+        worker
+            .ai
+            .configurations
+            .set_global_selections(model_id, Some(&form.persona_id))
+            .map_err(GlobalSettingsSaveError::Selections)?;
+        worker
+            .settings
+            .set_currency_symbol(&currency_symbol)
+            .map_err(GlobalSettingsSaveError::Currency)
+    })
+    .await;
+    match result {
+        Ok(Ok(())) => {}
+        Ok(Err(GlobalSettingsSaveError::Selections(error))) => {
+            return global_settings_error_response(&app, StatusCode::BAD_REQUEST, &error);
+        }
+        Ok(Err(GlobalSettingsSaveError::Currency(error))) => {
+            tracing::error!(%error, "Could not save currency symbol");
+            return global_settings_error_response(
+                &app,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "The currency symbol could not be saved. Other global settings may have been saved; reopen the dialog to check.",
+            );
+        }
+        Err(error) => {
+            tracing::error!(%error, "Global settings save task failed");
+            return global_settings_error_response(
+                &app,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Could not confirm the save. Reopen Global settings to check saved settings before retrying.",
+            );
+        }
     }
-    if let Err(error) = app.settings.set_currency_symbol(&currency_symbol) {
-        eprintln!("Could not save currency symbol: {error}");
-        return global_settings_error_response(
-            &app,
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "The currency symbol could not be saved. Other global settings may have been saved; reopen the dialog to check.",
-        );
-    }
-    if model_id.is_some() {
+    if model_selected {
         let _ = app.orient();
     }
     let include_chat_updates = headers
