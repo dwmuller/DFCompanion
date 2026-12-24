@@ -27,9 +27,13 @@ pub(super) fn page(
         Ok(providers) => providers,
         Err(error) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, &error),
     };
+    let currency_symbol = match app.settings.currency_symbol() {
+        Ok(symbol) => symbol,
+        Err(error) => return error_response(StatusCode::SERVICE_UNAVAILABLE, &error),
+    };
     fragment_response(
         StatusCode::OK,
-        templates::render_management(snapshot, &providers, open, saved, close),
+        templates::render_management(snapshot, &providers, open, saved, close, &currency_symbol),
         "management",
     )
 }
@@ -75,12 +79,17 @@ pub(super) async fn apply(
                     .management_snapshot(kind)
                     .map_err(|e| RenderError::new(&e))?;
                 let providers = built_in_providers().map_err(|e| RenderError::new(&e))?;
+                let currency_symbol = app
+                    .settings
+                    .currency_symbol()
+                    .map_err(|e| RenderError::new(&e))?;
                 let list = templates::render_management(
                     snapshot,
                     &providers,
                     None,
                     true,
                     form.action == "ok",
+                    &currency_symbol,
                 )?;
                 let (profiles, active_id) = app
                     .ai

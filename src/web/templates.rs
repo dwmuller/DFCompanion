@@ -5,18 +5,59 @@ use std::fmt;
 
 use askama::Template;
 
-use crate::ai_config::{CredentialSummary, ManagementRows, ManagementSnapshot, PersonaDraft};
+use crate::ai_config::{
+    CredentialSummary, ManagementRows, ManagementSnapshot, ModelPricing, PersonaDraft,
+};
 use crate::{
     ai_config::{
         supported_interaction_methods, AiConfiguration, PersonaSummary, ProviderAccountSummary,
         ReasoningMode, TokenBudget,
     },
+    ai_cost::{CostSnapshot, TurnCost},
     ai_providers::Provider,
     app::ChatState,
     game_state::{LifecycleState, LifecycleStatus},
     notifications::{DisplayMessage, DisplayMessageKind, InputState, NOTIFICATION_HISTORY_LIMIT},
-    settings::Theme,
+    settings::{Theme, CURRENCY_SYMBOL_CHOICES},
 };
+
+#[derive(Clone)]
+struct CurrencySymbolOption {
+    value: String,
+    label: String,
+    selected: bool,
+}
+
+/// Global currency dropdown shown in the Settings navigation.
+#[derive(Clone)]
+struct CurrencySettingView {
+    symbol: String,
+    options: Vec<CurrencySymbolOption>,
+}
+
+impl CurrencySettingView {
+    fn new(symbol: &str) -> Self {
+        let mut options = CURRENCY_SYMBOL_CHOICES
+            .iter()
+            .map(|(value, label)| CurrencySymbolOption {
+                value: (*value).to_owned(),
+                label: (*label).to_owned(),
+                selected: *value == symbol,
+            })
+            .collect::<Vec<_>>();
+        if !options.iter().any(|option| option.selected) {
+            options.push(CurrencySymbolOption {
+                value: symbol.to_owned(),
+                label: format!("{symbol} (custom)"),
+                selected: true,
+            });
+        }
+        Self {
+            symbol: symbol.to_owned(),
+            options,
+        }
+    }
+}
 
 struct ManagementModelView {
     values: FormFieldValues,
@@ -50,6 +91,7 @@ pub(super) fn render_management(
     open_id: Option<&str>,
     saved: bool,
     close: bool,
+    currency_symbol: &str,
 ) -> Result<String, RenderError> {
     let accounts = snapshot
         .accounts
@@ -88,6 +130,12 @@ pub(super) fn render_management(
                             max_output_tokens: row.max_output_tokens,
                         },
                         reasoning_mode: row.reasoning_mode,
+                        pricing: ModelPricing {
+                            input_per_million: row.input_per_million,
+                            cached_input_per_million: row.cached_input_per_million,
+                            output_per_million: row.output_per_million,
+                        },
+                        currency_symbol,
                     }),
                     account_id: row.account_id,
                     account_name: account.name.clone(),
@@ -133,6 +181,8 @@ pub(super) fn render_management(
                 max_output_tokens: crate::ai_config::DEFAULT_MAX_OUTPUT_TOKENS,
             },
             reasoning_mode: ReasoningMode::Default,
+            pricing: ModelPricing::default(),
+            currency_symbol,
         }),
         providers: provider_options(providers),
         saved,
@@ -210,17 +260,20 @@ struct KnowledgePageTemplate<'a> {
     theme: &'static str,
     articles: &'a [crate::knowledge::Article],
     live_loading: bool,
+    currency: CurrencySettingView,
 }
 
 pub fn render_knowledge_page(
     articles: &[crate::knowledge::Article],
     live_loading: bool,
     theme: Theme,
+    currency_symbol: &str,
 ) -> Result<String, RenderError> {
     Ok(KnowledgePageTemplate {
         theme: theme.key(),
         articles,
         live_loading,
+        currency: CurrencySettingView::new(currency_symbol),
     }
     .render()?)
 }
@@ -345,6 +398,10 @@ struct FormFieldValues {
     reasoning_mode: String,
     reasoning_modes: Vec<ReasoningModeOption>,
     interaction_method: String,
+    input_per_million: String,
+    cached_input_per_million: String,
+    output_per_million: String,
+    currency_symbol: String,
 }
 
 struct ModelOptions<'a> {
@@ -355,6 +412,8 @@ struct ModelOptions<'a> {
     model_id: &'a str,
     token_budget: TokenBudget,
     reasoning_mode: ReasoningMode,
+    pricing: ModelPricing,
+    currency_symbol: &'a str,
 }
 
 struct ReasoningModeOption {
@@ -390,8 +449,16 @@ impl FormFieldValues {
                     label: mode.label(),
                 })
                 .collect(),
+            input_per_million: price_input(options.pricing.input_per_million),
+            cached_input_per_million: price_input(options.pricing.cached_input_per_million),
+            output_per_million: price_input(options.pricing.output_per_million),
+            currency_symbol: options.currency_symbol.to_owned(),
         }
     }
+}
+
+fn price_input(value: Option<f64>) -> String {
+    value.map_or_else(String::new, |value| format!("{value}"))
 }
 
 #[derive(Template)]
@@ -520,6 +587,95 @@ struct RollbackReplyTemplate<'a> {
     chat_autofocus: bool,
 }
 
+#[derive(Clone)]
+struct EstimatedCostView {
+    total_text: String,
+    incomplete: bool,
+    incomplete_note: String,
+    has_last_turn: bool,
+    last_turn_text: String,
+}
+
+impl EstimatedCostView {
+    fn new(snapshot: &CostSnapshot, currency_symbol: &str) -> Self {
+        let unavailable = !snapshot.has_priced_requests && snapshot.has_unpriced_requests;
+        let total_text = if unavailable {
+            "unavailable".to_owned()
+        } else {
+            format!("{currency_symbol}{}", format_cost(snapshot.total))
+        };
+        let mut notes = Vec::new();
+        if snapshot.has_unpriced_requests {
+            notes.push("some usage could not be priced");
+        }
+        if snapshot.has_incomplete_usage {
+            notes.push("some usage was estimated or missing");
+        }
+        Self {
+            total_text,
+            incomplete: !notes.is_empty(),
+            incomplete_note: notes.join("; "),
+            has_last_turn: snapshot.last_turn.is_some(),
+            last_turn_text: snapshot
+                .last_turn
+                .map(|cost| last_turn_text(cost, currency_symbol))
+                .unwrap_or_default(),
+        }
+    }
+}
+
+fn format_cost(value: f64) -> String {
+    if !value.is_finite() {
+        return "unavailable".to_owned();
+    }
+    let value = value.max(0.0);
+    if value == 0.0 {
+        return "0.0000".to_owned();
+    }
+    let exponent = value.log10().floor() as i32;
+    let decimals = (3 - 1 - exponent).clamp(4, 10) as usize;
+    format!("{value:.decimals$}")
+}
+
+fn last_turn_text(cost: TurnCost, currency_symbol: &str) -> String {
+    let base = if !cost.priced && cost.unpriced {
+        "unavailable".to_owned()
+    } else {
+        format!("{currency_symbol}{}", format_cost(cost.amount))
+    };
+    if cost.priced && cost.unpriced {
+        format!("{base} (incomplete: some usage not priced)")
+    } else if cost.unpriced {
+        format!("{base} (pricing missing)")
+    } else if cost.incomplete_usage {
+        format!("{base} (incomplete: usage estimated)")
+    } else {
+        base
+    }
+}
+
+#[derive(Template)]
+#[template(path = "estimated-cost-content.html")]
+struct EstimatedCostContentTemplate {
+    estimated_cost: EstimatedCostView,
+}
+
+#[derive(Template)]
+#[template(path = "estimated-cost-update.html")]
+struct EstimatedCostUpdateTemplate {
+    estimated_cost: EstimatedCostView,
+}
+
+pub(super) fn render_estimated_cost_update(
+    snapshot: &CostSnapshot,
+    currency_symbol: &str,
+) -> Result<String, RenderError> {
+    Ok(EstimatedCostUpdateTemplate {
+        estimated_cost: EstimatedCostView::new(snapshot, currency_symbol),
+    }
+    .render()?)
+}
+
 #[derive(Template)]
 #[template(path = "index.html")]
 struct IndexTemplate<'a> {
@@ -531,6 +687,8 @@ struct IndexTemplate<'a> {
     chat_paused: bool,
     persona: PersonaSelectorView<'a>,
     lifecycle: LifecycleStateView,
+    estimated_cost: EstimatedCostView,
+    currency: CurrencySettingView,
     oob: bool,
     value: &'a str,
     chat_autofocus: bool,
@@ -885,7 +1043,7 @@ pub fn render_index(
     lifecycle: &LifecycleStatus,
     personas: &[PersonaSummary],
     global_persona_id: Option<&str>,
-    (chat_autofocus, theme): (bool, Theme),
+    (chat_autofocus, theme, cost, currency_symbol): (bool, Theme, &CostSnapshot, &str),
 ) -> Result<String, RenderError> {
     let (chat_state_message, chat_state_blocked) = chat_state_content(chat_state);
     Ok(IndexTemplate {
@@ -898,6 +1056,8 @@ pub fn render_index(
         chat_paused: chat_state == ChatState::Paused,
         persona: PersonaSelectorView::new(personas, global_persona_id, lifecycle, ""),
         lifecycle: LifecycleStateView::new(lifecycle),
+        estimated_cost: EstimatedCostView::new(cost, currency_symbol),
+        currency: CurrencySettingView::new(currency_symbol),
         oob: false,
         value: "",
         chat_autofocus,
@@ -1279,6 +1439,7 @@ mod test {
                 context_window_tokens: crate::ai_config::DEFAULT_CONTEXT_WINDOW_TOKENS,
                 max_output_tokens: crate::ai_config::DEFAULT_MAX_OUTPUT_TOKENS,
                 reasoning_mode: ReasoningMode::Default,
+                pricing: crate::ai_config::ModelPricing::default(),
             },
             true,
         )];
@@ -1290,7 +1451,7 @@ mod test {
             &LifecycleStatus::default(),
             &[],
             None,
-            (true, Theme::Light),
+            (true, Theme::Light, &CostSnapshot::default(), "$"),
         )
         .expect("index should render");
         assert!(index.contains("id=\"active-configuration\""));
@@ -1314,6 +1475,114 @@ mod test {
         assert!(!index.contains("Waiting for AI response"));
         assert!(!index.contains("hx-trigger=\"load\"\n           hx-swap"));
         assert!(!index.contains("hx-swap-oob"));
+        assert!(index.contains("Est. cost:"));
+        assert!(index.contains("$0.0000"));
+        assert!(index.contains("id=\"estimated-cost\""));
+        assert!(index.contains("popovertarget=\"estimated-cost-help\""));
+        assert!(index.contains("aria-describedby=\"estimated-cost-help\""));
+        assert!(index.contains("id=\"estimated-cost-help\""));
+        let document = scraper::Html::parse_document(&index);
+        let heading = document
+            .select(&scraper::Selector::parse(".chat-heading").unwrap())
+            .next()
+            .unwrap();
+        let mut children = heading.children().filter_map(scraper::ElementRef::wrap);
+        let estimated_cost = children
+            .find(|element| {
+                element
+                    .value()
+                    .classes()
+                    .any(|class| class == "estimated-cost")
+            })
+            .unwrap();
+        let next_element =
+            std::iter::successors(estimated_cost.next_sibling(), |node| node.next_sibling())
+                .find_map(scraper::ElementRef::wrap);
+        assert!(next_element.is_some_and(|sibling| {
+            sibling
+                .value()
+                .classes()
+                .any(|class| class == "chat-heading-status")
+        }));
+        let visible_cost = document
+            .select(&scraper::Selector::parse("#estimated-cost").unwrap())
+            .next()
+            .unwrap()
+            .text()
+            .collect::<String>();
+        let visible_cost = visible_cost
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(visible_cost, "Est. cost: $0.0000");
+        let help = document
+            .select(&scraper::Selector::parse("#estimated-cost-help").unwrap())
+            .next()
+            .unwrap()
+            .text()
+            .collect::<String>();
+        assert!(help.contains("not provider billing"));
+        assert!(!help.contains("Last completed turn"));
+        assert!(index.contains("id=\"currency-form\""));
+        assert!(index.contains("name=\"currency_symbol\""));
+        assert!(index.contains("value=\"$\" selected"));
+    }
+
+    #[test]
+    fn should_format_estimated_costs_with_enough_precision_for_small_amounts() {
+        assert_eq!(format_cost(0.0), "0.0000");
+        assert_eq!(format_cost(0.0234), "0.0234");
+        assert_eq!(format_cost(0.000123), "0.000123");
+        assert_eq!(format_cost(1.23456), "1.2346");
+    }
+
+    #[test]
+    fn should_render_estimated_cost_updates_with_incomplete_and_last_turn_details() {
+        let snapshot = CostSnapshot {
+            total: 0.0234,
+            has_priced_requests: true,
+            has_unpriced_requests: true,
+            has_incomplete_usage: false,
+            last_turn: Some(TurnCost {
+                amount: 0.000123,
+                priced: true,
+                unpriced: false,
+                incomplete_usage: false,
+            }),
+        };
+        let html = render_estimated_cost_update(&snapshot, "$").expect("cost should render");
+
+        assert!(html.contains("id=\"estimated-cost\""));
+        assert!(html.contains("hx-swap-oob=\"innerHTML\""));
+        assert!(html.contains("Est. cost:"));
+        assert!(html.contains("$0.0234"));
+        assert!(html.contains("id=\"estimated-cost-help\""));
+        assert!(html.contains("some usage could not be priced"));
+        assert!(html.contains("Last completed turn: $0.000123"));
+        assert!(html.contains("not provider billing"));
+        assert!(html.contains("class=\"estimated-cost-incomplete\""));
+    }
+
+    #[test]
+    fn should_show_estimated_cost_unavailable_when_no_usage_could_be_priced() {
+        let snapshot = CostSnapshot {
+            total: 0.0,
+            has_priced_requests: false,
+            has_unpriced_requests: true,
+            has_incomplete_usage: false,
+            last_turn: Some(TurnCost {
+                amount: 0.0,
+                priced: false,
+                unpriced: true,
+                incomplete_usage: false,
+            }),
+        };
+        let html = render_estimated_cost_update(&snapshot, "$").expect("cost should render");
+
+        assert!(html.contains("Est. cost:"));
+        assert!(html.contains("unavailable"));
+        assert!(html.contains("Last completed turn: unavailable (pricing missing)"));
+        assert!(!html.contains("Est. cost: $0.0000"));
     }
 
     #[test]
@@ -1525,6 +1794,7 @@ mod test {
             None,
             false,
             false,
+            "$",
         )
         .unwrap()
     }
@@ -1555,6 +1825,7 @@ mod test {
                 None,
                 false,
                 false,
+                "$",
             )
             .unwrap();
             let document = scraper::Html::parse_fragment(&list);
@@ -1673,6 +1944,95 @@ mod test {
     }
 
     #[test]
+    fn model_management_should_render_optional_pricing_fields() {
+        let repository = crate::ai_config::ConfigurationRepository::in_memory();
+        let account = repository
+            .create_account(
+                "Account",
+                genai::adapter::AdapterKind::OpenAIResp,
+                "https://example.com/",
+            )
+            .unwrap();
+        repository
+            .create_model_for_account_with_settings(
+                &account,
+                crate::ai_config::ModelSettingsInput {
+                    name: "Priced",
+                    model_id: "test-model",
+                    token_budget: TokenBudget {
+                        context_window_tokens: crate::ai_config::DEFAULT_CONTEXT_WINDOW_TOKENS,
+                        max_output_tokens: crate::ai_config::DEFAULT_MAX_OUTPUT_TOKENS,
+                    },
+                    reasoning_mode: ReasoningMode::Default,
+                    pricing: ModelPricing {
+                        input_per_million: Some(3.0),
+                        cached_input_per_million: Some(0.3),
+                        output_per_million: Some(15.0),
+                    },
+                },
+            )
+            .unwrap();
+        let rendered = render_management(
+            repository
+                .management_snapshot(crate::ai_config::ManagementKind::Models)
+                .unwrap(),
+            &[],
+            None,
+            false,
+            false,
+            "€",
+        )
+        .unwrap();
+        let document = scraper::Html::parse_fragment(&rendered);
+        let row = document
+            .select(&scraper::Selector::parse("[data-draft-row][data-id]").unwrap())
+            .next()
+            .unwrap();
+        assert_eq!(
+            row.select(&scraper::Selector::parse("[data-currency-symbol]").unwrap())
+                .map(|element| element.text().collect::<String>())
+                .collect::<Vec<_>>(),
+            vec!["€", "€", "€"]
+        );
+        assert!(row
+            .select(&scraper::Selector::parse("[data-draft-form] .model-pricing > p").unwrap())
+            .next()
+            .is_none());
+        let help_button = row
+            .select(
+                &scraper::Selector::parse(
+                    ".model-pricing legend .model-help-button[popovertarget]",
+                )
+                .unwrap(),
+            )
+            .next()
+            .unwrap();
+        let help_id = help_button.value().attr("popovertarget").unwrap();
+        let help = document
+            .select(&scraper::Selector::parse(&format!("[id=\"{help_id}\"]")).unwrap())
+            .next()
+            .unwrap();
+        assert!(help
+            .text()
+            .collect::<String>()
+            .contains("currency selected in Settings"));
+        for (name, value) in [
+            ("input_per_million", "3"),
+            ("cached_input_per_million", "0.3"),
+            ("output_per_million", "15"),
+        ] {
+            let input = row
+                .select(&scraper::Selector::parse(&format!("[name={name}]")).unwrap())
+                .next()
+                .unwrap();
+            assert_eq!(input.value().attr("type"), Some("number"));
+            assert_eq!(input.value().attr("min"), Some("0"));
+            assert_eq!(input.value().attr("value"), Some(value));
+            assert_eq!(input.value().attr("required"), None);
+        }
+    }
+
+    #[test]
     fn should_not_offer_an_api_key_field_in_model_management() {
         let rendered = model_management(&[item("id", "My config", false)]);
         assert!(!rendered.contains("name=\"api_key\""));
@@ -1751,7 +2111,7 @@ mod test {
             let help = document.select(&target).next().unwrap();
             assert!(help.value().attr("popover").is_some());
         }
-        assert_eq!(targets.len(), 4);
+        assert_eq!(targets.len(), 5);
         let inputs_selector =
             scraper::Selector::parse("[name=context_window_tokens], [name=max_output_tokens]")
                 .unwrap();

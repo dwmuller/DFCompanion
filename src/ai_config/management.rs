@@ -50,6 +50,12 @@ pub(crate) struct ModelDraft {
     pub context_window_tokens: u32,
     pub max_output_tokens: u32,
     pub reasoning_mode: ReasoningMode,
+    #[serde(default)]
+    pub input_per_million: Option<f64>,
+    #[serde(default)]
+    pub cached_input_per_million: Option<f64>,
+    #[serde(default)]
+    pub output_per_million: Option<f64>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -184,6 +190,9 @@ impl ConfigurationRepository {
                         context_window_tokens: m.context_window_tokens,
                         max_output_tokens: m.max_output_tokens,
                         reasoning_mode: m.reasoning_mode,
+                        input_per_million: m.pricing.input_per_million,
+                        cached_input_per_million: m.pricing.cached_input_per_million,
+                        output_per_million: m.pricing.output_per_million,
                     })
                     .collect(),
             ),
@@ -283,6 +292,12 @@ impl ConfigurationRepository {
                             "An existing profile's provider account cannot be changed.".to_owned()
                         );
                     }
+                    let pricing = ModelPricing {
+                        input_per_million: row.input_per_million,
+                        cached_input_per_million: row.cached_input_per_million,
+                        output_per_million: row.output_per_million,
+                    };
+                    pricing.validate()?;
                     next.configurations.push(ModelProfile {
                         id: if row.id.is_empty() {
                             new_configuration_id()?
@@ -295,6 +310,7 @@ impl ConfigurationRepository {
                         context_window_tokens: row.context_window_tokens,
                         max_output_tokens: row.max_output_tokens,
                         reasoning_mode: row.reasoning_mode,
+                        pricing,
                     });
                 }
                 if next

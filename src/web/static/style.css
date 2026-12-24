@@ -742,6 +742,20 @@ body:has(#show-automatic:not(:checked)) #notifications [data-kind="automatic"] {
   margin-right: 0.4rem;
 }
 
+.navigation-currency-row {
+  padding: 0.25rem 0.4rem;
+}
+
+.navigation-currency-row label {
+  flex: 1;
+  min-width: 0;
+}
+
+.navigation-currency-row select {
+  flex: none;
+  max-width: 9rem;
+}
+
 .navigation-preference-row .model-help-button {
   min-height: 1.5rem;
   min-width: 1.5rem;
@@ -1153,8 +1167,77 @@ textarea {
   gap: 0 0.75rem;
 }
 
-#lifecycle-state {
+.chat-heading-status {
+  align-items: flex-end;
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.estimated-cost {
+  align-items: center;
+  color: var(--df-text-muted);
+  display: inline-flex;
+  font-size: 0.8rem;
+  gap: 0.25rem;
+  line-height: 1.2;
   margin-left: auto;
+  min-width: 0;
+}
+
+.estimated-cost-values {
+  align-items: baseline;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 0.25rem;
+  min-width: 0;
+}
+
+.estimated-cost-line {
+  align-items: baseline;
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0 0.25rem;
+}
+
+.estimated-cost-label {
+  font-weight: 600;
+}
+
+.estimated-cost-value {
+  color: var(--df-text);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.estimated-cost-incomplete {
+  color: var(--df-warn);
+  font-weight: 600;
+}
+
+.estimated-cost .model-help-button {
+  anchor-name: --model-help;
+  background: var(--df-surface);
+  border: 1px solid var(--df-border);
+  border-radius: 0.3rem;
+  color: var(--df-text);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 700;
+  height: 1.25rem;
+  margin: 0;
+  padding: 0;
+  width: 1.25rem;
+}
+
+.estimated-cost-help-line {
+  display: block;
+}
+
+.estimated-cost-help-line + .estimated-cost-help-line {
+  margin-top: 0.35rem;
 }
 
 .lifecycle-indicator {
@@ -1201,9 +1284,17 @@ textarea {
 }
 
 @media (max-width: 40rem) {
+  .chat-heading-status {
+    align-items: flex-start;
+  }
+
   #lifecycle-state {
     margin-left: 0;
     width: 100%;
+  }
+
+  .estimated-cost {
+    margin-left: 0;
   }
 
   .chat-controls {
@@ -1350,6 +1441,81 @@ details[open] > summary.row-disclosure::before {
 
 .model-field {
   min-width: 0;
+}
+
+.model-pricing {
+  border: 1px solid var(--df-border);
+  border-radius: var(--df-radius-panel);
+  margin: 1rem 0 0;
+  min-width: 0;
+  padding: 0.5rem 0.75rem 0.75rem;
+}
+
+.model-pricing legend {
+  font-weight: 600;
+  padding: 0 0.25rem;
+}
+
+.model-pricing-heading {
+  align-items: center;
+  display: inline-flex;
+  gap: 0.35rem;
+}
+
+.model-pricing .model-help-button {
+  anchor-name: --model-help;
+  background: var(--df-surface);
+  border: 1px solid var(--df-border);
+  border-radius: 0.3rem;
+  color: var(--df-text);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 700;
+  height: 1.4rem;
+  margin: 0;
+  padding: 0;
+  width: 1.4rem;
+}
+
+.token-price-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  width: 100%;
+}
+
+.token-price-grid .model-field > label {
+  font-size: 0.875rem;
+  line-height: 1.25;
+}
+
+.token-price-input {
+  align-items: center;
+  display: inline-flex;
+  gap: 0.2rem;
+  margin-top: 0.2rem;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.token-price-currency {
+  color: var(--df-text-muted);
+  flex: none;
+  font-size: 0.85rem;
+}
+
+.token-price-input input {
+  appearance: textfield;
+  -moz-appearance: textfield;
+  box-sizing: border-box;
+  font-size: 0.85rem;
+  padding: 0.2rem 0.3rem;
+  width: 5rem;
+}
+
+.token-price-input input::-webkit-inner-spin-button,
+.token-price-input input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 
 .model-form > .model-field {

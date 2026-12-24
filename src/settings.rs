@@ -2,6 +2,32 @@ use std::{collections::BTreeMap, fs, path::PathBuf, sync::Mutex};
 
 use serde::{Deserialize, Serialize};
 
+pub(crate) const DEFAULT_CURRENCY_SYMBOL: &str = "$";
+const MAX_CURRENCY_SYMBOL_BYTES: usize = 8;
+
+/// Common currency symbols offered in the global currency dropdown.
+pub(crate) const CURRENCY_SYMBOL_CHOICES: &[(&str, &str)] = &[
+    ("$", "US dollar ($)"),
+    ("€", "Euro (€)"),
+    ("£", "British pound (£)"),
+    ("¥", "Japanese yen (¥)"),
+    ("₹", "Indian rupee (₹)"),
+    ("₩", "South Korean won (₩)"),
+    ("₽", "Russian ruble (₽)"),
+    ("R$", "Brazilian real (R$)"),
+    ("A$", "Australian dollar (A$)"),
+    ("C$", "Canadian dollar (C$)"),
+    ("HK$", "Hong Kong dollar (HK$)"),
+    ("CHF", "Swiss franc (CHF)"),
+    ("kr", "Nordic krone (kr)"),
+    ("zł", "Polish złoty (zł)"),
+    ("₺", "Turkish lira (₺)"),
+];
+
+fn default_currency_symbol() -> String {
+    DEFAULT_CURRENCY_SYMBOL.to_owned()
+}
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Theme {
@@ -25,6 +51,8 @@ struct Settings {
     chat_autofocus: bool,
     #[serde(default)]
     theme: Theme,
+    #[serde(default = "default_currency_symbol")]
+    currency_symbol: String,
     #[serde(flatten)]
     other: BTreeMap<String, serde_json::Value>,
 }
@@ -38,6 +66,7 @@ impl Default for Settings {
         Self {
             chat_autofocus: true,
             theme: Theme::Light,
+            currency_symbol: default_currency_symbol(),
             other: BTreeMap::new(),
         }
     }
@@ -107,6 +136,18 @@ impl SettingsRepository {
         self.update(|settings| settings.theme = theme)
     }
 
+    pub(crate) fn currency_symbol(&self) -> Result<String, String> {
+        self.settings
+            .lock()
+            .map(|settings| settings.currency_symbol.clone())
+            .map_err(|_| "Settings are unavailable.".to_owned())
+    }
+
+    pub(crate) fn set_currency_symbol(&self, symbol: &str) -> Result<(), String> {
+        let symbol = normalize_currency_symbol(symbol)?;
+        self.update(|settings| settings.currency_symbol = symbol)
+    }
+
     fn update(&self, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
         if self.read_only {
             return Err("Settings cannot be changed in read-only mode.".to_owned());
@@ -136,6 +177,22 @@ impl SettingsRepository {
     }
 }
 
+fn normalize_currency_symbol(symbol: &str) -> Result<String, String> {
+    let trimmed = symbol.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_CURRENCY_SYMBOL_BYTES {
+        return Err(format!(
+            "Currency symbol must contain between 1 and {MAX_CURRENCY_SYMBOL_BYTES} bytes."
+        ));
+    }
+    if trimmed
+        .chars()
+        .any(|ch| ch.is_whitespace() || ch.is_control())
+    {
+        return Err("Currency symbol cannot contain whitespace or control characters.".to_owned());
+    }
+    Ok(trimmed.to_owned())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,11 +207,14 @@ mod tests {
         let settings = SettingsRepository::load(path.clone()).unwrap();
         assert!(settings.chat_autofocus().unwrap());
         assert_eq!(settings.theme().unwrap(), Theme::Light);
+        assert_eq!(settings.currency_symbol().unwrap(), "$");
         settings.set_chat_autofocus(false).unwrap();
         settings.set_theme(Theme::Dark).unwrap();
+        settings.set_currency_symbol("€").unwrap();
         let reloaded = SettingsRepository::load(path.clone()).unwrap();
         assert!(!reloaded.chat_autofocus().unwrap());
         assert_eq!(reloaded.theme().unwrap(), Theme::Dark);
+        assert_eq!(reloaded.currency_symbol().unwrap(), "€");
         reloaded.set_theme(Theme::Light).unwrap();
         assert_eq!(
             SettingsRepository::load(path.clone())
@@ -165,7 +225,31 @@ mod tests {
         );
         let saved: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(saved["other_setting"]["value"], 42);
+        assert_eq!(saved["currency_symbol"], "€");
         fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn should_default_currency_symbol_to_dollar_for_existing_settings_files() {
+        let path = std::env::temp_dir().join(format!(
+            "dfcompanion-settings-no-currency-{}.json",
+            rand::random::<u64>()
+        ));
+        fs::write(&path, r#"{"theme":"dark"}"#).unwrap();
+
+        let settings = SettingsRepository::load(path.clone()).unwrap();
+
+        assert_eq!(settings.currency_symbol().unwrap(), DEFAULT_CURRENCY_SYMBOL);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn should_reject_empty_or_whitespace_currency_symbols() {
+        let settings = SettingsRepository::in_memory();
+        assert!(settings.set_currency_symbol("").is_err());
+        assert!(settings.set_currency_symbol("   ").is_err());
+        assert!(settings.set_currency_symbol("US $").is_err());
+        assert_eq!(settings.currency_symbol().unwrap(), "$");
     }
 
     #[test]
@@ -184,6 +268,8 @@ mod tests {
         assert!(settings.chat_autofocus().unwrap());
         assert!(settings.set_theme(Theme::Dark).is_err());
         assert_eq!(settings.theme().unwrap(), Theme::Light);
+        assert!(settings.set_currency_symbol("€").is_err());
+        assert_eq!(settings.currency_symbol().unwrap(), "$");
         fs::remove_file(path).unwrap();
     }
 
@@ -195,5 +281,7 @@ mod tests {
         assert!(settings.chat_autofocus().unwrap());
         assert!(settings.set_theme(Theme::Dark).is_err());
         assert_eq!(settings.theme().unwrap(), Theme::Light);
+        assert!(settings.set_currency_symbol("€").is_err());
+        assert_eq!(settings.currency_symbol().unwrap(), "$");
     }
 }

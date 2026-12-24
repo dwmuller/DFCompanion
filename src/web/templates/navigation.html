@@ -19,6 +19,19 @@
           </fieldset>
           <span id="theme-setting-status" class="navigation-preference-status" role="status" aria-live="polite"></span>
         </form>
+        <form id="currency-form" class="navigation-preference-form" data-saved-value="{{ currency.symbol }}" data-preference-kind="currency"
+          method="post" action="/settings/currency-symbol" hx-post="/settings/currency-symbol" hx-trigger="change"
+          hx-target="#currency-setting-status" hx-swap="innerHTML" hx-sync="this:drop" hx-disable="find select">
+          <div class="navigation-preference-row navigation-currency-row">
+            <label for="currency-symbol">Currency symbol</label>
+            <select id="currency-symbol" name="currency_symbol">
+              {% for option in currency.options %}
+              <option value="{{ option.value }}"{% if option.selected %} selected{% endif %}>{{ option.label }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <span id="currency-setting-status" class="navigation-preference-status" role="status" aria-live="polite"></span>
+        </form>
         {% if chat_navigation %}
         <form id="chat-focus-form" class="navigation-preference-form" data-saved-value="{{ chat_autofocus }}"
           method="post" action="/settings/chat-focus" hx-post="/settings/chat-focus" hx-trigger="change"

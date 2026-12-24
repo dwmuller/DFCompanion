@@ -282,6 +282,7 @@ async fn should_correlate_concurrent_operations_and_record_failed_attempts_witho
         context_window_tokens: 32768,
         max_output_tokens: 8192,
         reasoning_mode: crate::ai_config::ReasoningMode::Low,
+        pricing: crate::ai_config::ModelPricing::default(),
     };
     async {
         let (failed, succeeded) = tokio::join!(
@@ -339,6 +340,7 @@ fn should_record_known_session_cancellation_causes_without_input_payloads() {
         context_window_tokens: crate::ai_config::DEFAULT_CONTEXT_WINDOW_TOKENS,
         max_output_tokens: crate::ai_config::DEFAULT_MAX_OUTPUT_TOKENS,
         reasoning_mode: crate::ai_config::ReasoningMode::Default,
+        pricing: crate::ai_config::ModelPricing::default(),
     };
     let context = Context {
         configuration: Ok(Some(configuration)),

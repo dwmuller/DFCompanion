@@ -252,8 +252,25 @@ content/schema estimates and subsequent usage-plus-tool estimates, alongside
 observational normalized-request-JSON estimates. JSON serialization escaping must
 not become a new rejection threshold. Provider-reported usage remains
 authoritative when available. Missing
-or invalid negative usage is unavailable, not fabricated as zero. There are no
-pricing-based cost estimates yet.
+or invalid negative usage is unavailable, not fabricated as zero.
+
+`ai_cost` owns estimated monetary cost accounting separate from telemetry. Model
+profiles optionally store manually entered input, cached-input, and output
+prices per million tokens in one user-chosen currency; no prices are fetched or
+converted. A global `currency_symbol` setting (default `$`, chosen from common
+symbols in the Settings menu) prefixes price fields and displayed estimates.
+genai normalizes `prompt_tokens` to include cached input tokens, so cached reads
+are subtracted before applying the ordinary input rate; Anthropic cache-creation
+tokens are priced at the input rate (no cache-write rate is modeled). A turn
+accumulates every provider request's cost, including tool rounds,
+output-recovery/transient retries, failed or cancelled attempts, and compaction,
+using the profile that started each operation. Missing provider usage falls back
+to the application's existing token estimates and is marked incomplete; a
+missing rate for a used token category leaves that request unpriced rather than
+zero. `CostLedger` holds a process-global cumulative total and last completed
+turn cost in memory only. The app publishes snapshots over SSE; the total resets
+on restart and survives fortress, model, and browser changes. No enforcement,
+persistence, or provider billing integration exists.
 
 Prompt construction and budgeting own the private `ai::PromptTokenEstimates`
 record and tool-schema estimator. Prepared prompts retain the component breakdown
@@ -417,8 +434,9 @@ Snapshot byte, provider context/output, notes and tool-output page limits remain
 unchanged. Both builds accept the development policy's snapshot message count so
 switching build modes does not invalidate saved conversations.
 
-Dynamic model selection, pricing, deliberate replay captures and quality
-evaluation remain future work.
+Dynamic model selection, deliberate replay captures and quality evaluation
+remain future work. Pricing is manual and estimate-only; spending limits and
+automatic cost-based pausing are not implemented.
 
 The conversation window retains the same maximum of 500 notifications as the
 service history, including unfiltered notifications. Browser-local filters hide

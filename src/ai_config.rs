@@ -113,12 +113,51 @@ impl ReasoningMode {
     }
 }
 
+/// Optional manually entered prices, in one user-chosen currency per million
+/// tokens. A missing value means that category's cost is unknown.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ModelPricing {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub input_per_million: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cached_input_per_million: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_per_million: Option<f64>,
+}
+
+impl ModelPricing {
+    pub fn validate(&self) -> Result<(), String> {
+        for (label, value) in [
+            ("Input token", self.input_per_million),
+            ("Cached input token", self.cached_input_per_million),
+            ("Output token", self.output_per_million),
+        ] {
+            if let Some(value) = value {
+                if !value.is_finite() || value < 0.0 {
+                    return Err(format!(
+                        "{label} price per million tokens must be a nonnegative number."
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.input_per_million.is_none()
+            && self.cached_input_per_million.is_none()
+            && self.output_per_million.is_none()
+    }
+}
+
 /// In-memory model settings submitted by the profile UI; not persisted directly.
 pub struct ModelSettingsInput<'a> {
     pub name: &'a str,
     pub model_id: &'a str,
     pub token_budget: TokenBudget,
     pub reasoning_mode: ReasoningMode,
+    pub pricing: ModelPricing,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -192,6 +231,8 @@ pub struct AiConfiguration {
     pub max_output_tokens: u32,
     #[serde(default)]
     pub reasoning_mode: ReasoningMode,
+    #[serde(default)]
+    pub pricing: ModelPricing,
 }
 
 /// Persisted model-independent behavior instructions, selectable globally or by fortress.
@@ -321,6 +362,8 @@ struct ModelProfile {
     context_window_tokens: u32,
     max_output_tokens: u32,
     reasoning_mode: ReasoningMode,
+    #[serde(default, skip_serializing_if = "ModelPricing::is_empty")]
+    pricing: ModelPricing,
 }
 
 /// Legacy profile fields accepted only during conversion; old system text moves into a Persona.
@@ -339,6 +382,8 @@ struct StoredModelProfile {
     max_output_tokens: u32,
     #[serde(default)]
     reasoning_mode: ReasoningMode,
+    #[serde(default)]
+    pricing: ModelPricing,
 }
 
 /// Legacy account/profile representation accepted only during conversion.
@@ -383,6 +428,7 @@ impl StoredConfigurationFile {
                     context_window_tokens: profile.context_window_tokens,
                     max_output_tokens: profile.max_output_tokens,
                     reasoning_mode: profile.reasoning_mode,
+                    pricing: profile.pricing,
                 }
             })
             .collect();
@@ -430,6 +476,7 @@ impl From<LegacyConfigurationFile> for ConfigurationFile {
                 context_window_tokens: configuration.context_window_tokens,
                 max_output_tokens: configuration.max_output_tokens,
                 reasoning_mode: configuration.reasoning_mode,
+                pricing: configuration.pricing,
             });
             personas.push(Persona {
                 id: persona_id,
@@ -464,6 +511,7 @@ impl ConfigurationFile {
             context_window_tokens: profile.context_window_tokens,
             max_output_tokens: profile.max_output_tokens,
             reasoning_mode: profile.reasoning_mode,
+            pricing: profile.pricing,
         })
     }
 
@@ -854,6 +902,7 @@ impl ConfigurationRepository {
             &account.url,
             input.token_budget,
         )?;
+        input.pricing.validate()?;
         ensure_unique_name(&current.configurations, input.name, None)?;
         let profile = ModelProfile {
             id: new_configuration_id()?,
@@ -863,6 +912,7 @@ impl ConfigurationRepository {
             context_window_tokens: input.token_budget.context_window_tokens,
             max_output_tokens: input.token_budget.max_output_tokens,
             reasoning_mode: input.reasoning_mode,
+            pricing: input.pricing,
         };
         let mut next = current.clone();
         next.configurations.push(profile.clone());
@@ -958,6 +1008,7 @@ impl ConfigurationRepository {
             &existing.url,
             input.token_budget,
         )?;
+        input.pricing.validate()?;
         ensure_unique_name(&current.configurations, input.name, Some(id))?;
         let mut next = current.clone();
         let profile = next
@@ -970,6 +1021,7 @@ impl ConfigurationRepository {
         profile.context_window_tokens = input.token_budget.context_window_tokens;
         profile.max_output_tokens = input.token_budget.max_output_tokens;
         profile.reasoning_mode = input.reasoning_mode;
+        profile.pricing = input.pricing;
         let profile = profile.clone();
         let resolved = next.resolved(&profile)?;
         self.persist(&next)?;
@@ -1280,6 +1332,7 @@ fn validate_file(file: &ConfigurationFile) -> Result<(), String> {
             &configuration.url,
             configuration.token_budget(),
         )?;
+        configuration.pricing.validate()?;
         if !names.insert(configuration.name.to_lowercase()) {
             return Err(format!(
                 "A model profile named \"{}\" already exists.",

@@ -10,6 +10,7 @@ use tracing::debug;
 mod worker;
 
 use crate::ai::PersistedChatState;
+use crate::ai_cost::{CostLedger, CostSnapshot, TurnCost};
 use crate::chat_session::{ChatEffect, ChatSession, Context};
 use crate::game_state::{
     CheckinSettings, GameState, LifecycleSnapshot, LifecycleState, LifecycleStatus,
@@ -273,6 +274,9 @@ pub struct CompanionApp {
     signal_cursor: Mutex<Option<SignalCursor>>,
     game_state: GameState,
     chat_state: watch::Sender<ChatState>,
+    /// Cumulative estimated AI cost for this process; never persisted.
+    cost_ledger: Mutex<CostLedger>,
+    cost_changed: watch::Sender<CostSnapshot>,
     rollback_floor: watch::Sender<Option<NotificationId>>,
     knowledge_problem: Mutex<Option<String>>,
     knowledge_changed: watch::Sender<()>,
@@ -352,6 +356,8 @@ impl CompanionApp {
             signal_cursor: Mutex::new(None),
             game_state,
             chat_state: watch::channel(ChatState::Idle).0,
+            cost_ledger: Mutex::new(CostLedger::default()),
+            cost_changed: watch::channel(CostSnapshot::default()).0,
             rollback_floor: watch::channel(None).0,
             knowledge_problem: Mutex::new(None),
             knowledge_changed: watch::channel(()).0,
@@ -551,6 +557,27 @@ impl CompanionApp {
 
     pub(crate) fn subscribe_chat_state(&self) -> watch::Receiver<ChatState> {
         self.chat_state.subscribe()
+    }
+
+    pub(crate) fn cost_snapshot(&self) -> CostSnapshot {
+        self.cost_ledger.lock().unwrap().snapshot()
+    }
+
+    pub(crate) fn subscribe_cost(&self) -> watch::Receiver<CostSnapshot> {
+        self.cost_changed.subscribe()
+    }
+
+    /// Adds a finalized turn or compaction's cost to the process-global total.
+    fn record_cost(&self, cost: TurnCost, is_turn: bool) {
+        let snapshot = {
+            let mut ledger = self.cost_ledger.lock().unwrap();
+            if is_turn {
+                ledger.record_turn(cost)
+            } else {
+                ledger.record_compaction(cost)
+            }
+        };
+        self.cost_changed.send_replace(snapshot);
     }
 
     pub fn set_paused(self: &Arc<Self>, paused: bool) {
@@ -1090,9 +1117,9 @@ impl CompanionApp {
                             serde_json::json!({"turn_id": turn_id, "turn_source": prompt.kind.telemetry_source(),
                                 "input_notification_ids": input_ids, "notification_epoch": notification_epoch, "session_id": session_id}),
                         );
-                        let mut result = this
+                        let (mut result, cost) = this
                             .ai
-                            .run_turn_with_notes(
+                            .run_turn_with_notes_accounted(
                                 &configuration,
                                 &history,
                                 &prompt,
@@ -1120,6 +1147,7 @@ impl CompanionApp {
                                 ai::TurnError::Failed(message.clone())
                             }
                         });
+                        this.record_cost(cost, true);
                         this.dispatch(|session, context| session.turn_finished(context, turn_id, result));
                         outcome
                     }))
@@ -1146,9 +1174,14 @@ impl CompanionApp {
                                     "compaction_dispatched",
                                     serde_json::json!({"compaction_id": compaction_id, "session_id": session_id}),
                                 );
-                                let result = this
+                                let (result, cost) = this
                                     .ai
-                                    .compact_history(&configuration, &history, &cancel, &notes)
+                                    .compact_history_accounted(
+                                        &configuration,
+                                        &history,
+                                        &cancel,
+                                        &notes,
+                                    )
                                     .await;
                                 let outcome =
                                     result.as_ref().map(|_| ()).map_err(|error| match error {
@@ -1157,6 +1190,7 @@ impl CompanionApp {
                                             ai::TurnError::Failed(message.clone())
                                         }
                                     });
+                                this.record_cost(cost, false);
                                 this.dispatch(|session, context| {
                                     session.compaction_finished(context, compaction_id, result)
                                 });

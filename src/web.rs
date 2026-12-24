@@ -50,6 +50,11 @@ struct ThemeForm {
 }
 
 #[derive(Deserialize)]
+struct CurrencyForm {
+    currency_symbol: String,
+}
+
+#[derive(Deserialize)]
 struct RollbackForm {
     /// The current contents of the chat editor, from `hx-include`.
     message: String,
@@ -157,6 +162,7 @@ pub fn router(app: Arc<CompanionApp>, port: u16) -> Router {
         .route("/chat", post(chat))
         .route("/settings/chat-focus", post(save_chat_focus))
         .route("/settings/theme", post(save_theme))
+        .route("/settings/currency-symbol", post(save_currency_symbol))
         .route("/chat/resume", post(resume_chat))
         .route("/api/companion-pause", put(set_companion_pause))
         .route(
@@ -228,26 +234,37 @@ async fn index(State(app): State<Arc<CompanionApp>>) -> Response {
         app.ai.configurations.list_personas(),
         app.settings.chat_autofocus(),
         app.settings.theme(),
+        app.settings.currency_symbol(),
     ) {
-        (Ok((items, active_id)), Ok((personas, global_id)), Ok(chat_autofocus), Ok(theme)) => {
-            fragment_response(
-                StatusCode::OK,
-                templates::render_index(
-                    &items,
-                    active_id.as_deref(),
-                    app.chat_state(),
-                    &app.lifecycle(),
-                    &personas,
-                    global_id.as_deref(),
-                    (chat_autofocus, theme),
+        (
+            Ok((items, active_id)),
+            Ok((personas, global_id)),
+            Ok(chat_autofocus),
+            Ok(theme),
+            Ok(currency_symbol),
+        ) => fragment_response(
+            StatusCode::OK,
+            templates::render_index(
+                &items,
+                active_id.as_deref(),
+                app.chat_state(),
+                &app.lifecycle(),
+                &personas,
+                global_id.as_deref(),
+                (
+                    chat_autofocus,
+                    theme,
+                    &app.cost_snapshot(),
+                    &currency_symbol,
                 ),
-                "page",
-            )
-        }
-        (Err(err), _, _, _) => render_error_response("index", err),
-        (_, Err(err), _, _) | (_, _, Err(err), _) | (_, _, _, Err(err)) => {
-            render_error_response("index", RenderError::new(&err))
-        }
+            ),
+            "page",
+        ),
+        (Err(err), _, _, _, _) => render_error_response("index", err),
+        (_, Err(err), _, _, _)
+        | (_, _, Err(err), _, _)
+        | (_, _, _, Err(err), _)
+        | (_, _, _, _, Err(err)) => render_error_response("index", RenderError::new(&err)),
     }
 }
 
@@ -298,6 +315,48 @@ async fn save_theme(
                 (StatusCode::FORBIDDEN, "The theme cannot be changed in read-only mode.").into_response()
             } else {
                 (StatusCode::INTERNAL_SERVER_ERROR, "Could not save the theme. Your previous theme is still active.").into_response()
+            }
+        }
+    }
+}
+
+async fn save_currency_symbol(
+    State(app): State<Arc<CompanionApp>>,
+    headers: HeaderMap,
+    Form(form): Form<CurrencyForm>,
+) -> Response {
+    if let Err(status) = validate_local_origin(&headers) {
+        return (status, "Request origin not allowed.").into_response();
+    }
+    match app.settings.set_currency_symbol(&form.currency_symbol) {
+        Ok(()) if !is_htmx_request(&headers) => Redirect::to("/").into_response(),
+        Ok(()) => {
+            let symbol = app
+                .settings
+                .currency_symbol()
+                .unwrap_or_else(|_| crate::settings::DEFAULT_CURRENCY_SYMBOL.to_owned());
+            let mut html =
+                "<span>Saved. Other open pages use this currency after refresh.</span>".to_owned();
+            if let Ok(cost) = templates::render_estimated_cost_update(&app.cost_snapshot(), &symbol)
+            {
+                html.push_str(&cost);
+            }
+            Html(html).into_response()
+        }
+        Err(error) => {
+            eprintln!("Could not save currency symbol: {error}");
+            if app.is_read_only() {
+                (
+                    StatusCode::FORBIDDEN,
+                    "The currency symbol cannot be changed in read-only mode.",
+                )
+                    .into_response()
+            } else {
+                (
+                    StatusCode::BAD_REQUEST,
+                    "Could not save the currency symbol. Choose one of the listed symbols.",
+                )
+                    .into_response()
             }
         }
     }
@@ -514,10 +573,15 @@ async fn knowledge_page(State(app): State<Arc<CompanionApp>>) -> Response {
             .theme()
             .map_err(|error| RenderError::new(&error))
             .and_then(|theme| {
+                let currency_symbol = app
+                    .settings
+                    .currency_symbol()
+                    .map_err(|error| RenderError::new(&error))?;
                 templates::render_knowledge_page(
                     &articles,
                     app.ai.knowledge.live_loading_enabled(),
                     theme,
+                    &currency_symbol,
                 )
             }),
         "knowledge page",
@@ -1038,6 +1102,7 @@ async fn ui_events(
         chat_state_stream(app.clone()).boxed(),
         lifecycle_state_stream(app.clone()).boxed(),
         checkin_state_stream(app.clone()).boxed(),
+        cost_stream(app.clone()).boxed(),
         rollback_floor_stream(app).boxed(),
     ];
     Sse::new(futures_util::stream::select_all(streams)).keep_alive(KeepAlive::default())
@@ -1285,6 +1350,34 @@ fn chat_state_stream(
                 }
             };
             Some((Ok(Event::default().data(html)), (receiver, false)))
+        },
+    )
+}
+
+/// Streams the process-global estimated AI cost summary and subsequent updates.
+fn cost_stream(
+    app: Arc<CompanionApp>,
+) -> impl tokio_stream::Stream<Item = Result<Event, Infallible>> {
+    let receiver = app.subscribe_cost();
+    futures_util::stream::unfold(
+        (app, receiver, true),
+        |(app, mut receiver, initial)| async move {
+            if !initial && receiver.changed().await.is_err() {
+                return None;
+            }
+            let snapshot = *receiver.borrow_and_update();
+            let currency_symbol = app
+                .settings
+                .currency_symbol()
+                .unwrap_or_else(|_| crate::settings::DEFAULT_CURRENCY_SYMBOL.to_owned());
+            let html = match templates::render_estimated_cost_update(&snapshot, &currency_symbol) {
+                Ok(html) => html,
+                Err(error) => {
+                    eprintln!("Could not render estimated AI cost: {error}");
+                    "<div id=\"estimated-cost\" hx-swap-oob=\"innerHTML\">Estimated AI cost is unavailable. Refresh the page.</div>".to_owned()
+                }
+            };
+            Some((Ok(Event::default().data(html)), (app, receiver, false)))
         },
     )
 }

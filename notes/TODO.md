@@ -49,6 +49,13 @@ prepare underlying infrastructure.
 
 Items that are primarily about the mechanics of AI interactions.
 
+- Consider optional budget limits or spending alerts built on the estimated
+  per-turn AI cost accounting. Phase 1 deliberately records estimates only and
+  does not persist or enforce totals.
+- In each prompt, include these very brief indicators:
+  - Game ticks since last prompt. (Determine last-prompt time from loaded saves if possible.)
+  - New unprocessed urgent announcements: yes or no
+  - New unprocessed mundane announcements: yes or no
 - Review live Companion telemetry distributions and quality before tightening
   development limits. Use the [analysis workflow](../tools/analyze-telemetry.ps1)
   for estimator error, per-tool contribution, compaction savings/cache effects

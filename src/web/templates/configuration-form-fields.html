@@ -92,3 +92,62 @@
     {% endfor %}
   </select>
 </div>
+
+<fieldset class="model-pricing">
+  <legend>
+    <span class="model-pricing-heading">
+      Estimated cost pricing (optional)
+      <span class="model-help">
+        <button class="model-help-button" type="button" popovertarget="{{ values.id }}-pricing-help" aria-label="Help: estimated cost pricing">?</button>
+        <span class="model-help-popover" id="{{ values.id }}-pricing-help" popover role="region" aria-label="Estimated cost pricing help" tabindex="-1" autofocus>Prices are per million tokens in the currency selected in Settings. Leave a field blank if the price is unknown. DFCompanion uses these prices only for estimates; it does not fetch prices or enforce spending limits.</span>
+      </span>
+    </span>
+  </legend>
+  <div class="model-field-grid token-price-grid">
+    <div class="model-field">
+      <label for="{{ values.id }}-input-price">Input tokens price</label>
+      <span class="token-price-input">
+        <span class="token-price-currency" data-currency-symbol>{{ values.currency_symbol }}</span>
+        <input
+          id="{{ values.id }}-input-price"
+          name="input_per_million"
+          type="number"
+          min="0"
+          step="any"
+          inputmode="decimal"
+          value="{{ values.input_per_million }}"
+          aria-describedby="{{ values.id }}-pricing-help">
+      </span>
+    </div>
+    <div class="model-field">
+      <label for="{{ values.id }}-cached-input-price">Cached input tokens price</label>
+      <span class="token-price-input">
+        <span class="token-price-currency" data-currency-symbol>{{ values.currency_symbol }}</span>
+        <input
+          id="{{ values.id }}-cached-input-price"
+          name="cached_input_per_million"
+          type="number"
+          min="0"
+          step="any"
+          inputmode="decimal"
+          value="{{ values.cached_input_per_million }}"
+          aria-describedby="{{ values.id }}-pricing-help">
+      </span>
+    </div>
+    <div class="model-field">
+      <label for="{{ values.id }}-output-price">Output tokens price</label>
+      <span class="token-price-input">
+        <span class="token-price-currency" data-currency-symbol>{{ values.currency_symbol }}</span>
+        <input
+          id="{{ values.id }}-output-price"
+          name="output_per_million"
+          type="number"
+          min="0"
+          step="any"
+          inputmode="decimal"
+          value="{{ values.output_per_million }}"
+          aria-describedby="{{ values.id }}-pricing-help">
+      </span>
+    </div>
+  </div>
+</fieldset>

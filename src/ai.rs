@@ -14,6 +14,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     ai_config::{AiConfiguration, ConfigurationRepository},
+    ai_cost::{TurnCost, TurnCostAccumulator},
     diagnostics::write_ai_failure_dump,
     game_state::GameState,
     notes::{NoteWorkspace, Notes},
@@ -1468,19 +1469,51 @@ impl AiRuntime {
         allocator: Arc<std::sync::atomic::AtomicU64>,
         announcement_cursors: AnnouncementCursors,
     ) -> Result<TurnOutput, TurnError> {
-        let key = self
-            .configurations
-            .get_api_key_for_configuration(configuration)?;
-        self.run_turn_with_workspace(
+        self.run_turn_with_notes_accounted(
             configuration,
-            &key,
             history,
             prompt,
             cancel,
-            Some(NoteWorkspace::new(notes, allocator)),
+            notes,
+            allocator,
             announcement_cursors,
         )
         .await
+        .0
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn run_turn_with_notes_accounted(
+        &self,
+        configuration: &AiConfiguration,
+        history: &History,
+        prompt: &Prompt,
+        cancel: &CancellationToken,
+        notes: Notes,
+        allocator: Arc<std::sync::atomic::AtomicU64>,
+        announcement_cursors: AnnouncementCursors,
+    ) -> (Result<TurnOutput, TurnError>, TurnCost) {
+        let mut cost = TurnCostAccumulator::new(configuration.pricing);
+        let result = match self
+            .configurations
+            .get_api_key_for_configuration(configuration)
+        {
+            Ok(key) => {
+                self.run_turn_with_workspace_and_cost(
+                    configuration,
+                    &key,
+                    history,
+                    prompt,
+                    cancel,
+                    Some(NoteWorkspace::new(notes, allocator)),
+                    announcement_cursors,
+                    &mut cost,
+                )
+                .await
+            }
+            Err(error) => Err(error.into()),
+        };
+        (result, cost.finish())
     }
 
     /// Replaces the older part of `history` with a summary produced by the AI,
@@ -1496,6 +1529,51 @@ impl AiRuntime {
         cancel: &CancellationToken,
         notes: &Notes,
     ) -> Result<CompactionOutput, TurnError> {
+        self.compact_history_accounted(configuration, history, cancel, notes)
+            .await
+            .0
+    }
+
+    pub(crate) async fn compact_history_accounted(
+        &self,
+        configuration: &AiConfiguration,
+        history: &History,
+        cancel: &CancellationToken,
+        notes: &Notes,
+    ) -> (Result<CompactionOutput, TurnError>, TurnCost) {
+        let mut cost = TurnCostAccumulator::new(configuration.pricing);
+        let result = match self.compaction_parts(configuration, history, notes) {
+            None => Ok(CompactionOutput {
+                history: history.clone(),
+            }),
+            Some((older, recent)) => match self
+                .configurations
+                .get_api_key_for_configuration(configuration)
+            {
+                Ok(key) => {
+                    self.compact_history_with_key_and_cost(
+                        configuration,
+                        &key,
+                        history.summary(),
+                        older,
+                        recent,
+                        cancel,
+                        &mut cost,
+                    )
+                    .await
+                }
+                Err(error) => Err(error.into()),
+            },
+        };
+        (result, cost.finish())
+    }
+
+    fn compaction_parts<'a>(
+        &self,
+        configuration: &AiConfiguration,
+        history: &'a History,
+        notes: &Notes,
+    ) -> Option<(&'a [ChatMessage], &'a [ChatMessage])> {
         let (older, recent) = if let Some(parts) = split_for_compaction(history) {
             parts
         } else if history_exceeds_hard_limit_with_notes(history, configuration, notes)
@@ -1507,9 +1585,7 @@ impl AiRuntime {
                 history_messages = history.len(),
                 "History compaction skipped: nothing can be summarized"
             );
-            return Ok(CompactionOutput {
-                history: history.clone(),
-            });
+            return None;
         };
         tracing::debug!(
             older_messages = older.len(),
@@ -1517,20 +1593,10 @@ impl AiRuntime {
             previous_summary_bytes = history.summary().len(),
             "Prepared history compaction"
         );
-        let key = self
-            .configurations
-            .get_api_key_for_configuration(configuration)?;
-        self.compact_history_with_key(
-            configuration,
-            &key,
-            history.summary(),
-            older,
-            recent,
-            cancel,
-        )
-        .await
+        Some((older, recent))
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     async fn run_turn_with_workspace(
         &self,
@@ -1539,8 +1605,34 @@ impl AiRuntime {
         history: &History,
         prompt: &Prompt,
         cancel: &CancellationToken,
+        workspace: Option<NoteWorkspace>,
+        announcement_cursors: AnnouncementCursors,
+    ) -> Result<TurnOutput, TurnError> {
+        let mut cost = TurnCostAccumulator::new(configuration.pricing);
+        self.run_turn_with_workspace_and_cost(
+            configuration,
+            key,
+            history,
+            prompt,
+            cancel,
+            workspace,
+            announcement_cursors,
+            &mut cost,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn run_turn_with_workspace_and_cost(
+        &self,
+        configuration: &AiConfiguration,
+        key: &str,
+        history: &History,
+        prompt: &Prompt,
+        cancel: &CancellationToken,
         mut workspace: Option<NoteWorkspace>,
         mut announcement_cursors: AnnouncementCursors,
+        cost: &mut TurnCostAccumulator,
     ) -> Result<TurnOutput, TurnError> {
         let mut provider = requests::Requests::new(service_target(configuration, key), cancel)?;
         emit(
@@ -1603,7 +1695,7 @@ impl AiRuntime {
                 );
             }
             let response = provider
-                .exec(&request, &options, &purpose, estimated_request_tokens)
+                .exec(&request, &options, &purpose, estimated_request_tokens, cost)
                 .await?;
             let prompt_tokens = response
                 .usage
@@ -1941,6 +2033,7 @@ impl AiRuntime {
         }
     }
 
+    #[cfg(test)]
     async fn compact_history_with_key(
         &self,
         configuration: &AiConfiguration,
@@ -1949,6 +2042,30 @@ impl AiRuntime {
         older: &[ChatMessage],
         recent: &[ChatMessage],
         cancel: &CancellationToken,
+    ) -> Result<CompactionOutput, TurnError> {
+        let mut cost = TurnCostAccumulator::new(configuration.pricing);
+        self.compact_history_with_key_and_cost(
+            configuration,
+            key,
+            summary,
+            older,
+            recent,
+            cancel,
+            &mut cost,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn compact_history_with_key_and_cost(
+        &self,
+        configuration: &AiConfiguration,
+        key: &str,
+        summary: &str,
+        older: &[ChatMessage],
+        recent: &[ChatMessage],
+        cancel: &CancellationToken,
+        cost: &mut TurnCostAccumulator,
     ) -> Result<CompactionOutput, TurnError> {
         let mut provider = requests::Requests::new(service_target(configuration, key), cancel)?;
         let request_text = compaction_request_text(summary, older);
@@ -2011,6 +2128,7 @@ impl AiRuntime {
                         "compaction"
                     },
                     estimated_input_tokens,
+                    cost,
                 )
                 .await?;
             if matches!(
