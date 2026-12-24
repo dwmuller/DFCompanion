@@ -416,7 +416,7 @@ async fn select_navigation_model(
         return navigation_models_response(&app, StatusCode::BAD_REQUEST, &error, false);
     }
     if id.is_some() {
-        let _ = app.orient();
+        orient_after_model_change(&app);
     }
     navigation_models_response(&app, StatusCode::OK, "", true)
 }
@@ -519,6 +519,14 @@ fn update_chat_after_global_settings(app: &CompanionApp) -> Result<String, Rende
     Ok(html)
 }
 
+/// Asks the worker to re-orient after a model change; a full queue is reported but does not
+/// undo or block the saved selection.
+fn orient_after_model_change(app: &CompanionApp) {
+    if let Err(error) = app.orient() {
+        tracing::warn!(%error, "Could not orient after changing the active model");
+    }
+}
+
 enum GlobalSettingsSaveError {
     Selections(String),
     Currency(String),
@@ -594,7 +602,7 @@ async fn save_global_settings(
         }
     }
     if model_selected {
-        let _ = app.orient();
+        orient_after_model_change(&app);
     }
     let include_chat_updates = headers
         .get("hx-current-url")
