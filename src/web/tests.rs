@@ -434,7 +434,8 @@ async fn should_save_all_global_settings_together_and_reject_unknown_choices() {
                 .attr("value"),
             Some("€")
         );
-        assert!(html.contains("Saved."));
+        assert!(!html.contains("Saved"));
+        assert!(!html.contains("global-settings-status"));
         assert!(html.contains("id=\"global-settings-form\""));
         assert_eq!(app.settings.currency_symbol().unwrap(), "€");
         assert_eq!(
@@ -2347,6 +2348,7 @@ async fn should_apply_a_whole_persona_list_and_return_updated_selectors() {
     )
     .unwrap();
     assert!(html.contains("data-saved=\"true\" data-close=\"false\""));
+    assert!(!html.contains("Saved"));
     assert!(html.contains("Edited second"));
     assert!(html.contains("hx-target=\"#persona-selector\""));
     assert!(html.contains("hx-target=\"#active-configuration\""));

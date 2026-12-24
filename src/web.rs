@@ -453,11 +453,7 @@ async fn help_tool_descriptions() -> Response {
     )
 }
 
-fn render_global_settings(
-    app: &CompanionApp,
-    saved: bool,
-    error: &str,
-) -> Result<String, RenderError> {
+fn render_global_settings(app: &CompanionApp, error: &str) -> Result<String, RenderError> {
     let (configurations, active_id) = configuration_items(&app.ai.configurations)?;
     let (personas, global_id) = app
         .ai
@@ -476,7 +472,6 @@ fn render_global_settings(
             .as_deref()
             .unwrap_or(crate::ai_config::DEFAULT_PERSONA_ID),
         &currency_symbol,
-        saved,
         error,
     )
 }
@@ -484,7 +479,7 @@ fn render_global_settings(
 async fn global_settings(State(app): State<Arc<CompanionApp>>) -> Response {
     fragment_response(
         StatusCode::OK,
-        render_global_settings(&app, false, ""),
+        render_global_settings(&app, ""),
         "global settings",
     )
 }
@@ -492,7 +487,7 @@ async fn global_settings(State(app): State<Arc<CompanionApp>>) -> Response {
 fn global_settings_error_response(app: &CompanionApp, status: StatusCode, error: &str) -> Response {
     fragment_response(
         status,
-        render_global_settings(app, false, error),
+        render_global_settings(app, error),
         "global settings",
     )
 }
@@ -606,7 +601,7 @@ async fn save_global_settings(
         .and_then(|value| value.to_str().ok())
         .and_then(|value| url::Url::parse(value).ok())
         .is_none_or(|url| url.path() == "/");
-    match render_global_settings(&app, true, "").and_then(|form_html| {
+    match render_global_settings(&app, "").and_then(|form_html| {
         if include_chat_updates {
             Ok(format!(
                 "{form_html}{}",

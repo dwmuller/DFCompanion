@@ -6,7 +6,7 @@
     {% if kind == "accounts" %}<p>Manage connections here. API keys are managed separately in Settings &gt; API keys. Deleting an account keeps its key for separate cleanup.</p>{% endif %}
   </header>
   <div id="management-error" role="alert" tabindex="-1"></div>
-  <p role="status">{% if saved %}Saved at {{ saved_at }}.{% endif %}</p>
+  <p role="status"></p>
   <div class="management-rows">
     {% if kind == "personas" %}
       {% for persona in personas %}

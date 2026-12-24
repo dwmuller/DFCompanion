@@ -21,6 +21,14 @@ if (lifecycle && fortressSettings && fortressTrigger) {
     document.getElementById("navigation-persona-popover")?.hidePopover();
     fortressSettings.querySelectorAll(":popover-open").forEach((popover) => popover.hidePopover());
   };
+  const updateFortressButtons = () => {
+    const form = document.getElementById("fortress-settings-form");
+    const unavailable = !form || !document.getElementById("fortress-persona") ||
+      fortressSaving || fortressSession !== openedFortressSession;
+    document.getElementById("fortress-settings-apply").disabled =
+      unavailable || !formHasChanges(form, true, true);
+    document.getElementById("fortress-settings-ok").disabled = unavailable;
+  };
   const updateFortressStatus = () => {
     const indicator = lifecycle.querySelector(".lifecycle-indicator");
     fortressSession = indicator?.dataset.fortressSession || "";
@@ -46,8 +54,7 @@ if (lifecycle && fortressSettings && fortressTrigger) {
       if (error?.dataset.sessionChanged) {
         delete error.dataset.sessionChanged;
         error.textContent = error.dataset.saveError || "";
-        document.getElementById("fortress-settings-apply").disabled = fortressSaving;
-        document.getElementById("fortress-settings-ok").disabled = fortressSaving;
+        updateFortressButtons();
       }
     }
   };
@@ -83,6 +90,7 @@ if (lifecycle && fortressSettings && fortressTrigger) {
   fortressSettings.addEventListener("change", (event) => {
     if (event.target.closest("#fortress-settings-form")) {
       document.getElementById("fortress-settings-status").textContent = "";
+      updateFortressButtons();
     }
   });
   fortressSettings.addEventListener("submit", (event) => {
@@ -100,9 +108,7 @@ if (lifecycle && fortressSettings && fortressTrigger) {
     if (event.detail.ctx.target.id === "fortress-settings-content" &&
         fortressSettings.matches(":popover-open")) {
       const persona = document.getElementById("fortress-persona");
-      const disabled = !persona || fortressSession !== openedFortressSession;
-      document.getElementById("fortress-settings-apply").disabled = disabled;
-      document.getElementById("fortress-settings-ok").disabled = disabled;
+      updateFortressButtons();
       if (fortressSession !== openedFortressSession) updateFortressStatus();
       persona?.focus();
     }
@@ -125,15 +131,11 @@ if (lifecycle && fortressSettings && fortressTrigger) {
     fortressSettings.removeAttribute("aria-busy");
     updateFortressStatus();
     event.target.querySelectorAll("button, select, input:not([type=hidden])").forEach((control) => { control.disabled = false; });
-    fortressSettings.querySelectorAll(".fortress-settings-actions button").forEach((button) => { button.disabled = false; });
+    updateFortressButtons();
     const response = event.detail.ctx.response;
     const error = event.target.querySelector("#fortress-settings-error");
     const status = event.target.querySelector("#fortress-settings-status");
     const sessionChanged = fortressSession !== openedFortressSession;
-    if (sessionChanged) {
-      document.getElementById("fortress-settings-apply").disabled = true;
-      document.getElementById("fortress-settings-ok").disabled = true;
-    }
     if (!response || response.status < 200 || response.status >= 300) {
       status.textContent = "";
       const message = event.detail.ctx.text ||
@@ -151,7 +153,8 @@ if (lifecycle && fortressSettings && fortressTrigger) {
     persona.dataset.original = persona.value;
     markFormSaved(event.target);
     delete error.dataset.saveError;
-    status.textContent = "Saved.";
+    status.textContent = "";
+    updateFortressButtons();
     if (sessionChanged) error.textContent = "Fortress changed; cancel and reopen Fortress settings.";
     if (fortressSaveAction === "ok" && fortressSettings.matches(":popover-open")) closeFortressSettings();
   });
@@ -172,10 +175,6 @@ if (globalSettings && globalSettingsTrigger) {
   let saveAction = "";
 
   const form = () => document.getElementById("global-settings-form");
-  const setButtons = (disabled) => {
-    applyButton.disabled = disabled || !form();
-    okButton.disabled = disabled || !form();
-  };
   const hasChanges = () => {
     const current = form();
     if (!current) return false;
@@ -186,6 +185,11 @@ if (globalSettings && globalSettingsTrigger) {
     };
     return Array.from(current.querySelectorAll("select")).some(
       (control) => saved[control.name] !== undefined && control.value !== saved[control.name]);
+  };
+  const updateButtons = () => {
+    const current = form();
+    applyButton.disabled = saving || !current || !hasChanges();
+    okButton.disabled = saving || !current;
   };
   const closeGlobalSettings = (restoreFocus = true) => {
     if (saving) return false;
@@ -211,6 +215,13 @@ if (globalSettings && globalSettingsTrigger) {
   globalSettings.addEventListener("click", (event) => {
     if (event.target.id === "global-settings-cancel") closeGlobalSettings();
   });
+  globalSettings.addEventListener("change", (event) => {
+    const current = event.target.closest?.("#global-settings-form");
+    if (!current) return;
+    const error = current.querySelector("#global-settings-error");
+    if (error) error.textContent = "";
+    updateButtons();
+  });
   globalSettings.addEventListener("submit", (event) => {
     if (event.target.id !== "global-settings-form") return;
     saveAction = event.submitter?.value || "ok";
@@ -219,12 +230,10 @@ if (globalSettings && globalSettingsTrigger) {
     if (event.target.id !== "global-settings-form") return;
     saving = true;
     globalSettings.setAttribute("aria-busy", "true");
-    setButtons(true);
+    updateButtons();
     event.target.querySelectorAll("select").forEach((control) => { control.disabled = true; });
     const error = event.target.querySelector("#global-settings-error");
     if (error) error.textContent = "";
-    const status = event.target.querySelector("#global-settings-status");
-    if (status) status.textContent = "";
   });
   document.addEventListener("htmx:after:swap", (event) => {
     const ctx = event.detail.ctx;
@@ -235,7 +244,7 @@ if (globalSettings && globalSettingsTrigger) {
     const saved = target?.id === "global-settings-form" || ctx.sourceElement?.id === "global-settings-form";
     if (!loaded && !saved) return;
     if (!globalSettings.matches(":popover-open") || saving) return;
-    setButtons(false);
+    updateButtons();
   });
   document.addEventListener("htmx:finally:request", (event) => {
     if (event.detail.ctx.sourceElement?.id !== "global-settings-form" &&
@@ -244,9 +253,10 @@ if (globalSettings && globalSettingsTrigger) {
     globalSettings.removeAttribute("aria-busy");
     const currentForm = form();
     currentForm?.querySelectorAll("select").forEach((control) => { control.disabled = false; });
-    setButtons(false);
+    updateButtons();
     const response = event.detail.ctx.response;
     if (!response) {
+      saveAction = "";
       const error = currentForm?.querySelector("#global-settings-error");
       if (error) {
         error.textContent = "Could not confirm the save. Reopen Global settings to check.";
@@ -255,6 +265,7 @@ if (globalSettings && globalSettingsTrigger) {
       return;
     }
     if (response.status < 200 || response.status >= 300) {
+      saveAction = "";
       currentForm?.querySelector("#global-settings-error")?.focus();
       return;
     }
@@ -265,7 +276,7 @@ if (globalSettings && globalSettingsTrigger) {
     }
     saveAction = "";
     queueMicrotask(() => {
-      if (document.activeElement === document.body) okButton.focus();
+      if (document.activeElement === document.body && !okButton.disabled) okButton.focus();
     });
   });
   document.addEventListener("htmx:error", (event) => {

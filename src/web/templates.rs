@@ -80,7 +80,6 @@ struct ManagementListTemplate {
     new_model: FormFieldValues,
     providers: Vec<ProviderOption>,
     saved: bool,
-    saved_at: String,
     close: bool,
 }
 
@@ -183,7 +182,6 @@ pub(super) fn render_management(
         }),
         providers: provider_options(providers),
         saved,
-        saved_at: chrono::Local::now().format("%H:%M:%S").to_string(),
         close,
     }
     .render()?)
@@ -696,7 +694,6 @@ struct GlobalSettingsTemplate<'a> {
     personas: &'a [PersonaSummary],
     persona_id: &'a str,
     currency: CurrencySettingView,
-    saved: bool,
     error: &'a str,
 }
 
@@ -1068,7 +1065,6 @@ pub(super) fn render_global_settings(
     personas: &[PersonaSummary],
     persona_id: &str,
     currency_symbol: &str,
-    saved: bool,
     error: &str,
 ) -> Result<String, RenderError> {
     Ok(GlobalSettingsTemplate {
@@ -1077,7 +1073,6 @@ pub(super) fn render_global_settings(
         personas,
         persona_id,
         currency: CurrencySettingView::new(currency_symbol),
-        saved,
         error,
     }
     .render()?)
@@ -1633,7 +1628,7 @@ mod test {
                 built_in: false,
             },
         ];
-        let menu = render_global_settings(&[], None, &personas, "custom", "$", false, "").unwrap();
+        let menu = render_global_settings(&[], None, &personas, "custom", "$", "").unwrap();
         assert!(menu.contains(">None</option>"));
         assert!(menu.contains(">None (custom)</option>"));
         let selector = render_persona_selector(
