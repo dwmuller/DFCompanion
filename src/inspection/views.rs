@@ -87,15 +87,15 @@ pub(crate) fn summary(op: &Value) -> Value {
     })
 }
 
-pub(crate) fn timeline(op: &Value, request: Option<u64>) -> Vec<Value> {
-    let events = op["events"]
-        .as_array()
-        .expect("Inspection events are an array");
+/// Builds the timeline rows for an already-validated events slice; non-object events and
+/// unrecognized event kinds are skipped.
+pub(crate) fn timeline(events: &[Value], request: Option<u64>) -> Vec<Value> {
     events.iter().enumerate().filter_map(|(index, event)| {
+        let kind = event["event"].as_str()?;
         if request.is_some_and(|number| event["request"].as_u64() != Some(number)) {
             return None;
         }
-        match event["event"].as_str()? {
+        match kind {
             "request_started" if events.iter().any(|other|
                 other["event"] == "request_finished" && other["request"] == event["request"]) => None,
             "tool_evidence" if index > 0 && events[index - 1]["event"] == "tool_finished"
@@ -103,32 +103,32 @@ pub(crate) fn timeline(op: &Value, request: Option<u64>) -> Vec<Value> {
                 && events[index - 1]["tool"] == event["tool"] => None,
             "request_started" | "request_finished" | "tool_finished" | "guard" | "recovery"
             | "notification_published" | "tool_evidence" => {
-                let mut row = event.clone();
-                row.as_object_mut().unwrap().remove("inspection_instance_id");
-                row.as_object_mut().unwrap().remove("operation_id");
-                row["event_index"] = json!(index);
-                if event["event"] == "tool_evidence" {
-                    row.as_object_mut().unwrap().remove("arguments");
-                    row.as_object_mut().unwrap().remove("result");
-                    row["evidence_event_index"] = json!(index);
+                let mut row = event.as_object()?.clone();
+                row.remove("inspection_instance_id");
+                row.remove("operation_id");
+                row.insert("event_index".into(), json!(index));
+                if kind == "tool_evidence" {
+                    row.remove("arguments");
+                    row.remove("result");
+                    row.insert("evidence_event_index".into(), json!(index));
                 }
-                if event["event"] == "request_finished" {
+                if kind == "request_finished" {
                     if let Some(start) = events.iter().find(|start|
                         start["event"] == "request_started" && start["request"] == event["request"]) {
-                        row["started"] = json!({
+                        row.insert("started".into(), json!({
                             "purpose":start["purpose"], "output_limit":start["output_limit"],
                             "timeout_seconds":start["timeout_seconds"], "estimated_input":start["estimated_input"],
                             "tools_disabled":start["tools_disabled"],
-                        });
+                        }));
                     }
                 }
-                if event["event"] == "tool_finished" {
-                    row["evidence_event_index"] = events.get(index + 1)
+                if kind == "tool_finished" {
+                    row.insert("evidence_event_index".into(), events.get(index + 1)
                         .filter(|next| next["event"] == "tool_evidence"
                             && next["tool"] == event["tool"] && next["request"] == event["request"])
-                        .map_or(Value::Null, |_| json!(index + 1));
+                        .map_or(Value::Null, |_| json!(index + 1)));
                 }
-                Some(row)
+                Some(Value::Object(row))
             }
             _ => None,
         }

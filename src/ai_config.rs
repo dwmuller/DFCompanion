@@ -295,7 +295,7 @@ where
 /// Global selections to save together; named fields keep the model profile and Persona IDs
 /// from being swapped at the call site. `None` clears the selection.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct GlobalSelections<'a> {
+pub(crate) struct GlobalSelections<'a> {
     pub active_model: Option<&'a str>,
     pub default_persona: Option<&'a str>,
 }
@@ -744,7 +744,14 @@ impl ConfigurationRepository {
 
     /// Saves the global active model and default Persona together; validation or
     /// persistence failure leaves both unchanged.
-    pub fn set_global_selections(&self, selections: GlobalSelections<'_>) -> Result<(), String> {
+    ///
+    /// # Errors
+    /// Returns an error when the Persona or model profile does not exist, or when the
+    /// configuration cannot be persisted.
+    pub(crate) fn set_global_selections(
+        &self,
+        selections: GlobalSelections<'_>,
+    ) -> Result<(), String> {
         let mut current = self.write()?;
         let selected_persona = selections
             .default_persona

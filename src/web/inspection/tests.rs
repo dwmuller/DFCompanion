@@ -304,6 +304,54 @@ async fn should_identify_repeated_tool_calls_and_page_only_retained_evidence() {
     assert!(content["next_offset"].is_null());
 }
 
+#[test]
+fn should_report_malformed_retained_evidence_as_a_service_failure() {
+    let missing_truncation = json!({
+        "arguments": {"text": "abc", "original_bytes": 3},
+    });
+    let error = evidence_content(&missing_truncation, "arguments", 0, 10).unwrap_err();
+    assert_eq!(
+        error.into_response().status(),
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+
+    let oversized = json!({
+        "arguments": {"text": "abc", "original_bytes": 3, "truncated": false},
+    });
+    let error = evidence_content(&oversized, "arguments", 99, 10).unwrap_err();
+    assert_eq!(error.into_response().status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn should_reject_an_out_of_range_evidence_text_offset() {
+    use crate::inspection::{record_metadata, record_tool};
+    let app = crate::app::tests::new_for_test();
+    app.inspection.enable_tool_capture();
+    app.inspection
+        .scope(async {
+            record_metadata(&mut json!({"event":"operation_started", "operation_id":1}));
+            record_metadata(&mut json!({"event":"tool_finished", "operation_id":1,
+                "request":1, "tool":"read_note", "executed":true}));
+            record_tool(Some(1), 1, "read_note", &json!({}), "short");
+        })
+        .await;
+    let uri = format!(
+        "/api/inspect/operations/1?instance_id={}",
+        app.inspection.instance_id
+    );
+    let (_, timeline) = get(app.clone(), &uri).await;
+    let index = timeline["items"][0]["evidence_event_index"]
+        .as_u64()
+        .unwrap();
+    let (status, value) = get(
+        app,
+        &format!("{uri}&view=evidence&event_index={index}&text_offset=99"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(value["error"].as_str().unwrap().contains("offset"));
+}
+
 #[tokio::test]
 async fn should_return_only_the_selected_tool_schema() {
     let app = crate::app::tests::new_for_test();

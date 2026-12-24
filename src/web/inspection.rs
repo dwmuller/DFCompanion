@@ -133,19 +133,34 @@ fn failure(error: String) -> Response {
     reply(StatusCode::SERVICE_UNAVAILABLE, json!({"error": error}))
 }
 
-/// Pages one retained tool-evidence part; a malformed payload is a service failure, while an
-/// out-of-range text offset remains a bad request.
+enum EvidenceError {
+    /// The retained capture is missing or has the wrong shape; this is a server-side fault.
+    Malformed(String),
+    /// The requested text range does not fit the retained text; the caller can retry.
+    Range(String),
+}
+
+impl EvidenceError {
+    fn into_response(self) -> Response {
+        match self {
+            Self::Malformed(error) => failure(error),
+            Self::Range(error) => reply(StatusCode::BAD_REQUEST, json!({"error": error})),
+        }
+    }
+}
+
+/// Pages one retained tool-evidence part, separating malformed capture data from an
+/// out-of-range text offset.
 fn evidence_content(
     event: &Value,
     part: &str,
     offset: usize,
     length: usize,
-) -> Result<Value, (StatusCode, String)> {
+) -> Result<Value, EvidenceError> {
     let malformed = |field: &str| {
-        (
-            StatusCode::SERVICE_UNAVAILABLE,
-            format!("Retained tool evidence is missing its {part} {field}."),
-        )
+        EvidenceError::Malformed(format!(
+            "Retained tool evidence is missing its {part} {field}."
+        ))
     };
     let content = &event[part];
     let text = content["text"].as_str().ok_or_else(|| malformed("text"))?;
@@ -156,8 +171,7 @@ fn evidence_content(
     let truncated = content["truncated"]
         .as_bool()
         .ok_or_else(|| malformed("truncation state"))?;
-    text_page(text, original_bytes, truncated, offset, length)
-        .map_err(|error| (StatusCode::BAD_REQUEST, error))
+    text_page(text, original_bytes, truncated, offset, length).map_err(EvidenceError::Range)
 }
 
 fn paged(envelope: Value, field: &str, rows: &[Value], offset: usize, limit: usize) -> Response {
@@ -402,7 +416,7 @@ pub(super) async fn operation(
                 return failure("Retained operation events are malformed.".to_owned());
             };
             let rows = match query.view {
-                OperationView::Timeline => timeline(&operation, query.request),
+                OperationView::Timeline => timeline(events, query.request),
                 OperationView::Summary => {
                     envelope["settings"] = operation["settings"].clone();
                     vec![
@@ -444,9 +458,7 @@ pub(super) async fn operation(
                         query.text_chars,
                     ) {
                         Ok(content) => content,
-                        Err((status, error)) => {
-                            return reply(status, json!({"error": error}));
-                        }
+                        Err(error) => return error.into_response(),
                     };
                     vec![json!({"event_index":index,"request":event["request"],
                         "tool":event["tool"], "part":query.part, "content":content})]
