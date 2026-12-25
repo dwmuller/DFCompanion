@@ -338,6 +338,128 @@ fn should_compare_estimated_expenditure_with_the_spending_limit_inclusively() {
 }
 
 #[test]
+fn budget_pause_notifications_distinguish_pause_outcomes_without_changing_block_text() {
+    let (kind, paused) = budget_pause_notification(Ok(true));
+    assert_eq!(kind, DisplayMessageKind::Status);
+    assert!(paused.contains("Dwarf Fortress paused because the spending safeguard"));
+
+    let (kind, already_paused) = budget_pause_notification(Ok(false));
+    assert_eq!(kind, DisplayMessageKind::Status);
+    assert!(already_paused.contains("was already paused"));
+
+    let (kind, failed) = budget_pause_notification(Err("DFHack offline".into()));
+    assert_eq!(kind, DisplayMessageKind::Warning);
+    assert!(failed.contains("could not pause Dwarf Fortress for the spending safeguard"));
+    assert!(failed.contains("DFHack offline"));
+
+    assert!(blocked_warning_message("AI request failed.", Ok(true))
+        .contains("because AI processing is blocked"));
+}
+
+#[tokio::test]
+async fn should_not_pause_the_game_for_a_safeguard_violation_by_default() {
+    let app = new_for_test();
+    let profile =
+        create_profile_with_pricing(&app, "Unpriced", crate::ai_config::ModelPricing::default());
+    app.ai.configurations.set_active(Some(&profile.id)).unwrap();
+    enable_budget(&app, 2.0, 0.0);
+    app.update_lifecycle(true, true, Some("Fortress".into()), Some("a".into()));
+    let mut notifications = app.history.subscribe_from(None).receiver;
+
+    app.enforce_budget_policy();
+
+    let warning = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let (_, message) = recv_added(&mut notifications).await;
+            if message.kind() == DisplayMessageKind::Warning {
+                break message;
+            }
+        }
+    })
+    .await
+    .expect("budget warning should be shown");
+    assert!(
+        warning.explicit_text().contains("spending safeguard")
+            || warning.explicit_text().contains("budget enforcement")
+    );
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), async {
+            loop {
+                let (_, message) = recv_added(&mut notifications).await;
+                if message.explicit_text().contains("Dwarf Fortress") {
+                    break;
+                }
+            }
+        })
+        .await
+        .is_err(),
+        "the game must not be paused unless the option is enabled"
+    );
+}
+
+#[tokio::test]
+async fn should_request_a_game_pause_when_the_safeguard_triggers_with_the_option_enabled() {
+    let app = new_for_test();
+    let profile =
+        create_profile_with_pricing(&app, "Unpriced", crate::ai_config::ModelPricing::default());
+    app.ai.configurations.set_active(Some(&profile.id)).unwrap();
+    enable_budget(&app, 2.0, 0.0);
+    app.settings
+        .set_pause_game_on_budget_violation(true)
+        .unwrap();
+    app.update_lifecycle(true, true, Some("Fortress".into()), Some("a".into()));
+    let mut notifications = app.history.subscribe_from(None).receiver;
+
+    app.enforce_budget_policy();
+
+    let status = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let (_, message) = recv_added(&mut notifications).await;
+            if message.kind() == DisplayMessageKind::Status
+                && message.explicit_text().contains("Dwarf Fortress")
+            {
+                break message;
+            }
+        }
+    })
+    .await
+    .expect("pause outcome should be reported");
+    // Unit tests take the existing test short-circuit in pause_for_ai_block,
+    // which reports the game as already paused without contacting DFHack.
+    assert!(status.explicit_text().contains("already paused"));
+}
+
+#[tokio::test]
+async fn should_leave_other_ai_block_pauses_unchanged_when_safeguard_pause_is_enabled() {
+    let app = new_for_test();
+    app.settings
+        .set_pause_game_on_budget_violation(true)
+        .unwrap();
+    app.update_lifecycle(true, true, Some("Fortress".into()), Some("a".into()));
+    let mut notifications = app.history.subscribe_from(None).receiver;
+
+    app.dispatch(|session, context| session.user_request(context, "Question".into(), None));
+
+    let warning = tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let (_, message) = recv_added(&mut notifications).await;
+            if message.kind() == DisplayMessageKind::Warning {
+                break message;
+            }
+        }
+    })
+    .await
+    .expect("blocked AI warning should be shown");
+    assert!(warning
+        .explicit_text()
+        .contains("No active AI configuration."));
+    assert!(warning
+        .explicit_text()
+        .contains("Dwarf Fortress was already paused"));
+    assert!(!warning.explicit_text().contains("spending safeguard"));
+}
+
+#[test]
 fn should_pause_for_missing_pricing_and_stay_paused_after_pricing_is_corrected() {
     let app = new_for_test();
     let profile =

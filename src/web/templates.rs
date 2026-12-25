@@ -660,11 +660,14 @@ pub(super) fn render_estimated_cost_update(
 #[derive(Clone)]
 pub(super) struct BudgetSafeguardView {
     pub show_enforcement: bool,
+    pub show_pause_game: bool,
     pub enforcement_id: &'static str,
+    pub pause_game_id: &'static str,
     pub spending_limit_id: &'static str,
     pub expenditure_id: &'static str,
     pub help_id: &'static str,
     pub enabled: bool,
+    pub pause_game: bool,
     pub spending_limit: String,
     pub expenditure: String,
     pub currency_symbol: String,
@@ -674,6 +677,7 @@ pub(super) struct BudgetSafeguardView {
 impl BudgetSafeguardView {
     pub(super) fn global(
         enabled: bool,
+        pause_game: bool,
         spending_limit: f64,
         expenditure: f64,
         currency_symbol: &str,
@@ -681,11 +685,14 @@ impl BudgetSafeguardView {
     ) -> Self {
         Self {
             show_enforcement: true,
+            show_pause_game: true,
             enforcement_id: "budget-enforcement-enabled",
+            pause_game_id: "budget-pause-game",
             spending_limit_id: "budget-spending-limit",
             expenditure_id: "budget-expenditure",
             help_id: "budget-settings-help",
             enabled,
+            pause_game,
             spending_limit: format_amount(spending_limit),
             expenditure: format_amount(expenditure),
             currency_symbol: currency_symbol.to_owned(),
@@ -701,11 +708,14 @@ impl BudgetSafeguardView {
     ) -> Self {
         Self {
             show_enforcement: false,
+            show_pause_game: false,
             enforcement_id: "budget-dialog-enforcement-enabled",
+            pause_game_id: "budget-dialog-pause-game",
             spending_limit_id: "budget-dialog-limit",
             expenditure_id: "budget-dialog-expenditure",
             help_id: "budget-dialog-budget-help",
             enabled,
+            pause_game: false,
             spending_limit,
             expenditure,
             currency_symbol: currency_symbol.to_owned(),
@@ -1838,7 +1848,7 @@ mod test {
             &personas,
             "custom",
             "$",
-            BudgetSafeguardView::global(true, 2.0, 0.0, "$", None),
+            BudgetSafeguardView::global(true, false, 2.0, 0.0, "$", None),
             "",
         )
         .unwrap();

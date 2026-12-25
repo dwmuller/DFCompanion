@@ -44,6 +44,26 @@ impl BudgetAssessment {
 }
 
 impl BudgetViolation {
+    /// Concise reason recorded with an optional Dwarf Fortress pause.
+    pub(crate) fn pause_reason(&self) -> String {
+        match self {
+            Self::Storage(error) => {
+                format!("Spending safeguard storage error: {error}")
+            }
+            Self::LimitReached {
+                expenditure,
+                limit,
+            } => format!(
+                "Estimated spending ({}) reached the global spending limit ({}).",
+                format_amount(*expenditure),
+                format_amount(*limit)
+            ),
+            Self::MissingPricing { model_name, .. } => format!(
+                "Model profile \"{model_name}\" is missing pricing required for the spending safeguard."
+            ),
+        }
+    }
+
     pub(crate) fn notification_text(&self) -> String {
         match self {
             Self::Storage(error) => format!(

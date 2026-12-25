@@ -7,6 +7,12 @@
     <input id="{{ budget.enforcement_id }}" type="checkbox" name="budget_enforcement_enabled" value="true"{% if budget.enabled %} checked{% endif %}>
     <label for="{{ budget.enforcement_id }}">Enable budget enforcement</label>
   </div>
+  {% if budget.show_pause_game %}
+  <div class="budget-safeguard-enforcement">
+    <input id="{{ budget.pause_game_id }}" type="checkbox" name="pause_game_on_budget_violation" value="true"{% if budget.pause_game %} checked{% endif %}>
+    <label for="{{ budget.pause_game_id }}">Pause Dwarf Fortress when the spending safeguard triggers</label>
+  </div>
+  {% endif %}
   {% endif %}
   <div class="budget-safeguard-field">
     <label for="{{ budget.spending_limit_id }}">Spending limit ({{ budget.currency_symbol }})</label>
@@ -17,5 +23,5 @@
     <input id="{{ budget.expenditure_id }}" class="budget-safeguard-number" name="expenditure" type="number" inputmode="decimal" min="0" step="any" value="{{ budget.expenditure }}" required aria-describedby="{{ budget.help_id }}">
   </div>
   {% if !budget.error.is_empty() %}<p class="budget-safeguard-error" role="alert" tabindex="-1">{{ budget.error }}</p>{% endif %}
-  <p id="{{ budget.help_id }}" class="budget-safeguard-help">The spending limit is renewable by editing either value. Expenditure is estimated from configured model pricing and provider usage; actual provider charges may differ. This safeguard applies globally across models and fortresses. The limit is checked between turns, so expenditure can exceed it.</p>
+  <p id="{{ budget.help_id }}" class="budget-safeguard-help">The spending limit is renewable by editing either value. Expenditure is estimated from configured model pricing and provider usage; actual provider charges may differ. This safeguard applies globally across models and fortresses. The limit is checked between turns, so expenditure can exceed it.{% if budget.show_pause_game %} Pausing the game here applies only when the spending safeguard pauses AI processing and does not change other causes of pausing.{% endif %}</p>
 </fieldset>

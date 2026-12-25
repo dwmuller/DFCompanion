@@ -1482,7 +1482,7 @@ impl CompanionApp {
             }
             ChatEffect::BudgetViolation(violation) => {
                 tracing::warn!(?violation, "AI processing paused by spending safeguard");
-                self.present_budget_violation(violation);
+                self.handle_budget_violation(violation);
             }
             ChatEffect::Block { reason } => {
                 tracing::warn!(%reason, "AI processing blocked; pausing fortress");
@@ -1498,6 +1498,24 @@ impl CompanionApp {
         }
     }
 
+    fn handle_budget_violation(self: &Arc<Self>, violation: BudgetViolation) {
+        self.present_budget_violation(violation.clone());
+        let pause_game = self
+            .settings
+            .pause_game_on_budget_violation()
+            .unwrap_or(false);
+        if !pause_game || self.lifecycle.borrow().state != LifecycleState::MapLoaded {
+            return;
+        }
+        let this = self.clone();
+        let reason = violation.pause_reason();
+        tokio::spawn(async move {
+            let pause_result = this.pause_for_ai_block(&reason).await;
+            let (kind, message) = budget_pause_notification(pause_result);
+            this.notifier.notify(DisplayMessage::new(kind, message));
+        });
+    }
+
     fn present_budget_violation(&self, violation: BudgetViolation) {
         self.notifier.notify(DisplayMessage::new(
             DisplayMessageKind::Warning,
@@ -1508,7 +1526,7 @@ impl CompanionApp {
             .send(BudgetDialogEvent::Violation(violation));
     }
 
-    /// Pauses a running fortress if AI processing becomes blocked.
+    /// Pauses a running fortress for the spending safeguard or blocked AI processing.
     async fn pause_for_ai_block(&self, reason: &str) -> Result<bool, String> {
         // If this triggers we might have to move a test to live tests, or find
         // another way to simulate AI blocking.
@@ -1793,6 +1811,28 @@ fn blocked_warning_message(reason: &str, pause_result: Result<bool, String>) -> 
         Err(error) => format!("DFCompanion could not pause Dwarf Fortress: {error}"),
     };
     format!("{reason} {pause_message}")
+}
+
+/// Describes the outcome of the optional game pause requested by the spending
+/// safeguard without changing the notifications used by other pause causes.
+fn budget_pause_notification(pause_result: Result<bool, String>) -> (DisplayMessageKind, String) {
+    match pause_result {
+        Ok(true) => (
+            DisplayMessageKind::Status,
+            "Dwarf Fortress paused because the spending safeguard paused AI processing.".to_owned(),
+        ),
+        Ok(false) => (
+            DisplayMessageKind::Status,
+            "Dwarf Fortress was already paused; DFCompanion did not change its pause state."
+                .to_owned(),
+        ),
+        Err(error) => (
+            DisplayMessageKind::Warning,
+            format!(
+                "DFCompanion could not pause Dwarf Fortress for the spending safeguard: {error}"
+            ),
+        ),
+    }
 }
 
 async fn run_chat_command(

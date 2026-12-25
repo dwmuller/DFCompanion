@@ -123,7 +123,9 @@ include tool-calling rounds, output-recovery and transient retries,
 failed/interrupted attempts where estimable, and history compaction. Budget
 enforcement is enabled by default for new settings and left disabled when
 upgrading existing settings; it can be toggled, renewed by editing the limit or
-expenditure, and checked between turns. Actual provider charges may differ.
+expenditure, and checked between turns. The safeguard can optionally pause
+Dwarf Fortress when it pauses AI processing; this option defaults off and does
+not change other causes of game pausing. Actual provider charges may differ.
 Persistent per-turn cost history is not implemented.
 
 The provider-neutral [`genai` Rust library](https://github.com/jeremychone/rust-genai) supplies the adapters for the three interaction methods. API keys are stored in the operating system credential vault (Windows Credential Manager on Windows), under the provider account; they are never returned to the browser or written to the configuration file or a game save. Use **Delete API Key** to remove a key for every profile sharing the account.

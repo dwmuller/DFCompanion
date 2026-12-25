@@ -49,6 +49,8 @@ local function pause_for_ai_block(reason)
     if not ok then
         ai_block_pause_reason = previous_reason
         error(err)
+    else
+        dfhack.gui.showPopupAnnouncement('Dwarf Fortress has been paused by DFCompanion:[R]' .. ai_block_pause_reason)
     end
     return 'true'
 end

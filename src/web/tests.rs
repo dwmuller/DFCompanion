@@ -2169,6 +2169,7 @@ async fn should_render_spending_limit_dialog_with_shared_card_and_compact_action
     assert!(html.contains("data-budget-continue disabled>Continue</button>"));
     assert!(html.contains(">OK</button>"));
     assert!(!html.contains(">Save budget</button>"));
+    assert!(!html.contains("id=\"budget-pause-game\""));
 
     let global_response = router(app.clone())
         .oneshot(
@@ -2187,6 +2188,7 @@ async fn should_render_spending_limit_dialog_with_shared_card_and_compact_action
     assert!(global_html.contains("class=\"budget-safeguard-card\""));
     assert!(global_html.contains("<legend>Global spending safeguard</legend>"));
     assert!(global_html.contains("id=\"budget-enforcement-enabled\""));
+    assert!(global_html.contains("id=\"budget-pause-game\""));
     std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
 
@@ -2303,6 +2305,53 @@ async fn should_edit_budget_fields_in_global_settings_and_reject_invalid_limits(
 }
 
 #[tokio::test]
+async fn should_save_the_optional_game_pause_for_spending_safeguard() {
+    let app = crate::app::tests::new_for_test();
+    let request = |pause_game: bool| {
+        let mut serializer = url::form_urlencoded::Serializer::new(String::new());
+        serializer
+            .append_pair("currency_symbol", "$")
+            .append_pair("persona_id", "builtin-default")
+            .append_pair("model_id", "")
+            .append_pair("action", "apply")
+            .append_pair("budget_settings_present", "1")
+            .append_pair("budget_enforcement_enabled", "true")
+            .append_pair("budget_original_expenditure", "0")
+            .append_pair("spending_limit", "2")
+            .append_pair("expenditure", "0");
+        if pause_game {
+            serializer.append_pair("pause_game_on_budget_violation", "true");
+        }
+        Request::builder()
+            .method("POST")
+            .uri("/api/global-settings")
+            .header(header::HOST, HTTP_HOST)
+            .header(header::ORIGIN, HTTP_ORIGIN)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(serializer.finish()))
+            .unwrap()
+    };
+
+    let response = router(app.clone()).oneshot(request(true)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("data-saved-pause-game=\"true\""));
+    assert!(html.contains("id=\"budget-pause-game\""));
+    assert!(html.contains("name=\"pause_game_on_budget_violation\""));
+    assert!(app.settings.pause_game_on_budget_violation().unwrap());
+
+    let response = router(app.clone()).oneshot(request(false)).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(!app.settings.pause_game_on_budget_violation().unwrap());
+}
+
+#[tokio::test]
 async fn should_warn_when_global_settings_disable_enforcement_with_automatic_prompting() {
     let app = crate::app::tests::new_for_test();
     app.settings.set_budget_enforcement_enabled(true).unwrap();
@@ -2359,6 +2408,10 @@ async fn should_show_budget_fields_in_global_settings() {
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let html = String::from_utf8(body.to_vec()).unwrap();
     assert!(html.contains("id=\"budget-enforcement-enabled\""));
+    assert!(html.contains(
+        "<input id=\"budget-pause-game\" type=\"checkbox\" name=\"pause_game_on_budget_violation\" value=\"true\">"
+    ));
+    assert!(html.contains("Pause Dwarf Fortress when the spending safeguard triggers"));
     assert!(html.contains("id=\"budget-spending-limit\""));
     assert!(html.contains("id=\"budget-expenditure\""));
     assert!(html.contains("value=\"9.25\""));

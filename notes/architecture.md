@@ -454,7 +454,10 @@ Editing budget values in Global settings never resumes processing. On the
 spending-limit dialog, Cancel leaves processing paused; OK saves edits and
 leaves processing paused; Continue is available only after an edit and, after
 a successful save, closes the dialog and explicitly resumes processing when
-the violation is cleared. Missing complete model
+the violation is cleared. A global setting, defaulting off, optionally pauses
+Dwarf Fortress when the safeguard itself pauses processing; it reuses the
+existing game-pause path and leaves block/error pause behavior unchanged.
+Missing complete model
 pricing is a violation when enforcement is enabled. Disabling enforcement while
 urgent or periodic prompting is enabled produces a one-shot, dismissible
 informational warning on startup or relevant settings changes, not on browser

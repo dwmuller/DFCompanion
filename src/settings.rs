@@ -59,6 +59,8 @@ struct Settings {
     budget_enforcement_enabled: bool,
     #[serde(default = "default_spending_limit")]
     spending_limit: f64,
+    #[serde(default)]
+    pause_game_on_budget_violation: bool,
     #[serde(flatten)]
     other: BTreeMap<String, serde_json::Value>,
 }
@@ -83,6 +85,7 @@ impl Default for Settings {
             currency_symbol: default_currency_symbol(),
             budget_enforcement_enabled: true,
             spending_limit: default_spending_limit(),
+            pause_game_on_budget_violation: false,
             other: BTreeMap::new(),
         }
     }
@@ -187,6 +190,17 @@ impl SettingsRepository {
     pub(crate) fn set_spending_limit(&self, limit: f64) -> Result<(), String> {
         crate::budget::validate_spending_limit(limit)?;
         self.update(|settings| settings.spending_limit = limit)
+    }
+
+    pub(crate) fn pause_game_on_budget_violation(&self) -> Result<bool, String> {
+        self.settings
+            .lock()
+            .map(|settings| settings.pause_game_on_budget_violation)
+            .map_err(|_| "Settings are unavailable.".to_owned())
+    }
+
+    pub(crate) fn set_pause_game_on_budget_violation(&self, enabled: bool) -> Result<(), String> {
+        self.update(|settings| settings.pause_game_on_budget_violation = enabled)
     }
 
     fn update(&self, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
@@ -319,6 +333,7 @@ mod tests {
         let settings = SettingsRepository::in_memory();
         assert!(settings.budget_enforcement_enabled().unwrap());
         assert_eq!(settings.spending_limit().unwrap(), 2.0);
+        assert!(!settings.pause_game_on_budget_violation().unwrap());
     }
 
     #[test]
@@ -333,6 +348,28 @@ mod tests {
 
         assert!(!settings.budget_enforcement_enabled().unwrap());
         assert_eq!(settings.spending_limit().unwrap(), 2.0);
+        assert!(!settings.pause_game_on_budget_violation().unwrap());
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn should_persist_the_optional_game_pause_for_budget_violations() {
+        let path = std::env::temp_dir().join(format!(
+            "dfcompanion-settings-pause-budget-{}.json",
+            rand::random::<u64>()
+        ));
+        let settings = SettingsRepository::load(path.clone()).unwrap();
+        assert!(!settings.pause_game_on_budget_violation().unwrap());
+        settings.set_pause_game_on_budget_violation(true).unwrap();
+        assert!(SettingsRepository::load(path.clone())
+            .unwrap()
+            .pause_game_on_budget_violation()
+            .unwrap());
+        settings.set_pause_game_on_budget_violation(false).unwrap();
+        assert!(!SettingsRepository::load(path.clone())
+            .unwrap()
+            .pause_game_on_budget_violation()
+            .unwrap());
         fs::remove_file(path).unwrap();
     }
 

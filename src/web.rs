@@ -61,6 +61,8 @@ struct GlobalSettingsForm {
     #[serde(default)]
     budget_enforcement_enabled: Option<String>,
     #[serde(default)]
+    pause_game_on_budget_violation: Option<String>,
+    #[serde(default)]
     spending_limit: Option<String>,
     #[serde(default)]
     expenditure: Option<String>,
@@ -529,6 +531,9 @@ fn render_global_settings(app: &CompanionApp, error: &str) -> Result<String, Ren
             .budget_enforcement_enabled()
             .map_err(|error| RenderError::new(&error))?,
         app.settings
+            .pause_game_on_budget_violation()
+            .map_err(|error| RenderError::new(&error))?,
+        app.settings
             .spending_limit()
             .map_err(|error| RenderError::new(&error))?,
         budget_status.expenditure,
@@ -630,6 +635,7 @@ enum GlobalSettingsSaveError {
 #[derive(Clone)]
 struct BudgetSettingsUpdate {
     enforcement_enabled: bool,
+    pause_game: bool,
     spending_limit: f64,
     expenditure: Option<f64>,
 }
@@ -691,6 +697,7 @@ async fn save_global_settings(
             .is_none_or(|original| original.trim() != expenditure_text.trim());
         Some(BudgetSettingsUpdate {
             enforcement_enabled: form.budget_enforcement_enabled.is_some(),
+            pause_game: form.pause_game_on_budget_violation.is_some(),
             spending_limit,
             expenditure: changed.then_some(expenditure),
         })
@@ -719,6 +726,11 @@ async fn save_global_settings(
                 .settings
                 .set_budget_enforcement_enabled(budget.enforcement_enabled)
                 .and_then(|_| worker.settings.set_spending_limit(budget.spending_limit))
+                .and_then(|_| {
+                    worker
+                        .settings
+                        .set_pause_game_on_budget_violation(budget.pause_game)
+                })
                 .map_err(GlobalSettingsSaveError::Budget)?;
         }
         Ok(())

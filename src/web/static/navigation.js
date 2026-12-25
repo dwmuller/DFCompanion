@@ -183,6 +183,7 @@ if (globalSettings && globalSettingsTrigger) {
       persona_id: current.dataset.savedPersona,
       model_id: current.dataset.savedModel,
       budget_enforcement_enabled: current.dataset.savedBudgetEnabled,
+      pause_game_on_budget_violation: current.dataset.savedPauseGame,
       spending_limit: current.dataset.savedSpendingLimit,
       expenditure: current.dataset.savedExpenditure,
     };

@@ -1,7 +1,7 @@
 <form id="global-settings-form" method="post" action="/api/global-settings" hx-post="/api/global-settings"
   hx-target="this" hx-swap="outerHTML" hx-sync="this:drop"
   data-saved-currency="{{ currency.symbol }}" data-saved-persona="{{ persona_id }}" data-saved-model="{% if let Some(id) = active_id %}{{ id }}{% endif %}"
-  data-saved-budget-enabled="{% if budget.enabled %}true{% else %}false{% endif %}" data-saved-spending-limit="{{ budget.spending_limit }}" data-saved-expenditure="{{ budget.expenditure }}">
+  data-saved-budget-enabled="{% if budget.enabled %}true{% else %}false{% endif %}" data-saved-pause-game="{% if budget.pause_game %}true{% else %}false{% endif %}" data-saved-spending-limit="{{ budget.spending_limit }}" data-saved-expenditure="{{ budget.expenditure }}">
   <div class="global-settings-field">
     <label for="currency-symbol">Currency symbol</label>
     <select id="currency-symbol" name="currency_symbol">
