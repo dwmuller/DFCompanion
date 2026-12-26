@@ -1,4 +1,6 @@
-local common = require('dfcompanion.internal.common')
+--@ module = true
+
+local common = reqscript('internal/dfcompanion/common')
 local json = common.json
 local ui_z = common.ui_z
 local z_offset = common.z_offset
@@ -17,18 +19,18 @@ local INVALID_PERSONA_ID = 'invalid-persona-selection'
 local SAVED_STATE_VERSION = 4
 local MAX_ENCODED_CHAT_BYTES = 2 * 1024 * 1024
 
-local function start_session()
+function start_session()
     session_state.id = ('%x-%08x%08x%08x%08x'):format(
         os.time(), session_state.rng:random(), session_state.rng:random(),
         session_state.rng:random(), session_state.rng:random())
     return session_state.id
 end
 
-local function clear_session()
+function clear_session()
     session_state.id = nil
 end
 
-local function current_session()
+function current_session()
     if not dfhack.isMapLoaded() or not dfhack.world.isFortressMode()
         or not dfhack.isSiteLoaded() then
         return nil
@@ -36,7 +38,7 @@ local function current_session()
     return session_state.id or start_session()
 end
 
-local function pause_for_ai_block(reason)
+function pause_for_ai_block(reason)
     if not dfhack.world.isFortressMode() or not dfhack.isSiteLoaded() then
         error('Cannot pause Dwarf Fortress because no fortress is loaded.')
     end
@@ -55,13 +57,13 @@ local function pause_for_ai_block(reason)
     return 'true'
 end
 
-local function take_ai_block_pause_reason()
+function take_ai_block_pause_reason()
     local reason = ai_block_pause_reason
     ai_block_pause_reason = nil
     return reason or ''
 end
 
-local function game_date()
+function game_date()
     return common.format_date(df.global.cur_year, df.global.cur_year_tick)
 end
 
@@ -96,7 +98,7 @@ end
 
 -- Fails unless a fortress is loaded and `expected_session` is its current
 -- session, so a stale caller cannot read or change a different activation.
-local function require_session(expected_session)
+function require_session(expected_session)
     local current = current_session()
     if current == nil then
         error('session mismatch: no fortress is loaded.')
@@ -168,7 +170,7 @@ local function read_settings()
     return state, persona_raw ~= nil or checkin_raw ~= nil
 end
 
-local function load_settings(expected_session, read_only)
+function load_settings(expected_session, read_only)
     require_chat_site(expected_session)
     local state, migrate = read_settings()
     if migrate and not read_only then dfhack.persistent.saveSiteData(SETTINGS_KEY, state) end
@@ -178,7 +180,7 @@ end
 -- Nil arguments preserve saved values; an empty Persona ID clears the
 -- selection. A supplied check-in table replaces that entire section, allowing
 -- pending work and the interval to be cleared with nil fields.
-local function save_settings(expected_session, persona_id, checkin)
+function save_settings(expected_session, persona_id, checkin)
     require_chat_site(expected_session)
     if persona_id ~= nil and persona_id ~= '' and not valid_persona_id(persona_id) then
         error('Fortress Persona ID is invalid.')
@@ -196,7 +198,7 @@ end
 -- fortress reader and make no other guarded call. It is preferred over
 -- `lifecycle_state` because it compares the session in Lua like every other
 -- guard and builds no snapshot.
-local function check_session()
+function check_session()
     return 'true'
 end
 
@@ -254,7 +256,7 @@ local function read_saved_state()
     return state
 end
 
-local function load_chat_state(expected_session)
+function load_chat_state(expected_session)
     require_chat_site(expected_session or '')
     local state, legacy = read_saved_state()
     if not state then return '' end
@@ -290,7 +292,7 @@ local function parse_announcement_id(value, field)
     return number
 end
 
-local function save_chat_state(expected_session, game_date, history, notes, knowledge_versions,
+function save_chat_state(expected_session, game_date, history, notes, knowledge_versions,
                                newest_processed_urgent_announcement_id,
                                newest_processed_mundane_announcement_id)
     require_chat_site(expected_session or '')
@@ -342,7 +344,7 @@ local function describe_size(bytes)
 end
 
 -- Returns a one-line summary of stored chat data sizes.
-local function chat_data_summary()
+function chat_data_summary()
     require_chat_site()
     local state, raw = read_saved_state_leniently()
     if not raw then return 'No chat history or chat notes are saved.' end
@@ -364,13 +366,13 @@ local function chat_data_summary()
 end
 
 -- Deletes chat state without changing fortress settings.
-local function clear_chat_data()
+function clear_chat_data()
     require_chat_site()
     dfhack.persistent.deleteSiteData(CHAT_STATE_KEY)
     return 'Deleted all DFCompanion chat data.'
 end
 
-local function lifecycle_state(read_only)
+function lifecycle_state(read_only)
     local map_loaded = dfhack.isMapLoaded()
         and dfhack.world.isFortressMode()
         and dfhack.isSiteLoaded()
@@ -395,26 +397,6 @@ end
 -- Installation-global budget storage belongs with lifecycle paths.
 -- TODO(module-proposal): move path resolution into a dedicated spending module
 -- if budget file handling grows beyond this single lookup.
-local function budget_directory()
+function budget_directory()
     return dfhack.getConfigPath()
 end
-
-return {
-    start_session = start_session,
-    clear_session = clear_session,
-    current_session = current_session,
-    require_session = require_session,
-    check_session = check_session,
-    pause_for_ai_block = pause_for_ai_block,
-    take_ai_block_pause_reason = take_ai_block_pause_reason,
-    z_offset = z_offset,
-    game_date = game_date,
-    load_chat_state = load_chat_state,
-    save_chat_state = save_chat_state,
-    load_settings = load_settings,
-    save_settings = save_settings,
-    chat_data_summary = chat_data_summary,
-    clear_chat_data = clear_chat_data,
-    lifecycle_state = lifecycle_state,
-    budget_directory = budget_directory,
-}

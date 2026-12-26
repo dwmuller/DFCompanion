@@ -1,4 +1,5 @@
-local common = require('dfcompanion.internal.common')
+--@ module = true
+local common = reqscript('internal/dfcompanion/common')
 local utils = require('utils')
 local json = common.json
 local text = common.text
@@ -141,7 +142,6 @@ local function report_entry(r)
     }
 end
 
-local M = {}
 local function is_urgent_announcement(report)
     if not report.flags.announcement then return false end
     local type_name = df.announcement_type[report.type] or tostring(report.type)
@@ -149,7 +149,7 @@ local function is_urgent_announcement(report)
 end
 
 -- Scans a bounded number of reports, returning IDs rather than report text.
-function M.poll_urgent_announcements(since_id)
+function poll_urgent_announcements(since_id)
     if since_id == '' then since_id = nil end
     if since_id ~= nil then
         since_id = tonumber(since_id)
@@ -198,7 +198,7 @@ function M.poll_urgent_announcements(since_id)
     }
 end
 
-local function announcement_reports(limit, from, to, category, since_id, until_id, before_id,
+function announcement_reports(limit, from, to, category, since_id, until_id, before_id,
                                     urgent, oldest_first)
     limit = tonumber(limit)
     if category == '' then category = nil end
@@ -285,14 +285,15 @@ local function announcement_reports(limit, from, to, category, since_id, until_i
     }, {pretty = false})
 end
 
-M.next_urgent_announcements = function(limit, since_id)
+function next_urgent_announcements(limit, since_id)
     return announcement_reports(limit, nil, nil, nil, since_id, nil, nil, true, true)
 end
-M.next_mundane_announcements = function(limit, since_id)
+
+function next_mundane_announcements(limit, since_id)
     return announcement_reports(limit, nil, nil, nil, since_id, nil, nil, false, true)
 end
-M.recent_announcements = function(limit, from, to, category, since_id, until_id, before_id)
+
+function recent_announcements(limit, from, to, category, since_id, until_id, before_id)
     return announcement_reports(
         limit, from, to, category, since_id, until_id, before_id, nil, false)
 end
-return M

@@ -19,7 +19,7 @@ The clear-all recovery command deletes saved chat data after confirmation;
 fortress settings are preserved. Stop DFCompanion before clearing data.
 ]====]
 
-local lifecycle = require('dfcompanion.internal.lifecycle')
+local lifecycle = reqscript('internal/dfcompanion/lifecycle')
 local eventful = require('plugins.eventful')
 local MESSAGE_PREFIX = 'DFCompanion:'
 
@@ -47,6 +47,10 @@ dfhack.onStateChange.dfcompanion_lifecycle = function(state)
         end
     end
 end
+
+-- Work around limitations in the RPC system, which uses require() instead of
+-- reqscript().
+package.loaded['rpc.dfcompanion'] = reqscript('internal/dfcompanion/rpc.dfcompanion')
 
 if dfhack_flags.module then return end
 

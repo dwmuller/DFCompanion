@@ -1,6 +1,7 @@
-local common = require('dfcompanion.internal.common')
-local creatures = require('dfcompanion.internal.creatures')
-local items = require('dfcompanion.internal.items')
+--@ module = true
+local common = reqscript('internal/dfcompanion/common')
+local creatures = reqscript('internal/dfcompanion/creatures')
+local items = reqscript('internal/dfcompanion/items')
 local text = common.text
 local labor_name = common.labor_name
 local U = common.U
@@ -44,7 +45,7 @@ local COUNTABLE_ORDER_TYPES = {
     [df.item_type.FOOD] = true,
 }
 
-local function add_stock_count(counts, item_type, material, quantity, rotten)
+function add_stock_count(counts, item_type, material, quantity, rotten)
     local by_material = counts[item_type]
     if not by_material then
         by_material = {}
@@ -61,7 +62,7 @@ local function add_stock_count(counts, item_type, material, quantity, rotten)
     end
 end
 
-local function work_order_stock_counts()
+function work_order_stock_counts()
     local counts = {}
     for _, item in ipairs(df.global.world.items.other.IN_PLAY) do
         local item_type = item:getType()
@@ -74,7 +75,7 @@ local function work_order_stock_counts()
 end
 
 -- This compares observed stock, not the game's internal manager-order count.
-local function evaluate_item_condition(condition, counts)
+function evaluate_item_condition(condition, counts)
     local comparison = WORK_ORDER_COMPARISONS[condition.compare_type]
     if not comparison or comparison == 'unknown' then
         return {status = 'unevaluated', reason = 'Unsupported comparator.'}
@@ -121,7 +122,7 @@ local function evaluate_item_condition(condition, counts)
     }
 end
 
-local function condition_role(order, condition)
+function condition_role(order, condition)
     local output, input = false, false
     if order.job_type == df.job_type.PrepareMeal and condition.item_type == df.item_type.FOOD
             and condition.mat_type == -1 and condition.mat_index == -1 then
@@ -184,7 +185,7 @@ end
 -- can pass the containing reaction when serializing a raw reagent directly.
 -- reagent_index is explicit because manager conditions do not expose that
 -- field; reading an absent DFHack struct field raises an error.
-local function item_requirement_row(item, quantity, containing_reaction, reagent_index)
+function item_requirement_row(item, quantity, containing_reaction, reagent_index)
     local row = {
         quantity = quantity or item.quantity,
         flags = {},
@@ -354,7 +355,7 @@ local function reaction_row(reaction, index, available)
     return row
 end
 
-local function reaction_summary(reaction_code)
+function reaction_summary(reaction_code)
     if not reaction_code or reaction_code == '' then
         return nil
     end
@@ -417,7 +418,7 @@ local function reaction_summary(reaction_code)
     return table.concat(ingredients, ' + ') .. ' -> ' .. table.concat(products, ' + ')
 end
 
-local function list_reactions(code_filter, search_filter, available_only, offset, limit)
+function list_reactions(code_filter, search_filter, available_only, offset, limit)
     code_filter = text(code_filter):upper()
     search_filter = text(search_filter):lower()
     if (code_filter == '') == (search_filter == '') then
@@ -560,7 +561,7 @@ local function manager_order_search(order, row)
     return table.concat(search_parts, ' '):lower()
 end
 
-local function manager_order_row(order, counts)
+function manager_order_row(order, counts)
     local row = manager_order_summary(order)
     row.item_conditions = {}
     row.order_conditions = {}
@@ -591,7 +592,7 @@ end
 
 -- Returns work-detail configuration, not effective labor permissions or
 -- current jobs. unit_id is restricted to residents in the known-creature list.
-local function list_work_details(search_filter, unit_id, labor_filter, offset, limit)
+function list_work_details(search_filter, unit_id, labor_filter, offset, limit)
     local work_details = work_details_vector()
     if not work_details then
         return reply({error = 'Work details are unavailable outside fortress mode.'})
@@ -658,7 +659,7 @@ local function list_work_details(search_filter, unit_id, labor_filter, offset, l
 end
 
 -- Bounded roster of known residents with one exact native labor enabled.
-local function labor_coverage(labor_filter, idle_only, offset, limit)
+function labor_coverage(labor_filter, idle_only, offset, limit)
     local labor = common.normalize_labor_filter(labor_filter)
     local labor_id = common.find_labor_id(labor)
     if not labor_id then
@@ -742,7 +743,7 @@ local function labor_coverage(labor_filter, idle_only, offset, limit)
 end
 
 -- Manager orders are distinct from workshop job queues and labor assignments.
-local function list_work_orders(search_filter, offset, limit, detail, id)
+function list_work_orders(search_filter, offset, limit, detail, id)
     if not dfhack.isMapLoaded() or not dfhack.world.isFortressMode() then
         return reply({error = 'Work orders are unavailable outside fortress mode.'})
     end
@@ -805,17 +806,3 @@ local function list_work_orders(search_filter, offset, limit, detail, id)
     end
     return reply(result)
 end
-
-local M = {}
-M.list_work_details = list_work_details
-M.labor_coverage = labor_coverage
-M.list_work_orders = list_work_orders
-M.item_requirement_row = item_requirement_row
-M.evaluate_item_condition = evaluate_item_condition
-M.add_stock_count = add_stock_count
-M.condition_role = condition_role
-M.get_reaction = list_reactions
-M.reaction_summary = reaction_summary
-M.manager_order_row = manager_order_row
-M.work_order_stock_counts = work_order_stock_counts
-return M

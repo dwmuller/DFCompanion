@@ -8,7 +8,7 @@
       "program": "${workspaceFolder}/target/debug/dfcompanion.exe",
       "cwd": "${workspaceFolder}",
       "args": ["--start-paused", "--capture-tool-evidence", "--trace-to-file", "trace.log", "--trace-to-conversation", "--research", "kb"],
-      "preLaunchTask": "Build and Install DFCompanion (Debug)",
+      "preLaunchTask": "Build DFCompanion",
       "terminal": "integrated",
       "env": {
         "RUST_LOG": "dfcompanion=debug",
@@ -22,7 +22,7 @@
       "program": "${workspaceFolder}\\target\\playtest\\debug\\dfcompanion.exe",
       "cwd": "${workspaceFolder}",
       "args": ["--start-paused", "--capture-tool-evidence", "--trace-to-file", "trace.log", "--trace-to-conversation", "--research", "kb"],
-      "preLaunchTask": "Build and Install DFCompanion (Playtest)",
+      "preLaunchTask": "Build DFCompanion (Playtest)",
       "terminal": "integrated",
       "env": {
         "RUST_LOG": "dfcompanion=debug",

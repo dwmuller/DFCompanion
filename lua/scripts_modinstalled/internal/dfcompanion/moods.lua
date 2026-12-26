@@ -1,4 +1,5 @@
-local common = require('dfcompanion.internal.common')
+--@ module = true
+local common = reqscript('internal/dfcompanion/common')
 local U = common.U
 local text = common.text
 local ui_z = common.ui_z
@@ -32,7 +33,7 @@ end
 -- Citizens in a strange mood (fey, secretive, possessed, macabre, fell): what
 -- they demand, what has been delivered, their claimed workshop and the time
 -- left before they go insane.
-local function strange_moods()
+function strange_moods()
     local rows = {}
     for _, unit in ipairs(df.global.world.units.active) do
         if STRANGE_MOODS[unit.mood] and U.isCitizen(unit) and U.isAlive(unit) then
@@ -81,7 +82,3 @@ local function strange_moods()
     return reply({count = #rows, moods = rows,
         notes = 'ticks_left counts down to insanity (1200 ticks per day). Items are matched by the mood job, not by stockpile contents.'})
 end
-
-local M = {}
-M.strange_moods = strange_moods
-return M

@@ -1,0 +1,8 @@
+[ID:dfcompanion]
+[NUMERIC_VERSION:1]
+[DISPLAYED_VERSION:0.1.0]
+[EARLIEST_COMPATIBLE_NUMERIC_VERSION:1]
+[EARLIEST_COMPATIBLE_DISPLAYED_VERSION:0.1.0]
+[AUTHOR:Dan Muller]
+[NAME:DF Companion]
+[DESCRIPTION:Provides an AI chat that can observe and discuss a fortress with you.]

@@ -1,4 +1,5 @@
-local common = require('dfcompanion.internal.common')
+--@ module = true
+local common = reqscript('internal/dfcompanion/common')
 local text = common.text
 local ui_z = common.ui_z
 local words = common.words
@@ -112,7 +113,7 @@ end
 
 -- Reports everything the player can observe at one map tile. Hidden tiles are
 -- fully redacted before looking at terrain or nearby objects.
-local function inspect_tile(x, y, z)
+function inspect_tile(x, y, z)
     x, y, z = tonumber(x), tonumber(y), tonumber(z)
     if not x or not y or not z or x < 0 or y < 0
         or x % 1 ~= 0 or y % 1 ~= 0 or z % 1 ~= 0 then
@@ -161,7 +162,3 @@ local function inspect_tile(x, y, z)
     rows.items_truncated = items_truncated
     return reply(rows)
 end
-
-local M = {}
-M.inspect_tile = inspect_tile
-return M

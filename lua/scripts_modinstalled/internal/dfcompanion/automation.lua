@@ -1,10 +1,11 @@
-local common = require('dfcompanion.internal.common')
+--@ module = true
+local common = reqscript('internal/dfcompanion/common')
 local json = common.json
 local reply = common.reply
 
 local function automation_status()
-    local control_panel = dfhack.reqscript('internal/control-panel/common')
-    local registry = dfhack.reqscript('internal/control-panel/registry')
+    local control_panel = dfhack.reqscript('internal/dfcompanion/control-panel/common')
+    local registry = dfhack.reqscript('internal/dfcompanion/control-panel/registry')
     local enabled_map = control_panel.get_enabled_map()
     local enabled, disabled = {}, {}
     local seen = {}
@@ -26,7 +27,7 @@ local function automation_status()
     return {enabled = enabled, enabled_count = #enabled, available_but_off = disabled}
 end
 
-local function active_automation()
+function active_automation()
     local ok, status = pcall(automation_status)
     if not ok then
         return {}, 'Could not read the DFHack control panel data: ' .. tostring(status)
@@ -43,15 +44,10 @@ end
 -- as DFHack's control panel. Bugfix helpers are left out: they do not change
 -- what happens in the fortress in a way worth reporting. Their actions explain
 -- much of what happens, e.g. dwarves changing professions when autotraining runs.
-local function dfhack_automation()
+function dfhack_automation()
     local ok, result = pcall(automation_status)
     if not ok then
         return json.encode({error = 'Could not read the DFHack control panel data: ' .. tostring(result)})
     end
     return reply(result)
 end
-
-local M = {}
-M.dfhack_automation = dfhack_automation
-M.active_automation = active_automation
-return M

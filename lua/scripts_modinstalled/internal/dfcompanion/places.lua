@@ -1,6 +1,7 @@
-local common = require('dfcompanion.internal.common')
-local work = require('dfcompanion.internal.work')
-local items = require('dfcompanion.internal.items')
+--@ module = true
+local common = reqscript('internal/dfcompanion/common')
+local work = reqscript('internal/dfcompanion/work')
+local items = reqscript('internal/dfcompanion/items')
 local U = common.U
 local text = common.text
 local name_of = common.name_of
@@ -487,7 +488,7 @@ end
 -- Housing summary with per-floor counts and one paged list: `list` is
 -- 'free_beds' (default) or 'unhoused' (citizens without an owned bedroom);
 -- `z` (a game-UI z level, or empty) restricts the beds or citizens listed.
-local function housing(list, z, offset, limit)
+function housing(list, z, offset, limit)
     local data = collect_places()
     z = tonumber(z)
     list = list ~= '' and list or 'free_beds'
@@ -515,7 +516,7 @@ local function housing(list, z, offset, limit)
 end
 
 -- Non-bedroom zones, optionally only those whose type contains `type_filter`.
-local function list_zones(type_filter, offset, limit, detail, id, z)
+function list_zones(type_filter, offset, limit, detail, id, z)
     detail = common.list_detail(detail)
     id = common.optional_integer(id, 'id', 0, 2147483647)
     z = common.optional_integer(z, 'z')
@@ -548,7 +549,7 @@ local function list_zones(type_filter, offset, limit, detail, id, z)
 end
 
 -- Named locations (temples, hospitals, guildhalls...) with zone counts and area.
-local function list_locations()
+function list_locations()
     local locations = {}
     for _, location in ipairs(collect_places().locations) do
         if location.zone_count > 0 then
@@ -561,7 +562,7 @@ end
 
 -- Workshops and furnaces, optionally only those with `name_filter` in their
 -- name or only those with queued jobs.
-local function list_workshops(name_filter, only_with_jobs, offset, limit)
+function list_workshops(name_filter, only_with_jobs, offset, limit)
     local data = collect_places()
     name_filter = name_filter:lower()
     local rows = {}
@@ -577,7 +578,7 @@ local function list_workshops(name_filter, only_with_jobs, offset, limit)
 end
 
 -- Counts of the other building kinds, built and under construction.
-local function building_counts()
+function building_counts()
     return reply({buildings = collect_places().buildings,
         notes = 'Workshops and furnaces are in list_workshops; zones in list_zones and list_locations.'})
 end
@@ -586,7 +587,7 @@ local MAX_GEOMETRY_PLACES = 50
 
 -- Compact per-level counts assembled from the same player-visible place
 -- inventory used by the housing, zone, workshop and stockpile tools.
-local function geometry_overview()
+function geometry_overview()
     local data = collect_places()
     local levels = {}
     local function level_of(z)
@@ -649,7 +650,7 @@ end
 -- Player-visible buildings and zones that intersect a bounded area on one
 -- UI z level. The compact fixed cap protects the AI turn from dense workshop
 -- floors while reporting how many additional rows were omitted.
-local function geometry_places(min_x, min_y, max_x, max_y, z)
+function geometry_places(min_x, min_y, max_x, max_y, z)
     min_x, min_y, max_x, max_y, z = tonumber(min_x), tonumber(min_y), tonumber(max_x),
         tonumber(max_y), tonumber(z)
     if not min_x or not min_y or not max_x or not max_y or not z then
@@ -688,7 +689,7 @@ local MAX_STOCKPILE_CONTENT_GROUPS = 5
 -- Stockpiles: where they are, what they accept, and how full they are, with
 -- the largest groups of items they hold. `category` keeps only stockpiles that
 -- accept that category (e.g. food, wood, bars_blocks); `name` matches the name.
-local function list_stockpiles(category, name, offset, limit, detail, id)
+function list_stockpiles(category, name, offset, limit, detail, id)
     detail = common.list_detail(detail)
     id = common.optional_integer(id, 'id', 0, 2147483647)
     category = category and category ~= '' and category:lower() or nil
@@ -794,7 +795,7 @@ local function search_value(value, search)
 end
 
 -- Select against complete source lists before applying any response limits.
-local function select_production_rows(workshops, orders, search, workshop_id, order_id)
+function select_production_rows(workshops, orders, search, workshop_id, order_id)
     local order_matches, job_order_matches = {}, {}
     for _, order in ipairs(orders) do
         if (not order_id or order.id == order_id)
@@ -845,7 +846,7 @@ end
 
 -- The supported predicates narrow candidates only; all other job filters
 -- remain unevaluated, and missing material metadata is not treated as a match.
-local function requirement_matches_item(requirement, item)
+function requirement_matches_item(requirement, item)
     if requirement.item_type == df.item_type.NONE then
         return nil
     end
@@ -913,7 +914,7 @@ local function diagnostic_pile_at(piles, cache, item)
     return cache[key]
 end
 
-local function observe_requirement(requirement, stock, piles, pile_cache, input_links)
+function observe_requirement(requirement, stock, piles, pile_cache, input_links)
     if requirement.item_type == df.item_type.NONE then
         return {status = 'unsupported', reason = 'No concrete item type; native category filters are not evaluated.',
             eligibility = 'unknown', pathability = 'unknown'}
@@ -975,7 +976,7 @@ end
 
 -- Returns a compact, explicitly incomplete join of selected production and
 -- visible candidate stock. The item scan includes container contents.
-local function diagnose_production_block(search, workshop_id, order_id)
+function diagnose_production_block(search, workshop_id, order_id)
     search = (search or ''):lower():match('^%s*(.-)%s*$')
     workshop_id = workshop_id ~= '' and tonumber(workshop_id) or nil
     order_id = order_id ~= '' and tonumber(order_id) or nil
@@ -1096,18 +1097,3 @@ local function diagnose_production_block(search, workshop_id, order_id)
         notes = 'Selection scans all orders and workshop jobs before response limits. Requirement stock counts visible IN_PLAY items matching item type, subtype, material fields and reaction class, including container contents; other restrictions are not evaluated. Directly held, trader-flagged, removed and hidden items are excluded, but contents of carried or trader containers may remain. Stockpile location is based on resolved item position, not pile acceptance. input_link records only a direct take-from-pile link. Forbidden and reserved counts describe the item itself and can overlap. Ownership, container restrictions, supply eligibility and pathability are unknown; candidate stock is not proof of availability or a blockage. Quantities are item stack sizes; dimensions are separate and must not be compared as item counts.',
     })
 end
-
-local M = {}
-M.housing = housing
-M.list_zones = list_zones
-M.list_locations = list_locations
-M.list_workshops = list_workshops
-M.building_counts = building_counts
-M.geometry_overview = geometry_overview
-M.geometry_places = geometry_places
-M.list_stockpiles = list_stockpiles
-M.diagnose_production_block = diagnose_production_block
-M.select_production_rows = select_production_rows
-M.requirement_matches_item = requirement_matches_item
-M.observe_requirement = observe_requirement
-return M

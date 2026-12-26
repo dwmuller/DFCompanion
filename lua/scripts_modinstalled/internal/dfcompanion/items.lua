@@ -1,4 +1,5 @@
-local common = require('dfcompanion.internal.common')
+--@ module = true
+local common = reqscript('internal/dfcompanion/common')
 local json = common.json
 local U = common.U
 local text = common.text
@@ -7,7 +8,7 @@ local tile_is_visible = common.tile_is_visible
 
 -- True for items that count as fortress stock: not carried by creatures, not
 -- merchants' goods, not removed or garbage-collected, and not on hidden tiles.
-local function is_stock(item)
+function is_stock(item)
     local flags = item.flags
     if flags.trader or flags.garbage_collect or flags.removed
         or dfhack.items.getHolderUnit(item) then
@@ -22,7 +23,7 @@ end
 -- grouped by type and description; groups are sorted by total quantity.
 -- Items carried by units and merchants' goods are left out. Arguments are
 -- strings; offset and limit are numbers in string form.
-local function search_items(search, item_type, offset, limit)
+function search_items(search, item_type, offset, limit)
     offset, limit = tonumber(offset), tonumber(limit)
     search = (search or ''):lower()
     item_type = (item_type or ''):upper()
@@ -102,7 +103,7 @@ local MAX_VARIETIES = 15
 -- Food and drink stocks as JSON: totals and rough days of supply for drink
 -- and for food, plus the most plentiful kinds of each. Quantities are
 -- individual units (stack sizes), as the game's status header counts them.
-local function food_drink_summary()
+function food_drink_summary()
     local type_category = {DRINK = 'drink'}
     for category, types in pairs(FOOD_CATEGORIES) do
         for _, type_name in ipairs(types) do
@@ -195,9 +196,3 @@ local function food_drink_summary()
         food = food,
     }, {pretty = false})
 end
-
-local M = {}
-M.is_stock = is_stock
-M.search_items = search_items
-M.food_drink_summary = food_drink_summary
-return M

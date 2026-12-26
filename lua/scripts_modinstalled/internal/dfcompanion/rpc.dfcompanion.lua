@@ -1,86 +1,62 @@
-local _ENV = mkmodule('rpc.dfcompanion')
+--@ module = true
 
 -- Thin RunLua-facing facade. Domain implementation lives in rpc/dfcompanion/
 -- modules so callers continue to use the stable rpc.dfcompanion module name.
 local modules = {
-    lifecycle = require('dfcompanion.internal.lifecycle'),
-    creatures = require('dfcompanion.internal.creatures'),
-    work = require('dfcompanion.internal.work'),
-    reports = require('dfcompanion.internal.reports'),
-    items = require('dfcompanion.internal.items'),
-    places = require('dfcompanion.internal.places'),
-    squads = require('dfcompanion.internal.squads'),
-    moods = require('dfcompanion.internal.moods'),
-    automation = require('dfcompanion.internal.automation'),
-    tile = require('dfcompanion.internal.tile'),
+    lifecycle = reqscript('internal/dfcompanion/lifecycle'),
+    creatures = reqscript('internal/dfcompanion/creatures'),
+    work = reqscript('internal/dfcompanion/work'),
+    reports = reqscript('internal/dfcompanion/reports'),
+    items = reqscript('internal/dfcompanion/items'),
+    places = reqscript('internal/dfcompanion/places'),
+    squads = reqscript('internal/dfcompanion/squads'),
+    moods = reqscript('internal/dfcompanion/moods'),
+    automation = reqscript('internal/dfcompanion/automation'),
+    tile = reqscript('internal/dfcompanion/tile'),
 }
 
-local exports = {
-    pause_for_ai_block = modules.lifecycle,
-    check_session = modules.lifecycle,
-    z_offset = modules.lifecycle,
-    game_date = modules.lifecycle,
-    load_chat_state = modules.lifecycle,
-    save_chat_state = modules.lifecycle,
-    lifecycle_state = modules.lifecycle,
-    budget_directory = modules.lifecycle,
-    known_creatures = modules.creatures,
-    list_deities = modules.creatures,
-    find_candidates = modules.creatures,
-    mind_of = modules.creatures,
-    list_work_details = modules.work,
-    labor_coverage = modules.work,
-    list_work_orders = modules.work,
-    get_reaction = modules.work,
-    next_urgent_announcements = modules.reports,
-    next_mundane_announcements = modules.reports,
-    recent_announcements = modules.reports,
-    search_items = modules.items,
-    food_drink_summary = modules.items,
-    housing = modules.places,
-    list_zones = modules.places,
-    list_locations = modules.places,
-    list_workshops = modules.places,
-    diagnose_production_block = modules.places,
-    building_counts = modules.places,
-    geometry_overview = modules.places,
-    geometry_places = modules.places,
-    list_stockpiles = modules.places,
-    list_squads = modules.squads,
-    strange_moods = modules.moods,
-    dfhack_automation = modules.automation,
-    inspect_tile = modules.tile,
-}
-
--- Every export takes the expected fortress session as its first argument and
--- fails if it is no longer current, unless it is listed here. New exports are
--- therefore guarded by default.
-local session_exempt = {
-    -- Session bootstrap: DFC learns the session from this call.
-    lifecycle_state = true,
-    budget_directory = true,
-    -- These check the session themselves.
-    load_chat_state = true,
-    save_chat_state = true,
-    -- Calls which don't require an active fortress session.
-    game_date = true,
-    z_offset = true,
-}
-
-for name, module in pairs(exports) do
-    local implementation = module[name]
-    if implementation == nil then
-        error('Missing rpc.dfcompanion export: ' .. name)
+function guarded(f)
+    return function(expected_session, ...)
+        modules.lifecycle.require_session(expected_session)
+        return f(...)
     end
-    if not session_exempt[name] then
-        local unguarded = implementation
-        implementation = function(expected_session, ...)
-            modules.lifecycle.require_session(expected_session)
-            return unguarded(...)
-        end
-    end
-    _ENV[name] = implementation
 end
+
+-- Re-export module functions, most with session guards applied via `guarded`
+budget_directory = modules.lifecycle.budget_directory
+building_counts = guarded(modules.places.building_counts)
+check_session = modules.lifecycle.check_session
+dfhack_automation = guarded(modules.automation.dfhack_automation)
+diagnose_production_block = guarded(modules.places.diagnose_production_block)
+find_candidates = guarded(modules.creatures.find_candidates)
+food_drink_summary = guarded(modules.items.food_drink_summary)
+game_date = modules.lifecycle.game_date
+geometry_overview = guarded(modules.places.geometry_overview)
+geometry_places = guarded(modules.places.geometry_places)
+get_reaction = guarded(modules.work.get_reaction)
+housing = guarded(modules.places.housing)
+inspect_tile = guarded(modules.tile.inspect_tile)
+known_creatures = guarded(modules.creatures.known_creatures)
+labor_coverage = guarded(modules.work.labor_coverage)
+lifecycle_state = modules.lifecycle.lifecycle_state
+list_deities = guarded(modules.creatures.list_deities)
+list_locations = guarded(modules.places.list_locations)
+list_squads = guarded(modules.squads.list_squads)
+list_stockpiles = guarded(modules.places.list_stockpiles)
+list_work_details = guarded(modules.work.list_work_details)
+list_work_orders = guarded(modules.work.list_work_orders)
+list_workshops = guarded(modules.places.list_workshops)
+list_zones = guarded(modules.places.list_zones)
+load_chat_state = modules.lifecycle.load_chat_state
+mind_of = guarded(modules.creatures.mind_of)
+next_mundane_announcements = guarded(modules.reports.next_mundane_announcements)
+next_urgent_announcements = guarded(modules.reports.next_urgent_announcements)
+pause_for_ai_block = guarded(modules.lifecycle.pause_for_ai_block)
+recent_announcements = guarded(modules.reports.recent_announcements)
+save_chat_state = modules.lifecycle.save_chat_state
+search_items = guarded(modules.items.search_items)
+strange_moods = guarded(modules.moods.strange_moods)
+z_offset = guarded(modules.lifecycle.z_offset)
 
 -- Load the bridge so its session lifecycle callback is registered.
 function lifecycle_state()
@@ -217,5 +193,3 @@ function set_checkin_event_turns(expected_session, enabled)
     end
     return encode_checkin(state)
 end
-
-return _ENV

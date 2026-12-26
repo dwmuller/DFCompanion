@@ -1,4 +1,5 @@
-local common = require('dfcompanion.internal.common')
+--@ module = true
+local common = reqscript('internal/dfcompanion/common')
 local json = common.json
 local U = common.U
 local STRESS_NAMES = common.STRESS_NAMES
@@ -15,7 +16,7 @@ local format_date = common.format_date
 local inventory_item_type = common.inventory_item_type
 local inventory_item_wear = common.inventory_item_wear
 local labor_name = common.labor_name
-local automation = require('dfcompanion.internal.automation')
+local automation = reqscript('internal/dfcompanion/automation')
 
 local function historical_figure_of(unit)
     local id = unit.hist_figure_id
@@ -67,7 +68,7 @@ local function add_status(row, unit)
     row.status = job_name or activity or 'idle'
 end
 
-local function resident_row(unit)
+function resident_row(unit)
     local row = base_row(unit)
     add_status(row, unit)
     row.mood = STRESS_NAMES[U.getStressCategory(unit)]
@@ -87,7 +88,7 @@ end
 
 -- Discovery is compact; only an exact deity selection includes a roster.
 -- Both cursors reflect returned rows after enforcing the encoded reply budget.
-local function list_deities(options_json)
+function list_deities(options_json)
     local options = options_json and options_json ~= '' and json.decode(options_json) or {}
     local integer = common.optional_integer
     local deity_id = integer(options.deity_id, 'deity_id', 0)
@@ -355,8 +356,6 @@ local function health_of(unit)
     }
 end
 
-local mind_of -- defined below, with the need and thought tables it uses
-
 local WORK_DETAIL_MODES = {
     [df.work_detail_mode.Default] = 'default',
     [df.work_detail_mode.EverybodyDoesThis] = 'everybody',
@@ -364,7 +363,7 @@ local WORK_DETAIL_MODES = {
     [df.work_detail_mode.OnlySelectedDoesThis] = 'selected_workers',
 }
 
-local function work_details_vector()
+function work_details_vector()
     local plotinfo = df.global.plotinfo
     local labor_info = plotinfo and plotinfo.labor_info
     return labor_info and labor_info.work_details or nil
@@ -381,7 +380,7 @@ local function work_detail_labors(detail)
     return labors
 end
 
-local function work_detail_summary(detail, index)
+function work_detail_summary(detail, index)
     local flags = detail.flags
     return {
         index = index,
@@ -393,7 +392,7 @@ local function work_detail_summary(detail, index)
     }
 end
 
-local function is_specialized(unit)
+function is_specialized(unit)
     return unit.flags4.only_do_assigned_jobs
 end
 
@@ -655,12 +654,12 @@ local function known_creatures_data(options, readable_resident_names)
 end
 
 -- `options_json` is "" for the plain lists, else the options described above.
-local function known_creatures(options_json)
+function known_creatures(options_json)
     local options = options_json and options_json ~= '' and json.decode(options_json) or nil
     return json.encode(known_creatures_data(options, not options), {pretty = false})
 end
 
-local function known_residents_by_id()
+function known_residents_by_id()
     local known = {}
     for _, row in ipairs(known_creatures_data(nil).residents) do
         local unit = df.unit.find(row.id)
@@ -675,7 +674,7 @@ local function known_residents_by_id()
     return known
 end
 
-local function work_detail_row(detail, index, known_residents)
+function work_detail_row(detail, index, known_residents)
     local row = work_detail_summary(detail, index)
     local assigned_ids = {}
     for _, id in ipairs(detail.assigned_units) do
@@ -740,7 +739,7 @@ end
 -- adults_only, healthy, min_mood (a mood name), profession (substring),
 -- attribute with min_attribute_value, sort_by, limit. Optional coverage_labor
 -- and coverage_skill_key add evidence without filtering or ranking.
-local function find_candidates(options_json)
+function find_candidates(options_json)
     local options = json.decode(options_json)
     for _, field in ipairs({'skill_key', 'coverage_skill_key'}) do
         if options[field] then
@@ -1009,16 +1008,3 @@ function mind_of(unit)
         notes = 'Lower stress is better (negative is calm). Thoughts are grouped by kind with a count and the date of the newest one. Needs are unmet when focus_level is below ' .. UNMET_FOCUS .. '.',
            }
 end
-
-local M = {}
-M.known_creatures = known_creatures
-M.list_deities = list_deities
-M.find_candidates = find_candidates
-M.known_residents_by_id = known_residents_by_id
-M.work_details_vector = work_details_vector
-M.work_detail_summary = work_detail_summary
-M.work_detail_row = work_detail_row
-M.is_specialized = is_specialized
-M.mind_of = mind_of
-M.resident_row = resident_row
-return M

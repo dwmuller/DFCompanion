@@ -117,16 +117,20 @@ paths must also be accessible under the sandbox's normal Rust configuration.
 
 ## Configure and build
 
-Set up the workspace with the DFHack installation root — the directory
+Set up the workspace with the Dwarf Fortress installation root — the directory
+containing `dfhack-config` — and the DFHack installation root — the directory
 containing `hack\scripts`:
 
 ```powershell
-.\tools\setup-workspace.ps1 -DfhackInstallDir 'E:\SteamLibrary\steamapps\common\DFHack'
+.\tools\setup-workspace.ps1 -DfInstallDir 'E:\SteamLibrary\steamapps\common\Dwarf Fortress' -DfhackInstallDir 'E:\SteamLibrary\steamapps\common\DFHack'
 ```
 
-This stores `DFHACK_INSTALL_DIR` in the git-ignored `.dfcompanion.local.json`
-and generates `.luarc.json`. To change installations, rerun setup with the new
-path. This file is for local development paths, not credentials.
+This stores `DF_INSTALL_DIR` and `DFHACK_INSTALL_DIR` in the git-ignored
+`.dfcompanion.local.json`, adds the project's `lua` directory to
+`dfhack-config\script-paths.txt` under the DF installation, and generates
+`.luarc.json`. DFHack reads `script-paths.txt` only at startup, so restart it
+to apply changes. To change installations, rerun setup with the new paths. The
+local settings file is for development paths, not credentials.
 
 ### Lua language server configuration
 

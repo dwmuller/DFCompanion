@@ -1,4 +1,5 @@
-local common = require('dfcompanion.internal.common')
+--@ module = true
+local common = reqscript('internal/dfcompanion/common')
 local U = common.U
 local text = common.text
 local position_of = common.position_of
@@ -60,7 +61,7 @@ end
 
 -- Squads of the fortress with their members, the uniform each member is
 -- supposed to wear, and what each is actually carrying.
-local function list_squads(name, offset, limit)
+function list_squads(name, offset, limit)
     name = name and name ~= '' and name:lower()
     local rows = {}
     for _, squad in ipairs(df.global.world.squads.all or {}) do
@@ -101,7 +102,3 @@ local function list_squads(name, offset, limit)
         notes = 'missing_from_uniform compares what each member carries with the uniform slots the squad defines (a member without a defined uniform just wears civilian clothing). carrying_by_item_type counts everything in the unit\'s inventory, clothes included; worn_or_damaged_items counts items with any wear.',
     }, 'squads', rows, offset, limit))
 end
-
-local M = {}
-M.list_squads = list_squads
-return M
