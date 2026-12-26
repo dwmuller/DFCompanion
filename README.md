@@ -95,7 +95,9 @@ OpenAI Responses, or Anthropic) and API URLs in **Providers**. Built-in presets
 suggest editable provider settings, including the model-list URL and protocol
 where the provider needs a custom discovery route; a blank URL uses the default
 route for the interaction method. The default route appends `models` to the API
-base URL (for example `https://api.anthropic.com/v1/models`). The preset choice
+base URL (for example `https://api.anthropic.com/v1/models`). Each provider
+also has an optional **Notes** field for free text; choosing a preset fills it
+with suggested notes or clears it when the preset has none. The preset choice
 itself is not saved. A **Custom** choice makes no changes to the fields. Use an
 HTTPS API base URL ending in a trailing slash and the exact model ID accepted by
 the selected service. HTTP is allowed only for localhost. A custom model-list URL

@@ -508,12 +508,13 @@ test("choosing a provider preset marks the filled draft as unsaved, or displays 
     const url = new current.context.HTMLInputElement("url", "", form);
     const discoveryUrl = new current.context.HTMLInputElement("discovery_url", "", form);
     const discoveryProtocol = new current.context.HTMLInputElement("discovery_protocol", "", form);
-    form.elements.push(method, url, discoveryUrl, discoveryProtocol);
+    const notes = new current.context.HTMLInputElement("notes", "", form);
+    form.elements.push(method, url, discoveryUrl, discoveryProtocol, notes);
     const status = new current.context.Element();
     form.queries = {
       "[name=name]": rows[2].name, "[name=url]": url, "[data-configuration-method]": method,
       "[name=discovery_url]": discoveryUrl, "[name=discovery_protocol]": discoveryProtocol,
-      '[role="alert"], [role="status"]': status,
+      "[name=notes]": notes, '[role="alert"], [role="status"]': status,
     };
     const preset = new current.context.Element("", { "data-configuration-preset": "" }, form);
     preset.value = "Example";
@@ -521,12 +522,13 @@ test("choosing a provider preset marks the filled draft as unsaved, or displays 
       if (fail) throw new Error("Offline");
       return { ok: true, json: async () => [
         {
-          name: "Example", adapter_kind: "Anthropic", api_url: "https://example.com/",
-          discovery_url: "https://example.com/v1/models", discovery_protocol: "Anthropic", models: [],
+          name: "Example", notes: "Example notes", adapter_kind: "Anthropic",
+          api_url: "https://example.com/", discovery_url: "https://example.com/v1/models",
+          discovery_protocol: "Anthropic", models: [],
         },
         {
-          name: "Example Default", adapter_kind: "OpenAI", api_url: "https://api.example.com/v1/",
-          discovery_url: "", discovery_protocol: "", models: [],
+          name: "Example Default", notes: "", adapter_kind: "OpenAI",
+          api_url: "https://api.example.com/v1/", discovery_url: "", discovery_protocol: "", models: [],
         },
       ] };
     };
@@ -541,6 +543,7 @@ test("choosing a provider preset marks the filled draft as unsaved, or displays 
       assert.equal(url.value, "https://example.com/");
       assert.equal(discoveryUrl.value, "https://example.com/v1/models");
       assert.equal(discoveryProtocol.value, "Anthropic");
+      assert.equal(notes.value, "Example notes");
       assert.equal(apply.disabled, false);
       assert.equal(rows[2].marker.hidden, false);
       preset.value = "Example Default";
@@ -550,6 +553,7 @@ test("choosing a provider preset marks the filled draft as unsaved, or displays 
       assert.equal(url.value, "https://api.example.com/v1/");
       assert.equal(discoveryUrl.value, "");
       assert.equal(discoveryProtocol.value, "");
+      assert.equal(notes.value, "");
       preset.value = "Example";
       await Promise.all(current.emit("change", preset).pending);
       preset.value = "custom";
@@ -558,6 +562,7 @@ test("choosing a provider preset marks the filled draft as unsaved, or displays 
       assert.equal(url.value, "https://example.com/");
       assert.equal(discoveryUrl.value, "https://example.com/v1/models");
       assert.equal(discoveryProtocol.value, "Anthropic");
+      assert.equal(notes.value, "Example notes");
     }
   }
 });

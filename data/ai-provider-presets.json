@@ -1,6 +1,7 @@
 [
   {
     "name": "OpenAI: Chat Completions API",
+    "notes": "OpenAI Platform API key. API usage is billed separately from ChatGPT subscriptions.",
     "api_url": "https://api.openai.com/v1/",
     "adapter_kind": "OpenAI",
     "discovery_url": "",
@@ -9,6 +10,7 @@
   },
   {
     "name": "OpenAI: Responses API",
+    "notes": "OpenAI Platform API key. API usage is billed separately from ChatGPT subscriptions.",
     "api_url": "https://api.openai.com/v1/",
     "adapter_kind": "OpenAIResp",
     "discovery_url": "",
@@ -17,6 +19,7 @@
   },
   {
     "name": "Anthropic",
+    "notes": "Anthropic Console API key. API usage is billed separately from Claude subscriptions.",
     "api_url": "https://api.anthropic.com/v1/",
     "adapter_kind": "Anthropic",
     "discovery_url": "",
@@ -25,6 +28,7 @@
   },
   {
     "name": "DeepSeek: Chat Completions API",
+    "notes": "DeepSeek Platform API key. Model discovery uses DeepSeek's OpenAI-compatible /models endpoint.",
     "api_url": "https://api.deepseek.com/",
     "adapter_kind": "OpenAI",
     "discovery_url": "",
@@ -33,6 +37,7 @@
   },
   {
     "name": "DeepSeek: AnthropicAPI",
+    "notes": "DeepSeek Platform API key. Chat uses DeepSeek's Anthropic-compatible endpoint; model discovery uses the OpenAI-compatible /models endpoint.",
     "api_url": "https://api.deepseek.com/anthropic/",
     "adapter_kind": "Anthropic",
     "discovery_url": "https://api.deepseek.com/models",

@@ -32,6 +32,7 @@ const MAX_NAME_BYTES: usize = 128;
 pub(crate) const MAX_MODEL_ID_BYTES: usize = 256;
 const MAX_URL_BYTES: usize = 512;
 pub const MAX_PERSONA_TEXT_BYTES: usize = 16 * 1024;
+pub const MAX_PROVIDER_NOTES_BYTES: usize = 4 * 1024;
 pub const MAX_API_KEY_BYTES: usize = 4_096;
 pub const DEFAULT_CONTEXT_WINDOW_TOKENS: u32 = 32_768;
 pub const DEFAULT_MAX_OUTPUT_TOKENS: u32 = 8_192;
@@ -322,6 +323,8 @@ struct Provider {
     #[serde(deserialize_with = "deserialize_interaction_method")]
     interaction_method: AdapterKind,
     url: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    notes: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     discovery: Option<DiscoveryOverride>,
 }
@@ -354,6 +357,7 @@ pub struct ProviderSummary {
     pub name: String,
     pub interaction_method: AdapterKind,
     pub url: String,
+    pub notes: String,
     pub profile_count: usize,
     pub api_key_saved: bool,
     pub discovery: Option<DiscoveryOverride>,
@@ -398,6 +402,7 @@ impl From<LegacyConfigurationFile> for ConfigurationFile {
                 name: configuration.name.clone(),
                 interaction_method: configuration.interaction_method,
                 url: configuration.url,
+                notes: String::new(),
                 discovery: None,
             });
             configurations.push(ModelProfile {
@@ -787,6 +792,7 @@ impl ConfigurationRepository {
                         name: provider.name.clone(),
                         interaction_method: provider.interaction_method,
                         url: provider.url.clone(),
+                        notes: provider.notes.clone(),
                         profile_count: current
                             .configurations
                             .iter()
@@ -823,6 +829,7 @@ impl ConfigurationRepository {
             name: name.trim().to_owned(),
             interaction_method,
             url: normalize_url(url)?,
+            notes: String::new(),
             discovery: None,
         });
         self.persist(&next)?;
@@ -1300,6 +1307,7 @@ fn validate_file(file: &ConfigurationFile) -> Result<(), String> {
         if provider.name.trim().is_empty() || provider.name.trim().len() > MAX_NAME_BYTES {
             return Err("AI configuration file contains an invalid provider name.".to_owned());
         }
+        validate_provider_notes(&provider.notes)?;
         if !is_supported_interaction_method(provider.interaction_method) {
             return Err("Unsupported AI interaction method.".to_owned());
         }
@@ -1560,6 +1568,15 @@ fn apply_provider_discovery(
         .find(|provider| provider.id == provider_id)
         .ok_or_else(|| "Provider was not found.".to_owned())?
         .discovery = discovery;
+    Ok(())
+}
+
+pub(crate) fn validate_provider_notes(notes: &str) -> Result<(), String> {
+    if notes.trim().len() > MAX_PROVIDER_NOTES_BYTES {
+        return Err(format!(
+            "Provider notes must contain at most {MAX_PROVIDER_NOTES_BYTES} bytes."
+        ));
+    }
     Ok(())
 }
 

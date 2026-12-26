@@ -607,6 +607,9 @@ the next configuration change. Profiles saved with the earlier `accounts` and
 `account_id` keys are not converted automatically. Connection and discovery
 management lives in the provider dialog; profile creation selects
 an existing provider and profile editing does not modify its connection.
+Providers also persist an optional free-text `notes` value (omitted from the
+file when empty, trimmed, up to 4 KiB) that presets can prefill; editing notes
+neither requires connection confirmation nor affects the connection.
 Model-independent Personas and the global Persona selection are persisted in
 the same local configuration file. A fortress-specific Persona override is
 stored separately in DFHack site data, not keyed by the transient activation
@@ -685,7 +688,8 @@ credential-vault key. Manual entry remains available throughout. By default it u
 `genai`; provider-level overrides specify an exact URL and an OpenAI- or
 Anthropic-compatible list protocol. Built-in provider presets can supply that
 override so choosing a preset fills or clears the model-list URL and protocol in
-a new provider draft; a blank preset URL selects the default route. API base
+a new provider draft; a blank preset URL selects the default route. Presets also
+supply suggested starting notes, which choosing a preset fills or clears. API base
 URLs are normalized to end with `/` because `genai` 0.7.6 appends `models` (or
 `messages`) directly to the base; exact model-list overrides are stored as
 complete endpoints and use `reqwest` directly with a bounded response.

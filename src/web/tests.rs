@@ -1509,6 +1509,65 @@ async fn should_keep_the_accessible_add_button_after_saved_provider_drafts() {
 }
 
 #[tokio::test]
+async fn should_render_saved_provider_notes_in_the_provider_editor() {
+    let app = crate::app::tests::new_for_test();
+    let id = app
+        .ai
+        .configurations
+        .create_provider(
+            "Example",
+            genai::adapter::AdapterKind::OpenAI,
+            "https://example.com/",
+        )
+        .unwrap();
+    let snapshot = app
+        .ai
+        .configurations
+        .management_snapshot(crate::ai_config::ManagementKind::Providers)
+        .unwrap();
+    let crate::ai_config::ManagementRows::Providers(mut rows) = snapshot.rows else {
+        panic!("wrong draft kind")
+    };
+    rows[0].notes = "Use <script> only for tests & keep notes.".to_owned();
+    app.ai
+        .configurations
+        .apply_management(
+            crate::ai_config::ManagementKind::Providers,
+            crate::ai_config::ManagementDraft {
+                baseline: snapshot.baseline,
+                rows: crate::ai_config::ManagementRows::Providers(rows),
+            },
+        )
+        .unwrap();
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .uri("/ai-providers")
+                .header(header::HOST, HTTP_HOST)
+                .header("HX-Request", "true")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains(&format!("<label for=\"provider-notes-{id}\">Notes</label>")));
+    assert!(html.contains(&format!(
+        "<textarea id=\"provider-notes-{id}\" name=\"notes\" maxlength=\"4096\" rows=\"3\""
+    )));
+    assert!(html.contains(">Use &#60;script&#62; only for tests &#38; keep notes.</textarea>"));
+    assert!(html.contains("id=\"provider-notes-new\""));
+    assert!(!html.contains("<script> only for tests"));
+}
+
+#[tokio::test]
 async fn should_open_global_settings_dialog_with_current_global_selections() {
     let app = crate::app::tests::new_for_test();
     let persona = app

@@ -10,6 +10,9 @@ use crate::ai_config::DiscoveryTarget;
 #[serde(deny_unknown_fields)]
 pub struct ProviderPreset {
     pub name: String,
+    /// Suggested starting text for the provider's Notes field.
+    #[serde(default)]
+    pub notes: String,
     pub api_url: String,
     pub adapter_kind: AdapterKind,
     /// Blank when the provider uses the default discovery route for `adapter_kind`.
@@ -36,6 +39,12 @@ pub fn built_in_provider_presets() -> Result<Vec<ProviderPreset>, String> {
         crate::ai_config::normalize_url(&preset.api_url).map_err(|error| {
             format!(
                 "Invalid URL for built-in provider preset {}: {error}",
+                preset.name
+            )
+        })?;
+        crate::ai_config::validate_provider_notes(&preset.notes).map_err(|error| {
+            format!(
+                "Invalid notes for built-in provider preset {}: {error}",
                 preset.name
             )
         })?;
@@ -254,6 +263,7 @@ mod tests {
         assert_eq!(anthropic.api_url, "https://api.anthropic.com/v1/");
         assert!(anthropic.discovery_url.is_empty());
         assert!(anthropic.discovery_protocol.is_empty());
+        assert!(presets.iter().all(|preset| !preset.notes.trim().is_empty()));
         assert!(presets
             .iter()
             .all(|preset| preset.api_url.ends_with('/') && !preset.api_url.ends_with("//")));

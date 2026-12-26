@@ -2525,6 +2525,9 @@ async fn provider_catalog_route_returns_setup_presets_without_configuration_ids(
     assert_eq!(anthropic["discovery_protocol"], "");
     assert_eq!(deepseek_chat["discovery_url"], "");
     assert_eq!(deepseek_chat["discovery_protocol"], "");
+    assert!(presets.iter().all(|preset| preset["notes"]
+        .as_str()
+        .is_some_and(|notes| !notes.is_empty())));
     assert_eq!(
         deepseek_anthropic["discovery_url"],
         "https://api.deepseek.com/models"

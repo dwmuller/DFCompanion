@@ -1501,7 +1501,8 @@ details[open] > summary.row-disclosure::before {
 }
 
 .model-field > input,
-.model-field > select {
+.model-field > select,
+.model-field > textarea {
   box-sizing: border-box;
   max-width: 100%;
   padding: 0.4rem;

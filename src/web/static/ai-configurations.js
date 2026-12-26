@@ -120,7 +120,7 @@ function managementDraft(list) {
   const kind = list.dataset.managementKind;
   const fields = {
     personas: ["name", "persona_text"],
-    providers: ["name", "interaction_method", "url", "discovery_url", "discovery_protocol",
+    providers: ["name", "notes", "interaction_method", "url", "discovery_url", "discovery_protocol",
       "confirm_connection_change", "confirm_external", "confirm_shared"],
     models: ["provider_id", "name", "model_id", "context_window_tokens", "max_output_tokens", "reasoning_mode",
       "input_per_million", "cached_input_per_million", "output_per_million"],
@@ -670,6 +670,8 @@ function applyProviderPreset(form, preset) {
   if (discoveryUrl) discoveryUrl.value = preset.discovery_url ?? "";
   const discoveryProtocol = field(form, "[name=discovery_protocol]");
   if (discoveryProtocol) discoveryProtocol.value = preset.discovery_protocol ?? "";
+  const notes = field(form, "[name=notes]");
+  if (notes) notes.value = preset.notes ?? "";
 }
 
 document.addEventListener("change", async (event) => {

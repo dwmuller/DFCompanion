@@ -59,6 +59,7 @@
           <div class="model-form persona-editor">
             {% include "provider-connection.html" %}
             {% include "provider-discovery.html" %}
+            {% include "provider-notes.html" %}
             <div class="management-danger"><button type="button" data-stage-delete>Delete provider</button></div>
             <p id="provider-error-{{ provider.id }}-settings" role="alert"></p>
           </div>
@@ -86,6 +87,7 @@
             <p>Presets supply editable suggestions; the preset itself is not saved.</p>
             {% include "provider-connection.html" %}
             {% include "provider-discovery.html" %}
+            {% include "provider-notes.html" %}
             <div class="management-danger"><button type="button" data-stage-delete>Discard new provider</button></div>
             <p id="provider-error-new-settings" role="alert"></p>
           </div>

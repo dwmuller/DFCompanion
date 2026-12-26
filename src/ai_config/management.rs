@@ -26,6 +26,8 @@ pub(crate) struct ProviderDraft {
     #[serde(default)]
     pub deleted: bool,
     pub name: String,
+    #[serde(default)]
+    pub notes: String,
     pub interaction_method: String,
     pub url: String,
     pub discovery_url: String,
@@ -156,6 +158,7 @@ impl ConfigurationRepository {
                         id: a.id.clone(),
                         deleted: false,
                         name: a.name.clone(),
+                        notes: a.notes.clone(),
                         interaction_method: supported_interaction_method_name(a.interaction_method)
                             .unwrap_or_default()
                             .to_owned(),
@@ -208,6 +211,7 @@ impl ConfigurationRepository {
                     name: a.name.clone(),
                     interaction_method: a.interaction_method,
                     url: a.url.clone(),
+                    notes: a.notes.clone(),
                     profile_count: current
                         .configurations
                         .iter()
@@ -346,9 +350,11 @@ impl ConfigurationRepository {
                 for provider in &mut next.providers {
                     if let Some(row) = rows.iter().find(|r| r.id == provider.id) {
                         provider.name = row.name.trim().to_owned();
+                        provider.notes = row.notes.trim().to_owned();
                     }
                 }
                 for row in rows.into_iter().filter(|r| !r.deleted) {
+                    validate_provider_notes(&row.notes)?;
                     let method = supported_interaction_method_from_name(&row.interaction_method)
                         .ok_or("Choose a supported interaction method.")?;
                     let protocol = match row.discovery_protocol.as_str() {
@@ -365,6 +371,7 @@ impl ConfigurationRepository {
                             name: row.name.trim().to_owned(),
                             interaction_method: method,
                             url: normalize_url(&row.url)?,
+                            notes: row.notes.trim().to_owned(),
                             discovery: None,
                         });
                         id

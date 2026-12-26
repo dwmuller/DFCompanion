@@ -1363,6 +1363,74 @@ fn should_require_connection_confirmation_for_a_management_batch() {
 }
 
 #[test]
+fn should_save_provider_notes_without_connection_confirmation_and_reload_them() {
+    let path = std::env::temp_dir().join(format!(
+        "dfcompanion-provider-notes-{}.json",
+        new_configuration_id().unwrap()
+    ));
+    let repository = ConfigurationRepository::load(path.clone()).unwrap();
+    let id = repository
+        .create_provider("Provider", AdapterKind::OpenAI, "https://example.com/")
+        .unwrap();
+    let mut draft = management_draft(&repository, ManagementKind::Providers);
+    let ManagementRows::Providers(rows) = &mut draft.rows else {
+        panic!("wrong draft kind")
+    };
+    rows[0].notes = "  First line.\nSecond line.  ".to_owned();
+    let mut new_row = rows[0].clone();
+    new_row.id.clear();
+    new_row.name = "Second".to_owned();
+    new_row.notes = "Second provider notes.".to_owned();
+    rows.push(new_row);
+    repository
+        .apply_management(ManagementKind::Providers, draft)
+        .unwrap();
+
+    let reloaded = ConfigurationRepository::load(path.clone()).unwrap();
+    let providers = reloaded.list_providers().unwrap();
+    let saved = providers.iter().find(|p| p.id == id).unwrap();
+    assert_eq!(saved.notes, "First line.\nSecond line.");
+    let second = providers.iter().find(|p| p.name == "Second").unwrap();
+    assert_eq!(second.notes, "Second provider notes.");
+    let snapshot = reloaded
+        .management_snapshot(ManagementKind::Providers)
+        .unwrap();
+    let ManagementRows::Providers(rows) = snapshot.rows else {
+        panic!("wrong snapshot kind")
+    };
+    assert_eq!(
+        rows.iter().find(|row| row.id == id).unwrap().notes.as_str(),
+        "First line.\nSecond line."
+    );
+    fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn should_reject_provider_notes_over_the_size_limit() {
+    let repository = test_repository();
+    let id = repository
+        .create_provider("Provider", AdapterKind::OpenAI, "https://example.com/")
+        .unwrap();
+    let mut draft = management_draft(&repository, ManagementKind::Providers);
+    let ManagementRows::Providers(rows) = &mut draft.rows else {
+        panic!("wrong draft kind")
+    };
+    rows[0].notes = "x".repeat(MAX_PROVIDER_NOTES_BYTES + 1);
+    let error = repository
+        .apply_management(ManagementKind::Providers, draft)
+        .unwrap_err();
+    assert!(error.contains("Provider notes"), "{error}");
+    assert!(repository
+        .list_providers()
+        .unwrap()
+        .iter()
+        .find(|provider| provider.id == id)
+        .unwrap()
+        .notes
+        .is_empty());
+}
+
+#[test]
 fn should_save_model_changes_and_a_duplicate_in_one_management_batch() {
     let repository = test_repository();
     let profile = create(&repository, "First");
