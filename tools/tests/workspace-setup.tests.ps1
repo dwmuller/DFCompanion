@@ -21,7 +21,7 @@ function Assert($Condition, [string]$Message) {
 try {
     [void](New-Item -ItemType Directory -Path $tools -Force)
     foreach ($name in @('WorktreeSettings.psm1', 'Update-WorkspaceSettings.ps1', 'generate-luarc.ps1', 'install-dfcompanion-lua.ps1',
-            'Update-DFHackScriptPaths.ps1')) {
+            'uninstall-dfcompanion-lua.ps1', 'Update-DFHackScriptPaths.ps1')) {
         Copy-Item -LiteralPath (Join-Path $sourceRoot "tools\$name") -Destination $tools
     }
     Copy-Item -LiteralPath (Join-Path $sourceRoot '.luarc.json.in') -Destination $workspace
@@ -110,28 +110,68 @@ try {
     Assert $failed 'A missing configured executable must not silently fall back to PATH.'
     Set-Content -LiteralPath $exe -Value 'fixture'
     Assert ((Resolve-DfHackExe) -eq $exe) 'DFHack executable must use local settings.'
-    foreach ($relative in @('plugin\dfcompanion.lua', 'dfcompanion\internal\example.lua', 'rpc\dfcompanion.lua')) {
-        $file = Join-Path (Join-Path $workspace 'lua') $relative
+    $luaRoot = Join-Path $workspace 'lua'
+    foreach ($relative in @('info.txt', 'README.md', 'scripts_modinstalled\dfcompanion.lua',
+            'scripts_modinstalled\internal\dfcompanion\example.lua')) {
+        $file = Join-Path $luaRoot $relative
         [void](New-Item -ItemType Directory -Path (Split-Path -Parent $file) -Force)
         Set-Content -LiteralPath $file -Value $relative
     }
-    $obsolete = Join-Path $install 'hack\lua\rpc\dfcompanion'
-    [void](New-Item -ItemType Directory -Path $obsolete -Force)
-    Set-Content -LiteralPath (Join-Path $obsolete 'old.lua') -Value 'legacy'
-    & (Join-Path $tools 'install-dfcompanion-lua.ps1') -NoReload
-    $plugin = Join-Path $install 'hack\scripts\dfcompanion.lua'
-    $module = Join-Path $install 'hack\lua\dfcompanion\internal\example.lua'
-    $rpc = Join-Path $install 'hack\lua\rpc\dfcompanion.lua'
-    Assert ((Test-Path -LiteralPath $plugin) -and (Test-Path -LiteralPath $module) -and
-        (Test-Path -LiteralPath $rpc)) 'Lua files must be installed to their proper destinations.'
-    Assert (-not (Test-Path -LiteralPath (Join-Path $install 'hack\lua\plugin\dfcompanion.lua'))) 'Plugin scripts must not be copied as modules.'
-    Assert (-not (Test-Path -LiteralPath $obsolete)) 'The obsolete RPC namespace must be removed.'
-    (Get-Item -LiteralPath $module).LastWriteTimeUtc = [datetime]'2000-01-01'
-    & (Join-Path $tools 'install-dfcompanion-lua.ps1') -NoReload
-    Assert ((Get-Item -LiteralPath $module).LastWriteTimeUtc.Year -eq 2000) 'Unchanged Lua files must not be rewritten.'
-    Set-Content -LiteralPath (Join-Path $workspace 'lua\dfcompanion\internal\example.lua') -Value 'updated'
-    & (Join-Path $tools 'install-dfcompanion-lua.ps1') -NoReload
-    Assert ((Get-Content -LiteralPath $module -Raw).Trim() -eq 'updated') 'Changed Lua files must be updated.'
+    Set-Content -LiteralPath (Join-Path $luaRoot 'scripts_modinstalled\dfcompanion.lua') -Value 'scripts_modinstalled\dfcompanion.lua'
+    Set-Content -LiteralPath (Join-Path $luaRoot 'info.txt') -Value @('[ID:dfcompanion]', '[NAME:Fixture]')
+    $installScript = Join-Path $tools 'install-dfcompanion-lua.ps1'
+    $uninstallScript = Join-Path $tools 'uninstall-dfcompanion-lua.ps1'
+    $defaultModDir = Join-Path $dfInstall 'mods\dfcompanion'
+
+    & $installScript
+    Assert (Test-Path -LiteralPath (Join-Path $defaultModDir 'info.txt') -PathType Leaf) 'Install must copy the mod metadata to <df-root>\mods\dfcompanion.'
+    Assert ((Get-Content -LiteralPath (Join-Path $defaultModDir 'scripts_modinstalled\internal\dfcompanion\example.lua') -Raw).Trim() -eq
+        'scripts_modinstalled\internal\dfcompanion\example.lua') 'Install must copy the script tree.'
+    Assert (-not (Test-Path -LiteralPath (Join-Path $defaultModDir 'lua'))) 'Install must copy the lua tree contents, not the lua directory itself.'
+
+    $failed = $false
+    try { & $installScript } catch { $failed = $true }
+    Assert $failed 'Install must fail when the target directory already exists.'
+    Assert (((Get-Content -LiteralPath (Join-Path $defaultModDir 'info.txt'))[0] -eq '[ID:dfcompanion]')) 'Failed install must not change the existing directory.'
+
+    & $uninstallScript
+    Assert (-not (Test-Path -LiteralPath $defaultModDir)) 'Uninstall must remove the installed mod directory.'
+
+    $failed = $false
+    try { & $uninstallScript } catch { $failed = $true }
+    Assert $failed 'Uninstall must fail when the target directory does not exist.'
+
+    $customTarget = Join-Path $directory 'custom target\dfcompanion'
+    & $installScript -TargetDir $customTarget
+    Assert (Test-Path -LiteralPath (Join-Path $customTarget 'info.txt') -PathType Leaf) 'Install must copy to an explicit target directory.'
+    $failed = $false
+    try { & $installScript -TargetDir $customTarget } catch { $failed = $true }
+    Assert $failed 'Install must fail when an explicit target directory already exists.'
+    & $uninstallScript -TargetDir $customTarget
+    Assert (-not (Test-Path -LiteralPath $customTarget)) 'Uninstall must remove an explicit target directory.'
+
+    $notMod = Join-Path $directory 'not a mod'
+    [void](New-Item -ItemType Directory -Path $notMod -Force)
+    Set-Content -LiteralPath (Join-Path $notMod 'keep.txt') -Value 'keep'
+    $failed = $false
+    try { & $uninstallScript -TargetDir $notMod } catch { $failed = $true }
+    Assert $failed 'Uninstall must refuse a directory without info.txt.'
+    Assert (Test-Path -LiteralPath (Join-Path $notMod 'keep.txt') -PathType Leaf) 'Refused uninstall must leave the directory intact.'
+
+    foreach ($wrongInfo in @('[ID:othermod]', '[ID:dfcompanion] ', 'x[ID:dfcompanion]', '[id:dfcompanion]', '', '[NAME:DF Companion]')) {
+        $wrong = Join-Path $directory "wrong-$([guid]::NewGuid())"
+        [void](New-Item -ItemType Directory -Path $wrong -Force)
+        if ($wrongInfo -ne '') {
+            Set-Content -LiteralPath (Join-Path $wrong 'info.txt') -Value $wrongInfo
+        } else {
+            Set-Content -LiteralPath (Join-Path $wrong 'info.txt') -Value @('', '[ID:dfcompanion]')
+        }
+        Set-Content -LiteralPath (Join-Path $wrong 'keep.txt') -Value 'keep'
+        $failed = $false
+        try { & $uninstallScript -TargetDir $wrong } catch { $failed = $true }
+        Assert $failed "Uninstall must refuse when the first info.txt line is '$wrongInfo'."
+        Assert (Test-Path -LiteralPath (Join-Path $wrong 'keep.txt') -PathType Leaf) "Refused uninstall must leave '$wrongInfo' intact."
+    }
 
     Set-Content -LiteralPath (Join-Path $workspace '.dfcompanion.local.json') -Value '{invalid'
     $failed = $false

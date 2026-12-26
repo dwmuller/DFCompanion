@@ -178,28 +178,27 @@ access requires the updated Lua bridge to be installed and reloaded as below.
 Pass `-CompanionPort 3001` to `tools\dfcompanion-mcp.ps1` when connecting the
 developer MCP server to that instance. See `dfcompanion --help` for all options.
 
-Install/update the Lua files in DFHack:
+Install the mod tree into the Dwarf Fortress installation:
 
 ```powershell
 .\tools\install-dfcompanion-lua.ps1
 ```
 
-The install script copies `lua/plugin/*.lua` to `hack\scripts` and the remaining
-`lua/**/*.lua` files to `hack\lua`, only when the contents differ. The latter
-holds `rpc.dfcompanion`, the module the service calls through DFHack's `RunLua`
-RPC (DFHack only permits modules named `rpc.*`), plus private
-`dfcompanion.internal.*` domain modules. The script reloads the modules in a
-running DFHack instance; pass `-NoReload` to install without reloading. If
-reloading was skipped, restart the game or clear the facade and all its internal
-modules in the DFHack console:
+The install script copies the entire contents of `lua` (`info.txt`, `README.md`,
+and `scripts_modinstalled`) to `<df-root>\mods\dfcompanion`. It fails if the
+target directory already exists. Pass `-TargetDir` to install to another
+directory. DFHack loads mods at startup, so restart Dwarf Fortress afterwards.
 
-```lua
-for name in pairs(package.loaded) do
-    if name == 'rpc.dfcompanion' or name:match('^dfcompanion%.internal%.') then
-        package.loaded[name] = nil
-    end
-end
+Remove an installed copy with:
+
+```powershell
+.\tools\uninstall-dfcompanion-lua.ps1
 ```
+
+The uninstall script deletes `<df-root>\mods\dfcompanion` only after confirming
+that it contains `info.txt`, and also accepts `-TargetDir`. To test an installed
+copy instead of the project scripts, remove the `script-paths.txt` entry first
+with `.\tools\Update-DFHackScriptPaths.ps1 -Remove`.
 
 ### Game-state reporting
 

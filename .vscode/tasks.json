@@ -41,7 +41,7 @@
       "label": "Install DFCompanion Lua",
       "type": "process",
       "command": "pwsh",
-      "args": ["-NoProfile", "-File", "${workspaceFolder}/tools/install-dfcompanion-lua.ps1", "-NoReload"],
+      "args": ["-NoProfile", "-File", "${workspaceFolder}/tools/install-dfcompanion-lua.ps1"],
       "options": {
         "cwd": "${workspaceFolder}"
       },

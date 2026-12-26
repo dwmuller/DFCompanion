@@ -1,54 +1,44 @@
 <#
 .SYNOPSIS
-Installs the DFCompanion Lua files into DFHack without building the Rust binary.
+Installs the DFCompanion mod tree into a Dwarf Fortress installation.
 
 .DESCRIPTION
-Copies Lua files using DFHACK_INSTALL_DIR from .dfcompanion.local.json.
-Reloads the modules in the running DFHack instance unless -NoReload is given.
+Copies the contents of the project's lua directory (info.txt, README.md, and
+scripts_modinstalled) to the target directory. Fails if the target directory
+already exists; uninstall it first with uninstall-dfcompanion-lua.ps1.
 
-.PARAMETER NoReload
-Skip reloading the installed modules in DFHack.
+.PARAMETER TargetDir
+Directory to create for the installed mod. Defaults to
+<df-root>/mods/dfcompanion.
 
 .EXAMPLE
 .\tools\install-dfcompanion-lua.ps1
+
+.EXAMPLE
+.\tools\install-dfcompanion-lua.ps1 -TargetDir 'E:\temp\dfcompanion'
 #>
-param([switch]$NoReload)
+param([Parameter(Position = 0)][string]$TargetDir)
 
 $ErrorActionPreference = 'Stop'
-Import-Module (Join-Path $PSScriptRoot 'WorktreeSettings.psm1') -ErrorAction Stop
-$installDir = Get-DfHackInstallDir
-$workspaceRoot = Split-Path -Parent $PSScriptRoot
-$sourceRoot = Join-Path $workspaceRoot 'lua'
-$scriptsDir = Join-Path $installDir 'hack\scripts'
-$modulesDir = Join-Path $installDir 'hack\lua'
-if (-not (Test-Path -LiteralPath $scriptsDir -PathType Container)) {
-    throw "DFHack scripts directory not found at '$scriptsDir'. Check DFHACK_INSTALL_DIR."
+Import-Module (Join-Path $PSScriptRoot 'WorktreeSettings.psm1') -Force -ErrorAction Stop
+$root = Split-Path -Parent $PSScriptRoot
+$sourceDir = Join-Path $root 'lua'
+if (-not (Test-Path -LiteralPath $sourceDir -PathType Container)) {
+    throw "Lua source directory not found at '$sourceDir'."
+}
+if (-not $TargetDir) {
+    $TargetDir = Join-Path (Get-DfInstallDir) 'mods\dfcompanion'
+}
+$target = [IO.Path]::GetFullPath($TargetDir)
+if (Test-Path -LiteralPath $target) {
+    throw "Target directory already exists at '$target'. Remove it first with tools\uninstall-dfcompanion-lua.ps1."
 }
 
-function Install-LuaTree([string]$Source, [string]$Destination, [string]$Exclude) {
-    Get-ChildItem -LiteralPath $Source -Recurse -File -Filter '*.lua' | ForEach-Object {
-        $relative = [IO.Path]::GetRelativePath($Source, $_.FullName)
-        if ($Exclude -and ($relative -eq $Exclude -or $relative.StartsWith("$Exclude\", [StringComparison]::OrdinalIgnoreCase))) {
-            return
-        }
-        $target = Join-Path $Destination $relative
-        $parent = Split-Path -Parent $target
-        [void](New-Item -ItemType Directory -Path $parent -Force)
-        if (-not (Test-Path -LiteralPath $target -PathType Leaf) -or
-            (Get-FileHash -LiteralPath $_.FullName).Hash -ne (Get-FileHash -LiteralPath $target).Hash) {
-            Copy-Item -LiteralPath $_.FullName -Destination $target -Force
-        }
-        Write-Host "Installed $relative to $Destination"
-    }
-}
+$parent = Split-Path -Parent $target
+[void](New-Item -ItemType Directory -Path $parent -Force)
+Copy-Item -LiteralPath $sourceDir -Destination $target -Recurse -ErrorAction Stop
 
-Install-LuaTree (Join-Path $sourceRoot 'plugin') $scriptsDir ''
-$obsolete = Join-Path $modulesDir 'rpc\dfcompanion'
-if (Test-Path -LiteralPath $obsolete -PathType Container) {
-    Remove-Item -LiteralPath $obsolete -Recurse -Force
-}
-Install-LuaTree $sourceRoot $modulesDir 'plugin'
-
-if (-not $NoReload) {
-    & (Join-Path $PSScriptRoot 'reload-dfcompanion.ps1')
+Write-Host "Installed DFCompanion mod to '$target'."
+if (Get-Process -Name 'Dwarf Fortress' -ErrorAction SilentlyContinue) {
+    Write-Warning 'Dwarf Fortress is running. DFHack loads mods at startup; restart Dwarf Fortress to apply the change.'
 }
