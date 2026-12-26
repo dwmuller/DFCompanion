@@ -2482,7 +2482,7 @@ async fn provider_catalog_route_returns_setup_presets_without_configuration_ids(
     let response = crate::web::router(app.clone(), 3000)
         .oneshot(
             HttpRequest::builder()
-                .uri("/api/ai-providers")
+                .uri("/api/provider-presets")
                 .header(header::HOST, "127.0.0.1:3000")
                 .body(Body::empty())
                 .unwrap(),
@@ -2493,15 +2493,15 @@ async fn provider_catalog_route_returns_setup_presets_without_configuration_ids(
     let body = axum::body::to_bytes(response.into_body(), 32_768)
         .await
         .unwrap();
-    let providers: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    let providers = providers.as_array().unwrap();
-    let openai_chat = providers
+    let presets: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let presets = presets.as_array().unwrap();
+    let openai_chat = presets
         .iter()
-        .find(|provider| provider["name"] == "OpenAI: Chat Completions API")
+        .find(|preset| preset["name"] == "OpenAI: Chat Completions API")
         .unwrap();
-    let openai_responses = providers
+    let openai_responses = presets
         .iter()
-        .find(|provider| provider["name"] == "OpenAI: Responses API")
+        .find(|preset| preset["name"] == "OpenAI: Responses API")
         .unwrap();
     assert_eq!(openai_chat["adapter_kind"], "OpenAI");
     assert_eq!(openai_responses["adapter_kind"], "OpenAIResp");
@@ -2527,10 +2527,10 @@ async fn model_discovery_should_merge_live_models_into_form_suggestions() {
             .unwrap();
     });
     let app = crate::app::tests::new_for_test();
-    let account_id = app
+    let provider_id = app
         .ai
         .configurations
-        .create_account("Local", genai::adapter::AdapterKind::OpenAI, &url)
+        .create_provider("Local", genai::adapter::AdapterKind::OpenAI, &url)
         .unwrap();
 
     let response = crate::web::router(app.clone(), 3000)
@@ -2541,7 +2541,7 @@ async fn model_discovery_should_merge_live_models_into_form_suggestions() {
                 .header(header::HOST, "127.0.0.1:3000")
                 .header(header::ORIGIN, "http://127.0.0.1:3000")
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from(format!("account_id={account_id}")))
+                .body(Body::from(format!("provider_id={provider_id}")))
                 .unwrap(),
         )
         .await

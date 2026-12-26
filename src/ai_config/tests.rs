@@ -2,7 +2,7 @@ use super::*;
 use genai::adapter::AdapterKind;
 use std::{collections::HashMap, sync::Mutex};
 
-pub(crate) fn update_account(
+pub(crate) fn update_provider(
     repository: &ConfigurationRepository,
     id: &str,
     name: &str,
@@ -13,7 +13,7 @@ pub(crate) fn update_account(
 ) -> Result<(), String> {
     let mut current = repository.write()?;
     let mut next = current.clone();
-    apply_account_connection(
+    apply_provider_connection(
         &mut next,
         id,
         name,
@@ -27,14 +27,14 @@ pub(crate) fn update_account(
     Ok(())
 }
 
-pub(crate) fn create_model_for_account(
+pub(crate) fn create_model_for_provider(
     repository: &ConfigurationRepository,
-    account_id: &str,
+    provider_id: &str,
     name: &str,
     model_id: &str,
 ) -> Result<AiConfiguration, String> {
-    repository.create_model_for_account_with_settings(
-        account_id,
+    repository.create_model_for_provider_with_settings(
+        provider_id,
         ModelSettingsInput {
             name,
             model_id,
@@ -48,9 +48,9 @@ pub(crate) fn create_model_for_account(
     )
 }
 
-pub(crate) fn set_account_discovery_override(
+pub(crate) fn set_provider_discovery_override(
     repository: &ConfigurationRepository,
-    account_id: &str,
+    provider_id: &str,
     url: &str,
     protocol: Option<AdapterKind>,
     confirm_external: bool,
@@ -59,9 +59,9 @@ pub(crate) fn set_account_discovery_override(
 ) -> Result<(), String> {
     let mut current = repository.write()?;
     let mut next = current.clone();
-    apply_account_discovery(
+    apply_provider_discovery(
         &mut next,
-        account_id,
+        provider_id,
         url,
         protocol,
         confirm_external,
@@ -117,18 +117,18 @@ fn test_repository() -> ConfigurationRepository {
 fn should_reject_configuration_and_vault_changes_in_read_only_mode() {
     let mut repository = test_repository();
     let profile = create(&repository, "First");
-    let account_id = account_id(&repository, &profile);
+    let provider_id = provider_id(&repository, &profile);
     repository
-        .save_account_api_key(&account_id, "original-key")
+        .save_provider_api_key(&provider_id, "original-key")
         .unwrap();
     repository.set_read_only();
     assert!(repository.set_active(Some(&profile.id)).is_err());
     assert!(repository
-        .save_account_api_key(&account_id, "replacement")
+        .save_provider_api_key(&provider_id, "replacement")
         .is_err());
-    assert!(repository.forget_account_api_key(&account_id).is_err());
+    assert!(repository.forget_provider_api_key(&provider_id).is_err());
     assert_eq!(
-        repository.vault.get(&account_id).unwrap().as_deref(),
+        repository.vault.get(&provider_id).unwrap().as_deref(),
         Some("original-key")
     );
 }
@@ -138,14 +138,14 @@ fn should_isolate_credentials_between_in_memory_repositories() {
     let first = ConfigurationRepository::in_memory();
     let second = ConfigurationRepository::in_memory();
 
-    first.vault.save("account", "test-key").unwrap();
+    first.vault.save("provider", "test-key").unwrap();
     assert_eq!(
-        first.vault.get("account").unwrap().as_deref(),
+        first.vault.get("provider").unwrap().as_deref(),
         Some("test-key")
     );
-    assert_eq!(second.vault.get("account").unwrap(), None);
-    first.vault.forget("account").unwrap();
-    assert_eq!(first.vault.get("account").unwrap(), None);
+    assert_eq!(second.vault.get("provider").unwrap(), None);
+    first.vault.forget("provider").unwrap();
+    assert_eq!(first.vault.get("provider").unwrap(), None);
 }
 
 #[test]
@@ -157,12 +157,12 @@ fn should_isolate_credentials_between_loaded_repositories() {
     let first = ConfigurationRepository::load(path.clone()).unwrap();
     let second = ConfigurationRepository::load(path).unwrap();
 
-    first.vault.save("account", "test-key").unwrap();
+    first.vault.save("provider", "test-key").unwrap();
     assert_eq!(
-        first.vault.get("account").unwrap().as_deref(),
+        first.vault.get("provider").unwrap().as_deref(),
         Some("test-key")
     );
-    assert_eq!(second.vault.get("account").unwrap(), None);
+    assert_eq!(second.vault.get("provider").unwrap(), None);
 }
 
 fn create(repository: &ConfigurationRepository, name: &str) -> AiConfiguration {
@@ -177,17 +177,17 @@ fn create(repository: &ConfigurationRepository, name: &str) -> AiConfiguration {
         .unwrap()
 }
 
-fn account_id(repository: &ConfigurationRepository, profile: &AiConfiguration) -> String {
+fn provider_id(repository: &ConfigurationRepository, profile: &AiConfiguration) -> String {
     repository
         .read()
         .unwrap()
-        .account_id_for_profile(&profile.id)
+        .provider_id_for_profile(&profile.id)
         .unwrap()
         .to_owned()
 }
 
 #[test]
-fn should_trace_account_listing_timings_without_account_or_vault_data() {
+fn should_trace_provider_listing_timings_without_provider_or_vault_data() {
     use std::{io::Write, sync::Arc};
 
     struct Writer(Arc<Mutex<Vec<u8>>>);
@@ -237,16 +237,16 @@ fn should_trace_account_listing_timings_without_account_or_vault_data() {
     let mut repository = test_repository();
     repository.vault = Box::<SlowVault>::default();
     let id = repository
-        .create_account(
-            "private account name",
+        .create_provider(
+            "private provider name",
             AdapterKind::OpenAI,
             "https://private.example.com/",
         )
         .unwrap();
     repository.vault.save(&id, "private credential").unwrap();
     repository
-        .create_account(
-            "another account",
+        .create_provider(
+            "another provider",
             AdapterKind::OpenAI,
             "https://example.com/",
         )
@@ -261,10 +261,10 @@ fn should_trace_account_listing_timings_without_account_or_vault_data() {
         .with_writer(move || Writer(writer.clone()))
         .finish();
     tracing::subscriber::with_default(subscriber, || {
-        assert!(repository.list_accounts().unwrap()[0].api_key_saved);
+        assert!(repository.list_providers().unwrap()[0].api_key_saved);
         repository.vault = Box::new(FailingVault);
         assert_eq!(
-            repository.list_accounts().unwrap_err(),
+            repository.list_providers().unwrap_err(),
             "private vault failure"
         );
     });
@@ -272,7 +272,7 @@ fn should_trace_account_listing_timings_without_account_or_vault_data() {
     let trace = String::from_utf8(output.lock().unwrap().clone()).unwrap();
     assert_eq!(trace.matches("configuration read lock").count(), 2);
     assert_eq!(trace.matches("credential vault lookup").count(), 3);
-    assert_eq!(trace.matches("account listing complete").count(), 2);
+    assert_eq!(trace.matches("provider listing complete").count(), 2);
     assert!(trace.contains("ordinal=1"));
     assert!(trace.contains("ordinal=2"));
     assert!(trace.contains("success=false"));
@@ -293,7 +293,7 @@ fn should_trace_account_listing_timings_without_account_or_vault_data() {
     }
     for private in [
         id.as_str(),
-        "private account name",
+        "private provider name",
         "private.example.com",
         "private credential",
         "private vault failure",
@@ -331,9 +331,9 @@ fn configuration_crud_tracks_selection_and_rename() {
 
     assert_eq!(repository.active().unwrap().unwrap().id, first.id);
     repository.set_active(Some(&second.id)).unwrap();
-    update_account(
+    update_provider(
         &repository,
-        &account_id(&repository, &second),
+        &provider_id(&repository, &second),
         "Secondary",
         AdapterKind::Anthropic,
         "https://api.anthropic.com/",
@@ -459,8 +459,8 @@ fn should_load_existing_model_profiles_without_pricing_fields() {
         new_configuration_id().unwrap()
     ));
     let stored = serde_json::json!({
-        "accounts": [{
-            "id": "account",
+        "providers": [{
+            "id": "provider",
             "name": "Primary",
             "interaction_method": "OpenAI",
             "url": "https://api.openai.com/v1/"
@@ -468,7 +468,7 @@ fn should_load_existing_model_profiles_without_pricing_fields() {
         "configurations": [{
             "id": "profile",
             "name": "Existing profile",
-            "account_id": "account",
+            "provider_id": "provider",
             "model_id": "test-model",
             "context_window_tokens": DEFAULT_CONTEXT_WINDOW_TOKENS,
             "max_output_tokens": DEFAULT_MAX_OUTPUT_TOKENS,
@@ -573,7 +573,10 @@ fn should_preserve_credential_identity_when_splitting_legacy_profiles() {
     .unwrap();
     let file = ConfigurationFile::from(legacy);
 
-    assert_eq!(file.account_id_for_profile("existing").unwrap(), "existing");
+    assert_eq!(
+        file.provider_id_for_profile("existing").unwrap(),
+        "existing"
+    );
     assert_eq!(file.active_id.as_deref(), Some("existing"));
     let resolved = file.resolved(&file.configurations[0]).unwrap();
     assert_eq!(resolved.interaction_method, AdapterKind::Anthropic);
@@ -582,7 +585,7 @@ fn should_preserve_credential_identity_when_splitting_legacy_profiles() {
 }
 
 #[test]
-fn should_persist_split_accounts_when_an_existing_profile_is_saved() {
+fn should_persist_split_providers_when_an_existing_profile_is_saved() {
     let path = std::env::temp_dir().join(format!(
         "dfcompanion-config-split-test-{}.json",
         std::process::id()
@@ -606,8 +609,8 @@ fn should_persist_split_accounts_when_an_existing_profile_is_saved() {
     let reloaded = ConfigurationRepository::load(path.clone()).unwrap();
     let active = reloaded.active().unwrap().unwrap();
 
-    assert_eq!(persisted["accounts"][0]["id"], "existing");
-    assert_eq!(persisted["configurations"][0]["account_id"], "existing");
+    assert_eq!(persisted["providers"][0]["id"], "existing");
+    assert_eq!(persisted["configurations"][0]["provider_id"], "existing");
     assert!(persisted["configurations"][0].get("url").is_none());
     assert_eq!(active.interaction_method, AdapterKind::Anthropic);
     assert_eq!(active.model_id, "deepseek-flash");
@@ -616,7 +619,7 @@ fn should_persist_split_accounts_when_an_existing_profile_is_saved() {
 }
 
 #[test]
-fn should_reject_a_model_profile_with_a_missing_provider_account() {
+fn should_reject_a_model_profile_with_a_missing_provider() {
     let legacy: LegacyConfigurationFile = serde_json::from_value(serde_json::json!({
         "configurations": [{
             "id": "existing",
@@ -630,7 +633,7 @@ fn should_reject_a_model_profile_with_a_missing_provider_account() {
     }))
     .unwrap();
     let mut file = ConfigurationFile::from(legacy);
-    file.accounts.clear();
+    file.providers.clear();
 
     assert!(validate_file(&file)
         .unwrap_err()
@@ -638,7 +641,7 @@ fn should_reject_a_model_profile_with_a_missing_provider_account() {
 }
 
 #[test]
-fn should_accept_shared_accounts_when_loading_profiles() {
+fn should_accept_shared_providers_when_loading_profiles() {
     let legacy: LegacyConfigurationFile = serde_json::from_value(serde_json::json!({
         "configurations": [{
             "id": "existing",
@@ -666,7 +669,7 @@ fn should_keep_shared_key_when_deleting_one_model_profile() {
     let first = create(&repository, "First");
     repository.save_api_key(&first.id, "test-key").unwrap();
     let second = repository
-        .create_with_shared_account(&first.id, "Second", "second-model")
+        .create_with_shared_provider(&first.id, "Second", "second-model")
         .unwrap();
 
     repository.delete(&first.id).unwrap();
@@ -677,7 +680,7 @@ fn should_keep_shared_key_when_deleting_one_model_profile() {
 }
 
 #[test]
-fn should_reload_model_profiles_that_share_an_account() {
+fn should_reload_model_profiles_that_share_an_provider() {
     let path = std::env::temp_dir().join(format!(
         "dfcompanion-shared-config-{}.json",
         new_configuration_id().unwrap()
@@ -685,48 +688,48 @@ fn should_reload_model_profiles_that_share_an_account() {
     let repository = ConfigurationRepository::load(path.clone()).unwrap();
     let first = create(&repository, "First");
     let second = repository
-        .create_with_shared_account(&first.id, "Second", "second-model")
+        .create_with_shared_provider(&first.id, "Second", "second-model")
         .unwrap();
 
     let reloaded = ConfigurationRepository::load(path.clone()).unwrap();
     let file = reloaded.read().unwrap();
     assert_eq!(
-        file.account_id_for_profile(&first.id).unwrap(),
-        file.account_id_for_profile(&second.id).unwrap()
+        file.provider_id_for_profile(&first.id).unwrap(),
+        file.provider_id_for_profile(&second.id).unwrap()
     );
     drop(file);
     fs::remove_file(path).unwrap();
 }
 
 #[test]
-fn should_keep_account_and_key_when_deleting_last_model_profile() {
+fn should_keep_provider_and_key_when_deleting_last_model_profile() {
     let repository = test_repository();
     let first = create(&repository, "First");
     repository.save_api_key(&first.id, "test-key").unwrap();
-    let account_id = repository
+    let provider_id = repository
         .read()
         .unwrap()
-        .account_id_for_profile(&first.id)
+        .provider_id_for_profile(&first.id)
         .unwrap()
         .to_owned();
 
     repository.delete(&first.id).unwrap();
     assert_eq!(
-        repository.vault.get(&account_id).unwrap().as_deref(),
+        repository.vault.get(&provider_id).unwrap().as_deref(),
         Some("test-key")
     );
-    assert_eq!(repository.read().unwrap().accounts.len(), 1);
+    assert_eq!(repository.read().unwrap().providers.len(), 1);
 }
 
 #[test]
-fn should_keep_key_when_account_deletion_fails_to_persist() {
+fn should_keep_key_when_provider_deletion_fails_to_persist() {
     let mut repository = test_repository();
     let profile = create(&repository, "First");
     repository.save_api_key(&profile.id, "test-key").unwrap();
-    let account_id = repository
+    let provider_id = repository
         .read()
         .unwrap()
-        .account_id_for_profile(&profile.id)
+        .provider_id_for_profile(&profile.id)
         .unwrap()
         .to_owned();
     repository.delete(&profile.id).unwrap();
@@ -738,9 +741,9 @@ fn should_keep_key_when_account_deletion_fails_to_persist() {
     fs::write(&blocker, b"not a directory").unwrap();
     repository.path = Some(blocker.join("settings.json"));
 
-    assert!(repository.delete_account(&account_id).is_err());
+    assert!(repository.delete_provider(&provider_id).is_err());
     assert_eq!(
-        repository.vault.get(&account_id).unwrap().as_deref(),
+        repository.vault.get(&provider_id).unwrap().as_deref(),
         Some("test-key")
     );
     fs::remove_file(blocker).unwrap();
@@ -751,11 +754,11 @@ fn should_require_confirmation_when_changing_a_shared_connection() {
     let repository = test_repository();
     let first = create(&repository, "First");
     let second = repository
-        .create_with_shared_account(&first.id, "Second", "second-model")
+        .create_with_shared_provider(&first.id, "Second", "second-model")
         .unwrap();
-    let id = account_id(&repository, &first);
+    let id = provider_id(&repository, &first);
 
-    assert!(update_account(
+    assert!(update_provider(
         &repository,
         &id,
         "First",
@@ -765,7 +768,7 @@ fn should_require_confirmation_when_changing_a_shared_connection() {
         None
     )
     .is_err());
-    update_account(
+    update_provider(
         &repository,
         &id,
         "First",
@@ -787,9 +790,9 @@ fn should_require_confirmation_when_changing_a_connection_with_a_saved_key() {
     let profile = create(&repository, "First");
     repository.save_api_key(&profile.id, "test-key").unwrap();
 
-    let error = update_account(
+    let error = update_provider(
         &repository,
-        &account_id(&repository, &profile),
+        &provider_id(&repository, &profile),
         "First",
         profile.interaction_method,
         "https://other.example/",
@@ -801,21 +804,21 @@ fn should_require_confirmation_when_changing_a_connection_with_a_saved_key() {
 }
 
 #[test]
-fn should_create_a_profile_for_an_independent_account_with_its_existing_key() {
+fn should_create_a_profile_for_an_independent_provider_with_its_existing_key() {
     let repository = test_repository();
     repository
-        .create_account(
-            "Account",
+        .create_provider(
+            "Provider",
             AdapterKind::OpenAI,
             "https://api.example.com/v1/",
         )
         .unwrap();
-    let account = repository.list_accounts().unwrap().pop().unwrap();
+    let provider = repository.list_providers().unwrap().pop().unwrap();
     repository
-        .save_account_api_key(&account.id, "test-key")
+        .save_provider_api_key(&provider.id, "test-key")
         .unwrap();
 
-    let profile = create_model_for_account(&repository, &account.id, "Profile", "model").unwrap();
+    let profile = create_model_for_provider(&repository, &provider.id, "Profile", "model").unwrap();
     assert_eq!(
         repository.get_api_key_for_configuration(&profile).unwrap(),
         "test-key"
@@ -823,45 +826,45 @@ fn should_create_a_profile_for_an_independent_account_with_its_existing_key() {
 }
 
 #[test]
-fn should_persist_an_independent_account_without_a_profile() {
+fn should_persist_an_independent_provider_without_a_profile() {
     let path = std::env::temp_dir().join(format!(
-        "dfcompanion-account-config-{}.json",
+        "dfcompanion-provider-config-{}.json",
         new_configuration_id().unwrap()
     ));
     let repository = ConfigurationRepository::load(path.clone()).unwrap();
     let id = repository
-        .create_account("Account", AdapterKind::OpenAI, "https://example.com/v1/")
+        .create_provider("Provider", AdapterKind::OpenAI, "https://example.com/v1/")
         .unwrap();
 
     let reloaded = ConfigurationRepository::load(path.clone()).unwrap();
-    assert_eq!(reloaded.read().unwrap().accounts[0].id, id);
+    assert_eq!(reloaded.read().unwrap().providers[0].id, id);
     fs::remove_file(path).unwrap();
 }
 
 #[test]
-fn should_reject_duplicate_account_names_when_creating_an_account() {
+fn should_reject_duplicate_provider_names_when_creating_an_provider() {
     let repository = test_repository();
     repository
-        .create_account("Account", AdapterKind::OpenAI, "https://example.com/")
+        .create_provider("Provider", AdapterKind::OpenAI, "https://example.com/")
         .unwrap();
 
     assert!(repository
-        .create_account("account", AdapterKind::OpenAI, "https://example.com/")
+        .create_provider("provider", AdapterKind::OpenAI, "https://example.com/")
         .unwrap_err()
         .contains("already exists"));
 }
 
 #[test]
-fn should_require_confirmation_when_changing_an_account_connection() {
+fn should_require_confirmation_when_changing_an_provider_connection() {
     let repository = test_repository();
     let id = repository
-        .create_account("Account", AdapterKind::OpenAI, "https://example.com/")
+        .create_provider("Provider", AdapterKind::OpenAI, "https://example.com/")
         .unwrap();
 
-    assert!(update_account(
+    assert!(update_provider(
         &repository,
         &id,
-        "Account",
+        "Provider",
         AdapterKind::OpenAI,
         "https://other.example/",
         false,
@@ -872,15 +875,15 @@ fn should_require_confirmation_when_changing_an_account_connection() {
 }
 
 #[test]
-fn should_reject_stale_account_edits_after_connection_changes() {
+fn should_reject_stale_provider_edits_after_connection_changes() {
     let repository = test_repository();
     let id = repository
-        .create_account("Account", AdapterKind::OpenAI, "https://example.com/")
+        .create_provider("Provider", AdapterKind::OpenAI, "https://example.com/")
         .unwrap();
-    update_account(
+    update_provider(
         &repository,
         &id,
-        "Account",
+        "Provider",
         AdapterKind::OpenAI,
         "https://other.example/",
         true,
@@ -888,10 +891,10 @@ fn should_reject_stale_account_edits_after_connection_changes() {
     )
     .unwrap();
 
-    assert!(update_account(
+    assert!(update_provider(
         &repository,
         &id,
-        "Account",
+        "Provider",
         AdapterKind::OpenAI,
         "https://example.com/",
         true,
@@ -902,13 +905,13 @@ fn should_reject_stale_account_edits_after_connection_changes() {
 }
 
 #[test]
-fn should_clear_custom_discovery_for_an_account_without_profiles() {
+fn should_clear_custom_discovery_for_an_provider_without_profiles() {
     let repository = test_repository();
     let profile = create(&repository, "First");
-    let account_id = repository
+    let provider_id = repository
         .read()
         .unwrap()
-        .account_id_for_profile(&profile.id)
+        .provider_id_for_profile(&profile.id)
         .unwrap()
         .to_owned();
     repository
@@ -922,11 +925,12 @@ fn should_clear_custom_discovery_for_an_account_without_profiles() {
         .unwrap();
     repository.delete(&profile.id).unwrap();
 
-    set_account_discovery_override(&repository, &account_id, "", None, false, false, None).unwrap();
-    update_account(
+    set_provider_discovery_override(&repository, &provider_id, "", None, false, false, None)
+        .unwrap();
+    update_provider(
         &repository,
-        &account_id,
-        "Account",
+        &provider_id,
+        "Provider",
         AdapterKind::OpenAI,
         "https://other.example/",
         true,
@@ -936,15 +940,15 @@ fn should_clear_custom_discovery_for_an_account_without_profiles() {
 }
 
 #[test]
-fn should_reject_stale_account_discovery_edits_after_connection_changes() {
+fn should_reject_stale_provider_discovery_edits_after_connection_changes() {
     let repository = test_repository();
     let id = repository
-        .create_account("Account", AdapterKind::OpenAI, "https://example.com/")
+        .create_provider("Provider", AdapterKind::OpenAI, "https://example.com/")
         .unwrap();
-    update_account(
+    update_provider(
         &repository,
         &id,
-        "Account",
+        "Provider",
         AdapterKind::OpenAI,
         "https://other.example/",
         true,
@@ -952,7 +956,7 @@ fn should_reject_stale_account_discovery_edits_after_connection_changes() {
     )
     .unwrap();
 
-    let error = set_account_discovery_override(
+    let error = set_provider_discovery_override(
         &repository,
         &id,
         "https://catalog.example/models",
@@ -966,44 +970,44 @@ fn should_reject_stale_account_discovery_edits_after_connection_changes() {
 }
 
 #[test]
-fn should_reject_deletion_when_an_account_has_model_profiles() {
+fn should_reject_deletion_when_an_provider_has_model_profiles() {
     let repository = test_repository();
     let profile = create(&repository, "First");
-    let account_id = repository
+    let provider_id = repository
         .read()
         .unwrap()
-        .account_id_for_profile(&profile.id)
+        .provider_id_for_profile(&profile.id)
         .unwrap()
         .to_owned();
 
     assert!(repository
-        .delete_account(&account_id)
+        .delete_provider(&provider_id)
         .unwrap_err()
         .contains("model profiles"));
 }
 
 #[test]
-fn should_list_and_explicitly_delete_an_orphaned_key_after_deleting_its_account() {
+fn should_list_and_explicitly_delete_an_orphaned_key_after_deleting_its_provider() {
     let repository = test_repository();
     repository
-        .create_account(
-            "Account",
+        .create_provider(
+            "Provider",
             AdapterKind::OpenAI,
             "https://api.example.com/v1/",
         )
         .unwrap();
-    let account = repository.list_accounts().unwrap().pop().unwrap();
+    let provider = repository.list_providers().unwrap().pop().unwrap();
     repository
-        .save_account_api_key(&account.id, "test-key")
+        .save_provider_api_key(&provider.id, "test-key")
         .unwrap();
 
-    repository.delete_account(&account.id).unwrap();
+    repository.delete_provider(&provider.id).unwrap();
     let credentials = repository.list_credentials().unwrap();
     assert_eq!(credentials.len(), 1);
-    assert_eq!(credentials[0].id, account.id);
-    assert!(credentials[0].account_name.is_none());
+    assert_eq!(credentials[0].id, provider.id);
+    assert!(credentials[0].provider_name.is_none());
     assert!(credentials[0].saved);
-    repository.forget_account_api_key(&account.id).unwrap();
+    repository.forget_provider_api_key(&provider.id).unwrap();
     assert!(repository.list_credentials().unwrap().is_empty());
 }
 
@@ -1019,14 +1023,18 @@ fn management_draft(repository: &ConfigurationRepository, kind: ManagementKind) 
 fn should_create_multiple_new_rows_in_each_management_list() {
     for kind in [
         ManagementKind::Personas,
-        ManagementKind::Accounts,
+        ManagementKind::Providers,
         ManagementKind::Models,
     ] {
         let repository = test_repository();
-        let account = repository
-            .create_account("Saved account", AdapterKind::OpenAI, "https://example.com/")
+        let provider = repository
+            .create_provider(
+                "Saved provider",
+                AdapterKind::OpenAI,
+                "https://example.com/",
+            )
             .unwrap();
-        create_model_for_account(&repository, &account, "Saved profile", "model").unwrap();
+        create_model_for_provider(&repository, &provider, "Saved profile", "model").unwrap();
         repository
             .create_persona("Saved Persona", "Instructions")
             .unwrap();
@@ -1058,14 +1066,14 @@ fn should_name_the_first_duplicate_in_each_management_list() {
     let repository = test_repository();
     for name in ["First", "Second", "Third", "Fourth"] {
         repository.create_persona(name, "Instructions").unwrap();
-        let account = repository
-            .create_account(name, AdapterKind::OpenAI, "https://example.com/")
+        let provider = repository
+            .create_provider(name, AdapterKind::OpenAI, "https://example.com/")
             .unwrap();
-        create_model_for_account(&repository, &account, name, "model").unwrap();
+        create_model_for_provider(&repository, &provider, name, "model").unwrap();
     }
     for kind in [
         ManagementKind::Personas,
-        ManagementKind::Accounts,
+        ManagementKind::Providers,
         ManagementKind::Models,
     ] {
         let mut draft = management_draft(&repository, kind);
@@ -1191,46 +1199,46 @@ fn should_leave_saved_rows_unchanged_when_a_management_save_cannot_persist() {
 }
 
 #[test]
-fn should_retain_credentials_when_a_management_batch_deletes_an_account() {
+fn should_retain_credentials_when_a_management_batch_deletes_an_provider() {
     let repository = test_repository();
     let id = repository
-        .create_account("Account", AdapterKind::OpenAI, "https://example.com/")
+        .create_provider("Provider", AdapterKind::OpenAI, "https://example.com/")
         .unwrap();
     repository
-        .save_account_api_key(&id, "sentinel-secret")
+        .save_provider_api_key(&id, "sentinel-secret")
         .unwrap();
-    let mut draft = management_draft(&repository, ManagementKind::Accounts);
-    let ManagementRows::Accounts(rows) = &mut draft.rows else {
+    let mut draft = management_draft(&repository, ManagementKind::Providers);
+    let ManagementRows::Providers(rows) = &mut draft.rows else {
         panic!("wrong draft kind")
     };
     rows[0].deleted = true;
     repository
-        .apply_management(ManagementKind::Accounts, draft)
+        .apply_management(ManagementKind::Providers, draft)
         .unwrap();
     let orphan = repository.list_credentials().unwrap().pop().unwrap();
     assert_eq!(orphan.id, id);
-    assert!(orphan.account_name.is_none());
+    assert!(orphan.provider_name.is_none());
     assert!(orphan.saved);
 }
 
 #[test]
-fn should_reject_batch_account_deletion_when_a_profile_still_uses_it() {
+fn should_reject_batch_provider_deletion_when_a_profile_still_uses_it() {
     let repository = test_repository();
     let profile = create(&repository, "First");
-    let mut draft = management_draft(&repository, ManagementKind::Accounts);
+    let mut draft = management_draft(&repository, ManagementKind::Providers);
     let original = draft.baseline.clone();
-    let ManagementRows::Accounts(rows) = &mut draft.rows else {
+    let ManagementRows::Providers(rows) = &mut draft.rows else {
         panic!("wrong draft kind")
     };
     rows[0].deleted = true;
     assert!(repository
-        .apply_management(ManagementKind::Accounts, draft)
+        .apply_management(ManagementKind::Providers, draft)
         .unwrap_err()
         .contains("Remove all model profiles"));
     assert!(repository.try_get(&profile.id).unwrap().is_some());
     assert_eq!(
         repository
-            .management_snapshot(ManagementKind::Accounts)
+            .management_snapshot(ManagementKind::Providers)
             .unwrap()
             .baseline,
         original
@@ -1241,21 +1249,21 @@ fn should_reject_batch_account_deletion_when_a_profile_still_uses_it() {
 fn should_require_connection_confirmation_for_a_management_batch() {
     let repository = test_repository();
     repository
-        .create_account("Account", AdapterKind::OpenAI, "https://example.com/")
+        .create_provider("Provider", AdapterKind::OpenAI, "https://example.com/")
         .unwrap();
-    let mut draft = management_draft(&repository, ManagementKind::Accounts);
+    let mut draft = management_draft(&repository, ManagementKind::Providers);
     let original = draft.baseline.clone();
-    let ManagementRows::Accounts(rows) = &mut draft.rows else {
+    let ManagementRows::Providers(rows) = &mut draft.rows else {
         panic!("wrong draft kind")
     };
     rows[0].url = "https://other.example/".to_owned();
     assert!(repository
-        .apply_management(ManagementKind::Accounts, draft)
+        .apply_management(ManagementKind::Providers, draft)
         .unwrap_err()
         .contains("Confirm"));
     assert_eq!(
         repository
-            .management_snapshot(ManagementKind::Accounts)
+            .management_snapshot(ManagementKind::Providers)
             .unwrap()
             .baseline,
         original
@@ -1303,19 +1311,19 @@ fn should_save_model_changes_and_a_duplicate_in_one_management_batch() {
 }
 
 #[test]
-fn should_preserve_changed_account_connection_when_saving_an_open_profile() {
+fn should_preserve_changed_provider_connection_when_saving_an_open_profile() {
     let repository = test_repository();
     let profile = create(&repository, "First");
-    let account_id = repository
+    let provider_id = repository
         .read()
         .unwrap()
-        .account_id_for_profile(&profile.id)
+        .provider_id_for_profile(&profile.id)
         .unwrap()
         .to_owned();
-    update_account(
+    update_provider(
         &repository,
-        &account_id,
-        "Account",
+        &provider_id,
+        "Provider",
         AdapterKind::OpenAI,
         "https://other.example/",
         true,
@@ -1354,11 +1362,11 @@ fn should_not_return_a_key_for_a_stale_or_unsaved_connection() {
 }
 
 #[test]
-fn should_report_missing_key_for_shared_account() {
+fn should_report_missing_key_for_shared_provider() {
     let repository = test_repository();
     let first = create(&repository, "First");
     let second = repository
-        .create_with_shared_account(&first.id, "Second", "second-model")
+        .create_with_shared_provider(&first.id, "Second", "second-model")
         .unwrap();
 
     assert!(repository.get_api_key_for_configuration(&second).is_err());
@@ -1369,7 +1377,7 @@ fn should_use_shared_custom_discovery_without_changing_chat_connection() {
     let repository = test_repository();
     let first = create(&repository, "First");
     let second = repository
-        .create_with_shared_account(&first.id, "Second", "second-model")
+        .create_with_shared_provider(&first.id, "Second", "second-model")
         .unwrap();
     repository.save_api_key(&first.id, "test-key").unwrap();
     repository
@@ -1400,17 +1408,17 @@ fn should_use_shared_custom_discovery_without_changing_chat_connection() {
 }
 
 #[test]
-fn should_use_account_discovery_and_key_before_any_profile_exists() {
+fn should_use_provider_discovery_and_key_before_any_profile_exists() {
     let repository = test_repository();
     let id = repository
-        .create_account(
-            "Account",
+        .create_provider(
+            "Provider",
             AdapterKind::Anthropic,
             "https://example.com/anthropic",
         )
         .unwrap();
-    repository.save_account_api_key(&id, "test-key").unwrap();
-    set_account_discovery_override(
+    repository.save_provider_api_key(&id, "test-key").unwrap();
+    set_provider_discovery_override(
         &repository,
         &id,
         "https://example.com/v1/models",
@@ -1421,7 +1429,7 @@ fn should_use_account_discovery_and_key_before_any_profile_exists() {
     )
     .unwrap();
 
-    let (method, target) = repository.discovery_target_for_account(&id).unwrap();
+    let (method, target) = repository.discovery_target_for_provider(&id).unwrap();
     assert_eq!(
         (
             method,
@@ -1464,7 +1472,7 @@ fn should_require_confirmation_when_changing_shared_discovery() {
     let repository = test_repository();
     let first = create(&repository, "First");
     repository
-        .create_with_shared_account(&first.id, "Second", "second-model")
+        .create_with_shared_provider(&first.id, "Second", "second-model")
         .unwrap();
 
     let error = repository
@@ -1493,9 +1501,9 @@ fn should_reject_chat_origin_change_while_custom_discovery_is_saved() {
         )
         .unwrap();
 
-    let error = update_account(
+    let error = update_provider(
         &repository,
-        &account_id(&repository, &profile),
+        &provider_id(&repository, &profile),
         "First",
         profile.interaction_method,
         "https://other.example/",
@@ -1511,7 +1519,7 @@ fn should_reject_unapproved_external_discovery_when_loading_settings() {
     let repository = test_repository();
     create(&repository, "First");
     let mut file = repository.read().unwrap().clone();
-    file.accounts[0].discovery = Some(DiscoveryOverride {
+    file.providers[0].discovery = Some(DiscoveryOverride {
         url: "https://other.example/models".to_owned(),
         protocol: AdapterKind::OpenAI,
         approved_chat_origin: None,
@@ -1537,7 +1545,7 @@ fn should_reject_changed_discovery_origin_when_loading_settings() {
         )
         .unwrap();
     let mut file = repository.read().unwrap().clone();
-    file.accounts[0].discovery.as_mut().unwrap().url = "https://other.example/models".to_owned();
+    file.providers[0].discovery.as_mut().unwrap().url = "https://other.example/models".to_owned();
 
     assert!(validate_file(&file)
         .unwrap_err()
@@ -1629,9 +1637,13 @@ fn should_reload_an_approved_external_model_list_endpoint() {
 fn should_reject_token_budgets_when_output_consumes_too_much_context() {
     let repository = ConfigurationRepository::in_memory();
     let id = repository
-        .create_account("Account", AdapterKind::OpenAI, "https://api.openai.com/v1/")
+        .create_provider(
+            "Provider",
+            AdapterKind::OpenAI,
+            "https://api.openai.com/v1/",
+        )
         .unwrap();
-    let result = repository.create_model_for_account_with_settings(
+    let result = repository.create_model_for_provider_with_settings(
         &id,
         ModelSettingsInput {
             name: "Too small",

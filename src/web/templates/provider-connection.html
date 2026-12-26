@@ -1,26 +1,26 @@
-<section id="account-connection-{{ account.id }}" class="account-section" aria-labelledby="account-connection-heading-{{ account.id }}">
-  <h3 id="account-connection-heading-{{ account.id }}">Connection</h3>
+<section id="provider-connection-{{ provider.id }}" class="provider-section" aria-labelledby="provider-connection-heading-{{ provider.id }}">
+  <h3 id="provider-connection-heading-{{ provider.id }}">Connection</h3>
     <div class="model-field-grid">
       <div class="model-field">
-        <label for="account-method-{{ account.id }}">Interaction method</label>
-        <select id="account-method-{{ account.id }}" name="interaction_method" data-configuration-method aria-describedby="account-error-{{ account.id }}-settings" required>
-          {% for method in account.interaction_methods %}
-          <option value="{{ method.value }}" {% if account.interaction_method == method.value %}selected{% endif %}>{{ method.label }}</option>
+        <label for="provider-method-{{ provider.id }}">Interaction method</label>
+        <select id="provider-method-{{ provider.id }}" name="interaction_method" data-configuration-method aria-describedby="provider-error-{{ provider.id }}-settings" required>
+          {% for method in provider.interaction_methods %}
+          <option value="{{ method.value }}" {% if provider.interaction_method == method.value %}selected{% endif %}>{{ method.label }}</option>
           {% endfor %}
         </select>
       </div>
     </div>
     <div class="model-field">
       <div class="model-field-heading">
-        <label for="account-url-{{ account.id }}">API base URL</label>
+        <label for="provider-url-{{ provider.id }}">API base URL</label>
         <span class="model-help">
-          <button class="model-help-button" type="button" popovertarget="{{ account.id }}-url-help" aria-label="Help: API base URL">?</button>
-          <span class="model-help-popover" id="{{ account.id }}-url-help" popover role="region" aria-label="API base URL help" tabindex="-1" autofocus>Use HTTPS, or HTTP on localhost. Credentials cannot be included in the URL.</span>
+          <button class="model-help-button" type="button" popovertarget="{{ provider.id }}-url-help" aria-label="Help: API base URL">?</button>
+          <span class="model-help-popover" id="{{ provider.id }}-url-help" popover role="region" aria-label="API base URL help" tabindex="-1" autofocus>Use HTTPS, or HTTP on localhost. Credentials cannot be included in the URL.</span>
         </span>
       </div>
-      <input id="account-url-{{ account.id }}" name="url" type="url" maxlength="512" value="{{ account.url }}" aria-describedby="account-error-{{ account.id }}-settings" required>
+      <input id="provider-url-{{ provider.id }}" name="url" type="url" maxlength="512" value="{{ provider.url }}" aria-describedby="provider-error-{{ provider.id }}-settings" required>
     </div>
-    <label class="account-confirm"><input type="checkbox" name="confirm_connection_change" value="yes" data-ignore-dirty>
-      I confirm any connection change affects every profile and may send this account's key to the new URL.
+    <label class="provider-confirm"><input type="checkbox" name="confirm_connection_change" value="yes" data-ignore-dirty>
+      I confirm any connection change affects every profile and may send this provider's key to the new URL.
     </label>
 </section>

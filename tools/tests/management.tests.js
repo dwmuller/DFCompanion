@@ -317,14 +317,14 @@ test("failed model fetching offers only an in-menu retry, without putting Refres
   assert.equal(picker.list.children[0].getAttribute("data-model-value"), "recovered");
 });
 
-test("changing provider accounts invalidates suggestions and ignores a late response from the old account", () => {
+test("changing providers invalidates suggestions and ignores a late response from the old provider", () => {
   const current = page();
   const picker = modelPicker(current);
   picker.toggle.click();
   const old = picker.requests[0];
-  const account = new current.context.HTMLInputElement("account_id", "different-account", picker.form);
-  account.setAttribute("name", "account_id");
-  current.emit("change", account);
+  const provider = new current.context.HTMLInputElement("provider_id", "different-provider", picker.form);
+  provider.setAttribute("name", "provider_id");
+  current.emit("change", provider);
   assert.equal(picker.result.dataset.state, "unloaded");
   assert.equal(current.emit("htmx:before:swap", current.document, old).prevented, true);
   picker.toggle.click();
@@ -348,7 +348,7 @@ test("an invalid model-discovery response becomes an explicit error with a retry
 });
 
 test("management views load, receive focus and close with Escape without a top Close button", () => {
-  for (const route of ["ai-personas", "ai-accounts", "ai-configurations", "ai-keys"]) {
+  for (const route of ["ai-personas", "ai-providers", "ai-configurations", "ai-keys"]) {
     const current = page();
     const link = new current.context.Element("opener");
     link.href = `http://127.0.0.1:3000/${route}`;
@@ -511,7 +511,7 @@ test("choosing a provider preset marks the filled draft as unsaved, or displays 
       "[name=name]": rows[2].name, "[name=url]": url, "[data-configuration-method]": method,
       '[role="alert"], [role="status"]': status,
     };
-    const preset = new current.context.Element("", { "data-configuration-provider": "" }, form);
+    const preset = new current.context.Element("", { "data-configuration-preset": "" }, form);
     preset.value = "Example";
     current.context.fetch = async () => {
       if (fail) throw new Error("Offline");

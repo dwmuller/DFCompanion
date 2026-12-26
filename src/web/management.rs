@@ -12,8 +12,8 @@ pub(super) fn page(app: &CompanionApp, kind: ManagementKind, saved: bool, close:
         Ok(snapshot) => snapshot,
         Err(error) => return error_response(StatusCode::SERVICE_UNAVAILABLE, &error),
     };
-    let providers = match built_in_providers() {
-        Ok(providers) => providers,
+    let presets = match built_in_provider_presets() {
+        Ok(presets) => presets,
         Err(error) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, &error),
     };
     let currency_symbol = match app.settings.currency_symbol() {
@@ -22,7 +22,7 @@ pub(super) fn page(app: &CompanionApp, kind: ManagementKind, saved: bool, close:
     };
     fragment_response(
         StatusCode::OK,
-        templates::render_management(snapshot, &providers, saved, close, &currency_symbol),
+        templates::render_management(snapshot, &presets, saved, close, &currency_symbol),
         "management",
     )
 }
@@ -68,14 +68,14 @@ pub(super) async fn apply(
                     .configurations
                     .management_snapshot(kind)
                     .map_err(|e| RenderError::new(&e))?;
-                let providers = built_in_providers().map_err(|e| RenderError::new(&e))?;
+                let presets = built_in_provider_presets().map_err(|e| RenderError::new(&e))?;
                 let currency_symbol = app
                     .settings
                     .currency_symbol()
                     .map_err(|e| RenderError::new(&e))?;
                 let list = templates::render_management(
                     snapshot,
-                    &providers,
+                    &presets,
                     true,
                     form.action == "ok",
                     &currency_symbol,
@@ -183,7 +183,7 @@ pub(super) async fn save_key(
         worker
             .ai
             .configurations
-            .save_account_api_key(&credential_id, &form.api_key)
+            .save_provider_api_key(&credential_id, &form.api_key)
     })
     .await;
     key_result(app, &id, result, "API key saved.").await
@@ -203,7 +203,7 @@ pub(super) async fn delete_key(
         worker
             .ai
             .configurations
-            .forget_account_api_key(&credential_id)
+            .forget_provider_api_key(&credential_id)
     })
     .await;
     key_result(app, &id, result, "API key deleted.").await

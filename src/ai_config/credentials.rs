@@ -4,7 +4,7 @@ const USER_PREFIX: &str = "ai-configuration-";
 #[cfg(not(test))]
 const SERVICE: &str = "DFCompanion";
 
-fn account_id(user: &str) -> Option<String> {
+fn provider_id(user: &str) -> Option<String> {
     let id = user.strip_prefix(USER_PREFIX)?;
     (!id.is_empty()
         && id.len() <= 128
@@ -75,7 +75,7 @@ pub(super) fn list() -> Result<Vec<String>, String> {
             .map_err(|_| "The operating system credential vault returned an invalid name.")?;
         if let Some(id) = target
             .strip_suffix(&format!(".{SERVICE}"))
-            .and_then(account_id)
+            .and_then(provider_id)
         {
             ids.push(id);
         }
@@ -104,7 +104,10 @@ pub(super) fn list() -> Result<Vec<String>, String> {
         {
             continue;
         }
-        if let Some(id) = attributes.get("username").and_then(|user| account_id(user)) {
+        if let Some(id) = attributes
+            .get("username")
+            .and_then(|user| provider_id(user))
+        {
             ids.push(id);
         }
     }
@@ -127,17 +130,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn should_recognize_only_namespaced_account_users() {
+    fn should_recognize_only_namespaced_provider_users() {
         assert_eq!(
-            account_id("ai-configuration-legacy-123").as_deref(),
+            provider_id("ai-configuration-legacy-123").as_deref(),
             Some("legacy-123")
         );
         for name in [
-            "other-account",
+            "other-provider",
             "ai-configuration-",
             "ai-configuration-../other",
         ] {
-            assert_eq!(account_id(name), None);
+            assert_eq!(provider_id(name), None);
         }
     }
 }

@@ -8,41 +8,42 @@ use crate::ai_config::DiscoveryTarget;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct Provider {
+pub struct ProviderPreset {
     pub name: String,
     pub api_url: String,
     pub adapter_kind: AdapterKind,
     pub models: Vec<String>,
 }
 
-pub fn built_in_providers() -> Result<Vec<Provider>, String> {
-    let providers: Vec<Provider> = serde_json::from_str(include_str!("../data/ai-providers.json"))
-        .map_err(|error| format!("Could not load built-in AI providers: {error}"))?;
+pub fn built_in_provider_presets() -> Result<Vec<ProviderPreset>, String> {
+    let presets: Vec<ProviderPreset> =
+        serde_json::from_str(include_str!("../data/ai-provider-presets.json"))
+            .map_err(|error| format!("Could not load built-in AI provider presets: {error}"))?;
     let mut names = std::collections::HashSet::new();
-    for provider in &providers {
-        if provider.name.trim().is_empty()
-            || !crate::ai_config::is_supported_interaction_method(provider.adapter_kind)
-            || !names.insert(provider.name.to_lowercase())
+    for preset in &presets {
+        if preset.name.trim().is_empty()
+            || !crate::ai_config::is_supported_interaction_method(preset.adapter_kind)
+            || !names.insert(preset.name.to_lowercase())
         {
-            return Err("Built-in AI provider data is invalid.".to_owned());
+            return Err("Built-in AI provider preset data is invalid.".to_owned());
         }
 
-        crate::ai_config::normalize_url(&provider.api_url).map_err(|error| {
+        crate::ai_config::normalize_url(&preset.api_url).map_err(|error| {
             format!(
-                "Invalid URL for built-in provider {}: {error}",
-                provider.name
+                "Invalid URL for built-in provider preset {}: {error}",
+                preset.name
             )
         })?;
-        if provider.models.iter().any(|model| {
+        if preset.models.iter().any(|model| {
             model.trim().is_empty() || model.len() > crate::ai_config::MAX_MODEL_ID_BYTES
         }) {
             return Err(format!(
-                "Invalid model suggestions for built-in provider {}.",
-                provider.name
+                "Invalid model suggestions for built-in provider preset {}.",
+                preset.name
             ));
         }
     }
-    Ok(providers)
+    Ok(presets)
 }
 
 /// Discovers model IDs through a configured provider connection. Discovery is
@@ -147,11 +148,11 @@ pub fn merge_model_suggestions(
     discovered: Vec<String>,
 ) -> Result<Vec<String>, String> {
     let mut models = discovered;
-    for provider in built_in_providers()?
+    for preset in built_in_provider_presets()?
         .iter()
-        .filter(|provider| provider.adapter_kind == adapter_kind)
+        .filter(|preset| preset.adapter_kind == adapter_kind)
     {
-        models.extend(provider.models.iter().cloned());
+        models.extend(preset.models.iter().cloned());
     }
     let mut seen = std::collections::HashSet::new();
     models.retain(|model| seen.insert(model.to_lowercase()));
@@ -202,15 +203,14 @@ mod tests {
     }
 
     #[test]
-    fn built_in_catalog_has_unique_named_providers_and_known_methods() {
-        let providers = built_in_providers().unwrap();
-        assert!(providers.iter().any(|provider| {
-            provider.name == "OpenAI: Chat Completions API"
-                && provider.adapter_kind == AdapterKind::OpenAI
+    fn built_in_catalog_has_unique_named_provider_presets_and_known_methods() {
+        let presets = built_in_provider_presets().unwrap();
+        assert!(presets.iter().any(|preset| {
+            preset.name == "OpenAI: Chat Completions API"
+                && preset.adapter_kind == AdapterKind::OpenAI
         }));
-        assert!(providers.iter().any(|provider| {
-            provider.name == "OpenAI: Responses API"
-                && provider.adapter_kind == AdapterKind::OpenAIResp
+        assert!(presets.iter().any(|preset| {
+            preset.name == "OpenAI: Responses API" && preset.adapter_kind == AdapterKind::OpenAIResp
         }));
     }
 

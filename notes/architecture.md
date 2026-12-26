@@ -594,15 +594,17 @@ Chat and compaction requests pass an explicit genai service target containing
 the selected model, adapter, endpoint, and vault credential, rather than relying
 on model-name inference to choose a provider.
 
-The configuration repository persists provider accounts separately from model
-profiles. Multiple profiles may share an account, its connection, and its vault
-key. Deleting a profile retains its account and key; an unused account can be
+The configuration repository persists providers separately from model
+profiles. Multiple profiles may share a provider, its connection, and its vault
+key. Deleting a profile retains its provider and key; an unused provider can be
 deleted explicitly, retaining its key as an unassigned credential for separate
 cleanup. Credential writes and configuration changes share the repository lock,
 but keys are not part of management-list transactions. Changes to a shared
 connection or one with a saved key require explicit confirmation. Older combined profiles are loaded as one
-account per profile, retaining the existing ID for vault access. The split
-format is written on the next configuration change. Connection and discovery
+provider per profile, retaining the existing ID for vault access. The split
+format stores `providers` and each profile's `provider_id`, and is written on
+the next configuration change. Profiles saved with the earlier `accounts` and
+`account_id` keys are not converted automatically. Connection and discovery
 management lives in the provider dialog; profile creation selects
 an existing provider and profile editing does not modify its connection.
 Model-independent Personas and the global Persona selection are persisted in
@@ -646,7 +648,7 @@ saved settings unchanged. The private `web::management` module handles the HTML
 boundary. Failed saves replace only the inline error, preserving browser drafts;
 successful saves refresh the list and chat selectors, restoring expanded rows.
 
-Settings > API keys opens a separate immediate-action dialog. It lists accounts
+Settings > API keys opens a separate immediate-action dialog. It lists providers
 with or without saved keys and unassigned DFCompanion keys. Updating one key
 refreshes only that row, retaining any other typed inputs. Neither discovery nor
 HTML rendering reads saved secret values. The vault interface adds metadata-only
@@ -673,7 +675,7 @@ remain successful without a retry option. Keyboard arrows select suggestions,
 Enter accepts them, and Escape closes the list before the management dialog.
 Discovery merges provider suggestions with returned IDs and uses only a saved
 credential-vault key. Manual entry remains available throughout. By default it uses
-`genai`; account-level overrides specify an exact URL and an OpenAI- or
+`genai`; provider-level overrides specify an exact URL and an OpenAI- or
 Anthropic-compatible list protocol. Because `genai` 0.7.6 appends `models` to a
 base URL, exact overrides use `reqwest` directly with a bounded response.
 Discovery does not follow redirects, and a different origin requires explicit

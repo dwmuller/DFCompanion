@@ -1346,15 +1346,15 @@ details[open] > summary.row-disclosure::before {
   padding: 0.75rem;
 }
 
-.account-section,
-.account-danger {
+.provider-section,
+.management-danger {
   border-top: 1px solid var(--df-border);
   margin-top: 1rem;
   padding-top: 0.75rem;
 }
 
-.account-section h3,
-.account-section h4 {
+.provider-section h3,
+.provider-section h4 {
   margin: 0;
 }
 
@@ -1366,22 +1366,22 @@ details[open] > summary.row-disclosure::before {
   margin-top: 1rem;
 }
 
-.account-confirm {
+.provider-confirm {
   display: block;
   margin-top: 0.75rem;
 }
 
-.account-section > p {
+.provider-section > p {
   margin: 0.5rem 0;
 }
 
-.account-section summary {
+.provider-section summary {
   cursor: pointer;
   font-weight: 600;
 }
 
-.account-danger > [role="alert"]:empty,
-.account-section > [role="alert"]:empty {
+.management-danger > [role="alert"]:empty,
+.provider-section > [role="alert"]:empty {
   display: none;
 }
 

@@ -95,7 +95,7 @@ test("should retain the conversation when management or chat forms reset", () =>
   const messages = [{ textContent: "Player question" }, { textContent: "Companion reply" }];
   const notifications = current.elements.notifications;
   notifications.replaceChildren(...messages);
-  for (const id of ["persona-form-chronicler", "new-persona", "new-account", "chat-form"]) {
+  for (const id of ["persona-form-chronicler", "new-persona", "new-provider", "chat-form"]) {
     current.emit("reset", { target: { id } });
     assert.deepEqual(notifications.children, messages, id);
   }

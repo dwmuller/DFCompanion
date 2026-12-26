@@ -115,7 +115,7 @@ Today one profile holds protocol, URL, model ID, system text, token budgets, and
 reasoning effort. These belong to three layers:
 
 - **Connection** (set once, rarely touched): provider, API key, base URL,
-  interaction method. Treat it as "an account."
+  interaction method. Treat it as "a provider."
 - **Model** (changes every few months): which model on that connection, plus its
   context window and output limit.
 - **Behavior** (what the player cares about): system text, reasoning effort,
@@ -451,11 +451,11 @@ unstable and expensive ideas behind a stable foundation.
 
 - Replace the single bundle of provider, credential, model, and behavior fields
   with stable concepts for providers, model choices, and Personas.
-- Define the minimum persisted fields for an account: stable ID, display name,
+- Define the minimum persisted fields for a provider: stable ID, display name,
   provider preset or custom kind, base URL, interaction method, and credential
   lookup key.
 - Define the minimum persisted fields for a model choice: stable ID, scoped
-  model name, account or provider resolution, context window, output limit, and
+  model name, provider resolution, context window, output limit, and
   known capabilities.
 - Define Persona fields: stable ID, display name, model choice, reasoning level,
   system text, and future behavior overrides. Keep persona state separate from
@@ -466,30 +466,30 @@ unstable and expensive ideas behind a stable foundation.
 
 #### 2. Separate credential storage
 
-- Add account-scoped credential entries in the OS vault and stop using Persona or
+- Add provider-scoped credential entries in the OS vault and stop using Persona or
   profile IDs as credential identities.
-- Add repository operations to check, save, retrieve, and forget account
+- Add repository operations to check, save, retrieve, and forget provider
   credentials.
 - Preserve the existing profile-key names during migration so a failed migration
   does not discard or lock users out of credentials.
 - Decide how missing, invalid, or inaccessible vault entries are represented
   to the UI and runtime. Keep provider calls gated on a resolved credential.
-- Add tests for shared-account credentials, forgetting one account, duplicate
+- Add tests for shared-provider credentials, forgetting one provider, duplicate
   display names, vault rollback, and migration from the existing format.
 
 #### 3. Migrate existing saved profiles
 
 - Load old profile records without keys and validate them during repository
   startup.
-- Create one provider account for each existing profile and attach the profile
-  to that account in memory and in persisted data.
-- Re-key or duplicate each existing profile credential to the account after a
+- Create one provider for each existing profile and attach the profile
+  to that provider in memory and in persisted data.
+- Re-key or duplicate each existing profile credential to the provider after a
   successful migration, then remove the old profile credential only if rollback
   is no longer needed.
 - Preserve unknown future fields and provider values where practical; do not
   make the migration fail on harmless metadata differences.
 - Add a migration test that starts with a current-style profile, verifies the
-  split account and Persona, and proves credentials remain usable.
+  split provider and Persona, and proves credentials remain usable.
 - Decide whether the migration is performed in-place or through an explicit
   versioned repository format. Prefer an explicit format version with a safe,
   measurable transition.
@@ -497,14 +497,14 @@ unstable and expensive ideas behind a stable foundation.
 #### 4. Resolve connections and models for AI calls
 
 - Move provider construction, key lookup, URL resolution, and interaction-method
-  selection behind account/model resolution objects.
-- Have a Persona resolve to a concrete scoped model and provider account only
+  selection behind provider/model resolution objects.
+- Have a Persona resolve to a concrete scoped model and provider only
   at the call boundary.
 - Ensure custom endpoints can still override the provider base and protocol.
 - Keep call and compaction code operating through the existing AI configuration
   abstraction if it is temporary, but avoid extending that abstraction with
-  duplicate account or Persona fields.
-- Add tests for switching models, switching accounts, missing credentials,
+  duplicate provider or Persona fields.
+- Add tests for switching models, switching providers, missing credentials,
   custom endpoints, and no active selection.
 
 #### 5. Rebuild provider and Persona management
@@ -540,10 +540,10 @@ unstable and expensive ideas behind a stable foundation.
 - Verify existing configuration, key, active-selection, chat, and compaction
   behavior against the split data model.
 - Add Rust repository tests, web fragment tests, and focused end-to-end tests
-  for account reuse and migration.
-- Verify one account can serve multiple Personas and one Persona can switch
-  models/accounts without re-entering credentials.
-- Verify credential failure, vault unavailable, deleted account, stale model,
+  for provider reuse and migration.
+- Verify one provider can serve multiple Personas and one Persona can switch
+  models/providers without re-entering credentials.
+- Verify credential failure, vault unavailable, deleted provider, stale model,
   custom endpoint, and migration-failure paths.
 - Record this architecture in `notes/architecture.md` only after the data model
   and migration shape are stable.

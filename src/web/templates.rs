@@ -10,10 +10,10 @@ use crate::ai_config::{
 };
 use crate::{
     ai_config::{
-        supported_interaction_methods, AiConfiguration, PersonaSummary, ProviderAccountSummary,
+        supported_interaction_methods, AiConfiguration, PersonaSummary, ProviderSummary,
         ReasoningMode, TokenBudget,
     },
-    ai_providers::Provider,
+    ai_providers::ProviderPreset,
     app::ChatState,
     budget::{format_amount, BudgetStatus, BudgetViolation},
     game_state::{LifecycleState, LifecycleStatus},
@@ -61,8 +61,8 @@ impl CurrencySettingView {
 
 struct ManagementModelView {
     values: FormFieldValues,
-    account_id: String,
-    account_name: String,
+    provider_id: String,
+    provider_name: String,
 }
 
 #[derive(Template)]
@@ -74,26 +74,26 @@ struct ManagementListTemplate {
     baseline: String,
     personas: Vec<PersonaDraft>,
     new_persona: PersonaDraft,
-    accounts: Vec<AccountListItem>,
-    new_account: AccountListItem,
+    providers: Vec<ProviderListItem>,
+    new_provider: ProviderListItem,
     models: Vec<ManagementModelView>,
     new_model: FormFieldValues,
-    providers: Vec<ProviderOption>,
+    presets: Vec<ProviderPresetOption>,
     saved: bool,
     close: bool,
 }
 
 pub(super) fn render_management(
     snapshot: ManagementSnapshot,
-    providers: &[Provider],
+    presets: &[ProviderPreset],
     saved: bool,
     close: bool,
     currency_symbol: &str,
 ) -> Result<String, RenderError> {
-    let accounts = snapshot
-        .accounts
+    let providers = snapshot
+        .providers
         .into_iter()
-        .map(AccountListItem::from_account)
+        .map(ProviderListItem::from_provider)
         .collect::<Result<Vec<_>, _>>()?;
     let mut personas = Vec::new();
     let mut models = Vec::new();
@@ -102,12 +102,12 @@ pub(super) fn render_management(
             personas = rows;
             ("personas", "Personas", "Add a new Persona")
         }
-        ManagementRows::Accounts(_) => ("accounts", "Providers", "Add a new provider"),
+        ManagementRows::Providers(_) => ("providers", "Providers", "Add a new provider"),
         ManagementRows::Models(rows) => {
             for row in rows {
-                let account = accounts
+                let provider = providers
                     .iter()
-                    .find(|a| a.id == row.account_id)
+                    .find(|a| a.id == row.provider_id)
                     .ok_or_else(|| {
                         RenderError::new("A model profile refers to a missing provider.")
                     })?;
@@ -115,8 +115,8 @@ pub(super) fn render_management(
                     values: FormFieldValues::new(ModelOptions {
                         id: &row.id,
                         name: &row.name,
-                        interaction_method: &account.interaction_method,
-                        url: &account.url,
+                        interaction_method: &provider.interaction_method,
+                        url: &provider.url,
                         model_id: &row.model_id,
                         token_budget: TokenBudget {
                             context_window_tokens: row.context_window_tokens,
@@ -130,8 +130,8 @@ pub(super) fn render_management(
                         },
                         currency_symbol,
                     }),
-                    account_id: row.account_id,
-                    account_name: account.name.clone(),
+                    provider_id: row.provider_id,
+                    provider_name: provider.name.clone(),
                 });
             }
             ("models", "AI model profiles", "Add a new model profile")
@@ -149,15 +149,15 @@ pub(super) fn render_management(
             persona_text: String::new(),
             deleted: false,
         },
-        accounts,
-        new_account: AccountListItem {
+        providers,
+        new_provider: ProviderListItem {
             id: "new".to_owned(),
             name: String::new(),
             url: String::new(),
             interaction_method: "OpenAI".to_owned(),
             interaction_label: String::new(),
             profile_count: 0,
-            interaction_methods: account_method_options(),
+            interaction_methods: provider_method_options(),
             discovery_url: String::new(),
             discovery_protocol: String::new(),
         },
@@ -176,7 +176,7 @@ pub(super) fn render_management(
             pricing: ModelPricing::default(),
             currency_symbol,
         }),
-        providers: provider_options(providers),
+        presets: provider_preset_options(presets),
         saved,
         close,
     }
@@ -311,7 +311,7 @@ struct InteractionMethodOption {
 }
 
 /// Provider details rendered on the provider management page.
-pub struct AccountListItem {
+pub struct ProviderListItem {
     pub id: String,
     name: String,
     url: String,
@@ -323,28 +323,28 @@ pub struct AccountListItem {
     discovery_protocol: String,
 }
 
-impl AccountListItem {
-    pub fn from_account(account: ProviderAccountSummary) -> Result<Self, RenderError> {
+impl ProviderListItem {
+    pub fn from_provider(provider: ProviderSummary) -> Result<Self, RenderError> {
         let interaction_method =
-            crate::ai_config::supported_interaction_method_name(account.interaction_method)
+            crate::ai_config::supported_interaction_method_name(provider.interaction_method)
                 .ok_or_else(|| RenderError::new("Unsupported provider interaction method."))?;
         let interaction_label =
-            crate::ai_config::supported_interaction_method_label(account.interaction_method)
+            crate::ai_config::supported_interaction_method_label(provider.interaction_method)
                 .ok_or_else(|| RenderError::new("Unsupported provider interaction method."))?;
         Ok(Self {
-            id: account.id,
-            name: account.name,
-            url: account.url,
+            id: provider.id,
+            name: provider.name,
+            url: provider.url,
             interaction_method: interaction_method.to_owned(),
             interaction_label: interaction_label.to_owned(),
-            profile_count: account.profile_count,
-            interaction_methods: account_method_options(),
-            discovery_url: account
+            profile_count: provider.profile_count,
+            interaction_methods: provider_method_options(),
+            discovery_url: provider
                 .discovery
                 .as_ref()
                 .map(|discovery| discovery.url.clone())
                 .unwrap_or_default(),
-            discovery_protocol: account
+            discovery_protocol: provider
                 .discovery
                 .as_ref()
                 .map(|discovery| {
@@ -358,7 +358,7 @@ impl AccountListItem {
     }
 }
 
-fn account_method_options() -> Vec<InteractionMethodOption> {
+fn provider_method_options() -> Vec<InteractionMethodOption> {
     supported_interaction_methods()
         .map(|method| InteractionMethodOption {
             value: method.name.to_owned(),
@@ -367,7 +367,7 @@ fn account_method_options() -> Vec<InteractionMethodOption> {
         .collect()
 }
 
-struct ProviderOption {
+struct ProviderPresetOption {
     name: String,
 }
 
@@ -1314,11 +1314,11 @@ fn chat_state_content(chat_state: ChatState) -> (&'static str, bool) {
     }
 }
 
-fn provider_options(providers: &[Provider]) -> Vec<ProviderOption> {
-    providers
+fn provider_preset_options(presets: &[ProviderPreset]) -> Vec<ProviderPresetOption> {
+    presets
         .iter()
-        .map(|provider| ProviderOption {
-            name: provider.name.clone(),
+        .map(|preset| ProviderPresetOption {
+            name: preset.name.clone(),
         })
         .collect()
 }
@@ -1976,14 +1976,14 @@ mod test {
         let repository = crate::ai_config::ConfigurationRepository::in_memory();
         if !configurations.is_empty() {
             let id = repository
-                .create_account(
-                    "Account",
+                .create_provider(
+                    "Provider",
                     genai::adapter::AdapterKind::OpenAIResp,
                     "https://example.com/",
                 )
                 .unwrap();
             for configuration in configurations {
-                crate::ai_config::tests::create_model_for_account(
+                crate::ai_config::tests::create_model_for_provider(
                     &repository,
                     &id,
                     &configuration.name,
@@ -2014,7 +2014,7 @@ mod test {
                 "Discard new Persona",
             ),
             (
-                crate::ai_config::ManagementKind::Accounts,
+                crate::ai_config::ManagementKind::Providers,
                 "Add a new provider",
                 "Discard new provider",
             ),
@@ -2101,9 +2101,9 @@ mod test {
     }
 
     #[test]
-    fn should_show_account_without_linking_to_account_management_from_model_list() {
+    fn should_show_provider_without_linking_to_provider_management_from_model_list() {
         let rendered = model_management(&[item("configuration-id", "Test", false)]);
-        assert!(!rendered.contains("href=\"/ai-accounts\""));
+        assert!(!rendered.contains("href=\"/ai-providers\""));
     }
 
     #[test]
@@ -2150,16 +2150,16 @@ mod test {
     #[test]
     fn model_management_should_render_optional_pricing_fields() {
         let repository = crate::ai_config::ConfigurationRepository::in_memory();
-        let account = repository
-            .create_account(
-                "Account",
+        let provider = repository
+            .create_provider(
+                "Provider",
                 genai::adapter::AdapterKind::OpenAIResp,
                 "https://example.com/",
             )
             .unwrap();
         repository
-            .create_model_for_account_with_settings(
-                &account,
+            .create_model_for_provider_with_settings(
+                &provider,
                 crate::ai_config::ModelSettingsInput {
                     name: "Priced",
                     model_id: "test-model",

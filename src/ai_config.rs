@@ -304,7 +304,7 @@ pub(crate) struct GlobalSelections<'a> {
 #[derive(Clone, Debug, Deserialize, Serialize, Default)]
 #[serde(deny_unknown_fields)]
 struct ConfigurationFile {
-    accounts: Vec<ProviderAccount>,
+    providers: Vec<Provider>,
     configurations: Vec<ModelProfile>,
     active_id: Option<String>,
     #[serde(default)]
@@ -313,10 +313,10 @@ struct ConfigurationFile {
     active_persona_id: Option<String>,
 }
 
-/// Persisted connection details; credentials remain in the OS vault under `id`.
+/// Persisted configured provider; credentials remain in the OS vault under `id`.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct ProviderAccount {
+struct Provider {
     id: String,
     name: String,
     #[serde(deserialize_with = "deserialize_interaction_method")]
@@ -326,7 +326,7 @@ struct ProviderAccount {
     discovery: Option<DiscoveryOverride>,
 }
 
-/// Persisted account-level model-list override, exposed in the configuration UI.
+/// Persisted provider-level model-list override, exposed in the configuration UI.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct DiscoveryOverride {
@@ -347,9 +347,9 @@ pub struct DiscoveryTarget {
     pub key: Option<String>,
 }
 
-/// In-memory account summary for the management UI; never contains a credential.
+/// In-memory provider summary for the management UI; never contains a credential.
 #[derive(Clone, Debug)]
-pub struct ProviderAccountSummary {
+pub struct ProviderSummary {
     pub id: String,
     pub name: String,
     pub interaction_method: AdapterKind,
@@ -359,95 +359,19 @@ pub struct ProviderAccountSummary {
     pub discovery: Option<DiscoveryOverride>,
 }
 
-/// Persisted model and behavior settings referencing a provider account; rendered in profile forms.
+/// Persisted model and behavior settings referencing a provider; rendered in profile forms.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct ModelProfile {
     id: String,
     name: String,
-    account_id: String,
+    provider_id: String,
     model_id: String,
     context_window_tokens: u32,
     max_output_tokens: u32,
     reasoning_mode: ReasoningMode,
     #[serde(default, skip_serializing_if = "ModelPricing::is_empty")]
     pricing: ModelPricing,
-}
-
-/// Legacy profile fields accepted only during conversion; old system text moves into a Persona.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StoredModelProfile {
-    id: String,
-    name: String,
-    account_id: String,
-    model_id: String,
-    #[serde(default, rename = "system_text")]
-    legacy_persona_text: String,
-    #[serde(default = "default_context_window_tokens")]
-    context_window_tokens: u32,
-    #[serde(default = "default_max_output_tokens")]
-    max_output_tokens: u32,
-    #[serde(default)]
-    reasoning_mode: ReasoningMode,
-    #[serde(default)]
-    pricing: ModelPricing,
-}
-
-/// Legacy account/profile representation accepted only during conversion.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct StoredConfigurationFile {
-    accounts: Vec<ProviderAccount>,
-    configurations: Vec<StoredModelProfile>,
-    active_id: Option<String>,
-    #[serde(default)]
-    personas: Option<Vec<Persona>>,
-    #[serde(default)]
-    active_persona_id: Option<String>,
-}
-
-impl StoredConfigurationFile {
-    fn into_current(self) -> ConfigurationFile {
-        let legacy_profiles = self.personas.is_none();
-        let mut personas = self.personas.unwrap_or_default();
-        let mut active_persona_id = self.active_persona_id;
-        let active_id = self.active_id.clone();
-        let configurations = self
-            .configurations
-            .into_iter()
-            .map(|profile| {
-                if !profile.legacy_persona_text.trim().is_empty() && legacy_profiles {
-                    let id = format!("legacy-{}", profile.id);
-                    if active_id.as_deref() == Some(&profile.id) {
-                        active_persona_id = Some(id.clone());
-                    }
-                    personas.push(Persona {
-                        id,
-                        name: profile.name.clone(),
-                        persona_text: profile.legacy_persona_text,
-                    });
-                }
-                ModelProfile {
-                    id: profile.id,
-                    name: profile.name,
-                    account_id: profile.account_id,
-                    model_id: profile.model_id,
-                    context_window_tokens: profile.context_window_tokens,
-                    max_output_tokens: profile.max_output_tokens,
-                    reasoning_mode: profile.reasoning_mode,
-                    pricing: profile.pricing,
-                }
-            })
-            .collect();
-        ConfigurationFile {
-            accounts: self.accounts,
-            configurations,
-            active_id: self.active_id,
-            personas,
-            active_persona_id,
-        }
-    }
 }
 
 /// Original combined configuration format accepted only for migration.
@@ -460,7 +384,7 @@ struct LegacyConfigurationFile {
 
 impl From<LegacyConfigurationFile> for ConfigurationFile {
     fn from(legacy: LegacyConfigurationFile) -> Self {
-        let mut accounts = Vec::with_capacity(legacy.configurations.len());
+        let mut providers = Vec::with_capacity(legacy.configurations.len());
         let mut configurations = Vec::with_capacity(legacy.configurations.len());
         let mut personas = Vec::with_capacity(legacy.configurations.len());
         let mut active_persona_id = None;
@@ -469,7 +393,7 @@ impl From<LegacyConfigurationFile> for ConfigurationFile {
             if legacy.active_id.as_deref() == Some(&configuration.id) {
                 active_persona_id = Some(persona_id.clone());
             }
-            accounts.push(ProviderAccount {
+            providers.push(Provider {
                 id: configuration.id.clone(),
                 name: configuration.name.clone(),
                 interaction_method: configuration.interaction_method,
@@ -477,7 +401,7 @@ impl From<LegacyConfigurationFile> for ConfigurationFile {
                 discovery: None,
             });
             configurations.push(ModelProfile {
-                account_id: configuration.id.clone(),
+                provider_id: configuration.id.clone(),
                 id: configuration.id,
                 name: configuration.name.clone(),
                 model_id: configuration.model_id,
@@ -493,7 +417,7 @@ impl From<LegacyConfigurationFile> for ConfigurationFile {
             });
         }
         Self {
-            accounts,
+            providers,
             configurations,
             active_id: legacy.active_id,
             personas,
@@ -504,17 +428,17 @@ impl From<LegacyConfigurationFile> for ConfigurationFile {
 
 impl ConfigurationFile {
     fn resolved(&self, profile: &ModelProfile) -> Result<AiConfiguration, String> {
-        let account = self
-            .accounts
+        let provider = self
+            .providers
             .iter()
-            .find(|account| account.id == profile.account_id)
+            .find(|provider| provider.id == profile.provider_id)
             .ok_or_else(|| "AI model profile refers to a missing provider.".to_owned())?;
         Ok(AiConfiguration {
             id: profile.id.clone(),
             name: profile.name.clone(),
-            interaction_method: account.interaction_method,
+            interaction_method: provider.interaction_method,
             model_id: profile.model_id.clone(),
-            url: account.url.clone(),
+            url: provider.url.clone(),
             persona_text: String::new(),
             context_window_tokens: profile.context_window_tokens,
             max_output_tokens: profile.max_output_tokens,
@@ -523,11 +447,11 @@ impl ConfigurationFile {
         })
     }
 
-    fn account_id_for_profile(&self, id: &str) -> Result<&str, String> {
+    fn provider_id_for_profile(&self, id: &str) -> Result<&str, String> {
         self.configurations
             .iter()
             .find(|profile| profile.id == id)
-            .map(|profile| profile.account_id.as_str())
+            .map(|profile| profile.provider_id.as_str())
             .ok_or_else(|| "AI configuration was not found.".to_owned())
     }
 }
@@ -539,10 +463,10 @@ pub struct ConfigurationRepository {
     read_only: bool,
 }
 
-/// Non-secret vault identity and its optional association with a saved account.
+/// Non-secret vault identity and its optional association with a saved provider.
 pub(crate) struct CredentialSummary {
     pub id: String,
-    pub account_name: Option<String>,
+    pub provider_name: Option<String>,
     pub saved: bool,
 }
 
@@ -616,9 +540,8 @@ impl ConfigurationRepository {
             Ok(contents) => {
                 let value: serde_json::Value = serde_json::from_slice(&contents)
                     .map_err(|error| format!("Could not read AI configurations: {error}"))?;
-                if value.get("accounts").is_some() {
-                    serde_json::from_value::<StoredConfigurationFile>(value)
-                        .map(StoredConfigurationFile::into_current)
+                if value.get("providers").is_some() {
+                    serde_json::from_value::<ConfigurationFile>(value)
                         .map_err(|error| format!("Could not read AI configurations: {error}"))?
                 } else {
                     let legacy: LegacyConfigurationFile = serde_json::from_value(value)
@@ -824,11 +747,11 @@ impl ConfigurationRepository {
             .transpose()
     }
 
-    pub fn list_accounts(&self) -> Result<Vec<ProviderAccountSummary>, String> {
+    pub fn list_providers(&self) -> Result<Vec<ProviderSummary>, String> {
         static NEXT_LISTING: AtomicU64 = AtomicU64::new(1);
         let _span = tracing::debug_span!(
-            target: "dfcompanion::account_timing",
-            "account_listing",
+            target: "dfcompanion::provider_timing",
+            "provider_listing",
             listing = NEXT_LISTING.fetch_add(1, Ordering::Relaxed)
         )
         .entered();
@@ -836,7 +759,7 @@ impl ConfigurationRepository {
         let lock_started = Instant::now();
         let current = self.read();
         tracing::debug!(
-            target: "dfcompanion::account_timing",
+            target: "dfcompanion::provider_timing",
             elapsed_ms = lock_started.elapsed().as_secs_f64() * 1000.0,
             success = current.is_ok(),
             "configuration read lock"
@@ -844,56 +767,56 @@ impl ConfigurationRepository {
         let result = (|| {
             let current = current?;
             current
-                .accounts
+                .providers
                 .iter()
                 .enumerate()
-                .map(|(index, account)| {
+                .map(|(index, provider)| {
                     let lookup_started = Instant::now();
-                    let key = self.vault.get(&account.id);
+                    let key = self.vault.get(&provider.id);
                     tracing::debug!(
-                        target: "dfcompanion::account_timing",
+                        target: "dfcompanion::provider_timing",
                         ordinal = index + 1,
                         elapsed_ms = lookup_started.elapsed().as_secs_f64() * 1000.0,
                         success = key.is_ok(),
                         "credential vault lookup"
                     );
-                    Ok(ProviderAccountSummary {
-                        id: account.id.clone(),
-                        name: account.name.clone(),
-                        interaction_method: account.interaction_method,
-                        url: account.url.clone(),
+                    Ok(ProviderSummary {
+                        id: provider.id.clone(),
+                        name: provider.name.clone(),
+                        interaction_method: provider.interaction_method,
+                        url: provider.url.clone(),
                         profile_count: current
                             .configurations
                             .iter()
-                            .filter(|profile| profile.account_id == account.id)
+                            .filter(|profile| profile.provider_id == provider.id)
                             .count(),
                         api_key_saved: key?.is_some(),
-                        discovery: account.discovery.clone(),
+                        discovery: provider.discovery.clone(),
                     })
                 })
                 .collect::<Result<Vec<_>, String>>()
         })();
         tracing::debug!(
-            target: "dfcompanion::account_timing",
+            target: "dfcompanion::provider_timing",
             elapsed_ms = started.elapsed().as_secs_f64() * 1000.0,
             success = result.is_ok(),
-            "account listing complete"
+            "provider listing complete"
         );
         result
     }
 
-    pub fn create_account(
+    pub fn create_provider(
         &self,
         name: &str,
         interaction_method: AdapterKind,
         url: &str,
     ) -> Result<String, String> {
-        validate_account_fields(name, interaction_method, url)?;
+        validate_provider_fields(name, interaction_method, url)?;
         let mut current = self.write()?;
-        ensure_unique_account_name(&current.accounts, name, None)?;
+        ensure_unique_provider_name(&current.providers, name, None)?;
         let mut next = current.clone();
         let id = new_configuration_id()?;
-        next.accounts.push(ProviderAccount {
+        next.providers.push(Provider {
             id: id.clone(),
             name: name.trim().to_owned(),
             interaction_method,
@@ -905,51 +828,51 @@ impl ConfigurationRepository {
         Ok(id)
     }
 
-    /// Deletes an unused account; its credential remains available in API key management.
-    pub fn delete_account(&self, id: &str) -> Result<(), String> {
+    /// Deletes an unused provider; its credential remains available in API key management.
+    pub fn delete_provider(&self, id: &str) -> Result<(), String> {
         let mut current = self.write()?;
-        if !current.accounts.iter().any(|account| account.id == id) {
+        if !current.providers.iter().any(|provider| provider.id == id) {
             return Err("Provider was not found.".to_owned());
         }
         if current
             .configurations
             .iter()
-            .any(|profile| profile.account_id == id)
+            .any(|profile| profile.provider_id == id)
         {
             return Err(
                 "Remove all model profiles using this provider before deleting it.".to_owned(),
             );
         }
         let mut next = current.clone();
-        next.accounts.retain(|account| account.id != id);
+        next.providers.retain(|provider| provider.id != id);
         self.persist(&next)?;
         *current = next;
         Ok(())
     }
 
-    pub fn create_model_for_account_with_settings(
+    pub fn create_model_for_provider_with_settings(
         &self,
-        account_id: &str,
+        provider_id: &str,
         input: ModelSettingsInput<'_>,
     ) -> Result<AiConfiguration, String> {
         let mut current = self.write()?;
-        let account = current
-            .accounts
+        let provider = current
+            .providers
             .iter()
-            .find(|account| account.id == account_id)
+            .find(|provider| provider.id == provider_id)
             .ok_or_else(|| "Provider was not found.".to_owned())?;
         validate_fields(
-            account.interaction_method,
+            provider.interaction_method,
             input.name,
             input.model_id,
-            &account.url,
+            &provider.url,
             input.token_budget,
         )?;
         input.pricing.validate()?;
         ensure_unique_name(&current.configurations, input.name, None)?;
         let profile = ModelProfile {
             id: new_configuration_id()?,
-            account_id: account_id.to_owned(),
+            provider_id: provider_id.to_owned(),
             name: input.name.trim().to_owned(),
             model_id: input.model_id.trim().to_owned(),
             context_window_tokens: input.token_budget.context_window_tokens,
@@ -988,8 +911,8 @@ impl ConfigurationRepository {
         url: &str,
         persona_text: &str,
     ) -> Result<AiConfiguration, String> {
-        let account_id = self.create_account(name, interaction_method, url)?;
-        let mut profile = tests::create_model_for_account(self, &account_id, name, model_id)?;
+        let provider_id = self.create_provider(name, interaction_method, url)?;
+        let mut profile = tests::create_model_for_provider(self, &provider_id, name, model_id)?;
         self.set_active(Some(&profile.id))?;
         let persona_id = self.create_persona(&format!("{name} Persona"), persona_text)?;
         self.set_active_persona(Some(&persona_id))?;
@@ -997,8 +920,8 @@ impl ConfigurationRepository {
         Ok(profile)
     }
 
-    /// Creates a model profile that shares an existing profile's account and key.
-    pub fn create_with_shared_account(
+    /// Creates a model profile that shares an existing profile's provider and key.
+    pub fn create_with_shared_provider(
         &self,
         existing_id: &str,
         name: &str,
@@ -1031,7 +954,7 @@ impl ConfigurationRepository {
         Ok(resolved)
     }
 
-    /// Updates model settings without changing the associated account connection.
+    /// Updates model settings without changing the associated provider connection.
     pub fn update_model_settings(
         &self,
         id: &str,
@@ -1075,7 +998,7 @@ impl ConfigurationRepository {
     pub fn delete(&self, id: &str) -> Result<bool, String> {
         let mut current = self.write()?;
         let mut next = current.clone();
-        next.account_id_for_profile(id)?;
+        next.provider_id_for_profile(id)?;
         let original_len = next.configurations.len();
         next.configurations
             .retain(|configuration| configuration.id != id);
@@ -1110,8 +1033,8 @@ impl ConfigurationRepository {
 
     pub fn has_api_key(&self, id: &str) -> Result<bool, String> {
         let current = self.read()?;
-        let account_id = current.account_id_for_profile(id)?;
-        Ok(self.vault.get(account_id)?.is_some())
+        let provider_id = current.provider_id_for_profile(id)?;
+        Ok(self.vault.get(provider_id)?.is_some())
     }
 
     #[cfg(test)]
@@ -1120,13 +1043,13 @@ impl ConfigurationRepository {
         id: &str,
     ) -> Result<Option<DiscoveryOverride>, String> {
         let current = self.read()?;
-        let account_id = current.account_id_for_profile(id)?;
-        let account = current
-            .accounts
+        let provider_id = current.provider_id_for_profile(id)?;
+        let provider = current
+            .providers
             .iter()
-            .find(|account| account.id == account_id)
+            .find(|provider| provider.id == provider_id)
             .ok_or_else(|| "AI model profile refers to a missing provider.".to_owned())?;
-        Ok(account.discovery.clone())
+        Ok(provider.discovery.clone())
     }
 
     #[cfg(test)]
@@ -1138,10 +1061,10 @@ impl ConfigurationRepository {
         confirm_external: bool,
         confirm_shared: bool,
     ) -> Result<(), String> {
-        let account_id = self.read()?.account_id_for_profile(id)?.to_owned();
-        tests::set_account_discovery_override(
+        let provider_id = self.read()?.provider_id_for_profile(id)?.to_owned();
+        tests::set_provider_discovery_override(
             self,
-            &account_id,
+            &provider_id,
             url,
             protocol,
             confirm_external,
@@ -1158,44 +1081,47 @@ impl ConfigurationRepository {
         url: &str,
     ) -> Result<DiscoveryTarget, String> {
         let current = self.read()?;
-        let account_id = current.account_id_for_profile(id)?;
-        let account = current
-            .accounts
+        let provider_id = current.provider_id_for_profile(id)?;
+        let provider = current
+            .providers
             .iter()
-            .find(|account| account.id == account_id)
+            .find(|provider| provider.id == provider_id)
             .ok_or_else(|| "AI model profile refers to a missing provider.".to_owned())?;
-        if account.interaction_method != method
-            || normalize_url(&account.url)? != normalize_url(url)?
+        if provider.interaction_method != method
+            || normalize_url(&provider.url)? != normalize_url(url)?
         {
             return Err(
                 "The saved connection differs from the requested connection. Save changes or retry before using the API key."
                     .to_owned(),
             );
         }
-        self.discovery_target(account)
+        self.discovery_target(provider)
     }
 
-    /// Captures an account's current chat method, discovery route and vault key.
-    pub fn discovery_target_for_account(
+    /// Captures a provider's current chat method, discovery route and vault key.
+    pub fn discovery_target_for_provider(
         &self,
         id: &str,
     ) -> Result<(AdapterKind, DiscoveryTarget), String> {
         let current = self.read()?;
-        let account = current
-            .accounts
+        let provider = current
+            .providers
             .iter()
-            .find(|account| account.id == id)
+            .find(|provider| provider.id == id)
             .ok_or_else(|| "Provider was not found.".to_owned())?;
-        Ok((account.interaction_method, self.discovery_target(account)?))
+        Ok((
+            provider.interaction_method,
+            self.discovery_target(provider)?,
+        ))
     }
 
-    /// The caller holds the configuration lock while reading the account and key.
-    fn discovery_target(&self, account: &ProviderAccount) -> Result<DiscoveryTarget, String> {
-        let (protocol, url, custom) = match &account.discovery {
+    /// The caller holds the configuration lock while reading the provider and key.
+    fn discovery_target(&self, provider: &Provider) -> Result<DiscoveryTarget, String> {
+        let (protocol, url, custom) = match &provider.discovery {
             Some(discovery) => (discovery.protocol, discovery.url.clone(), true),
             None => (
-                account.interaction_method,
-                normalize_url(&account.url)?,
+                provider.interaction_method,
+                normalize_url(&provider.url)?,
                 false,
             ),
         };
@@ -1203,11 +1129,11 @@ impl ConfigurationRepository {
             protocol,
             url,
             custom,
-            key: self.vault.get(&account.id)?,
+            key: self.vault.get(&provider.id)?,
         })
     }
 
-    /// Reads a key only if the requested connection still matches the saved account.
+    /// Reads a key only if the requested connection still matches the saved provider.
     pub fn api_key_for_connection(
         &self,
         id: &str,
@@ -1215,21 +1141,21 @@ impl ConfigurationRepository {
         url: &str,
     ) -> Result<Option<String>, String> {
         let current = self.read()?;
-        let account_id = current.account_id_for_profile(id)?;
-        let account = current
-            .accounts
+        let provider_id = current.provider_id_for_profile(id)?;
+        let provider = current
+            .providers
             .iter()
-            .find(|account| account.id == account_id)
+            .find(|provider| provider.id == provider_id)
             .ok_or_else(|| "AI model profile refers to a missing provider.".to_owned())?;
-        if account.interaction_method != method
-            || normalize_url(&account.url)? != normalize_url(url)?
+        if provider.interaction_method != method
+            || normalize_url(&provider.url)? != normalize_url(url)?
         {
             return Err(
                 "The saved connection differs from the requested connection. Save changes or retry before using the API key."
                     .to_owned(),
             );
         }
-        self.vault.get(account_id)
+        self.vault.get(provider_id)
     }
 
     pub fn get_api_key_for_configuration(
@@ -1248,22 +1174,22 @@ impl ConfigurationRepository {
     pub fn save_api_key(&self, id: &str, key: &str) -> Result<(), String> {
         validate_api_key(key)?;
         let current = self.write()?;
-        let account_id = current.account_id_for_profile(id)?;
-        self.vault.save(account_id, key.trim())
+        let provider_id = current.provider_id_for_profile(id)?;
+        self.vault.save(provider_id, key.trim())
     }
 
-    pub fn save_account_api_key(&self, id: &str, key: &str) -> Result<(), String> {
+    pub fn save_provider_api_key(&self, id: &str, key: &str) -> Result<(), String> {
         validate_api_key(key)?;
         let current = self.write()?;
-        if !current.accounts.iter().any(|account| account.id == id) {
+        if !current.providers.iter().any(|provider| provider.id == id) {
             return Err("Provider was not found.".to_owned());
         }
         self.vault.save(id, key.trim())
     }
 
-    pub fn forget_account_api_key(&self, id: &str) -> Result<(), String> {
+    pub fn forget_provider_api_key(&self, id: &str) -> Result<(), String> {
         let current = self.write()?;
-        if !current.accounts.iter().any(|account| account.id == id)
+        if !current.providers.iter().any(|provider| provider.id == id)
             && !self.vault.list()?.iter().any(|credential| credential == id)
         {
             return Err("DFCompanion API key was not found.".to_owned());
@@ -1271,23 +1197,23 @@ impl ConfigurationRepository {
         self.vault.forget(id)
     }
 
-    /// Lists saved keys and accounts without keys, without reading any secret values.
+    /// Lists saved keys and providers without keys, without reading any secret values.
     pub(crate) fn list_credentials(&self) -> Result<Vec<CredentialSummary>, String> {
         let current = self.read()?;
         let mut saved = self.vault.list()?;
         let mut entries = Vec::new();
-        for account in &current.accounts {
-            let present = saved.iter().any(|id| id == &account.id);
-            saved.retain(|id| id != &account.id);
+        for provider in &current.providers {
+            let present = saved.iter().any(|id| id == &provider.id);
+            saved.retain(|id| id != &provider.id);
             entries.push(CredentialSummary {
-                id: account.id.clone(),
-                account_name: Some(account.name.clone()),
+                id: provider.id.clone(),
+                provider_name: Some(provider.name.clone()),
                 saved: present,
             });
         }
         entries.extend(saved.into_iter().map(|id| CredentialSummary {
             id,
-            account_name: None,
+            provider_name: None,
             saved: true,
         }));
         Ok(entries)
@@ -1328,21 +1254,21 @@ impl ConfigurationRepository {
 }
 
 fn validate_file(file: &ConfigurationFile) -> Result<(), String> {
-    let mut account_ids = std::collections::HashSet::new();
-    for account in &file.accounts {
-        if account.id.is_empty() || !account_ids.insert(account.id.as_str()) {
+    let mut provider_ids = std::collections::HashSet::new();
+    for provider in &file.providers {
+        if provider.id.is_empty() || !provider_ids.insert(provider.id.as_str()) {
             return Err(
                 "AI configuration file contains an invalid or duplicate provider ID.".to_owned(),
             );
         }
-        if account.name.trim().is_empty() || account.name.trim().len() > MAX_NAME_BYTES {
+        if provider.name.trim().is_empty() || provider.name.trim().len() > MAX_NAME_BYTES {
             return Err("AI configuration file contains an invalid provider name.".to_owned());
         }
-        if !is_supported_interaction_method(account.interaction_method) {
+        if !is_supported_interaction_method(provider.interaction_method) {
             return Err("Unsupported AI interaction method.".to_owned());
         }
-        normalize_url(&account.url)?;
-        if let Some(discovery) = &account.discovery {
+        normalize_url(&provider.url)?;
+        if let Some(discovery) = &provider.discovery {
             if !matches!(
                 discovery.protocol,
                 AdapterKind::OpenAI | AdapterKind::Anthropic
@@ -1350,7 +1276,7 @@ fn validate_file(file: &ConfigurationFile) -> Result<(), String> {
                 return Err("Unsupported model-list protocol.".to_owned());
             }
             let url = normalize_discovery_url(&discovery.url)?;
-            let chat_origin = url_origin(&account.url)?;
+            let chat_origin = url_origin(&provider.url)?;
             let discovery_origin = url_origin(&url)?;
             let external = discovery_origin != chat_origin;
             if external
@@ -1493,7 +1419,7 @@ fn ensure_unique_persona_name(
     Ok(())
 }
 
-fn apply_account_connection(
+fn apply_provider_connection(
     file: &mut ConfigurationFile,
     id: &str,
     name: &str,
@@ -1502,56 +1428,56 @@ fn apply_account_connection(
     confirm_connection_change: bool,
     expected_connection: Option<(AdapterKind, &str)>,
 ) -> Result<(), String> {
-    validate_account_fields(name, interaction_method, url)?;
-    ensure_unique_account_name(&file.accounts, name, Some(id))?;
-    let account = file
-        .accounts
+    validate_provider_fields(name, interaction_method, url)?;
+    ensure_unique_provider_name(&file.providers, name, Some(id))?;
+    let provider = file
+        .providers
         .iter_mut()
-        .find(|account| account.id == id)
+        .find(|provider| provider.id == id)
         .ok_or_else(|| "Provider was not found.".to_owned())?;
     if let Some((method, url)) = expected_connection {
-        if account.interaction_method != method
-            || normalize_url(&account.url)? != normalize_url(url)?
+        if provider.interaction_method != method
+            || normalize_url(&provider.url)? != normalize_url(url)?
         {
             return Err("The provider connection changed while this form was open. Reload the form before saving.".to_owned());
         }
     }
     let normalized_url = normalize_url(url)?;
-    if account.discovery.is_some() && url_origin(&account.url)? != url_origin(&normalized_url)? {
+    if provider.discovery.is_some() && url_origin(&provider.url)? != url_origin(&normalized_url)? {
         return Err(
             "Remove the custom model-list endpoint before changing the chat service origin."
                 .to_owned(),
         );
     }
-    if (account.interaction_method != interaction_method
-        || normalize_url(&account.url)? != normalized_url)
+    if (provider.interaction_method != interaction_method
+        || normalize_url(&provider.url)? != normalized_url)
         && !confirm_connection_change
     {
         return Err("Confirm that changing the connection affects its profiles and may send the saved key to the new URL.".to_owned());
     }
-    account.name = name.trim().to_owned();
-    account.interaction_method = interaction_method;
-    account.url = normalized_url;
+    provider.name = name.trim().to_owned();
+    provider.interaction_method = interaction_method;
+    provider.url = normalized_url;
     Ok(())
 }
 
-fn apply_account_discovery(
+fn apply_provider_discovery(
     file: &mut ConfigurationFile,
-    account_id: &str,
+    provider_id: &str,
     url: &str,
     protocol: Option<AdapterKind>,
     confirm_external: bool,
     confirm_shared: bool,
     expected_connection: Option<(AdapterKind, &str)>,
 ) -> Result<(), String> {
-    let account = file
-        .accounts
+    let provider = file
+        .providers
         .iter()
-        .find(|account| account.id == account_id)
+        .find(|provider| provider.id == provider_id)
         .ok_or_else(|| "Provider was not found.".to_owned())?;
     if let Some((method, expected_url)) = expected_connection {
-        if account.interaction_method != method
-            || normalize_url(&account.url)? != normalize_url(expected_url)?
+        if provider.interaction_method != method
+            || normalize_url(&provider.url)? != normalize_url(expected_url)?
         {
             return Err("The provider connection changed while this form was open. Reload the form before saving.".to_owned());
         }
@@ -1566,7 +1492,7 @@ fn apply_account_discovery(
             return Err("Unsupported model-list protocol.".to_owned());
         }
         let url = normalize_discovery_url(url)?;
-        let chat_origin = url_origin(&account.url)?;
+        let chat_origin = url_origin(&provider.url)?;
         let discovery_origin = url_origin(&url)?;
         let external = discovery_origin != chat_origin;
         if external && !confirm_external {
@@ -1579,11 +1505,11 @@ fn apply_account_discovery(
             approved_discovery_origin: external.then_some(discovery_origin),
         })
     };
-    if discovery != account.discovery
+    if discovery != provider.discovery
         && file
             .configurations
             .iter()
-            .filter(|profile| profile.account_id == account_id)
+            .filter(|profile| profile.provider_id == provider_id)
             .count()
             > 1
         && !confirm_shared
@@ -1593,15 +1519,15 @@ fn apply_account_discovery(
                 .to_owned(),
         );
     }
-    file.accounts
+    file.providers
         .iter_mut()
-        .find(|account| account.id == account_id)
+        .find(|provider| provider.id == provider_id)
         .ok_or_else(|| "Provider was not found.".to_owned())?
         .discovery = discovery;
     Ok(())
 }
 
-fn validate_account_fields(name: &str, method: AdapterKind, url: &str) -> Result<(), String> {
+fn validate_provider_fields(name: &str, method: AdapterKind, url: &str) -> Result<(), String> {
     if name.trim().is_empty() || name.trim().len() > MAX_NAME_BYTES {
         return Err(format!(
             "Provider name must contain between 1 and {MAX_NAME_BYTES} bytes."
@@ -1709,13 +1635,13 @@ fn ensure_unique_name(
     Ok(())
 }
 
-fn ensure_unique_account_name(
-    accounts: &[ProviderAccount],
+fn ensure_unique_provider_name(
+    providers: &[Provider],
     name: &str,
     except_id: Option<&str>,
 ) -> Result<(), String> {
-    if accounts.iter().any(|account| {
-        Some(account.id.as_str()) != except_id && account.name.eq_ignore_ascii_case(name.trim())
+    if providers.iter().any(|provider| {
+        Some(provider.id.as_str()) != except_id && provider.name.eq_ignore_ascii_case(name.trim())
     }) {
         return Err(format!(
             "A provider named \"{}\" already exists.",

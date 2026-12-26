@@ -22,7 +22,7 @@ use tokio::sync::broadcast::error::RecvError;
 
 use crate::{
     ai_config::{supported_interaction_method_from_name, ConfigurationRepository},
-    ai_providers::{self, built_in_providers},
+    ai_providers::{self, built_in_provider_presets},
     app::{BudgetDialogEvent, CompanionApp},
     budget::BudgetViolation,
     notifications::{DisplayMessage, DisplayMessageKind, HistoryEvent, InputState, NotificationId},
@@ -101,7 +101,7 @@ struct PauseForm {
 struct ModelDiscoveryForm {
     interaction_method: Option<String>,
     url: Option<String>,
-    account_id: Option<String>,
+    provider_id: Option<String>,
     draft_number: Option<u64>,
 }
 
@@ -157,7 +157,7 @@ pub fn router(app: Arc<CompanionApp>, port: u16) -> Router {
             post(management::save_key).layer(DefaultBodyLimit::max(16_384)),
         )
         .route("/ai-keys/:id/delete", post(management::delete_key))
-        .route("/ai-accounts", get(accounts_page))
+        .route("/ai-providers", get(providers_page))
         .route("/ai-personas", get(personas_page))
         .route("/knowledge", get(knowledge_page))
         .route(
@@ -193,7 +193,7 @@ pub fn router(app: Arc<CompanionApp>, port: u16) -> Router {
         )
         .route("/conversation.md", get(copy_conversation))
         .route("/rollback/:id", post(rollback))
-        .route("/api/ai-providers", get(list_providers))
+        .route("/api/provider-presets", get(list_provider_presets))
         .route(
             "/fragments/ai-configurations/:id/models",
             post(discover_configuration_models),
@@ -420,13 +420,13 @@ async fn configurations_page(State(app): State<Arc<CompanionApp>>, headers: Head
     ))
 }
 
-async fn accounts_page(State(app): State<Arc<CompanionApp>>, headers: HeaderMap) -> Response {
+async fn providers_page(State(app): State<Arc<CompanionApp>>, headers: HeaderMap) -> Response {
     if !is_htmx_request(&headers) {
-        return management_redirect("/ai-accounts");
+        return management_redirect("/ai-providers");
     }
     vary_management_response(management::page(
         &app,
-        crate::ai_config::ManagementKind::Accounts,
+        crate::ai_config::ManagementKind::Providers,
         false,
         false,
     ))
@@ -1155,9 +1155,9 @@ fn fragment_response(
     }
 }
 
-/// Handles GET requests for the list of built-in AI providers.
-async fn list_providers() -> Response {
-    match crate::ai_providers::built_in_providers() {
+/// Handles GET requests for the list of built-in AI provider presets.
+async fn list_provider_presets() -> Response {
+    match built_in_provider_presets() {
         Ok(providers) => {
             ([(header::CACHE_CONTROL, "no-store")], axum::Json(providers)).into_response()
         }
@@ -1165,7 +1165,7 @@ async fn list_providers() -> Response {
             eprintln!("{error}");
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
-                "Could not load built-in AI providers.",
+                "Could not load built-in AI provider presets.",
             )
                 .into_response()
         }
@@ -1186,14 +1186,14 @@ async fn discover_configuration_models(
         _ => id.clone(),
     };
     let target = if id == "new" {
-        form.account_id
+        form.provider_id
             .as_deref()
             .filter(|id| !id.is_empty())
             .ok_or_else(|| "Choose a provider before discovering models.".to_owned())
-            .and_then(|account_id| {
+            .and_then(|provider_id| {
                 app.ai
                     .configurations
-                    .discovery_target_for_account(account_id)
+                    .discovery_target_for_provider(provider_id)
             })
     } else {
         let method = form

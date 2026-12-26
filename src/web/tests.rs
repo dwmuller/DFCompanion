@@ -309,18 +309,18 @@ async fn should_reject_global_settings_changes_from_other_origins_and_read_only_
 #[tokio::test]
 async fn should_save_all_global_settings_together_and_reject_unknown_choices() {
     let app = crate::app::tests::new_for_test();
-    let account = app
+    let provider = app
         .ai
         .configurations
-        .create_account(
+        .create_provider(
             "Example",
             genai::adapter::AdapterKind::OpenAI,
             "https://example.com/",
         )
         .unwrap();
-    let profile = crate::ai_config::tests::create_model_for_account(
+    let profile = crate::ai_config::tests::create_model_for_provider(
         &app.ai.configurations,
-        &account,
+        &provider,
         "My Profile",
         "example-model",
     )
@@ -505,7 +505,7 @@ async fn should_share_saved_theme_across_all_pages() {
             "/",
             "/knowledge",
             "/ai-configurations",
-            "/ai-accounts",
+            "/ai-providers",
             "/ai-personas",
         ] {
             let response = router(app.clone())
@@ -677,7 +677,7 @@ async fn should_not_expose_superseded_event_streams() {
 }
 
 #[tokio::test]
-async fn should_render_account_drafts_without_reading_credential_values() {
+async fn should_render_provider_drafts_without_reading_credential_values() {
     use std::{io::Write, sync::Mutex};
     use tracing::instrument::WithSubscriber;
 
@@ -702,7 +702,7 @@ async fn should_render_account_drafts_without_reading_credential_values() {
     let response = router(crate::app::tests::new_for_test())
         .oneshot(
             Request::builder()
-                .uri("/ai-accounts")
+                .uri("/ai-providers")
                 .header(header::HOST, HTTP_HOST)
                 .header("HX-Request", "true")
                 .body(Body::empty())
@@ -1034,7 +1034,7 @@ async fn should_expose_shared_navigation_and_chat_controls_on_their_pages() {
     for path in [
         "/",
         "/ai-configurations",
-        "/ai-accounts",
+        "/ai-providers",
         "/ai-personas",
         "/knowledge",
     ] {
@@ -1084,7 +1084,7 @@ async fn should_expose_shared_navigation_and_chat_controls_on_their_pages() {
             "{path}"
         );
         assert!(html.contains("href=\"/ai-configurations\""), "{path}");
-        assert!(html.contains("href=\"/ai-accounts\""), "{path}");
+        assert!(html.contains("href=\"/ai-providers\""), "{path}");
         assert!(html.contains("href=\"/ai-personas\""), "{path}");
         assert!(html.contains("href=\"/knowledge\""), "{path}");
         assert!(
@@ -1313,7 +1313,7 @@ async fn should_label_management_lists_without_redundant_saved_headings() {
     let app = crate::app::tests::new_for_test();
     for (path, title) in [
         ("/ai-configurations", "AI model profiles"),
-        ("/ai-accounts", "Providers"),
+        ("/ai-providers", "Providers"),
         ("/ai-personas", "Personas"),
     ] {
         let response = router(app.clone())
@@ -1344,7 +1344,7 @@ async fn should_redirect_direct_management_visits_to_chat() {
         ("/ai-configurations", "/?manage=%2Fai-configurations"),
         ("/ai-personas", "/?manage=%2Fai-personas"),
         ("/ai-keys", "/?manage=%2Fai-keys"),
-        ("/ai-accounts", "/?manage=%2Fai-accounts"),
+        ("/ai-providers", "/?manage=%2Fai-providers"),
     ] {
         let response = router(app.clone())
             .oneshot(
@@ -1367,13 +1367,13 @@ async fn should_not_expose_removed_management_fragments() {
     let app = crate::app::tests::new_for_test();
     for (method, path) in [
         ("GET", "/fragments/persona-selector"),
-        ("POST", "/fragments/ai-accounts"),
-        ("GET", "/fragments/ai-accounts/example"),
-        ("DELETE", "/fragments/ai-accounts/example"),
-        ("GET", "/fragments/ai-accounts/example/closed"),
-        ("PUT", "/fragments/ai-accounts/example/settings"),
-        ("PUT", "/fragments/ai-accounts/example/key"),
-        ("DELETE", "/fragments/ai-accounts/example/key"),
+        ("POST", "/fragments/ai-providers"),
+        ("GET", "/fragments/ai-providers/example"),
+        ("DELETE", "/fragments/ai-providers/example"),
+        ("GET", "/fragments/ai-providers/example/closed"),
+        ("PUT", "/fragments/ai-providers/example/settings"),
+        ("PUT", "/fragments/ai-providers/example/key"),
+        ("DELETE", "/fragments/ai-providers/example/key"),
         ("GET", "/fragments/ai-configurations/new"),
         ("POST", "/fragments/ai-configurations/new"),
         ("GET", "/fragments/ai-configurations/new/closed"),
@@ -1382,7 +1382,7 @@ async fn should_not_expose_removed_management_fragments() {
         ("DELETE", "/fragments/ai-configurations/example"),
         ("GET", "/fragments/ai-configurations/example/closed"),
         ("POST", "/fragments/ai-configurations/example/shared-model"),
-        ("GET", "/fragments/navigation/accounts"),
+        ("GET", "/fragments/navigation/providers"),
         ("GET", "/fragments/navigation/personas"),
         ("POST", "/fragments/navigation/personas"),
         ("POST", "/settings/currency-symbol"),
@@ -1473,12 +1473,12 @@ async fn should_explain_live_loading_when_it_is_disabled() {
 }
 
 #[tokio::test]
-async fn should_keep_the_accessible_add_button_after_saved_account_drafts() {
+async fn should_keep_the_accessible_add_button_after_saved_provider_drafts() {
     let app = crate::app::tests::new_for_test();
     let id = app
         .ai
         .configurations
-        .create_account(
+        .create_provider(
             "Example",
             genai::adapter::AdapterKind::OpenAI,
             "https://example.com/",
@@ -1487,7 +1487,7 @@ async fn should_keep_the_accessible_add_button_after_saved_account_drafts() {
     let response = router(app)
         .oneshot(
             Request::builder()
-                .uri("/ai-accounts")
+                .uri("/ai-providers")
                 .header(header::HOST, HTTP_HOST)
                 .header("HX-Request", "true")
                 .body(Body::empty())
@@ -1497,12 +1497,12 @@ async fn should_keep_the_accessible_add_button_after_saved_account_drafts() {
         .unwrap();
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let html = String::from_utf8_lossy(&body);
-    let account = html.find(&format!("id=\"account-{id}\"")).unwrap();
+    let provider = html.find(&format!("id=\"provider-{id}\"")).unwrap();
     let add = html.find("data-management-add").unwrap();
-    assert!(account < add);
+    assert!(provider < add);
     assert!(html.contains("title=\"Add a new provider\""));
     assert!(html.contains("aria-label=\"Add a new provider\""));
-    assert!(!html.contains("hx-post=\"/fragments/ai-accounts\""));
+    assert!(!html.contains("hx-post=\"/fragments/ai-providers\""));
     assert!(!html.contains("name=\"original_method\""));
     assert!(!html.contains("name=\"original_url\""));
 }
@@ -1519,18 +1519,18 @@ async fn should_open_global_settings_dialog_with_current_global_selections() {
         .configurations
         .set_active_persona(Some(&persona))
         .unwrap();
-    let account = app
+    let provider = app
         .ai
         .configurations
-        .create_account(
+        .create_provider(
             "Example",
             genai::adapter::AdapterKind::OpenAI,
             "https://example.com/",
         )
         .unwrap();
-    let profile = crate::ai_config::tests::create_model_for_account(
+    let profile = crate::ai_config::tests::create_model_for_provider(
         &app.ai.configurations,
-        &account,
+        &provider,
         "My Profile",
         "example-model",
     )
@@ -1735,7 +1735,7 @@ async fn should_link_settings_menu_directly_to_management_views_and_global_setti
     for link in [
         "<a href=\"/ai-personas\">Personas…</a>",
         "<a href=\"/ai-configurations\">Models…</a>",
-        "<a href=\"/ai-accounts\">Providers…</a>",
+        "<a href=\"/ai-providers\">Providers…</a>",
         "<a href=\"/ai-keys\">API keys…</a>",
     ] {
         assert!(settings_html.contains(link), "{link}");
@@ -1751,8 +1751,8 @@ async fn should_link_settings_menu_directly_to_management_views_and_global_setti
     for removed in [
         "#navigation-persona-trigger",
         "#navigation-model-trigger",
-        "#navigation-account-trigger",
-        "#navigation-account-popover",
+        "#navigation-provider-trigger",
+        "#navigation-provider-popover",
         "#currency-form",
     ] {
         assert_eq!(document.select(&select(removed)).count(), 0, "{removed}");
@@ -1778,18 +1778,18 @@ async fn should_link_settings_menu_directly_to_management_views_and_global_setti
 #[tokio::test]
 async fn should_select_model_from_navigation_and_update_the_quick_selector() {
     let app = crate::app::tests::new_for_test();
-    let account = app
+    let provider = app
         .ai
         .configurations
-        .create_account(
+        .create_provider(
             "Example",
             genai::adapter::AdapterKind::OpenAI,
             "https://example.com/",
         )
         .unwrap();
-    let profile = crate::ai_config::tests::create_model_for_account(
+    let profile = crate::ai_config::tests::create_model_for_provider(
         &app.ai.configurations,
-        &account,
+        &provider,
         "My Profile",
         "example-model",
     )
@@ -1863,7 +1863,7 @@ async fn should_reject_model_discovery_for_an_unsaved_connection() {
 }
 
 #[tokio::test]
-async fn should_discover_openai_models_for_an_anthropic_chat_account() {
+async fn should_discover_openai_models_for_an_anthropic_chat_provider() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
@@ -1885,11 +1885,13 @@ async fn should_discover_openai_models_for_an_anthropic_chat_account() {
             "Answer carefully.",
         )
         .unwrap();
-    let account_id = app.ai.configurations.list_accounts().unwrap()[0].id.clone();
+    let provider_id = app.ai.configurations.list_providers().unwrap()[0]
+        .id
+        .clone();
     let discovery_url = format!("http://{address}/v1/models");
-    crate::ai_config::tests::set_account_discovery_override(
+    crate::ai_config::tests::set_provider_discovery_override(
         &app.ai.configurations,
-        &account_id,
+        &provider_id,
         &discovery_url,
         Some(genai::adapter::AdapterKind::OpenAI),
         false,
@@ -2868,17 +2870,17 @@ async fn should_list_orphaned_keys_without_exposing_their_values() {
     let id = app
         .ai
         .configurations
-        .create_account(
-            "Account",
+        .create_provider(
+            "Provider",
             genai::adapter::AdapterKind::OpenAI,
             "https://example.com/",
         )
         .unwrap();
     app.ai
         .configurations
-        .save_account_api_key(&id, "sentinel-must-not-render")
+        .save_provider_api_key(&id, "sentinel-must-not-render")
         .unwrap();
-    app.ai.configurations.delete_account(&id).unwrap();
+    app.ai.configurations.delete_provider(&id).unwrap();
     let response = router(app)
         .oneshot(
             Request::builder()
@@ -2911,8 +2913,8 @@ async fn should_update_only_the_selected_credential_row_after_saving_a_key() {
     let id = app
         .ai
         .configurations
-        .create_account(
-            "Account",
+        .create_provider(
+            "Provider",
             genai::adapter::AdapterKind::OpenAI,
             "https://example.com/",
         )

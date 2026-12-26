@@ -1,4 +1,4 @@
-let providersPromise = null;
+let providerPresetsPromise = null;
 let dismissManagementPopover;
 let dismissFortressSettings;
 
@@ -92,7 +92,7 @@ function addManagementRow(list) {
   form.setAttribute("data-unsaved", "");
   const name = form.elements.namedItem("name");
   name.value = name.defaultValue = row.dataset.rowName = `new ${number}`;
-  form.dataset.previousProviderName = name.value;
+  form.dataset.previousPresetName = name.value;
   const draftNumber = form.elements.namedItem("draft_number");
   if (draftNumber) draftNumber.value = String(number);
   row.querySelector("details").open = true;
@@ -108,9 +108,9 @@ function managementDraft(list) {
   const kind = list.dataset.managementKind;
   const fields = {
     personas: ["name", "persona_text"],
-    accounts: ["name", "interaction_method", "url", "discovery_url", "discovery_protocol",
+    providers: ["name", "interaction_method", "url", "discovery_url", "discovery_protocol",
       "confirm_connection_change", "confirm_external", "confirm_shared"],
-    models: ["account_id", "name", "model_id", "context_window_tokens", "max_output_tokens", "reasoning_mode",
+    models: ["provider_id", "name", "model_id", "context_window_tokens", "max_output_tokens", "reasoning_mode",
       "input_per_million", "cached_input_per_million", "output_per_million"],
   };
   const rows = [];
@@ -253,7 +253,7 @@ if (managementPopover) {
   let returnFocus = null;
   const views = {
     "/ai-configurations": "#management-list",
-    "/ai-accounts": "#management-list",
+    "/ai-providers": "#management-list",
     "/ai-personas": "#management-list",
     "/ai-keys": "#api-keys",
   };
@@ -449,8 +449,8 @@ if (managementPopover) {
   });
 }
 
-function loadProviders() {
-  providersPromise ??= fetch("/api/ai-providers", { cache: "no-store" }).then(
+function loadProviderPresets() {
+  providerPresetsPromise ??= fetch("/api/provider-presets", { cache: "no-store" }).then(
     (response) => {
       if (!response.ok) {
         throw new Error(response.statusText);
@@ -458,7 +458,7 @@ function loadProviders() {
       return response.json();
     },
   );
-  return providersPromise;
+  return providerPresetsPromise;
 }
 
 function field(form, selector) {
@@ -625,14 +625,14 @@ document.addEventListener("htmx:finally:request", (event) => {
   }
 });
 
-function applyProvider(form, provider) {
+function applyProviderPreset(form, preset) {
   const nameInput = field(form, "[name=name]");
-  if (!nameInput.value || nameInput.value === form.dataset.previousProviderName) {
-    nameInput.value = provider.name;
+  if (!nameInput.value || nameInput.value === form.dataset.previousPresetName) {
+    nameInput.value = preset.name;
   }
-  form.dataset.previousProviderName = provider.name;
-  field(form, "[data-configuration-method]").value = provider.adapter_kind;
-  field(form, "[name=url]").value = provider.api_url;
+  form.dataset.previousPresetName = preset.name;
+  field(form, "[data-configuration-method]").value = preset.adapter_kind;
+  field(form, "[name=url]").value = preset.api_url;
 }
 
 document.addEventListener("change", async (event) => {
@@ -641,30 +641,30 @@ document.addEventListener("change", async (event) => {
   if (!form) {
     return;
   }
-  if (target.matches("[name=account_id]")) {
+  if (target.matches("[name=provider_id]")) {
     const picker = form.querySelector("[data-model-picker]");
     if (picker) resetModelPicker(picker);
     return;
   }
-  if (!target.matches("[data-configuration-provider]")) return;
+  if (!target.matches("[data-configuration-preset]")) return;
 
-  let providers;
+  let presets;
   try {
-    providers = await loadProviders();
+    presets = await loadProviderPresets();
   } catch {
     const status = field(form, '[role="alert"], [role="status"]');
     status.textContent = "Could not load built-in provider presets. Enter the connection details manually.";
     return;
   }
 
-  if (target.matches("[data-configuration-provider]")) {
+  if (target.matches("[data-configuration-preset]")) {
     if (target.value === "custom") {
-      delete form.dataset.previousProviderName;
+      delete form.dataset.previousPresetName;
       return;
     }
-    const provider = providers.find((item) => item.name === target.value);
-    if (provider) {
-      applyProvider(form, provider);
+    const preset = presets.find((item) => item.name === target.value);
+    if (preset) {
+      applyProviderPreset(form, preset);
       updateManagementDrafts();
     }
   }

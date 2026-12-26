@@ -1,28 +1,28 @@
-<section id="account-discovery-{{ account.id }}" class="account-section">
+<section id="provider-discovery-{{ provider.id }}" class="provider-section">
   <details>
-    <summary>Model discovery settings{% if !account.discovery_url.is_empty() %} (custom){% endif %}</summary>
+    <summary>Model discovery settings{% if !provider.discovery_url.is_empty() %} (custom){% endif %}</summary>
       <p>Leave both fields empty to use the chat connection's default discovery route. Discovery settings apply to all profiles and do not change chat.</p>
       <div class="model-field">
         <div class="model-field-heading">
-          <label for="discovery-url-{{ account.id }}">Full model-list URL</label>
+          <label for="discovery-url-{{ provider.id }}">Full model-list URL</label>
           <span class="model-help">
-            <button class="model-help-button" type="button" popovertarget="{{ account.id }}-discovery-help" aria-label="Help: model-list URL">?</button>
-            <span class="model-help-popover" id="{{ account.id }}-discovery-help" popover role="region" aria-label="Model-list URL help" tabindex="-1" autofocus>Use HTTPS, or HTTP on localhost. URLs cannot contain credentials, query strings, or fragments.</span>
+            <button class="model-help-button" type="button" popovertarget="{{ provider.id }}-discovery-help" aria-label="Help: model-list URL">?</button>
+            <span class="model-help-popover" id="{{ provider.id }}-discovery-help" popover role="region" aria-label="Model-list URL help" tabindex="-1" autofocus>Use HTTPS, or HTTP on localhost. URLs cannot contain credentials, query strings, or fragments.</span>
           </span>
         </div>
-        <input id="discovery-url-{{ account.id }}" name="discovery_url" type="url" maxlength="512" value="{{ account.discovery_url }}" placeholder="https://api.example.com/v1/models" aria-describedby="account-error-{{ account.id }}-settings">
+        <input id="discovery-url-{{ provider.id }}" name="discovery_url" type="url" maxlength="512" value="{{ provider.discovery_url }}" placeholder="https://api.example.com/v1/models" aria-describedby="provider-error-{{ provider.id }}-settings">
       </div>
       <div class="model-field">
-        <label for="discovery-protocol-{{ account.id }}">Model-list protocol</label>
-        <select id="discovery-protocol-{{ account.id }}" name="discovery_protocol" aria-describedby="account-error-{{ account.id }}-settings">
-          <option value="" {% if account.discovery_protocol == "" %}selected{% endif %}>Use default</option>
-          <option value="OpenAI" {% if account.discovery_protocol == "OpenAI" %}selected{% endif %}>OpenAI-compatible</option>
-          <option value="Anthropic" {% if account.discovery_protocol == "Anthropic" %}selected{% endif %}>Anthropic-compatible</option>
+        <label for="discovery-protocol-{{ provider.id }}">Model-list protocol</label>
+        <select id="discovery-protocol-{{ provider.id }}" name="discovery_protocol" aria-describedby="provider-error-{{ provider.id }}-settings">
+          <option value="" {% if provider.discovery_protocol == "" %}selected{% endif %}>Use default</option>
+          <option value="OpenAI" {% if provider.discovery_protocol == "OpenAI" %}selected{% endif %}>OpenAI-compatible</option>
+          <option value="Anthropic" {% if provider.discovery_protocol == "Anthropic" %}selected{% endif %}>Anthropic-compatible</option>
         </select>
       </div>
-      <label class="account-confirm"><input type="checkbox" name="confirm_external" value="yes" data-ignore-dirty>
-        If the model-list URL has a different origin, I approve sending this account's API key there.</label>
-      <label class="account-confirm"><input type="checkbox" name="confirm_shared" value="yes" data-ignore-dirty>
+      <label class="provider-confirm"><input type="checkbox" name="confirm_external" value="yes" data-ignore-dirty>
+        If the model-list URL has a different origin, I approve sending this provider's API key there.</label>
+      <label class="provider-confirm"><input type="checkbox" name="confirm_shared" value="yes" data-ignore-dirty>
         If this provider is shared, I confirm this change affects all its profiles.</label>
   </details>
 </section>

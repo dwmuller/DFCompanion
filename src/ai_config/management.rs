@@ -5,7 +5,7 @@ use std::collections::HashSet;
 #[serde(rename_all = "lowercase")]
 pub(crate) enum ManagementKind {
     Personas,
-    Accounts,
+    Providers,
     Models,
 }
 
@@ -21,7 +21,7 @@ pub(crate) struct PersonaDraft {
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct AccountDraft {
+pub(crate) struct ProviderDraft {
     pub id: String,
     #[serde(default)]
     pub deleted: bool,
@@ -44,7 +44,7 @@ pub(crate) struct ModelDraft {
     pub id: String,
     #[serde(default)]
     pub deleted: bool,
-    pub account_id: String,
+    pub provider_id: String,
     pub name: String,
     pub model_id: String,
     pub context_window_tokens: u32,
@@ -62,7 +62,7 @@ pub(crate) struct ModelDraft {
 #[serde(tag = "kind", content = "rows", rename_all = "lowercase")]
 pub(crate) enum ManagementRows {
     Personas(Vec<PersonaDraft>),
-    Accounts(Vec<AccountDraft>),
+    Providers(Vec<ProviderDraft>),
     Models(Vec<ModelDraft>),
 }
 
@@ -70,7 +70,7 @@ impl ManagementRows {
     fn kind(&self) -> ManagementKind {
         match self {
             Self::Personas(_) => ManagementKind::Personas,
-            Self::Accounts(_) => ManagementKind::Accounts,
+            Self::Providers(_) => ManagementKind::Providers,
             Self::Models(_) => ManagementKind::Models,
         }
     }
@@ -86,14 +86,14 @@ pub(crate) struct ManagementDraft {
 pub(crate) struct ManagementSnapshot {
     pub baseline: String,
     pub rows: ManagementRows,
-    pub accounts: Vec<ProviderAccountSummary>,
+    pub providers: Vec<ProviderSummary>,
 }
 
 fn baseline(file: &ConfigurationFile, kind: ManagementKind) -> Result<String, String> {
     match kind {
         ManagementKind::Personas => serde_json::to_string(&file.personas),
-        ManagementKind::Accounts => serde_json::to_string(&file.accounts),
-        ManagementKind::Models => serde_json::to_string(&(&file.configurations, &file.accounts)),
+        ManagementKind::Providers => serde_json::to_string(&file.providers),
+        ManagementKind::Models => serde_json::to_string(&(&file.configurations, &file.providers)),
     }
     .map_err(|_| "Could not prepare management settings.".to_owned())
 }
@@ -148,11 +148,11 @@ impl ConfigurationRepository {
                     })
                     .collect(),
             ),
-            ManagementKind::Accounts => ManagementRows::Accounts(
+            ManagementKind::Providers => ManagementRows::Providers(
                 current
-                    .accounts
+                    .providers
                     .iter()
-                    .map(|a| AccountDraft {
+                    .map(|a| ProviderDraft {
                         id: a.id.clone(),
                         deleted: false,
                         name: a.name.clone(),
@@ -184,7 +184,7 @@ impl ConfigurationRepository {
                     .map(|m| ModelDraft {
                         id: m.id.clone(),
                         deleted: false,
-                        account_id: m.account_id.clone(),
+                        provider_id: m.provider_id.clone(),
                         name: m.name.clone(),
                         model_id: m.model_id.clone(),
                         context_window_tokens: m.context_window_tokens,
@@ -200,10 +200,10 @@ impl ConfigurationRepository {
         Ok(ManagementSnapshot {
             baseline: baseline(&current, kind)?,
             rows,
-            accounts: current
-                .accounts
+            providers: current
+                .providers
                 .iter()
-                .map(|a| ProviderAccountSummary {
+                .map(|a| ProviderSummary {
                     id: a.id.clone(),
                     name: a.name.clone(),
                     interaction_method: a.interaction_method,
@@ -211,7 +211,7 @@ impl ConfigurationRepository {
                     profile_count: current
                         .configurations
                         .iter()
-                        .filter(|m| m.account_id == a.id)
+                        .filter(|m| m.provider_id == a.id)
                         .count(),
                     api_key_saved: false,
                     discovery: a.discovery.clone(),
@@ -286,7 +286,7 @@ impl ConfigurationRepository {
                     if current
                         .configurations
                         .iter()
-                        .any(|m| m.id == row.id && m.account_id != row.account_id)
+                        .any(|m| m.id == row.id && m.provider_id != row.provider_id)
                     {
                         return Err("An existing profile's provider cannot be changed.".to_owned());
                     }
@@ -303,7 +303,7 @@ impl ConfigurationRepository {
                             row.id
                         },
                         name: row.name.trim().to_owned(),
-                        account_id: row.account_id,
+                        provider_id: row.provider_id,
                         model_id: row.model_id.trim().to_owned(),
                         context_window_tokens: row.context_window_tokens,
                         max_output_tokens: row.max_output_tokens,
@@ -319,20 +319,20 @@ impl ConfigurationRepository {
                     next.active_id = None;
                 }
             }
-            ManagementRows::Accounts(rows) => {
+            ManagementRows::Providers(rows) => {
                 validate_names(
                     rows.iter().filter(|r| !r.deleted).map(|r| r.name.as_str()),
                     "provider",
                 )?;
                 validate_ids(
-                    current.accounts.iter().map(|a| a.id.as_str()),
+                    current.providers.iter().map(|a| a.id.as_str()),
                     rows.iter().map(|a| a.id.as_str()),
                 )?;
                 for row in rows.iter().filter(|r| r.deleted) {
                     if current
                         .configurations
                         .iter()
-                        .any(|m| m.account_id == row.id)
+                        .any(|m| m.provider_id == row.id)
                     {
                         return Err(format!(
                             "Remove all model profiles using {} before deleting it.",
@@ -340,12 +340,12 @@ impl ConfigurationRepository {
                         ));
                     }
                 }
-                next.accounts
+                next.providers
                     .retain(|a| !rows.iter().any(|r| r.id == a.id && r.deleted));
                 // Stage all final names first, so valid name swaps aren't order-dependent.
-                for account in &mut next.accounts {
-                    if let Some(row) = rows.iter().find(|r| r.id == account.id) {
-                        account.name = row.name.trim().to_owned();
+                for provider in &mut next.providers {
+                    if let Some(row) = rows.iter().find(|r| r.id == provider.id) {
+                        provider.name = row.name.trim().to_owned();
                     }
                 }
                 for row in rows.into_iter().filter(|r| !r.deleted) {
@@ -359,8 +359,8 @@ impl ConfigurationRepository {
                     };
                     let id = if row.id.is_empty() {
                         let id = new_configuration_id()?;
-                        validate_account_fields(&row.name, method, &row.url)?;
-                        next.accounts.push(ProviderAccount {
+                        validate_provider_fields(&row.name, method, &row.url)?;
+                        next.providers.push(Provider {
                             id: id.clone(),
                             name: row.name.trim().to_owned(),
                             interaction_method: method,
@@ -371,7 +371,7 @@ impl ConfigurationRepository {
                     } else {
                         row.id
                     };
-                    apply_account_connection(
+                    apply_provider_connection(
                         &mut next,
                         &id,
                         &row.name,
@@ -380,7 +380,7 @@ impl ConfigurationRepository {
                         row.confirm_connection_change,
                         None,
                     )?;
-                    let unchanged = next.accounts.iter().find(|a| a.id == id).is_some_and(|a| {
+                    let unchanged = next.providers.iter().find(|a| a.id == id).is_some_and(|a| {
                         match &a.discovery {
                             Some(d) => {
                                 d.url == row.discovery_url.trim() && Some(d.protocol) == protocol
@@ -389,7 +389,7 @@ impl ConfigurationRepository {
                         }
                     });
                     if !unchanged {
-                        apply_account_discovery(
+                        apply_provider_discovery(
                             &mut next,
                             &id,
                             &row.discovery_url,
