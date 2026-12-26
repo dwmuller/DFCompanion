@@ -1500,8 +1500,9 @@ async fn should_keep_the_accessible_add_button_after_saved_provider_drafts() {
     let provider = html.find(&format!("id=\"provider-{id}\"")).unwrap();
     let add = html.find("data-management-add").unwrap();
     assert!(provider < add);
-    assert!(html.contains("title=\"Add a new provider\""));
-    assert!(html.contains("aria-label=\"Add a new provider\""));
+    assert!(html.contains("title=\"Add provider\""));
+    assert!(html.contains("aria-label=\"Add provider\""));
+    assert!(html.contains(">+</span> Add provider</button>"));
     assert!(!html.contains("hx-post=\"/fragments/ai-providers\""));
     assert!(!html.contains("name=\"original_method\""));
     assert!(!html.contains("name=\"original_url\""));

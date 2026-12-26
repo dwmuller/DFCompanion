@@ -100,9 +100,9 @@ pub(super) fn render_management(
     let (kind, title, add_label) = match snapshot.rows {
         ManagementRows::Personas(rows) => {
             personas = rows;
-            ("personas", "Personas", "Add a new Persona")
+            ("personas", "Personas", "Add persona")
         }
-        ManagementRows::Providers(_) => ("providers", "Providers", "Add a new provider"),
+        ManagementRows::Providers(_) => ("providers", "Providers", "Add provider"),
         ManagementRows::Models(rows) => {
             for row in rows {
                 let provider = providers
@@ -134,7 +134,7 @@ pub(super) fn render_management(
                     provider_name: provider.name.clone(),
                 });
             }
-            ("models", "AI model profiles", "Add a new model profile")
+            ("models", "AI model profiles", "Add model profile")
         }
     };
     Ok(ManagementListTemplate {
@@ -1967,7 +1967,7 @@ mod test {
     #[test]
     fn configuration_list_renders_empty_state() {
         let rendered = model_management(&[]);
-        assert!(rendered.contains("aria-label=\"Add a new model profile\""));
+        assert!(rendered.contains("aria-label=\"Add model profile\""));
         assert!(rendered.contains("<template data-new-row>"));
         assert!(rendered.contains("Add a provider using Settings"));
     }
@@ -2010,17 +2010,17 @@ mod test {
         for (kind, label, discard_label) in [
             (
                 crate::ai_config::ManagementKind::Personas,
-                "Add a new Persona",
+                "Add persona",
                 "Discard new Persona",
             ),
             (
                 crate::ai_config::ManagementKind::Providers,
-                "Add a new provider",
+                "Add provider",
                 "Discard new provider",
             ),
             (
                 crate::ai_config::ManagementKind::Models,
-                "Add a new model profile",
+                "Add model profile",
                 "Discard new profile",
             ),
         ] {
@@ -2039,6 +2039,7 @@ mod test {
                 .unwrap();
             assert_eq!(button.value().attr("aria-label"), Some(label));
             assert_eq!(button.value().attr("title"), Some(label));
+            assert_eq!(button.text().collect::<String>(), format!("+ {label}"));
             assert_eq!(
                 document
                     .select(

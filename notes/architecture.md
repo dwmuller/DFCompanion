@@ -626,7 +626,8 @@ Cancel discards changes since the last Apply, Apply saves without closing or
 changing expansion, and OK saves and closes. Closing a dirty dialog asks for
 confirmation; an in-flight save must finish before closing.
 
-Each list has an accessibly named plus button below it. An inert HTML template
+Each list has an accessibly named add button below it, labeled `+ Add persona`,
+`+ Add model profile`, or `+ Add provider`. An inert HTML template
 supplies new expanded rows with sequential, unused `new N` names; multiple new
 rows can be edited before applying. Cloning namespaces control IDs and their
 label, help and HTMX references. Model-discovery forms pass a numeric draft

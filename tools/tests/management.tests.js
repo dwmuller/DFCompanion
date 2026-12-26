@@ -547,7 +547,7 @@ test("a failed key listing displays its explicit error view instead of suppressi
   assert.equal(event.prevented, false);
 });
 
-test("the plus button creates multiple expanded, named drafts with independent accessible controls", () => {
+test("the add button creates multiple expanded, named drafts with independent accessible controls", () => {
   const current = page();
   const { root, rows, add } = current.list([]);
   current.emit("click", add);

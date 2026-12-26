@@ -2054,13 +2054,12 @@ button {
 }
 
 .management-add {
-  display: block;
-  font-size: 1.75rem;
+  align-items: center;
+  display: inline-flex;
+  font-size: 1rem;
   height: 2.5rem;
-  line-height: 1;
   margin-block: 0.5rem;
-  padding: 0;
-  width: 2.5rem;
+  padding: 0 0.75rem;
 }
 
 @supports (position-area: bottom span-left) {

@@ -114,8 +114,8 @@ available, their panels appear centered instead of beside the selected control.
 Profiles can share a provider, its connection, and its API key. Use **Providers**
 to manage connections and **API keys** to manage keys separately.
 Expand multiple rows for comparison, or duplicate a profile to reuse its provider
-and settings. Use the **+** button below a list to add as many draft rows as
-needed. Each opens with a name such as **new 1**. Edit names directly in expanded
+and settings. Use the **+ Add persona**, **+ Add model profile**, or **+ Add
+provider** button below a list to add as many draft rows as needed. Each opens with a name such as **new 1**. Edit names directly in expanded
 row headings; secondary row information is shown only when collapsed.
 In the provider, model and Persona dialogs, collapsing a row retains
 its edits; an asterisk marks unsaved rows. **Apply** saves the entire list without

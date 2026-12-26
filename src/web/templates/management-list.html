@@ -143,7 +143,7 @@
       </template>
     {% endif %}
   </div>
-  <button type="button" class="management-add" data-management-add title="{{ add_label }}" aria-label="{{ add_label }}"><span aria-hidden="true">+</span></button>
+  <button type="button" class="management-add" data-management-add title="{{ add_label }}" aria-label="{{ add_label }}"><span aria-hidden="true">+</span> {{ add_label }}</button>
   <form id="management-save" method="post" action="/management/{{ kind }}" hx-post="/management/{{ kind }}"
     hx-target="#management-list" hx-swap="outerHTML swapEmpty:false" hx-sync="this:drop"
     hx-disable="#management-list button, #management-list input, #management-list select, #management-list textarea">
