@@ -650,14 +650,20 @@ boundary. Failed saves replace only the inline error, preserving browser drafts;
 successful saves refresh the list and chat selectors, restoring expanded rows.
 
 Settings > API keys opens a separate immediate-action dialog. It lists providers
-with or without saved keys and unassigned DFCompanion keys. Updating one key
-refreshes only that row, retaining any other typed inputs. Neither discovery nor
-HTML rendering reads saved secret values. The vault interface adds metadata-only
-listing; the private `ai_config::credentials` module implements Windows discovery
-with checked `windows-sys` Credential Manager calls and Linux discovery with
-`secret-service`. Linux keyring reads/writes use the same desktop Secret Service
-backend. Existing identities remain service `DFCompanion`, user
-`ai-configuration-{id}`; no key migration or constant-user renaming is needed.
+alphabetically, with or without saved keys, and shows each entry's vault
+identifier (keyring's `user.service` target name on Windows, displayed by
+Credential Manager as the "Internet or network address"). Orphaned keys are
+grouped in a collapsible Unassigned API keys section. Above its checkbox list, a
+Toggle all checkbox sits to the left of a Delete selected button that is enabled
+only with a selection; submitting the form posts repeated `id` fields to a
+bulk-delete endpoint that ignores provider-owned and unknown IDs. Updating one provider key refreshes only that row, retaining any
+other typed inputs. Neither discovery nor HTML rendering reads saved secret
+values. The vault interface adds metadata-only listing; the private
+`ai_config::credentials` module implements Windows discovery with checked
+`windows-sys` Credential Manager calls and Linux discovery with `secret-service`.
+Linux keyring reads/writes use the same desktop Secret Service backend. Existing
+identities remain service `DFCompanion`, user `ai-configuration-{id}`; no key
+migration or constant-user renaming is needed.
 Locked Linux item metadata is included; listing failures and ambiguous identities
 are errors, not an empty-key success state. Linux and Proton compatibility remain
 unverified; Linux requires a desktop Secret Service, while Proton's credential

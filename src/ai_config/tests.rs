@@ -1011,6 +1011,98 @@ fn should_list_and_explicitly_delete_an_orphaned_key_after_deleting_its_provider
     assert!(repository.list_credentials().unwrap().is_empty());
 }
 
+#[test]
+fn should_list_providers_alphabetically_followed_by_orphaned_keys_in_id_order() {
+    let repository = test_repository();
+    let zeta = repository
+        .create_provider("Zeta", AdapterKind::OpenAI, "https://zeta.example/")
+        .unwrap();
+    let alpha = repository
+        .create_provider("alpha", AdapterKind::OpenAI, "https://alpha.example/")
+        .unwrap();
+    let beta = repository
+        .create_provider("Beta", AdapterKind::OpenAI, "https://beta.example/")
+        .unwrap();
+    repository.save_provider_api_key(&zeta, "zeta-key").unwrap();
+    repository.vault.save("orphan-b", "b").unwrap();
+    repository.vault.save("orphan-a", "a").unwrap();
+
+    let credentials = repository.list_credentials().unwrap();
+    let provider_names: Vec<_> = credentials
+        .iter()
+        .filter_map(|credential| credential.provider_name.as_deref())
+        .collect();
+    assert_eq!(provider_names, ["alpha", "Beta", "Zeta"]);
+    let unassigned: Vec<_> = credentials
+        .iter()
+        .filter(|credential| credential.provider_name.is_none())
+        .map(|credential| credential.id.as_str())
+        .collect();
+    assert_eq!(unassigned, ["orphan-a", "orphan-b"]);
+    assert!(
+        credentials
+            .iter()
+            .find(|credential| credential.id == zeta)
+            .unwrap()
+            .saved
+    );
+    assert!(
+        !credentials
+            .iter()
+            .find(|credential| credential.id == alpha)
+            .unwrap()
+            .saved
+    );
+    assert!(
+        !credentials
+            .iter()
+            .find(|credential| credential.id == beta)
+            .unwrap()
+            .saved
+    );
+    assert!(credentials
+        .iter()
+        .find(|credential| credential.id == alpha)
+        .unwrap()
+        .vault_identifier
+        .contains(&alpha));
+}
+
+#[test]
+fn should_forget_only_unassigned_api_keys() {
+    let repository = test_repository();
+    let kept = repository
+        .create_provider("Kept", AdapterKind::OpenAI, "https://kept.example/")
+        .unwrap();
+    repository.save_provider_api_key(&kept, "kept-key").unwrap();
+    let orphan = repository
+        .create_provider("Orphan", AdapterKind::OpenAI, "https://orphan.example/")
+        .unwrap();
+    repository
+        .save_provider_api_key(&orphan, "orphan-key")
+        .unwrap();
+    repository.delete_provider(&orphan).unwrap();
+    repository.vault.save("stray", "stray-key").unwrap();
+
+    let removed = repository
+        .forget_unassigned_api_keys(&[
+            kept.clone(),
+            orphan.clone(),
+            orphan.clone(),
+            "missing".to_owned(),
+            "stray".to_owned(),
+        ])
+        .unwrap();
+
+    assert_eq!(removed, 2);
+    assert_eq!(
+        repository.vault.get(&kept).unwrap().as_deref(),
+        Some("kept-key")
+    );
+    assert_eq!(repository.vault.get(&orphan).unwrap(), None);
+    assert_eq!(repository.vault.get("stray").unwrap(), None);
+}
+
 fn management_draft(repository: &ConfigurationRepository, kind: ManagementKind) -> ManagementDraft {
     let snapshot = repository.management_snapshot(kind).unwrap();
     ManagementDraft {

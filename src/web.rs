@@ -157,6 +157,10 @@ pub fn router(app: Arc<CompanionApp>, port: u16) -> Router {
             post(management::save_key).layer(DefaultBodyLimit::max(16_384)),
         )
         .route("/ai-keys/:id/delete", post(management::delete_key))
+        .route(
+            "/ai-keys/unassigned/delete",
+            post(management::delete_unassigned_keys),
+        )
         .route("/ai-providers", get(providers_page))
         .route("/ai-personas", get(personas_page))
         .route("/knowledge", get(knowledge_page))

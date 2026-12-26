@@ -2,12 +2,38 @@
   <header class="models-page-heading">
     <h2 id="api-keys-heading" tabindex="-1">API keys</h2>
     <p>Keys stay in your operating system credential vault and are sent only to approved provider endpoints. Changes here are immediate, separate from provider, model and Persona drafts. Saved keys are never displayed.</p>
-    <p>Unassigned keys belong to deleted providers or older configurations. You can delete them here. API billing is separate from chat subscriptions; review your provider's pricing and set spending limits.</p>
+    <p>Unassigned keys belong to deleted providers or older configurations. You can delete them below. API billing is separate from chat subscriptions; review your provider's pricing and set spending limits.</p>
   </header>
-  <div id="api-keys-status" role="status" tabindex="-1">{% if !error.is_empty() %}<p role="alert" tabindex="-1" data-key-error>{{ error }}</p>{% endif %}</div>
-  {% if credentials.is_empty() && error.is_empty() %}<p>No providers or DFCompanion keys. Add a provider first.</p>{% endif %}
-  {% for credential in credentials %}
+  <div id="api-keys-status" role="status" tabindex="-1">{% if !message.is_empty() %}<p role="status">{{ message }}</p>{% endif %}{% if !error.is_empty() %}<p role="alert" tabindex="-1" data-key-error>{{ error }}</p>{% endif %}</div>
+  {% if providers.is_empty() && unassigned.is_empty() && error.is_empty() %}<p>No providers or DFCompanion keys. Add a provider first.</p>{% endif %}
+  {% for credential in providers %}
   {% include "api-key-row.html" %}
   {% endfor %}
+  {% if !unassigned.is_empty() %}
+  <details id="unassigned-api-keys" class="unassigned-keys" data-unassigned-keys>
+    <summary class="row-disclosure">
+      <span class="unassigned-keys-title">Unassigned API keys ({{ unassigned.len() }})</span>
+    </summary>
+    <form class="unassigned-keys-form" method="post" action="/ai-keys/unassigned/delete"
+      hx-post="/ai-keys/unassigned/delete" hx-target="#api-keys" hx-swap="outerHTML"
+      hx-sync="#api-keys:drop" hx-disable="#api-keys button, #api-keys input"
+      hx-confirm="Delete the selected unassigned API keys? This cannot be undone.">
+      <div class="unassigned-keys-actions">
+        <label class="unassigned-toggle-all"><input type="checkbox" data-unassigned-toggle-all> Toggle all</label>
+        <button type="submit" class="danger-button" data-unassigned-delete disabled>Delete selected</button>
+      </div>
+      <ul class="unassigned-keys-list">
+        {% for credential in unassigned %}
+        <li>
+          <label for="unassigned-key-{{ credential.id }}">
+            <input id="unassigned-key-{{ credential.id }}" type="checkbox" name="id" value="{{ credential.id }}" data-unassigned-key>
+            <code>{{ credential.vault_identifier }}</code>
+          </label>
+        </li>
+        {% endfor %}
+      </ul>
+    </form>
+  </details>
+  {% endif %}
   <div class="management-actions"><button type="button" data-management-cancel>Close</button></div>
 </section>

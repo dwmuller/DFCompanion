@@ -209,6 +209,53 @@ pub(super) async fn delete_key(
     key_result(app, &id, result, "API key deleted.").await
 }
 
+/// Deletes the selected orphaned keys and returns the refreshed API keys section.
+/// Checkboxes submit repeated `id` fields, which serde_urlencoded cannot map to a
+/// Vec, so the form body is parsed directly.
+pub(super) async fn delete_unassigned_keys(
+    State(app): State<Arc<CompanionApp>>,
+    headers: HeaderMap,
+    body: String,
+) -> Response {
+    if let Err(status) = validate_local_origin(&headers) {
+        return key_error_response(status, "Request origin not allowed.");
+    }
+    let ids: Vec<String> = url::form_urlencoded::parse(body.as_bytes())
+        .filter(|(name, _)| name == "id")
+        .map(|(_, value)| value.into_owned())
+        .collect();
+    if ids.is_empty() {
+        return key_error_response(
+            StatusCode::BAD_REQUEST,
+            "Choose at least one unassigned API key to delete.",
+        );
+    }
+    let worker = app.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        worker.ai.configurations.forget_unassigned_api_keys(&ids)
+    })
+    .await;
+    let (message, error) = match result {
+        Ok(Ok(count)) => (
+            format!(
+                "Deleted {count} unassigned API key{}.",
+                if count == 1 { "" } else { "s" }
+            ),
+            String::new(),
+        ),
+        Ok(Err(error)) => (String::new(), error),
+        Err(error) => {
+            tracing::error!(%error, "Unassigned API key deletion task failed");
+            (
+                String::new(),
+                "Could not confirm the key change. Check the remaining keys before retrying."
+                    .to_owned(),
+            )
+        }
+    };
+    keys_response(app, &message, &error).await
+}
+
 async fn key_result(
     app: Arc<CompanionApp>,
     id: &str,

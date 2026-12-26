@@ -467,6 +467,8 @@ pub struct ConfigurationRepository {
 pub(crate) struct CredentialSummary {
     pub id: String,
     pub provider_name: Option<String>,
+    /// Identifier shown for the entry in the operating system credential vault.
+    pub vault_identifier: String,
     pub saved: bool,
 }
 
@@ -1197,26 +1199,60 @@ impl ConfigurationRepository {
         self.vault.forget(id)
     }
 
-    /// Lists saved keys and providers without keys, without reading any secret values.
+    /// Lists providers in alphabetical order, with or without saved keys, followed by
+    /// orphaned keys in ID order. Never reads any secret values.
     pub(crate) fn list_credentials(&self) -> Result<Vec<CredentialSummary>, String> {
         let current = self.read()?;
         let mut saved = self.vault.list()?;
-        let mut entries = Vec::new();
-        for provider in &current.providers {
-            let present = saved.iter().any(|id| id == &provider.id);
-            saved.retain(|id| id != &provider.id);
-            entries.push(CredentialSummary {
-                id: provider.id.clone(),
-                provider_name: Some(provider.name.clone()),
-                saved: present,
-            });
-        }
+        let mut providers: Vec<_> = current.providers.iter().collect();
+        providers.sort_by(|a, b| {
+            a.name
+                .to_lowercase()
+                .cmp(&b.name.to_lowercase())
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        let mut entries: Vec<CredentialSummary> = providers
+            .into_iter()
+            .map(|provider| {
+                let present = saved.iter().any(|id| id == &provider.id);
+                saved.retain(|id| id != &provider.id);
+                CredentialSummary {
+                    id: provider.id.clone(),
+                    provider_name: Some(provider.name.clone()),
+                    vault_identifier: credentials::entry_identifier(&provider.id),
+                    saved: present,
+                }
+            })
+            .collect();
+        saved.sort();
         entries.extend(saved.into_iter().map(|id| CredentialSummary {
+            vault_identifier: credentials::entry_identifier(&id),
             id,
             provider_name: None,
             saved: true,
         }));
         Ok(entries)
+    }
+
+    /// Deletes orphaned vault keys that are not associated with any defined provider.
+    /// Provider-owned keys, unknown IDs, and duplicates are ignored. Returns the number
+    /// of keys removed.
+    pub(crate) fn forget_unassigned_api_keys(&self, ids: &[String]) -> Result<usize, String> {
+        let current = self.write()?;
+        let listed = self.vault.list()?;
+        let mut seen = std::collections::HashSet::new();
+        let mut removed = 0;
+        for id in ids {
+            if !seen.insert(id.as_str())
+                || current.providers.iter().any(|provider| provider.id == *id)
+                || !listed.iter().any(|existing| existing == id)
+            {
+                continue;
+            }
+            self.vault.forget(id)?;
+            removed += 1;
+        }
+        Ok(removed)
     }
 
     fn read(&self) -> Result<RwLockReadGuard<'_, ConfigurationFile>, String> {

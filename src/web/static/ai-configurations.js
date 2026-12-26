@@ -65,6 +65,18 @@ function updateManagementDrafts() {
   apply.disabled = !managementHasChanges(list);
 }
 
+function updateUnassignedKeys(section) {
+  const keys = Array.from(section.querySelectorAll("[data-unassigned-key]"));
+  const selected = keys.filter((key) => key.checked).length;
+  const toggleAll = section.querySelector("[data-unassigned-toggle-all]");
+  if (toggleAll) {
+    toggleAll.checked = keys.length > 0 && selected === keys.length;
+    toggleAll.indeterminate = selected > 0 && selected < keys.length;
+  }
+  const remove = section.querySelector("[data-unassigned-delete]");
+  if (remove) remove.disabled = selected === 0;
+}
+
 function addManagementRow(list) {
   const rows = Array.from(list.querySelectorAll("[data-draft-row]"));
   const names = new Set(rows.filter((row) => row.dataset.deleted !== "true")
@@ -244,6 +256,19 @@ document.addEventListener("change", updateManagementDrafts);
 document.addEventListener("htmx:after:swap", updateManagementDrafts);
 document.addEventListener("htmx:finally:request", updateManagementDrafts);
 
+document.addEventListener("change", (event) => {
+  const target = event.target;
+  if (target.matches?.("[data-unassigned-toggle-all]")) {
+    const section = target.closest("[data-unassigned-keys]");
+    if (!section) return;
+    for (const key of section.querySelectorAll("[data-unassigned-key]")) key.checked = target.checked;
+    updateUnassignedKeys(section);
+  } else if (target.matches?.("[data-unassigned-key]")) {
+    const section = target.closest("[data-unassigned-keys]");
+    if (section) updateUnassignedKeys(section);
+  }
+});
+
 const managementPopover = document.getElementById("management-popover");
 if (managementPopover) {
   const content = document.getElementById("management-content");
@@ -338,6 +363,10 @@ if (managementPopover) {
     savedView = {
       target,
       scroll: managementPopover.scrollTop,
+      sections: Array.from(target.querySelectorAll("details[id]")).map((details) => ({
+        id: details.id,
+        open: details.open,
+      })),
       rows: rows.map((row) => ({
         id: row.dataset.id ?? row.dataset.credentialId,
         name: row.querySelector('[name="name"]')?.value.trim(),
@@ -390,6 +419,10 @@ if (managementPopover) {
     if (["management-list", "api-keys"].includes(target?.id) || target?.id?.startsWith("credential-")) {
       const current = document.getElementById(target.id);
       if (current && savedView && current !== savedView.target) {
+        for (const section of savedView.sections || []) {
+          const details = document.getElementById(section.id);
+          if (details) details.open = section.open;
+        }
         const rows = current.hasAttribute("data-credential-id") ? [current] :
           Array.from(current.querySelectorAll("[data-draft-row], [data-credential-id]"));
         for (const row of rows) {

@@ -2901,11 +2901,190 @@ async fn should_list_orphaned_keys_without_exposing_their_values() {
             .to_vec(),
     )
     .unwrap();
-    assert!(html.contains("Unassigned key"));
-    assert!(html.contains(&id));
-    assert!(html.contains("Delete API key"));
+    assert!(html.contains("Unassigned API keys (1)"));
+    assert!(html.contains("id=\"unassigned-api-keys\""));
+    assert!(html.contains(&format!("ai-configuration-{id}")));
+    assert!(html.contains(&format!("id=\"unassigned-key-{id}\"")));
+    assert!(html.contains(&format!("name=\"id\" value=\"{id}\"")));
+    assert!(html.contains("data-unassigned-toggle-all"));
+    assert!(html.contains("Toggle all"));
+    let toggle = html.find("data-unassigned-toggle-all").unwrap();
+    let delete = html
+        .find("data-unassigned-delete disabled>Delete selected</button>")
+        .unwrap();
+    let list = html.find("class=\"unassigned-keys-list\"").unwrap();
+    assert!(toggle < delete && delete < list);
+    assert!(html.contains("data-unassigned-delete disabled>Delete selected</button>"));
+    assert!(!html.contains("Delete API key"));
+    assert!(!html.contains(&format!("id=\"credential-{id}\"")));
     assert!(!html.contains("sentinel-must-not-render"));
     assert!(!html.contains("name=\"api_key\""));
+}
+
+#[tokio::test]
+async fn should_list_providers_alphabetically_with_vault_credential_ids() {
+    let app = crate::app::tests::new_for_test();
+    let zeta = app
+        .ai
+        .configurations
+        .create_provider(
+            "Zeta",
+            genai::adapter::AdapterKind::OpenAI,
+            "https://zeta.example/",
+        )
+        .unwrap();
+    let beta = app
+        .ai
+        .configurations
+        .create_provider(
+            "beta",
+            genai::adapter::AdapterKind::OpenAI,
+            "https://beta.example/",
+        )
+        .unwrap();
+    let alpha = app
+        .ai
+        .configurations
+        .create_provider(
+            "Alpha",
+            genai::adapter::AdapterKind::OpenAI,
+            "https://alpha.example/",
+        )
+        .unwrap();
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .uri("/ai-keys")
+                .header(header::HOST, HTTP_HOST)
+                .header("HX-Request", "true")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    let alpha_pos = html.find(&format!("id=\"credential-{alpha}\"")).unwrap();
+    let beta_pos = html.find(&format!("id=\"credential-{beta}\"")).unwrap();
+    let zeta_pos = html.find(&format!("id=\"credential-{zeta}\"")).unwrap();
+    assert!(alpha_pos < beta_pos && beta_pos < zeta_pos);
+    for id in [&alpha, &beta, &zeta] {
+        assert!(
+            html.contains(&format!("Credential ID: <code>ai-configuration-{id}")),
+            "{id}"
+        );
+    }
+    assert!(!html.contains("Unassigned API keys"));
+}
+
+#[tokio::test]
+async fn should_delete_only_the_selected_unassigned_api_keys() {
+    let app = crate::app::tests::new_for_test();
+    let kept = app
+        .ai
+        .configurations
+        .create_provider(
+            "Kept",
+            genai::adapter::AdapterKind::OpenAI,
+            "https://kept.example/",
+        )
+        .unwrap();
+    app.ai
+        .configurations
+        .save_provider_api_key(&kept, "kept-key")
+        .unwrap();
+    let selected = app
+        .ai
+        .configurations
+        .create_provider(
+            "Selected orphan",
+            genai::adapter::AdapterKind::OpenAI,
+            "https://selected.example/",
+        )
+        .unwrap();
+    app.ai
+        .configurations
+        .save_provider_api_key(&selected, "selected-key")
+        .unwrap();
+    app.ai.configurations.delete_provider(&selected).unwrap();
+    let remaining = app
+        .ai
+        .configurations
+        .create_provider(
+            "Remaining orphan",
+            genai::adapter::AdapterKind::OpenAI,
+            "https://remaining.example/",
+        )
+        .unwrap();
+    app.ai
+        .configurations
+        .save_provider_api_key(&remaining, "remaining-key")
+        .unwrap();
+    app.ai.configurations.delete_provider(&remaining).unwrap();
+
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/ai-keys/unassigned/delete")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .header("HX-Request", "true")
+                .body(Body::from(format!("id={kept}&id={selected}")))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("Deleted 1 unassigned API key."));
+    assert!(html.contains(&format!("id=\"credential-{kept}\"")));
+    assert!(html.contains("Unassigned API keys (1)"));
+    assert!(!html.contains(&format!("unassigned-key-{selected}")));
+    assert!(html.contains(&format!("unassigned-key-{remaining}")));
+    assert!(!html.contains("selected-key"));
+    assert!(!html.contains("remaining-key"));
+
+    let credentials = app.ai.configurations.list_credentials().unwrap();
+    let kept_entry = credentials.iter().find(|c| c.id == kept).unwrap();
+    assert_eq!(kept_entry.provider_name.as_deref(), Some("Kept"));
+    assert!(kept_entry.saved);
+    assert!(credentials.iter().all(|c| c.id != selected));
+    assert!(credentials
+        .iter()
+        .any(|c| c.id == remaining && c.provider_name.is_none()));
+}
+
+#[tokio::test]
+async fn should_reject_unassigned_key_deletion_from_another_origin() {
+    let app = crate::app::tests::new_for_test();
+    let response = router(app)
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/ai-keys/unassigned/delete")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, "https://example.com")
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("id=example"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]

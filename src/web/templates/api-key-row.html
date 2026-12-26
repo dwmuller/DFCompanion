@@ -1,11 +1,11 @@
 <article id="credential-{{ credential.id }}" class="management-row" data-credential-id="{{ credential.id }}">
   <details>
     <summary class="row-disclosure">
-      {% match credential.provider_name %}{% when Some with (name) %}{{ name }}{% when None %}Unassigned key{% endmatch %}
+      {% match credential.provider_name %}{% when Some with (name) %}{{ name }}{% when None %}Unassigned API key{% endmatch %}
       <span class="model-secondary">{% if credential.saved %}Key saved{% else %}No key saved{% endif %}</span>
     </summary>
     <div class="persona-editor">
-      <p>Credential ID: <code>{{ credential.id }}</code></p>
+      <p>Credential ID: <code>{{ credential.vault_identifier }}</code></p>
       {% if !message.is_empty() %}<p role="status">{{ message }}</p>{% endif %}
       {% if !error.is_empty() %}<p role="alert" tabindex="-1" data-key-error>{{ error }}</p>{% endif %}
       {% if credential.provider_name.is_some() %}

@@ -68,6 +68,7 @@ function page() {
       if (selector === "*") return descendants;
       if (selector === "[id]") return descendants.filter((child) => child.id);
       if (selector === '[role="option"]') return descendants.filter((child) => child.matches(selector));
+      if (selector === "[data-unassigned-key]") return descendants.filter((child) => child.matches(selector));
       return selector.includes("[data-draft-row]") ? this.rows : [];
     }
     addEventListener() {}
@@ -559,6 +560,47 @@ test("choosing a provider preset marks the filled draft as unsaved, or displays 
       assert.equal(discoveryProtocol.value, "Anthropic");
     }
   }
+});
+
+test("unassigned API key checkboxes control the toggle-all and Delete button", () => {
+  const current = page();
+  const section = new current.context.Element("unassigned-api-keys", { "data-unassigned-keys": "" });
+  const deleteButton = new current.context.Element("", { "data-unassigned-delete": "" }, section);
+  deleteButton.disabled = true;
+  const toggleAll = new current.context.HTMLInputElement("", "", section);
+  toggleAll.setAttribute("data-unassigned-toggle-all", "");
+  toggleAll.checked = false;
+  const first = new current.context.HTMLInputElement("id", "first", section);
+  first.setAttribute("data-unassigned-key", "");
+  first.checked = false;
+  const second = new current.context.HTMLInputElement("id", "second", section);
+  second.setAttribute("data-unassigned-key", "");
+  second.checked = false;
+  section.queries = {
+    "[data-unassigned-toggle-all]": toggleAll,
+    "[data-unassigned-delete]": deleteButton,
+  };
+  current.emit("change", first);
+  assert.equal(deleteButton.disabled, true);
+  first.checked = true;
+  current.emit("change", first);
+  assert.equal(deleteButton.disabled, false);
+  assert.equal(toggleAll.checked, false);
+  assert.equal(toggleAll.indeterminate, true);
+  second.checked = true;
+  current.emit("change", second);
+  assert.equal(toggleAll.checked, true);
+  assert.equal(toggleAll.indeterminate, false);
+  toggleAll.checked = false;
+  current.emit("change", toggleAll);
+  assert.equal(first.checked, false);
+  assert.equal(second.checked, false);
+  assert.equal(deleteButton.disabled, true);
+  toggleAll.checked = true;
+  current.emit("change", toggleAll);
+  assert.equal(first.checked, true);
+  assert.equal(second.checked, true);
+  assert.equal(deleteButton.disabled, false);
 });
 
 test("a failed key listing displays its explicit error view instead of suppressing it", () => {

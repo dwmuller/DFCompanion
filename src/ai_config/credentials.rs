@@ -1,8 +1,23 @@
 //! Metadata-only discovery in the same store used by `keyring`.
 
 const USER_PREFIX: &str = "ai-configuration-";
-#[cfg(not(test))]
 const SERVICE: &str = "DFCompanion";
+
+/// Identifier the credential vault uses for the key belonging to provider `id`.
+///
+/// On Windows this is keyring's `user.service` target name, which Credential
+/// Manager displays as the entry's "Internet or network address". Other
+/// keyring backends identify entries by service and account name.
+#[cfg(windows)]
+pub(super) fn entry_identifier(id: &str) -> String {
+    format!("{USER_PREFIX}{id}.{SERVICE}")
+}
+
+/// Identifier the credential vault uses for the key belonging to provider `id`.
+#[cfg(not(windows))]
+pub(super) fn entry_identifier(id: &str) -> String {
+    format!("{SERVICE} / {USER_PREFIX}{id}")
+}
 
 fn provider_id(user: &str) -> Option<String> {
     let id = user.strip_prefix(USER_PREFIX)?;
@@ -128,6 +143,20 @@ pub(super) fn list() -> Result<Vec<String>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn should_identify_entries_by_their_vault_identifier() {
+        #[cfg(windows)]
+        assert_eq!(
+            entry_identifier("abc123"),
+            "ai-configuration-abc123.DFCompanion"
+        );
+        #[cfg(not(windows))]
+        assert_eq!(
+            entry_identifier("abc123"),
+            "DFCompanion / ai-configuration-abc123"
+        );
+    }
 
     #[test]
     fn should_recognize_only_namespaced_provider_users() {

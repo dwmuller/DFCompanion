@@ -131,8 +131,13 @@ Duplicate-name errors identify the first repeated name; names must be unique
 within each list.
 Changes to a connection affect all its profiles. Deleting a profile retains the
 provider and key; deleting an unused provider retains its key as an unassigned
-credential. **API keys** includes those unassigned keys for explicit cleanup, and
-its save, replace and delete actions take effect immediately.
+credential. **API keys** lists every provider alphabetically, with or without a
+saved key, and its save, replace and delete actions take effect immediately.
+Expanding a provider shows its credential ID as the vault target name (on
+Windows, the "Internet or network address" shown in Credential Manager). Keys
+that no longer belong to a provider appear under the collapsible **Unassigned API
+keys** section; use **Toggle all** above the list, or select individual keys,
+then choose **Delete selected** to remove them.
 
 Use **Model discovery settings** on a provider to configure a full model-list URL
 and an OpenAI- or Anthropic-compatible list protocol independently of the chat

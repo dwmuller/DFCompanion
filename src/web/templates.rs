@@ -186,7 +186,8 @@ pub(super) fn render_management(
 #[derive(Template)]
 #[template(path = "api-keys.html")]
 struct ApiKeysTemplate<'a> {
-    credentials: &'a [CredentialSummary],
+    providers: Vec<&'a CredentialSummary>,
+    unassigned: Vec<&'a CredentialSummary>,
     message: &'a str,
     error: &'a str,
 }
@@ -196,8 +197,12 @@ pub(super) fn render_api_keys(
     message: &str,
     error: &str,
 ) -> Result<String, RenderError> {
+    let (unassigned, providers) = credentials
+        .iter()
+        .partition(|credential| credential.provider_name.is_none());
     Ok(ApiKeysTemplate {
-        credentials,
+        providers,
+        unassigned,
         message,
         error,
     }
