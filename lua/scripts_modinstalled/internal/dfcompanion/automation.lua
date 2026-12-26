@@ -4,8 +4,8 @@ local json = common.json
 local reply = common.reply
 
 local function automation_status()
-    local control_panel = dfhack.reqscript('internal/dfcompanion/control-panel/common')
-    local registry = dfhack.reqscript('internal/dfcompanion/control-panel/registry')
+    local control_panel = dfhack.reqscript('internal/control-panel/common')
+    local registry = dfhack.reqscript('internal/control-panel/registry')
     local enabled_map = control_panel.get_enabled_map()
     local enabled, disabled = {}, {}
     local seen = {}

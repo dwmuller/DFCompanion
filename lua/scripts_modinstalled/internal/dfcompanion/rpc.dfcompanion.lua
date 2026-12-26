@@ -13,6 +13,7 @@ local modules = {
     moods = reqscript('internal/dfcompanion/moods'),
     automation = reqscript('internal/dfcompanion/automation'),
     tile = reqscript('internal/dfcompanion/tile'),
+    common = reqscript('internal/dfcompanion/common'),
 }
 
 function guarded(f)
@@ -33,7 +34,7 @@ food_drink_summary = guarded(modules.items.food_drink_summary)
 game_date = modules.lifecycle.game_date
 geometry_overview = guarded(modules.places.geometry_overview)
 geometry_places = guarded(modules.places.geometry_places)
-get_reaction = guarded(modules.work.get_reaction)
+get_reaction = guarded(modules.work.list_reactions)
 housing = guarded(modules.places.housing)
 inspect_tile = guarded(modules.tile.inspect_tile)
 known_creatures = guarded(modules.creatures.known_creatures)
@@ -56,7 +57,7 @@ recent_announcements = guarded(modules.reports.recent_announcements)
 save_chat_state = modules.lifecycle.save_chat_state
 search_items = guarded(modules.items.search_items)
 strange_moods = guarded(modules.moods.strange_moods)
-z_offset = guarded(modules.lifecycle.z_offset)
+z_offset = modules.common.z_offset
 
 -- Load the bridge so its session lifecycle callback is registered.
 function lifecycle_state()

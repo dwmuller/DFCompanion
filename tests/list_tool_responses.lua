@@ -1,7 +1,6 @@
--- Isolated source/installed-module fixtures. All game objects and observations
--- below are synthetic; loading this file does not replace cached live modules.
-local root, installed_root = ...
-assert(root)
+-- Isolated Lua module fixtures. All game objects and observations below are
+-- synthetic; loading this file does not replace cached live modules.
+local root = assert(...)
 local json = require('json')
 local modules = {}
 local stock_scans, descriptions, subfilter_reads, link_reads = 0, 0, 0, 0
@@ -33,22 +32,23 @@ local fake_dfhack = {
 }
 local function load_module(name)
     if name == 'json' then return json end
-    if name == 'dfcompanion.internal.creatures' then return {} end
-    if name == 'dfcompanion.internal.items' then
+    if name == 'internal/dfcompanion/creatures' then return {} end
+    if name == 'internal/dfcompanion/items' then
         return {is_stock = function()
             stock_scans = stock_scans + 1
             return true
         end}
     end
     if modules[name] then return modules[name] end
-    local short = assert(name:match('^dfcompanion%.internal%.(%w+)$'))
+    local short = assert(name:match('^internal/dfcompanion/(%w+)$'))
     assert(short == 'common' or short == 'work' or short == 'places')
-    local directory = installed_root and installed_root .. '\\hack\\lua\\dfcompanion\\internal\\'
-        or root .. '\\lua\\dfcompanion\\internal\\'
+    local directory = root .. '\\lua\\scripts_modinstalled\\internal\\dfcompanion\\'
     local env = setmetatable({
-        df = fake_df, dfhack = fake_dfhack, require = load_module,
+        df = fake_df, dfhack = fake_dfhack,
+        require = load_module, reqscript = load_module,
     }, {__index = _G})
-    modules[name] = assert(loadfile(directory .. short .. '.lua', 't', env))()
+    assert(loadfile(directory .. short .. '.lua', 't', env))()
+    modules[name] = env
     return modules[name]
 end
 
@@ -152,8 +152,8 @@ table.insert(world.buildings.all, {
     x1 = 0, x2 = 4, y1 = 0, y2 = 4, z = 47, room = {},
     getType = function() return df.building_type.Civzone end,
 })
-local work = load_module('dfcompanion.internal.work')
-local places = load_module('dfcompanion.internal.places')
+local work = load_module('internal/dfcompanion/work')
+local places = load_module('internal/dfcompanion/places')
 local function decode(text) return json.decode(text) end
 local function equivalent_pages(key, query)
     local first

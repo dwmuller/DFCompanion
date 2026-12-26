@@ -1,11 +1,6 @@
-local root, installed_root = ...
-assert(root)
-local lifecycle_path = installed_root
-    and installed_root .. '\\hack\\lua\\dfcompanion\\internal\\lifecycle.lua'
-    or root .. '\\lua\\dfcompanion\\internal\\lifecycle.lua'
-local plugin_path = installed_root
-    and installed_root .. '\\hack\\scripts\\dfcompanion.lua'
-    or root .. '\\lua\\plugin\\dfcompanion.lua'
+local root = assert(...)
+local lifecycle_path = root .. '\\lua\\scripts_modinstalled\\internal\\dfcompanion\\lifecycle.lua'
+local plugin_path = root .. '\\lua\\scripts_modinstalled\\dfcompanion.lua'
 local json = require('json')
 local raw, persona_raw, checkin_raw, settings_raw
 local session = 'first'
@@ -23,6 +18,7 @@ local fake_dfhack = {
     isMapLoaded = function() return true end,
     isWorldLoaded = function() return true end,
     translation = {translateName = function() return 'Test fortress' end},
+    df2utf = function(value) return value end,
     persistent = {
         getSiteDataString = function(key)
             reads = reads + 1
@@ -62,13 +58,14 @@ local fake_dfhack = {
 
 local function load_with_env(path, env, ...)
     setmetatable(env, {__index = _G})
-    return assert(loadfile(path, 't', env))(...)
+    assert(loadfile(path, 't', env))(...)
+    return env
 end
 
 local lifecycle = load_with_env(lifecycle_path, {
     dfhack = fake_dfhack,
-    require = function(name)
-        assert(name == 'dfcompanion.internal.common')
+    reqscript = function(name)
+        assert(name == 'internal/dfcompanion/common')
         return {json = json}
     end,
 })
@@ -187,16 +184,16 @@ local eventful = {onReport = {}, eventType = {REPORT = 1}, enableEvent = functio
 local env = {
     dfhack = fake_dfhack,
     dfhack_flags = {},
-    enabled = false,
+    package = {loaded = {}},
     COLOR_LIGHTRED = 12,
     qerror = error,
+    reqscript = function(name)
+        if name == 'internal/dfcompanion/lifecycle' then return plugin_lifecycle end
+        if name == 'internal/dfcompanion/rpc.dfcompanion' then return {} end
+        error('Unexpected module: ' .. name)
+    end,
     require = function(name)
-        if name == 'json' then return json end
-        if name == 'plugins.luasocket' then return {} end
         if name == 'plugins.eventful' then return eventful end
-        if name == 'rpc.dfcompanion' then return {} end
-        if name == 'dfcompanion.internal.lifecycle' then return plugin_lifecycle end
-        if name == 'dfcompanion.internal.reports' then return {} end
         if name == 'gui.dialogs' then
             return {showYesNoPrompt = function(title, text, color, accept)
                 prompt = {title = title, text = text, color = color, accept = accept}

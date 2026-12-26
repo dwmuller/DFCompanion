@@ -100,13 +100,20 @@ UI), and with the game through Lua RPC and plugin scripts.
 
 - `src/` contains the main application code, written in Rust. It is a single
   binary crate.
-- Lua code runs in a context provided by DFHack. All lua code is under `lua/`
-  - `lua/plugin/dfcompanion.lua` is a DFHack plugin. It notifies DFCompanion of
-    game events, and reports the game's loading state (DFHack reachable, world
-    loaded, fortress loaded, and the fortress name) so the AI's game tools stay
-    inert until a fortress is ready. The service also polls DFHack for that
-    state on its own.
-  - Scripts in `lua/rpc/` provide other supporting functions.
+- Lua code runs in a context provided by DFHack. All lua code is under `lua/`,
+  whose layout mirrors the installed mod: `lua/scripts_modinstalled/` is the
+  DFHack script directory and `lua/info.txt` and `lua/README.md` are the mod
+  metadata.
+  - `lua/scripts_modinstalled/dfcompanion.lua` is a DFHack plugin. It notifies
+    DFCompanion of game events (via `lifecycle`), publishes the
+    `rpc.dfcompanion` module for RunLua, and reports the game's loading state
+    so the AI's game tools stay inert until a fortress is ready. The service
+    also polls DFHack for that state on its own.
+  - `lua/scripts_modinstalled/internal/dfcompanion/` contains the domain
+    modules (`common`, `lifecycle`, `creatures`, `work`, `reports`, `items`,
+    `places`, `squads`, `moods`, `automation`, `tile`) and the
+    `rpc.dfcompanion` facade. Modules are DFHack scripts loaded with
+    `reqscript('internal/dfcompanion/<name>')`, not Lua `require` modules.
 - `tests/` contains test code for the application that is not associated with a
   specific Rust module, written in Rust using the standard testing framework.
 - The web UI is implemented by `src/web.rs` and files in `src/web/` using HTMX

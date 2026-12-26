@@ -331,6 +331,8 @@ fn material_and_item_lists() {
 }
 
 /// Refresh query modules without invalidating the plugin's fortress session.
+/// DFHack caches reqscript modules by path, so drop their cache entries (except
+/// lifecycle, which holds the session state) and reload the RPC facade.
 fn reload_lua_module() {
     let mut client = connect();
     client
@@ -338,7 +340,7 @@ fn reload_lua_module() {
         .run_command(dfhack_remote::CoreRunCommandRequest {
             command: "lua".to_owned(),
             arguments: vec![
-                "for name in pairs(package.loaded) do if name == 'rpc.dfcompanion' or (name:match('^dfcompanion%.internal%.') and name ~= 'dfcompanion.internal.lifecycle') then package.loaded[name] = nil end end"
+                "local scripts = dfhack.internal.scripts; for path in pairs(scripts) do if path:match('internal[\\\\/]dfcompanion[\\\\/]') and not path:match('lifecycle%.lua$') then scripts[path] = nil end end; package.loaded['rpc.dfcompanion'] = reqscript('internal/dfcompanion/rpc.dfcompanion')"
                     .to_owned(),
             ],
         })
@@ -514,8 +516,9 @@ fn stockpile_filter_fixture(setup: &str) -> serde_json::Value {
                     getStockpileContents = function() return {{}} end,
                 }}}}, {{__index = dfhack}}),
             }}, {{__index = _ENV}})
-            local path = dfhack.getHackPath() .. '/lua/dfcompanion/internal/places.lua'
-            local places = assert(loadfile(path, 't', environment))()
+            local path = assert(dfhack.findScript('internal/dfcompanion/places'))
+            assert(loadfile(path, 't', environment))()
+            local places = environment
             local page = require('json').decode(places.list_stockpiles('', '', 0, 1, 'full'))
             return {{pile = page.stockpiles[1], raw_material_count = raw_material_count}}
         end, debug.traceback)
@@ -1789,7 +1792,10 @@ async fn hidden_items_are_not_reported() {
 #[ignore = "requires a running game"]
 fn internal_lua_modules_are_not_rpc_visible() {
     let mut client = connect();
-    for module in ["dfcompanion.internal.common", "rpc.dfcompanion.common"] {
+    for module in [
+        "internal.dfcompanion.common",
+        "rpc.internal.dfcompanion.common",
+    ] {
         let result = client.core().run_lua(dfhack_remote::CoreRunLuaRequest {
             module: module.to_owned(),
             function: "reply".to_owned(),

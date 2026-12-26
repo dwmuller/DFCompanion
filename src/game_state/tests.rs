@@ -594,11 +594,7 @@ fn should_reduce_tool_visible_payloads_when_lua_list_details_are_compact() {
         r#"
         local root = {root}
         local fixture = assert(loadfile(root .. '\\tests\\list_tool_responses.lua'))
-        local installed_root = assert(dfhack.getHackPath():match('^(.*)[\\/]hack$'))
-        print(require('json').encode({{
-            source = fixture(root),
-            installed = fixture(root, installed_root),
-        }}))
+        print(require('json').encode(fixture(root)))
     "#
     );
     let response = dfhack_remote::connect()
@@ -627,13 +623,8 @@ fn should_reduce_tool_visible_payloads_when_lua_list_details_are_compact() {
                 }
                 result
             };
-            let source = normalize(fixtures["source"][tool][mode].as_str().unwrap());
-            let installed = normalize(fixtures["installed"][tool][mode].as_str().unwrap());
-            assert_eq!(
-                source, installed,
-                "source/installed mismatch: {tool}/{mode}"
-            );
-            responses.insert(mode, installed.to_string());
+            let response = normalize(fixtures[tool][mode].as_str().unwrap());
+            responses.insert(mode, response.to_string());
         }
         let full = &responses["full"];
         let full_tokens = tokenx_rs::estimate_token_count(full);

@@ -84,25 +84,29 @@ After a fragment works, move the logic into the module, install it, reload the
 module, and re-run the same probe through the installed path to confirm the
 packaged version behaves identically.
 
-# Installing updated Lua files
+# Making updated Lua files available in the running game
 
-The Lua sources under `lua/` are installed into the DFHack directory by the
-installation script. After any change to a Lua file, run:
+The Lua sources live under `lua/scripts_modinstalled`, which mirrors the
+installed `mods/dfcompanion/scripts_modinstalled` directory. During development
+DFHack can load them directly from the project by registering the directory in
+`dfhack-config/script-paths.txt`:
 
 ```text
-.\tools\install-dfcompanion-lua.ps1
+.\tools\Update-DFHackScriptPaths.ps1 -Add
 ```
 
-This copies the files into the DFHack install tree and reloads them. Use
-`-NoReload` to install without contacting a running game.
+DFHack reads that file only at startup, so restart Dwarf Fortress/DFHack after
+adding or removing the path. Alternatively, install a copy of the mod tree
+under `<df-root>/mods/dfcompanion`.
 
-Editing the source files alone changes nothing in the running game. Always
-install after editing before testing.
-
+All modules are DFHack scripts loaded with `reqscript('internal/dfcompanion/<name>')`,
+not Lua modules loaded with `require()`. They export globals into the script
+environment rather than returning a table.
 
 ## Reload changed plugin scripts in the running game
 
-To load an updated plugin script, use `reqscript`. Example:
+DFHack caches scripts by path and re-runs a script when its file's mtime
+changes. To reload the plugin after editing it:
 
 ```text
 lua "reqscript('dfcompanion')"
@@ -113,15 +117,14 @@ event, which will adjust the plugin's internal state accordingly.
 
 ## Reload changed Lua script modules in the running game
 
-DFHack caches script modules. A running game will keep using the
-old version of a module if it's updated while the game is running.
-
-The modules in `hack/lua` are loaded with `require`, not `reqscript`. Clear
-the changed module from `package.loaded` and reload any dependent modules that
-cache its functions. For example, after changing the lifecycle module:
+Calling `reqscript` again re-runs a changed script in its existing environment,
+but modules that cached a dependency's functions at load time will not pick up
+changes until they are re-run too. To force all query modules to reload (and
+preserve the lifecycle session state), drop their entries from DFHack's script
+cache and reload the RPC facade:
 
 ```text
-lua "package.loaded['dfcompanion.internal.lifecycle'] = nil; reload('rpc.dfcompanion')"
+lua "local scripts = dfhack.internal.scripts; for path in pairs(scripts) do if path:match('internal[\\\\/]dfcompanion[\\\\/]') and not path:match('lifecycle%.lua$') then scripts[path] = nil end end; package.loaded['rpc.dfcompanion'] = reqscript('internal/dfcompanion/rpc.dfcompanion')"
 ```
 
 Reloading discards module-local state, so account for any state still in use.
@@ -130,8 +133,9 @@ Reloading discards module-local state, so account for any state still in use.
 # Verification order
 
 1. Edit the Lua source.
-2. Run `.\tools\install-dfcompanion-lua.ps1`.
-3. If reload was skipped, reload the changed file using the methods described earlier.
-4. Probe the installed module through `dfhack-run`.
-5. Run live Rust tests from the repository root with the game running and a
-   fortress loaded. `cargo test --test live_game_tests -- --ignored`.
+2. Ensure DFHack sees the project tree (`Update-DFHackScriptPaths.ps1 -Add` and
+   a restart, or an installed copy) and reload changed modules with `reqscript`.
+3. Probe the module through `dfhack-run`.
+4. Run the isolated Lua fixtures in `tests/lua/` (see `BUILDING.md`), then live
+   Rust tests from the repository root with the game running and a fortress
+   loaded: `cargo test --test live_game_tests -- --ignored`.

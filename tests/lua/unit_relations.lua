@@ -1,8 +1,6 @@
-local root, installed_root = ...
-assert(root)
-local path = installed_root
-    and installed_root .. '\\hack\\lua\\dfcompanion\\internal\\creatures.lua'
-    or root .. '\\lua\\dfcompanion\\internal\\creatures.lua'
+local root = assert(...)
+local directory = root .. '\\lua\\scripts_modinstalled\\internal\\dfcompanion\\'
+local path = directory .. 'creatures.lua'
 local json = require('json')
 
 local function unit(id, histfig_id, kind)
@@ -92,22 +90,23 @@ local env = setmetatable({
         df2utf = function(value) return value end,
         translation = {translateName = function(name) return name end},
     },
-    require = function(name)
-        if name == 'dfcompanion.internal.common' then return common end
-        assert(name == 'dfcompanion.internal.automation')
+    reqscript = function(name)
+        if name == 'internal/dfcompanion/common' then return common end
+        assert(name == 'internal/dfcompanion/automation')
         return {}
     end,
 }, {__index = _G})
-local common_path = installed_root
-    and installed_root .. '\\hack\\lua\\dfcompanion\\internal\\common.lua'
-    or root .. '\\lua\\dfcompanion\\internal\\common.lua'
-local helpers = assert(loadfile(common_path, 't', setmetatable({
+local common_path = directory .. 'common.lua'
+local helpers_env = setmetatable({
     dfhack = {units = U},
     require = function(name) assert(name == 'json'); return json end,
-}, {__index = _G})))()
+}, {__index = _G})
+assert(loadfile(common_path, 't', helpers_env))()
+local helpers = helpers_env
 common.optional_integer = helpers.optional_integer
 common.paged = helpers.paged
-local creatures = assert(loadfile(path, 't', env))()
+local creatures = env
+assert(loadfile(path, 't', env))()
 local result = json.decode(creatures.known_creatures(json.encode({
     ids = {1, 2, 3, 4, 5, 6}, parts = {relations = true},
 })))

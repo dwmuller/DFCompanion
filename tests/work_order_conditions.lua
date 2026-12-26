@@ -1,4 +1,4 @@
-local work = require('dfcompanion.internal.work')
+local work = reqscript('internal/dfcompanion/work')
 
 local function condition(comparison, threshold)
     return {

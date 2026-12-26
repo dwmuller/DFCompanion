@@ -7,7 +7,8 @@
 //! These calls block, so async callers should use [`GameState::run`].
 //!
 //! The AI should know only what the player knows. Creature information therefore
-//! comes from the `rpc.dfcompanion` Lua module (see `lua/rpc/dfcompanion.lua`),
+//! comes from the `rpc.dfcompanion` Lua module (see
+//! `lua/scripts_modinstalled/internal/dfcompanion/rpc.dfcompanion.lua`),
 //! which lists the creatures the player is aware of, grouped like the game's
 //! Creatures screen. Queries fail rather than fall back to the unfiltered unit
 //! list when that module is unavailable.

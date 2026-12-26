@@ -267,17 +267,25 @@ cargo test --test live_game_tests -- --ignored
 cargo test --test live_game_tests ai_tools_end_to_end -- --ignored --nocapture
 ```
 
-For the focused Lua work-order comparison tests, install the Lua modules,
-reload `dfcompanion.internal.items`, `dfcompanion.internal.work`, and
-`rpc.dfcompanion` in DFHack, then run `tests/work_order_conditions.lua` with
-`dofile` using its absolute path. These tests use synthetic counts and do not
-change the game. For production diagnostics, also reload
-`dfcompanion.internal.places` and run `tests/production_diagnostics.lua`; it
-requires a loaded fortress with a stockpile and does not change the game.
+The Lua sources live under `lua\scripts_modinstalled`, which mirrors the
+installed `mods\dfcompanion\scripts_modinstalled` directory. The modules are
+DFHack scripts loaded with `reqscript('internal/dfcompanion/<name>')`, not Lua
+modules loaded with `require()`. DFHack caches them by path and re-runs a script
+when its file changes; modules that cached a dependency's functions need the
+dependent module (or the `rpc.dfcompanion` facade) reloaded too. The
+`reload_lua_module` helper in the live tests drops the cached query-module
+entries while keeping `lifecycle`, then reloads the facade.
 
-The compact-list fixture uses mocked game objects and loads source and installed
-Lua modules in isolated environments, without replacing cached live modules.
-After installing, run it with DFHack available:
+For the focused Lua work-order comparison tests, make the Lua tree available
+either through `Update-DFHackScriptPaths.ps1 -Add` or an installed copy, then run
+`tests/work_order_conditions.lua` with `dofile` using its absolute path. These
+tests use synthetic counts and do not change the game. For production
+diagnostics, run `tests/production_diagnostics.lua`; it requires a loaded
+fortress with a stockpile and does not change the game.
+
+The compact-list fixture uses mocked game objects and loads the project's Lua
+modules in isolated environments, without replacing cached live modules. Run it
+with DFHack available:
 
 ```powershell
 cargo test --lib should_reduce_tool_visible_payloads_when_lua_list_details_are_compact -- --ignored --nocapture
@@ -286,21 +294,27 @@ cargo test --lib should_reduce_tool_visible_payloads_when_lua_list_details_are_c
 It checks detail/filter/search/paging behavior and compares complete tool-visible
 JSON using the application's token estimator: detail-rich summaries must be at
 least 50% smaller and indexes 75% smaller than full pages with the same ten rows.
-It also reports the former full/25 default size. For normal live queries after
-these modules change, reload `dfcompanion.internal.common`,
-`dfcompanion.internal.work`, `dfcompanion.internal.places`, and the dependent
-`rpc.dfcompanion` facade with Companion paused or stopped.
+It also reports the former full/25 default size.
 
 To check whether the game is running first: `Get-Process -Name "Dwarf Fortress"`.
 
-Run `tests\lua\unit_relations.lua` with the repository root as its first argument
-and optionally the DFHack installation root as its second argument. The
-synthetic fixture checks complete deity relationships, filtering, both paging
-cursors, missing data and the 12 KiB response budget without changing the game.
-`tests\lua\candidate_coverage.lua` checks candidate skill matching and
-labor-coverage evidence using mock units; run it with the repository root as its
-first argument. These source fixtures do not require a loaded fortress or
-installing the modules.
+Run the isolated fixtures in `tests\lua\` inside DFHack's Lua environment with
+the repository root as their first argument, for example:
+
+```powershell
+$dfhack = 'E:\SteamLibrary\steamapps\common\DFHack'
+$root = (Get-Location).Path
+& "$dfhack\hack\dfhack-run.exe" lua "local f=assert(loadfile([[$root\tests\lua\unit_relations.lua]])); f([[$root]])"
+```
+
+The fixtures are `announcement_urgency.lua`, `candidate_coverage.lua`,
+`clear_chat_data.lua`, `passive_bridge.lua`, `polling_settings.lua`, and
+`unit_relations.lua`. The `unit_relations.lua` fixture checks complete deity
+relationships, filtering, both paging cursors, missing data and the 12 KiB
+response budget without changing the game. `candidate_coverage.lua` checks
+candidate skill matching and labor-coverage evidence using mock units. These
+source fixtures do not require a loaded fortress or an installed copy of the
+mod.
 The focused live dispatcher check is:
 
 ```powershell

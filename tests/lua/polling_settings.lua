@@ -1,11 +1,7 @@
-local root, installed_root = ...
-assert(root)
-local lifecycle_path = installed_root
-    and installed_root .. '\\hack\\lua\\dfcompanion\\internal\\lifecycle.lua'
-    or root .. '\\lua\\dfcompanion\\internal\\lifecycle.lua'
-local facade_path = installed_root
-    and installed_root .. '\\hack\\lua\\rpc\\dfcompanion.lua'
-    or root .. '\\lua\\rpc\\dfcompanion.lua'
+local root = assert(...)
+local directory = root .. '\\lua\\scripts_modinstalled\\internal\\dfcompanion\\'
+local lifecycle_path = directory .. 'lifecycle.lua'
+local facade_path = directory .. 'rpc.dfcompanion.lua'
 local json = require('json')
 local data, writes, random = {}, 0, 0
 local fail_write = false
@@ -21,6 +17,7 @@ local fake = {
     isSiteLoaded = function() return true end,
     isWorldLoaded = function() return true end,
     translation = {translateName = function() return 'Test fortress' end},
+    df2utf = function(value) return value end,
     persistent = {
         getSiteDataString = function(key) return data[key] end,
         saveSiteData = function(key, value)
@@ -32,13 +29,14 @@ local fake = {
 }
 local game = {global = {cur_year = 250, cur_year_tick = 50, pause_state = true}}
 local function load_with_env(path, env)
-    return assert(loadfile(path, 't', setmetatable(env, {__index = _G})))()
+    assert(loadfile(path, 't', setmetatable(env, {__index = _G})))()
+    return env
 end
 local lifecycle = load_with_env(lifecycle_path, {
     dfhack = fake, df = game,
-    require = function(name)
-        assert(name == 'dfcompanion.internal.common')
-        return {json = json, z_offset = function() end,
+    reqscript = function(name)
+        assert(name == 'internal/dfcompanion/common')
+        return {json = json, z_offset = function() return '0' end, ui_z = function(z) return z end,
             format_date = function() return '250-01-01:50' end}
     end,
 })
@@ -50,15 +48,16 @@ local reports = {
 }
 setmetatable(reports, {__index = function() return function() end end})
 local stub = setmetatable({}, {__index = function() return function() end end})
-local env
-env = {
+local env = {
     df = game,
-    mkmodule = function() return setmetatable({}, {__index = env}) end,
-    reqscript = function() return {} end,
+    reqscript = function(name)
+        if name == 'internal/dfcompanion/lifecycle' then return lifecycle end
+        if name == 'internal/dfcompanion/reports' then return reports end
+        if name == 'dfcompanion' then return stub end
+        return stub
+    end,
     require = function(name)
         if name == 'json' then return json end
-        if name == 'dfcompanion.internal.lifecycle' then return lifecycle end
-        if name == 'dfcompanion.internal.reports' then return reports end
         return stub
     end,
 }

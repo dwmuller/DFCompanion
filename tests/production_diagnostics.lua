@@ -1,4 +1,4 @@
-local places = require('dfcompanion.internal.places')
+local places = reqscript('internal/dfcompanion/places')
 
 local orders, workshops = {}, {}
 for i = 1, 60 do

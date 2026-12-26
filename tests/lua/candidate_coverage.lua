@@ -45,14 +45,18 @@ local df = {
 }
 local dfhack = {units = U, df2utf = function(value) return value end,
     translation = {translateName = function(name) return name end}}
+local directory = root .. '\\lua\\scripts_modinstalled\\internal\\dfcompanion\\'
+local common_environment = setmetatable({df = df, dfhack = dfhack}, {__index = _G})
+assert(loadfile(directory .. 'common.lua', 't', common_environment))()
+local common = common_environment
 local environment = setmetatable({df = df, dfhack = dfhack}, {__index = _G})
-local common = assert(loadfile(root .. '\\lua\\dfcompanion\\internal\\common.lua', 't', environment))()
-environment.require = function(name)
-    if name == 'dfcompanion.internal.common' then return common end
-    assert(name == 'dfcompanion.internal.automation')
+environment.reqscript = function(name)
+    if name == 'internal/dfcompanion/common' then return common end
+    assert(name == 'internal/dfcompanion/automation')
     return {}
 end
-local creatures = assert(loadfile(root .. '\\lua\\dfcompanion\\internal\\creatures.lua', 't', environment))()
+local creatures = environment
+assert(loadfile(directory .. 'creatures.lua', 't', environment))()
 local function search(options)
     return json.decode(creatures.find_candidates(json.encode(options)))
 end

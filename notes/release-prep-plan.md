@@ -11,7 +11,7 @@ under `<df-root>/mods/dfcompanion/scripts_modinstalled`.
 
 Will refer to that installed location as <dfc-root> henceforth.
 
-## Fix and verify Lua tests
+## ~~Fix and verify Lua tests~~
 
 Adjust tests that use Lua as needed and verify.
 

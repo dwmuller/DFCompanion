@@ -1,11 +1,6 @@
-local root, installed_root = ...
-assert(root)
-local lifecycle_path = installed_root
-    and installed_root .. '\\hack\\lua\\dfcompanion\\internal\\lifecycle.lua'
-    or root .. '\\lua\\dfcompanion\\internal\\lifecycle.lua'
-local plugin_path = installed_root
-    and installed_root .. '\\hack\\scripts\\dfcompanion.lua'
-    or root .. '\\lua\\plugin\\dfcompanion.lua'
+local root = assert(...)
+local lifecycle_path = root .. '\\lua\\scripts_modinstalled\\internal\\dfcompanion\\lifecycle.lua'
+local plugin_path = root .. '\\lua\\scripts_modinstalled\\dfcompanion.lua'
 local json = require('json')
 local raw
 local loaded = true
@@ -34,17 +29,19 @@ local fake = {
     },
     dfcompanion_scheduled_events = {generation = 2, events = {1}, retry = 1},
     onStateChange = {dfcompanion = function() error('old callback called') end},
+    gui = {showPopupAnnouncement = function() end},
     printerr = function(message) table.insert(messages, message) end,
 }
 local game = {global = {pause_state = false}}
 fake.world.SetPauseState = function(value) game.global.pause_state = value end
-local function load_with_env(path, env)
-    return assert(loadfile(path, 't', setmetatable(env, {__index = _G})))()
+local function load_with_env(path, env, ...)
+    assert(loadfile(path, 't', setmetatable(env, {__index = _G})))(...)
+    return env
 end
 local lifecycle = load_with_env(lifecycle_path, {
     dfhack = fake, df = game,
-    require = function(name)
-        assert(name == 'dfcompanion.internal.common')
+    reqscript = function(name)
+        assert(name == 'internal/dfcompanion/common')
         return {json = json}
     end,
 })
@@ -60,8 +57,13 @@ local eventful = {onReport = {dfcompanion = function() error('old callback calle
 local env = {
     dfhack = fake, df = game, dfhack_flags = {module = true},
     SC_MAP_LOADED = 1, SC_MAP_UNLOADED = 2, SC_PAUSED = 3,
+    package = {loaded = {}},
+    reqscript = function(name)
+        if name == 'internal/dfcompanion/lifecycle' then return lifecycle end
+        if name == 'internal/dfcompanion/rpc.dfcompanion' then return {} end
+        error('Unexpected module: ' .. name)
+    end,
     require = function(name)
-        if name == 'dfcompanion.internal.lifecycle' then return lifecycle end
         if name == 'plugins.eventful' then return eventful end
         error('Unexpected module: ' .. name)
     end,

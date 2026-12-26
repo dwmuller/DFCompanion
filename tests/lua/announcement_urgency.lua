@@ -1,8 +1,5 @@
-local root, installed_root = ...
-assert(root)
-local path = installed_root
-    and installed_root .. '\\hack\\lua\\dfcompanion\\internal\\reports.lua'
-    or root .. '\\lua\\dfcompanion\\internal\\reports.lua'
+local root = assert(...)
+local path = root .. '\\lua\\scripts_modinstalled\\internal\\dfcompanion\\reports.lua'
 local json = require('json')
 local entries = {
     {id = 10, type = 1, flags = {announcement = true}, year = 250, time = 0, text = 'Death'},
@@ -19,11 +16,12 @@ local env = setmetatable({
         announcement_type = {REACHED_PEAK = 0, [0] = 'REACHED_PEAK', [1] = 'CITIZEN_DEATH', [2] = 'CANCEL_JOB', [3] = 'COMBAT_BLOCK'},
         global = {world = {status = {reports = reports}}},
     },
+    reqscript = function(name)
+        assert(name == 'internal/dfcompanion/common')
+        return {json = json, text = function(value) return value end,
+            format_date = function(year, tick) return ('%d-01-01:%d'):format(year, tick) end}
+    end,
     require = function(name)
-        if name == 'dfcompanion.internal.common' then
-            return {json = json, text = function(value) return value end,
-                format_date = function(year, tick) return ('%d-01-01:%d'):format(year, tick) end}
-        end
         assert(name == 'utils')
         return {binsearch = function(vector, key, field)
             for index = 0, #vector - 1 do
@@ -35,7 +33,8 @@ local env = setmetatable({
         end}
     end,
 }, {__index = _G})
-local module = assert(loadfile(path, 't', env))()
+local module = env
+assert(loadfile(path, 't', env))()
 local urgent = json.decode(module.next_urgent_announcements('10', ''))
 local mundane = json.decode(module.next_mundane_announcements('10', ''))
 assert(#urgent.reports == 1 and urgent.reports[1].id == 10)
