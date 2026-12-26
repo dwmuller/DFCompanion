@@ -108,11 +108,11 @@ data. Older profiles receive backward-compatible token-budget defaults and their
 system text is migrated into a separate Persona. New installations begin with an
 empty profile list, and existing credential-vault entries are left untouched.
 
-New and existing profiles can use **Refresh models** to query the configured provider
-route and merge discovered IDs with built-in suggestions. Refresh is optional;
-manual model entry remains available, and discovery failures do not remove
-current suggestions. The refresh uses the profile's saved credential and never
-returns it to the browser.
+New and existing profiles can open the model drop-down to query the configured
+provider route for available model IDs. Model discovery is optional; manual
+model entry remains available, and discovery failures do not remove the typed
+model ID. Discovery uses the profile's saved credential and never returns it to
+the browser.
 
 The AI menus use the browser's Popover API. If CSS anchor positioning is not
 available, their panels appear centered instead of beside the selected control.
@@ -234,19 +234,11 @@ If fetching fails, the drop-down explains the error and offers only **Refresh**
 to retry. There is no separate refresh button, and successful or empty results
 do not offer Refresh.
 
-Model names, availability, prices, and capabilities change frequently. These are
-starting points from the providers' public catalogs as checked on **October 18,
-2026**, not fixed defaults or endorsements. Check current availability and
-pricing in your account before use; enter the exact model ID accepted by your
-provider.
-
-| Interaction method | Suggested model ID | Why consider it | Current model information |
-|---|---|---|---|
-| Anthropic | `claude-sonnet-5-5` | A balanced starting point for speed and capability. | [Models overview](https://platform.claude.com/docs/en/models/overview) |
-| OpenAI Chat Completions | `gpt-5.4-mini` | A faster, lower-cost option suitable for trying frequent short turns. | [GPT-5.4 Mini](https://developers.openai.com/api/docs/models/gpt-5.4-mini) |
-| OpenAI Responses | `gpt-5.4-mini` | Uses OpenAI's Responses API with native tool-call handling. | [Responses API guide](https://developers.openai.com/api/docs/guides/text) |
-
-Treat these suggestions as perishable: the provider's current catalog and your own results should take precedence.
+Model names, availability, prices, and capabilities change frequently, so
+DFCompanion does not ship a curated list of suggested model IDs. Check current
+availability and pricing in your account before use; enter the exact model ID
+accepted by your provider, or pick one from the live suggestions loaded from the
+provider's own model-list endpoint.
 
 ## Current limitations
 

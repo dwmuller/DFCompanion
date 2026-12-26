@@ -2533,12 +2533,12 @@ async fn provider_catalog_route_returns_setup_presets_without_configuration_ids(
         "https://api.deepseek.com/models"
     );
     assert_eq!(deepseek_anthropic["discovery_protocol"], "OpenAI");
-    assert!(openai_chat["models"].is_array());
+    assert!(openai_chat.get("models").is_none());
     assert!(openai_chat.get("id").is_none());
 }
 
 #[tokio::test]
-async fn model_discovery_should_merge_live_models_into_form_suggestions() {
+async fn model_discovery_should_return_live_models_as_form_suggestions() {
     use axum::{routing::get, Json, Router};
     use tokio::net::TcpListener;
 

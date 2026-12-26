@@ -1589,16 +1589,10 @@ fn should_use_provider_discovery_and_key_before_any_profile_exists() {
     )
     .unwrap();
 
-    let (method, target) = repository.discovery_target_for_provider(&id).unwrap();
+    let target = repository.discovery_target_for_provider(&id).unwrap();
     assert_eq!(
+        (target.protocol, target.url.as_str(), target.key.as_deref()),
         (
-            method,
-            target.protocol,
-            target.url.as_str(),
-            target.key.as_deref()
-        ),
-        (
-            AdapterKind::Anthropic,
             AdapterKind::OpenAI,
             "https://example.com/v1/models",
             Some("test-key")

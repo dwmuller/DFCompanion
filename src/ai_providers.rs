@@ -20,7 +20,6 @@ pub struct ProviderPreset {
     /// Blank when `discovery_url` is blank; otherwise the model-list protocol to use.
     #[serde(default)]
     pub discovery_protocol: String,
-    pub models: Vec<String>,
 }
 
 pub fn built_in_provider_presets() -> Result<Vec<ProviderPreset>, String> {
@@ -72,21 +71,13 @@ pub fn built_in_provider_presets() -> Result<Vec<ProviderPreset>, String> {
                 preset.name
             ));
         }
-        if preset.models.iter().any(|model| {
-            model.trim().is_empty() || model.len() > crate::ai_config::MAX_MODEL_ID_BYTES
-        }) {
-            return Err(format!(
-                "Invalid model suggestions for built-in provider preset {}.",
-                preset.name
-            ));
-        }
     }
     Ok(presets)
 }
 
 /// Discovers model IDs through a configured provider connection. Discovery is
 /// advisory: errors are returned for the UI to display and never replace the
-/// existing manual/shipped suggestions.
+/// manually entered model ID.
 pub async fn discover_models(target: DiscoveryTarget) -> Result<Vec<String>, String> {
     let http = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
@@ -179,22 +170,6 @@ async fn discover_custom_models(
     let response: ModelListResponse = serde_json::from_slice(&body)
         .map_err(|error| format!("Invalid model-list response: {error}"))?;
     Ok(response.data.into_iter().map(|model| model.id).collect())
-}
-
-pub fn merge_model_suggestions(
-    adapter_kind: AdapterKind,
-    discovered: Vec<String>,
-) -> Result<Vec<String>, String> {
-    let mut models = discovered;
-    for preset in built_in_provider_presets()?
-        .iter()
-        .filter(|preset| preset.adapter_kind == adapter_kind)
-    {
-        models.extend(preset.models.iter().cloned());
-    }
-    let mut seen = std::collections::HashSet::new();
-    models.retain(|model| seen.insert(model.to_lowercase()));
-    Ok(models)
 }
 
 #[cfg(test)]
@@ -395,14 +370,5 @@ mod tests {
         }
         server.abort();
         assert!(!reached.load(Ordering::SeqCst));
-    }
-
-    #[test]
-    fn merging_should_preserve_discovered_models_and_add_provider_suggestions() {
-        let models =
-            merge_model_suggestions(AdapterKind::OpenAI, vec!["custom-model".to_owned()]).unwrap();
-
-        assert_eq!(models.first().map(String::as_str), Some("custom-model"));
-        assert!(models.len() > 1);
     }
 }

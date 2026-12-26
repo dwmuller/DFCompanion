@@ -1107,21 +1107,15 @@ impl ConfigurationRepository {
         self.discovery_target(provider)
     }
 
-    /// Captures a provider's current chat method, discovery route and vault key.
-    pub fn discovery_target_for_provider(
-        &self,
-        id: &str,
-    ) -> Result<(AdapterKind, DiscoveryTarget), String> {
+    /// Captures a provider's discovery route and vault key.
+    pub fn discovery_target_for_provider(&self, id: &str) -> Result<DiscoveryTarget, String> {
         let current = self.read()?;
         let provider = current
             .providers
             .iter()
             .find(|provider| provider.id == id)
             .ok_or_else(|| "Provider was not found.".to_owned())?;
-        Ok((
-            provider.interaction_method,
-            self.discovery_target(provider)?,
-        ))
+        self.discovery_target(provider)
     }
 
     /// The caller holds the configuration lock while reading the provider and key.

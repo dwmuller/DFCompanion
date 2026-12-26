@@ -1215,10 +1215,9 @@ async fn discover_configuration_models(
             app.ai
                 .configurations
                 .discovery_target_for_connection(&id, method, url)
-                .map(|target| (method, target))
         })
     };
-    let (method, target) = match target {
+    let target = match target {
         Ok(target) => target,
         Err(error) => {
             return fragment_response(
@@ -1228,11 +1227,8 @@ async fn discover_configuration_models(
             )
         }
     };
-    let result = ai_providers::discover_models(target).await;
-    let (models, message) = match result.and_then(|models| {
-        ai_providers::merge_model_suggestions(method, models).map(|models| (models, String::new()))
-    }) {
-        Ok(result) => result,
+    let (models, message) = match ai_providers::discover_models(target).await {
+        Ok(models) => (models, String::new()),
         Err(error) => (Vec::new(), error),
     };
     fragment_response(

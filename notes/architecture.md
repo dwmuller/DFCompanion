@@ -683,9 +683,11 @@ Refresh option inside the listbox,
 never a separate refresh button or a synthetic model ID. Empty successful lists
 remain successful without a retry option. Keyboard arrows select suggestions,
 Enter accepts them, and Escape closes the list before the management dialog.
-Discovery merges provider suggestions with returned IDs and uses only a saved
-credential-vault key. Manual entry remains available throughout. By default it uses
-`genai`; provider-level overrides specify an exact URL and an OpenAI- or
+Discovery returns only the IDs reported by the provider's model-list endpoint
+(deduplicated and sorted) and uses only a saved credential-vault key. Presets
+carry no curated model list because providers' catalogs change too often.
+Manual entry remains available throughout. By default it uses `genai`;
+provider-level overrides specify an exact URL and an OpenAI- or
 Anthropic-compatible list protocol. Built-in provider presets can supply that
 override so choosing a preset fills or clears the model-list URL and protocol in
 a new provider draft; a blank preset URL selects the default route. Presets also

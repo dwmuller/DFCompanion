@@ -5,8 +5,7 @@
     "api_url": "https://api.openai.com/v1/",
     "adapter_kind": "OpenAI",
     "discovery_url": "",
-    "discovery_protocol": "",
-    "models": ["gpt-5.4-mini", "gpt-5.4"]
+    "discovery_protocol": ""
   },
   {
     "name": "OpenAI: Responses API",
@@ -14,8 +13,7 @@
     "api_url": "https://api.openai.com/v1/",
     "adapter_kind": "OpenAIResp",
     "discovery_url": "",
-    "discovery_protocol": "",
-    "models": ["gpt-5.4-mini", "gpt-5.4"]
+    "discovery_protocol": ""
   },
   {
     "name": "Anthropic",
@@ -23,8 +21,7 @@
     "api_url": "https://api.anthropic.com/v1/",
     "adapter_kind": "Anthropic",
     "discovery_url": "",
-    "discovery_protocol": "",
-    "models": ["claude-sonnet-5-5"]
+    "discovery_protocol": ""
   },
   {
     "name": "DeepSeek: Chat Completions API",
@@ -32,8 +29,7 @@
     "api_url": "https://api.deepseek.com/",
     "adapter_kind": "OpenAI",
     "discovery_url": "",
-    "discovery_protocol": "",
-    "models": ["deepseek-flash", "deepseek-v4-pro"]
+    "discovery_protocol": ""
   },
   {
     "name": "DeepSeek: AnthropicAPI",
@@ -41,7 +37,6 @@
     "api_url": "https://api.deepseek.com/anthropic/",
     "adapter_kind": "Anthropic",
     "discovery_url": "https://api.deepseek.com/models",
-    "discovery_protocol": "OpenAI",
-    "models": ["deepseek-flash", "deepseek-v4-pro"]
+    "discovery_protocol": "OpenAI"
   }
 ]

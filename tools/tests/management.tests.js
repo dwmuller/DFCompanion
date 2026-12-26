@@ -524,11 +524,11 @@ test("choosing a provider preset marks the filled draft as unsaved, or displays 
         {
           name: "Example", notes: "Example notes", adapter_kind: "Anthropic",
           api_url: "https://example.com/", discovery_url: "https://example.com/v1/models",
-          discovery_protocol: "Anthropic", models: [],
+          discovery_protocol: "Anthropic",
         },
         {
           name: "Example Default", notes: "", adapter_kind: "OpenAI",
-          api_url: "https://api.example.com/v1/", discovery_url: "", discovery_protocol: "", models: [],
+          api_url: "https://api.example.com/v1/", discovery_url: "", discovery_protocol: "",
         },
       ] };
     };
