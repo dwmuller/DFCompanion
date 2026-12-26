@@ -5,17 +5,17 @@ Installs the DFCompanion mod tree into a Dwarf Fortress installation.
 .DESCRIPTION
 Copies the contents of the project's lua directory (info.txt, README.md, and
 scripts_modinstalled) to the target directory. Fails if the target directory
-already exists; uninstall it first with uninstall-dfcompanion-lua.ps1.
+already exists; uninstall it first with unInstall-DFCompanion.ps1.
 
 .PARAMETER TargetDir
 Directory to create for the installed mod. Defaults to
 <df-root>/mods/dfcompanion.
 
 .EXAMPLE
-.\tools\install-dfcompanion-lua.ps1
+.\tools\Install-DFCompanion.ps1
 
 .EXAMPLE
-.\tools\install-dfcompanion-lua.ps1 -TargetDir 'E:\temp\dfcompanion'
+.\tools\Install-DFCompanion.ps1 -TargetDir 'E:\temp\dfcompanion'
 #>
 param([Parameter(Position = 0)][string]$TargetDir)
 
@@ -31,7 +31,7 @@ if (-not $TargetDir) {
 }
 $target = [IO.Path]::GetFullPath($TargetDir)
 if (Test-Path -LiteralPath $target) {
-    throw "Target directory already exists at '$target'. Remove it first with tools\uninstall-dfcompanion-lua.ps1."
+    throw "Target directory already exists at '$target'. Remove it first with tools\unInstall-DFCompanion.ps1."
 }
 
 $parent = Split-Path -Parent $target

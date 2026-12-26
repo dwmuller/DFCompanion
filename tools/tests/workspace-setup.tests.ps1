@@ -20,8 +20,8 @@ function Assert($Condition, [string]$Message) {
 
 try {
     [void](New-Item -ItemType Directory -Path $tools -Force)
-    foreach ($name in @('WorktreeSettings.psm1', 'Update-WorkspaceSettings.ps1', 'generate-luarc.ps1', 'install-dfcompanion-lua.ps1',
-            'uninstall-dfcompanion-lua.ps1', 'Update-DFHackScriptPaths.ps1')) {
+    foreach ($name in @('WorktreeSettings.psm1', 'Update-WorkspaceSettings.ps1', 'generate-luarc.ps1', 'Install-DFCompanion.ps1',
+            'unInstall-DFCompanion.ps1', 'Update-DFHackScriptPaths.ps1')) {
         Copy-Item -LiteralPath (Join-Path $sourceRoot "tools\$name") -Destination $tools
     }
     Copy-Item -LiteralPath (Join-Path $sourceRoot '.luarc.json.in') -Destination $workspace
@@ -119,8 +119,8 @@ try {
     }
     Set-Content -LiteralPath (Join-Path $luaRoot 'scripts_modinstalled\dfcompanion.lua') -Value 'scripts_modinstalled\dfcompanion.lua'
     Set-Content -LiteralPath (Join-Path $luaRoot 'info.txt') -Value @('[ID:dfcompanion]', '[NAME:Fixture]')
-    $installScript = Join-Path $tools 'install-dfcompanion-lua.ps1'
-    $uninstallScript = Join-Path $tools 'uninstall-dfcompanion-lua.ps1'
+    $installScript = Join-Path $tools 'Install-DFCompanion.ps1'
+    $uninstallScript = Join-Path $tools 'unInstall-DFCompanion.ps1'
     $defaultModDir = Join-Path $dfInstall 'mods\dfcompanion'
 
     & $installScript

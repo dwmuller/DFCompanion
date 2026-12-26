@@ -11,10 +11,10 @@ an installed DFCompanion mod is not removed.
 Installed mod directory to remove. Defaults to <df-root>/mods/dfcompanion.
 
 .EXAMPLE
-.\tools\uninstall-dfcompanion-lua.ps1
+.\tools\unInstall-DFCompanion.ps1
 
 .EXAMPLE
-.\tools\uninstall-dfcompanion-lua.ps1 -TargetDir 'E:\temp\dfcompanion'
+.\tools\unInstall-DFCompanion.ps1 -TargetDir 'E:\temp\dfcompanion'
 #>
 param([Parameter(Position = 0)][string]$TargetDir)
 

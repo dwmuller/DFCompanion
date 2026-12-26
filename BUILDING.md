@@ -181,7 +181,7 @@ developer MCP server to that instance. See `dfcompanion --help` for all options.
 Install the mod tree into the Dwarf Fortress installation:
 
 ```powershell
-.\tools\install-dfcompanion-lua.ps1
+.\tools\Install-DFCompanion.ps1
 ```
 
 The install script copies the entire contents of `lua` (`info.txt`, `README.md`,
@@ -192,7 +192,7 @@ directory. DFHack loads mods at startup, so restart Dwarf Fortress afterwards.
 Remove an installed copy with:
 
 ```powershell
-.\tools\uninstall-dfcompanion-lua.ps1
+.\tools\unInstall-DFCompanion.ps1
 ```
 
 The uninstall script deletes `<df-root>\mods\dfcompanion` only after confirming
