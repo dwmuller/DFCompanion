@@ -1,7 +1,7 @@
 [
   {
     "name": "OpenAI: Chat Completions API",
-    "notes": "OpenAI Platform API key. API usage is billed separately from ChatGPT subscriptions.",
+    "notes": "OpenAI Platform API key required. Uses the established Chat Completions interface; API billing is separate from ChatGPT subscriptions.",
     "api_url": "https://api.openai.com/v1/",
     "adapter_kind": "OpenAI",
     "discovery_url": "",
@@ -9,7 +9,7 @@
   },
   {
     "name": "OpenAI: Responses API",
-    "notes": "OpenAI Platform API key. API usage is billed separately from ChatGPT subscriptions.",
+    "notes": "OpenAI Platform API key required. Uses the newer Responses interface; API billing is separate from ChatGPT subscriptions.",
     "api_url": "https://api.openai.com/v1/",
     "adapter_kind": "OpenAIResp",
     "discovery_url": "",
@@ -17,7 +17,7 @@
   },
   {
     "name": "Anthropic",
-    "notes": "Anthropic Console API key. API usage is billed separately from Claude subscriptions.",
+    "notes": "Direct Claude API through Anthropic Console. Requires an Anthropic API key; Claude subscriptions do not include API usage.",
     "api_url": "https://api.anthropic.com/v1/",
     "adapter_kind": "Anthropic",
     "discovery_url": "",
@@ -25,18 +25,82 @@
   },
   {
     "name": "DeepSeek: Chat Completions API",
-    "notes": "DeepSeek Platform API key. Model discovery uses DeepSeek's OpenAI-compatible /models endpoint.",
+    "notes": "Direct DeepSeek API using OpenAI-compatible Chat Completions. Requires a DeepSeek Platform API key; check current model pricing separately.",
     "api_url": "https://api.deepseek.com/",
     "adapter_kind": "OpenAI",
     "discovery_url": "",
     "discovery_protocol": ""
   },
   {
-    "name": "DeepSeek: AnthropicAPI",
-    "notes": "DeepSeek Platform API key. Chat uses DeepSeek's Anthropic-compatible endpoint; model discovery uses the OpenAI-compatible /models endpoint.",
+    "name": "DeepSeek: Anthropic API",
+    "notes": "Direct DeepSeek API through its Anthropic-compatible Messages interface. Discovery uses the separate OpenAI-compatible model list. Requires a DeepSeek API key.",
     "api_url": "https://api.deepseek.com/anthropic/",
     "adapter_kind": "Anthropic",
     "discovery_url": "https://api.deepseek.com/models",
     "discovery_protocol": "OpenAI"
+  },
+  {
+    "name": "OpenRouter: Chat Completions API",
+    "notes": "One API key for models from many providers. Uses OpenAI-compatible Chat Completions; choose an OpenRouter model ID after discovery. Billing and model availability depend on the selected route.",
+    "api_url": "https://openrouter.ai/api/v1/",
+    "adapter_kind": "OpenAI",
+    "discovery_url": "",
+    "discovery_protocol": ""
+  },
+  {
+    "name": "OpenRouter: Responses API",
+    "notes": "One API key for models from many providers, using OpenRouter’s Responses endpoint. Choose a compatible model after discovery; check model-specific availability and pricing.",
+    "api_url": "https://openrouter.ai/api/v1/",
+    "adapter_kind": "OpenAIResp",
+    "discovery_url": "",
+    "discovery_protocol": ""
+  },
+  {
+    "name": "Ollama: Local",
+    "notes": "Runs models served by Ollama on this computer. Install Ollama and a model first; discover installed models in DFC. The local API normally requires no key. This endpoint is local HTTP, not an internet service.",
+    "api_url": "http://localhost:11434/v1/",
+    "adapter_kind": "OpenAI",
+    "discovery_url": "",
+    "discovery_protocol": ""
+  },
+  {
+    "name": "Google Gemini: OpenAI compatibility",
+    "notes": "Google Gemini Developer API through its OpenAI-compatible interface. Requires a Gemini API key from Google AI Studio; this is not the Vertex AI endpoint. Check model and tool compatibility.",
+    "api_url": "https://generativelanguage.googleapis.com/v1beta/openai/",
+    "adapter_kind": "OpenAI",
+    "discovery_url": "",
+    "discovery_protocol": ""
+  },
+  {
+    "name": "Mistral AI",
+    "notes": "Direct Mistral API using its OpenAI-compatible Chat Completions interface. Requires a Mistral API key; model availability is determined by your account.",
+    "api_url": "https://api.mistral.ai/v1/",
+    "adapter_kind": "OpenAI",
+    "discovery_url": "",
+    "discovery_protocol": ""
+  },
+  {
+    "name": "Together AI",
+    "notes": "Hosted open-model inference through an OpenAI-compatible API. Requires a Together API key; use Together model IDs and check each model’s tool support and pricing.",
+    "api_url": "https://api.together.ai/v1/",
+    "adapter_kind": "OpenAI",
+    "discovery_url": "",
+    "discovery_protocol": ""
+  },
+  {
+    "name": "Groq",
+    "notes": "Hosted inference with an OpenAI-compatible API, oriented toward low latency. Requires a Groq API key; supported models and request parameters vary.",
+    "api_url": "https://api.groq.com/openai/v1/",
+    "adapter_kind": "OpenAI",
+    "discovery_url": "",
+    "discovery_protocol": ""
+  },
+  {
+    "name": "xAI: Responses API",
+    "notes": "Direct Grok API using the OpenAI-compatible Responses interface. Requires an xAI API key; check model-specific features and costs.",
+    "api_url": "https://api.x.ai/v1/",
+    "adapter_kind": "OpenAIResp",
+    "discovery_url": "",
+    "discovery_protocol": ""
   }
 ]
