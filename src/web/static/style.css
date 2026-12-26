@@ -116,6 +116,7 @@ button:disabled {
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
+  overscroll-behavior: contain;
   padding: 0.5rem 0.75rem;
   width: 100%;
 }
@@ -130,6 +131,7 @@ button:disabled {
   flex-direction: column;
   height: 100vh;
   height: 100dvh;
+  overflow: hidden;
 }
 
 .chat-page > .site-header {
@@ -138,10 +140,13 @@ button:disabled {
 
 .app-main {
   display: flex;
-  flex: 1 0 25rem;
+  flex: 1 1 0;
   flex-direction: column;
   min-height: 0;
   min-width: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  position: relative;
 }
 
 .conversation-section,
