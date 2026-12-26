@@ -1,19 +1,38 @@
 # Dwarf Fortress AI Companion
 
-DFCompanion is an early-stage companion for Dwarf Fortress. It connects DFHack observations and player questions in a local web app, with the goal of helping an AI answer questions about a live fortress while leaving control of the game to the player.
+DFCompanion is an early-stage companion for Dwarf Fortress. It connects DFHack
+observations and player questions in a local web app, with the goal of helping
+an AI answer questions about a live fortress while leaving control of the game
+to the player.
 
-This is an experimental prototype, not yet a packaged release. It can send chat turns using OpenAI Chat Completions, OpenAI Responses, or Anthropic after you configure a named AI configuration. You can use any provider you want that supports one of these
-APIs and for which you have an API key.
+This is an experimental prototype, not yet a packaged release. It can send chat
+turns using OpenAI Chat Completions, OpenAI Responses, or Anthropic after you
+configure a named AI configuration. You can use any provider you want that
+supports one of these APIs and for which you have an API key.
 
 ## Getting started
 
-The Lua bridge targets Dwarf Fortress 53.16 and DFHack 53.16-r2 on Windows. You need a local DFHack installation and a DFCompanion build. See [BUILDING.md](./BUILDING.md) for developer setup and instructions to build and install the Lua script.
+The Lua bridge targets Dwarf Fortress 53.16 and DFHack 53.16-r2 on Windows. You
+need a local DFHack installation and a DFCompanion build. See
+[BUILDING.md](./BUILDING.md) for developer setup and instructions to build and
+install the Lua script.
 
 1. Start DFCompanion. The local web app is at <http://127.0.0.1:3000/>.
-2. Start Dwarf Fortress with DFHack and load a fortress. DFCompanion loads the plugin while polling DFHack; use **Help → DFHack connection** for status and troubleshooting.
-3. Open **Settings → Provider accounts** and create an account. Save its key in **Settings → API keys**, then create a model profile (see [Getting AI API access](#getting-ai-api-access)).
-4. Select the model below Chat, or choose the global default in **Settings → Global settings…** or **Settings → Models…**. Review the selected service's privacy policy, data-use terms and pricing before chatting.
-5. Ask a question in the web app's Chat box. Use **Settings → Fortress…** for check-ins and the fortress Persona; changes are saved with **Apply** or **OK**, and **Cancel** discards edits since the last save after confirmation. Clicking outside a settings dialog closes it, with confirmation if it has unsaved edits. Use the filter icon above Conversation to show or hide notification categories.
+2. Start Dwarf Fortress with DFHack and load a fortress. DFCompanion loads the
+   plugin while polling DFHack; use **Help → DFHack connection** for status and
+   troubleshooting.
+3. Open **Settings → Providers** and create a provider. Save its key in
+   **Settings → API keys**, then create a model profile (see [Getting AI API
+   access](#getting-ai-api-access)).
+4. Select the model below Chat, or choose the global default in **Settings →
+   Global settings…** or **Settings → Models…**. Review the selected service's
+   privacy policy, data-use terms and pricing before chatting.
+5. Ask a question in the web app's Chat box. Use **Settings → Fortress…** for
+   check-ins and the fortress Persona; changes are saved with **Apply** or
+   **OK**, and **Cancel** discards edits since the last save after confirmation.
+   Clicking outside a settings dialog closes it, with confirmation if it has
+   unsaved edits. Use the filter icon above Conversation to show or hide
+   notification categories.
 
 Drag the divider above Chat to resize the message editor, or focus it and use
 the arrow keys. Help and tool-list commands show collapsible output below Chat.
@@ -59,7 +78,29 @@ The `dfcompanion status` command displays saved chat-data sizes.
 
 ## AI providers and privacy
 
-Create, rename, select, and delete AI model profiles in **AI Model Profiles**. Each uses a provider account and has a model ID, total context-window size, and reserved output-token limit. Manage model-independent system instructions in **Personas**: choose a global Persona and optionally override it for each fortress. **None** adds no Persona instructions; **Use global Persona** inherits the global selection. If a fortress refers to a Persona that has since been deleted, AI processing stops with an explicit request to choose a replacement rather than silently switching instructions. The Settings menu provides quick access to global model and Persona selection and to individual provider accounts. Its management links open over the chat, preserving the conversation and draft; close or switch management views with unsaved edits only after confirmation. The Chat controls share those menus for model selection and fortress-specific Persona selection. Manage account interaction methods (OpenAI Chat Completions, OpenAI Responses, or Anthropic) and API URLs in **Provider Accounts**. Built-in presets suggest editable account settings, and the preset choice itself is not saved. A **Custom** choice makes no changes to the fields. Use an HTTPS API base URL and the exact model ID accepted by the selected service. HTTP is allowed only for localhost. Provider, profile, Persona, and global selection metadata is stored in `ai-configurations.json` in per-user local application data; a fortress-specific Persona selection is stored with that fortress in DFHack site data. Older profiles receive backward-compatible token-budget defaults and their system text is migrated into a separate Persona. New installations begin with an empty profile list, and existing credential-vault entries are left untouched.
+Create, rename, select, and delete AI model profiles in **AI Model Profiles**.
+Each uses a provider and has a model ID, total context-window size, and reserved
+output-token limit. Manage model-independent system instructions in
+**Personas**: choose a global Persona and optionally override it for each
+fortress. **None** adds no Persona instructions; **Use global Persona** inherits
+the global selection. If a fortress refers to a Persona that has since been
+deleted, AI processing stops with an explicit request to choose a replacement
+rather than silently switching instructions. The Settings menu provides quick
+access to global model and Persona selection and to individual providers. Its
+management links open over the chat, preserving the conversation and draft;
+close or switch management views with unsaved edits only after confirmation. The
+Chat controls share those menus for model selection and fortress-specific
+Persona selection. Manage provider interaction methods (OpenAI Chat Completions,
+OpenAI Responses, or Anthropic) and API URLs in **Providers**. Built-in presets
+suggest editable provider settings, and the preset choice itself is not saved. A
+**Custom** choice makes no changes to the fields. Use an HTTPS API base URL and
+the exact model ID accepted by the selected service. HTTP is allowed only for
+localhost. Provider, profile, Persona, and global selection metadata is stored
+in `ai-configurations.json` in per-user local application data; a
+fortress-specific Persona selection is stored with that fortress in DFHack site
+data. Older profiles receive backward-compatible token-budget defaults and their
+system text is migrated into a separate Persona. New installations begin with an
+empty profile list, and existing credential-vault entries are left untouched.
 
 New and existing profiles can use **Refresh models** to query the configured provider
 route and merge discovered IDs with built-in suggestions. Refresh is optional;
@@ -70,13 +111,13 @@ returns it to the browser.
 The AI menus use the browser's Popover API. If CSS anchor positioning is not
 available, their panels appear centered instead of beside the selected control.
 
-Profiles can share an account, its connection, and its API key. Use **Provider
-accounts** to manage connections and **API keys** to manage keys separately.
-Expand multiple rows for comparison, or duplicate a profile to reuse its account
+Profiles can share a provider, its connection, and its API key. Use **Providers**
+to manage connections and **API keys** to manage keys separately.
+Expand multiple rows for comparison, or duplicate a profile to reuse its provider
 and settings. Use the **+** button below a list to add as many draft rows as
 needed. Each opens with a name such as **new 1**. Edit names directly in expanded
 row headings; secondary row information is shown only when collapsed.
-In the account, model and Persona dialogs, collapsing a row retains
+In the provider, model and Persona dialogs, collapsing a row retains
 its edits; an asterisk marks unsaved rows. **Apply** saves the entire list without
 closing or changing expansion, **OK** saves and closes, and **Cancel** discards
 changes since the last Apply. **Discard new ...** removes a never-saved row
@@ -85,17 +126,17 @@ immediately. Deletion of saved rows is staged with struck-through text and an
 Duplicate-name errors identify the first repeated name; names must be unique
 within each list.
 Changes to a connection affect all its profiles. Deleting a profile retains the
-account and key; deleting an unused account retains its key as an unassigned
+provider and key; deleting an unused provider retains its key as an unassigned
 credential. **API keys** includes those unassigned keys for explicit cleanup, and
 its save, replace and delete actions take effect immediately.
 
-Use **Model discovery settings** on an account to configure a full model-list URL
+Use **Model discovery settings** on a provider to configure a full model-list URL
 and an OpenAI- or Anthropic-compatible list protocol independently of the chat
-route. The setting is shared by the account's profiles. A different origin
-requires explicit approval to send the account's key there; redirects are not
+route. The setting is shared by the provider's profiles. A different origin
+requires explicit approval to send the provider's key there; redirects are not
 followed. URLs cannot contain credentials, query strings, or fragments. Clear
-custom discovery on the account page before changing the chat service origin.
-If the connection changes while the account editor is open, close and reopen it
+custom discovery on the provider page before changing the chat service origin.
+If the connection changes while the provider editor is open, close and reopen it
 before saving; copy any unsaved edits first.
 
 Each model profile also has a reasoning-effort setting. **Provider default**
@@ -128,9 +169,19 @@ Dwarf Fortress when it pauses AI processing; this option defaults off and does
 not change other causes of game pausing. Actual provider charges may differ.
 Persistent per-turn cost history is not implemented.
 
-The provider-neutral [`genai` Rust library](https://github.com/jeremychone/rust-genai) supplies the adapters for the three interaction methods. API keys are stored in the operating system credential vault (Windows Credential Manager on Windows), under the provider account; they are never returned to the browser or written to the configuration file or a game save. Use **Delete API Key** to remove a key for every profile sharing the account.
+The provider-neutral [`genai` Rust
+library](https://github.com/jeremychone/rust-genai) supplies the adapters for
+the three interaction methods. API keys are stored in the operating system
+credential vault (Windows Credential Manager on Windows), under the provider
+account; they are never returned to the browser or written to the configuration
+file or a game save. Use **Delete API Key** to remove a key for every profile
+sharing the account.
 
-DFCompanion does not make AI calls just because reports arrive. It keeps reports in local memory until you ask a question, then sends the accumulated reports and chat context to the selected provider. Review the linked policy and data-use terms before using AI features. Provider policy pages are maintained by the providers and can change.
+DFCompanion does not make AI calls just because reports arrive. It keeps reports
+in local memory until you ask a question, then sends the accumulated reports and
+chat context to the selected provider. Review the linked policy and data-use
+terms before using AI features. Provider policy pages are maintained by the
+providers and can change.
 
 Transient provider/network failures receive one automatic retry per turn or
 compaction operation. Authentication and invalid-request failures are not retried.
@@ -140,24 +191,42 @@ failed AI request**. Pending context is not saved when DFCompanion exits.
 
 ### Getting AI API access
 
-AI API access is separate from using a provider's consumer chat app or subscription, and API calls may incur charges. Sign up directly with the provider you choose:
+AI API access is separate from using a provider's consumer chat app or
+subscription, and API calls may incur charges. Sign up directly with the
+provider you choose:
 
-- **Anthropic:** create or sign in to an account at [Anthropic Console](https://console.anthropic.com/), review API access and billing, then create an API key in the console.
-- **OpenAI:** create or sign in to an account at [OpenAI Platform](https://platform.openai.com/), review API billing and limits, then create an API key in the platform.
-Google Gemini is intentionally not offered because its terms do not permit the project's intended use. The separate [`genai-rs`](https://github.com/evansenter/genai-rs) project you may encounter is a Gemini API client, not the provider-neutral `genai` crate used by DFCompanion.
+- **Anthropic:** create or sign in to an account at [Anthropic
+  Console](https://console.anthropic.com/), review API access and billing, then
+  create an API key in the console.
+- **OpenAI:** create or sign in to an account at [OpenAI
+Platform](https://platform.openai.com/), review API billing and limits, then
+create an API key in the platform. Google Gemini is intentionally not offered
+because its terms do not permit the project's intended use. The separate
+[`genai-rs`](https://github.com/evansenter/genai-rs) project you may encounter
+is a Gemini API client, not the provider-neutral `genai` crate used by
+DFCompanion.
 
-Before using a key, check the provider's current pricing, free-tier limits, billing requirements, and model availability. Set any available spending limits or alerts. Keep the key private and enter it only in DFCompanion's local **API key** field; do not paste it into chat, a game save, source code, or a public issue. DFCompanion stores it in the operating system credential vault and sends it to the chosen provider only in the provider's API authentication header.
+Before using a key, check the provider's current pricing, free-tier limits,
+billing requirements, and model availability. Set any available spending limits
+or alerts. Keep the key private and enter it only in DFCompanion's local **API
+key** field; do not paste it into chat, a game save, source code, or a public
+issue. DFCompanion stores it in the operating system credential vault and sends
+it to the chosen provider only in the provider's API authentication header.
 
 ### Model suggestions
 
 The **Model ID** field accepts manual entry and has a drop-down of suggestions.
-Opening the drop-down fetches models for the selected account and caches them
-for that editor. Changing the account clears the suggestions, not the typed ID.
+Opening the drop-down fetches models for the selected provider and caches them
+for that editor. Changing the provider clears the suggestions, not the typed ID.
 If fetching fails, the drop-down explains the error and offers only **Refresh**
 to retry. There is no separate refresh button, and successful or empty results
 do not offer Refresh.
 
-Model names, availability, prices, and capabilities change frequently. These are starting points from the providers' public catalogs as checked on **October 18, 2026**, not fixed defaults or endorsements. Check current availability and pricing in your account before use; enter the exact model ID accepted by your provider.
+Model names, availability, prices, and capabilities change frequently. These are
+starting points from the providers' public catalogs as checked on **October 18,
+2026**, not fixed defaults or endorsements. Check current availability and
+pricing in your account before use; enter the exact model ID accepted by your
+provider.
 
 | Interaction method | Suggested model ID | Why consider it | Current model information |
 |---|---|---|---|
@@ -175,7 +244,13 @@ Treat these suggestions as perishable: the provider's current catalog and your o
   `--start-paused` to defer the initial orientation request until you resume.
   Changing the fortress Persona or model profile may prevent reuse of cached
   prompt context and increase subsequent request cost.
-- AI calls occur for player chat, a retry, and once when a configuration is selected or the service starts. Optional automatic turns can respond to urgent announcements or check in after each game day while the game is running; the page beeps when such a comment arrives. Both options are configured per fortress and saved with the game. Both default to off, including the former browser-wide urgent-response preference, because they use your API quota. Automatic calls pause after an AI failure until you send a message or retry.
+- AI calls occur for player chat, a retry, and once when a configuration is
+  selected or the service starts. Optional automatic turns can respond to urgent
+  announcements or check in after each game day while the game is running; the
+  page beeps when such a comment arrives. Both options are configured per
+  fortress and saved with the game. Both default to off, including the former
+  browser-wide urgent-response preference, because they use your API quota.
+  Automatic calls pause after an AI failure until you send a message or retry.
 - Input and reserved output budgets come from the selected model profile. Older
   conversation is compacted into an AI-written summary; inputs that do not fit
   remain queued. Tool results that exceed the remaining input budget are
@@ -183,14 +258,18 @@ Treat these suggestions as perishable: the provider's current catalog and your o
   final answer with a visible incomplete-investigation warning; output
   exhaustion gets one concise-answer retry. A second
   truncated answer is rejected rather than silently treated as complete.
-- `REPORT` is the only forwarded gameplay event type so far. The usefulness and coverage of other events have not been evaluated.
-- Conversation history and pending reports are held in memory only; they are not restored after restarting the Companion.
-- Enablement state is in memory; the Lua script does not persist state to the Dwarf Fortress save.
+- `REPORT` is the only forwarded gameplay event type so far. The usefulness and
+  coverage of other events have not been evaluated.
+- Conversation history and pending reports are held in memory only; they are not
+  restored after restarting the Companion.
+- Enablement state is in memory; the Lua script does not persist state to the
+  Dwarf Fortress save.
 - This is a development prototype without a user installer or packaged release.
 
 ## Developer setup
 
-Build, configure the DFHack install directory, install the Lua script, run tests, and set up VS Code using [BUILDING.md](./BUILDING.md).
+Build, configure the DFHack install directory, install the Lua script, run
+tests, and set up VS Code using [BUILDING.md](./BUILDING.md).
 
 ### Companion telemetry and development limits
 

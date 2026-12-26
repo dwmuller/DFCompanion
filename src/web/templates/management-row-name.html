@@ -1,4 +1,4 @@
 <label class="management-row-name" for="{{ kind }}-name-{{ row_id }}">
-  <span class="visually-hidden">{% if kind == "personas" %}Persona name{% else if kind == "accounts" %}Account name{% else %}Model profile name{% endif %}</span>
+  <span class="visually-hidden">{% if kind == "personas" %}Persona name{% else if kind == "accounts" %}Provider name{% else %}Model profile name{% endif %}</span>
   <input id="{{ kind }}-name-{{ row_id }}" name="name" type="text" value="{{ row_name }}" maxlength="128" aria-describedby="management-error" required>
 </label>

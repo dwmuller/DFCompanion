@@ -450,7 +450,7 @@ unstable and expensive ideas behind a stable foundation.
 #### 1. Define the configuration data model
 
 - Replace the single bundle of provider, credential, model, and behavior fields
-  with stable concepts for provider accounts, model choices, and Personas.
+  with stable concepts for providers, model choices, and Personas.
 - Define the minimum persisted fields for an account: stable ID, display name,
   provider preset or custom kind, base URL, interaction method, and credential
   lookup key.
@@ -509,12 +509,12 @@ unstable and expensive ideas behind a stable foundation.
 
 #### 5. Rebuild provider and Persona management
 
-- Add account management for add, edit, test, forget-key, and delete.
+- Add provider management for add, edit, test, forget-key, and delete.
 - Add Persona management for create, duplicate, edit, activate, rename, and
   delete.
 - Make model selection contextual: show the current scoped model and a small
-  relevant list for the selected account.
-- Add a separate optional model-browsing dialog for provider/account, speed,
+  relevant list for the selected provider.
+- Add a separate optional model-browsing dialog for provider, speed,
   cost, reasoning, tool support, and context-size filters.
 - Keep interaction methods, base URLs, raw model IDs, context windows, output
   limits, and system text behind Advanced or a clearly separated expert path.

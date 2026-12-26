@@ -102,18 +102,14 @@ pub(super) fn render_management(
             personas = rows;
             ("personas", "Personas", "Add a new Persona")
         }
-        ManagementRows::Accounts(_) => (
-            "accounts",
-            "Provider accounts",
-            "Add a new provider account",
-        ),
+        ManagementRows::Accounts(_) => ("accounts", "Providers", "Add a new provider"),
         ManagementRows::Models(rows) => {
             for row in rows {
                 let account = accounts
                     .iter()
                     .find(|a| a.id == row.account_id)
                     .ok_or_else(|| {
-                        RenderError::new("A model profile refers to a missing account.")
+                        RenderError::new("A model profile refers to a missing provider.")
                     })?;
                 models.push(ManagementModelView {
                     values: FormFieldValues::new(ModelOptions {
@@ -314,7 +310,7 @@ struct InteractionMethodOption {
     label: String,
 }
 
-/// Account details rendered on the provider-account management page.
+/// Provider details rendered on the provider management page.
 pub struct AccountListItem {
     pub id: String,
     name: String,
@@ -331,14 +327,10 @@ impl AccountListItem {
     pub fn from_account(account: ProviderAccountSummary) -> Result<Self, RenderError> {
         let interaction_method =
             crate::ai_config::supported_interaction_method_name(account.interaction_method)
-                .ok_or_else(|| {
-                    RenderError::new("Unsupported provider account interaction method.")
-                })?;
+                .ok_or_else(|| RenderError::new("Unsupported provider interaction method."))?;
         let interaction_label =
             crate::ai_config::supported_interaction_method_label(account.interaction_method)
-                .ok_or_else(|| {
-                    RenderError::new("Unsupported provider account interaction method.")
-                })?;
+                .ok_or_else(|| RenderError::new("Unsupported provider interaction method."))?;
         Ok(Self {
             id: account.id,
             name: account.name,
@@ -1977,7 +1969,7 @@ mod test {
         let rendered = model_management(&[]);
         assert!(rendered.contains("aria-label=\"Add a new model profile\""));
         assert!(rendered.contains("<template data-new-row>"));
-        assert!(rendered.contains("Add an account using Settings"));
+        assert!(rendered.contains("Add a provider using Settings"));
     }
 
     fn model_management(configurations: &[ConfigurationListItem]) -> String {
@@ -2023,8 +2015,8 @@ mod test {
             ),
             (
                 crate::ai_config::ManagementKind::Accounts,
-                "Add a new provider account",
-                "Discard new account",
+                "Add a new provider",
+                "Discard new provider",
             ),
             (
                 crate::ai_config::ManagementKind::Models,

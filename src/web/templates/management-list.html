@@ -3,7 +3,7 @@
     <h2 id="management-heading" tabindex="-1">{{ title }}</h2>
     <p>Expand rows with the arrow. Collapsing keeps your edits; * marks unsaved changes. Apply saves without closing; OK saves and closes; Cancel discards changes since the last Apply.</p>
     {% if kind == "personas" %}<p>The built-in None option adds no Persona instructions and cannot be edited or deleted.</p>{% endif %}
-    {% if kind == "accounts" %}<p>Manage connections here. API keys are managed separately in Settings &gt; API keys. Deleting an account keeps its key for separate cleanup.</p>{% endif %}
+    {% if kind == "accounts" %}<p>Manage connections here. API keys are managed separately in Settings &gt; API keys. Deleting a provider keeps its key for separate cleanup.</p>{% endif %}
   </header>
   <div id="management-error" role="alert" tabindex="-1"></div>
   <p role="status"></p>
@@ -59,7 +59,7 @@
           <div class="model-form persona-editor">
             {% include "account-connection.html" %}
             {% include "account-discovery.html" %}
-            <div class="account-danger"><button type="button" data-stage-delete>Delete account</button></div>
+            <div class="account-danger"><button type="button" data-stage-delete>Delete provider</button></div>
             <p id="account-error-{{ account.id }}-settings" role="alert"></p>
           </div>
         </details>
@@ -86,7 +86,7 @@
             <p>Presets supply editable suggestions; the preset itself is not saved.</p>
             {% include "account-connection.html" %}
             {% include "account-discovery.html" %}
-            <div class="account-danger"><button type="button" data-stage-delete>Discard new account</button></div>
+            <div class="account-danger"><button type="button" data-stage-delete>Discard new provider</button></div>
             <p id="account-error-new-settings" role="alert"></p>
           </div>
         </details>
@@ -107,7 +107,7 @@
           {% include "management-row-name.html" %}
           <div class="model-form persona-editor">
             <input type="hidden" name="account_id" value="{{ model.account_id }}">
-            <p>Provider account: {{ model.account_name }}</p>
+            <p>Provider: {{ model.account_name }}</p>
             {% include "configuration-form-fields.html" %}
             <div class="editor-actions"><button type="button" data-duplicate-profile>Duplicate profile</button><button type="button" data-stage-delete>Delete profile</button></div>
           </div>
@@ -128,12 +128,12 @@
           {% include "management-row-name.html" %}
           <div class="model-form persona-editor">
             <input type="hidden" name="draft_number">
-            <label for="new-provider-account">Provider account</label>
+            <label for="new-provider-account">Provider</label>
             <select id="new-provider-account" name="account_id" required>
-              <option value="">Choose an account</option>
+              <option value="">Choose a provider</option>
               {% for account in accounts %}<option value="{{ account.id }}" data-method="{{ account.interaction_method }}" data-url="{{ account.url }}">{{ account.name }} — {{ account.interaction_label }}</option>{% endfor %}
             </select>
-            {% if accounts.is_empty() %}<p>Add an account using Settings &gt; Provider accounts…</p>{% endif %}
+            {% if accounts.is_empty() %}<p>Add a provider using Settings &gt; Providers…</p>{% endif %}
             {% include "configuration-form-fields.html" %}
             <div class="account-danger"><button type="button" data-stage-delete>Discard new profile</button></div>
           </div>

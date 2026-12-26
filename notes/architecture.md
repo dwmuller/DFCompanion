@@ -603,8 +603,8 @@ but keys are not part of management-list transactions. Changes to a shared
 connection or one with a saved key require explicit confirmation. Older combined profiles are loaded as one
 account per profile, retaining the existing ID for vault access. The split
 format is written on the next configuration change. Connection and discovery
-management lives in the provider-account dialog; profile creation selects
-an existing account and profile editing does not modify its connection.
+management lives in the provider dialog; profile creation selects
+an existing provider and profile editing does not modify its connection.
 Model-independent Personas and the global Persona selection are persisted in
 the same local configuration file. A fortress-specific Persona override is
 stored separately in DFHack site data, not keyed by the transient activation
@@ -614,7 +614,7 @@ requires the player to choose another; it never silently substitutes a
 different Persona. Runtime AI configuration combines the active model profile
 with the effective Persona instructions.
 
-Personas, provider accounts and model profiles use one shared management-popover
+Personas, providers and model profiles use one shared management-popover
 pattern. Native disclosure arrows alone control expansion; collapsing retains
 draft fields, and an asterisk plus accessible text marks unsaved rows. Deletions
 of saved rows are staged as non-expandable, struck-through rows with Undo.
@@ -664,8 +664,8 @@ Model profiles can optionally query the selected route's model-list endpoint.
 The editable Model ID combobox loads suggestions on first opening its native
 popover, not on page load. HTMX replaces only the popover's inner result, leaving
 the typed ID and top-layer state intact. Results are cached for that editor;
-changing accounts invalidates them and rejects late responses from the previous
-account. Discovery targets use letter-prefixed IDs so even profile IDs starting
+changing providers invalidates them and rejects late responses from the previous
+provider. Discovery targets use letter-prefixed IDs so even profile IDs starting
 with digits remain valid HTMX selectors. Failures expose an error and a sole
 Refresh option inside the listbox,
 never a separate refresh button or a synthetic model ID. Empty successful lists

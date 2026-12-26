@@ -288,9 +288,7 @@ impl ConfigurationRepository {
                         .iter()
                         .any(|m| m.id == row.id && m.account_id != row.account_id)
                     {
-                        return Err(
-                            "An existing profile's provider account cannot be changed.".to_owned()
-                        );
+                        return Err("An existing profile's provider cannot be changed.".to_owned());
                     }
                     let pricing = ModelPricing {
                         input_per_million: row.input_per_million,
@@ -324,7 +322,7 @@ impl ConfigurationRepository {
             ManagementRows::Accounts(rows) => {
                 validate_names(
                     rows.iter().filter(|r| !r.deleted).map(|r| r.name.as_str()),
-                    "provider account",
+                    "provider",
                 )?;
                 validate_ids(
                     current.accounts.iter().map(|a| a.id.as_str()),

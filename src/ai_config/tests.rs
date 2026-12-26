@@ -634,7 +634,7 @@ fn should_reject_a_model_profile_with_a_missing_provider_account() {
 
     assert!(validate_file(&file)
         .unwrap_err()
-        .contains("missing provider account"));
+        .contains("missing provider"));
 }
 
 #[test]

@@ -1189,7 +1189,7 @@ async fn discover_configuration_models(
         form.account_id
             .as_deref()
             .filter(|id| !id.is_empty())
-            .ok_or_else(|| "Choose a provider account before discovering models.".to_owned())
+            .ok_or_else(|| "Choose a provider before discovering models.".to_owned())
             .and_then(|account_id| {
                 app.ai
                     .configurations

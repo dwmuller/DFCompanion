@@ -508,7 +508,7 @@ impl ConfigurationFile {
             .accounts
             .iter()
             .find(|account| account.id == profile.account_id)
-            .ok_or_else(|| "AI model profile refers to a missing provider account.".to_owned())?;
+            .ok_or_else(|| "AI model profile refers to a missing provider.".to_owned())?;
         Ok(AiConfiguration {
             id: profile.id.clone(),
             name: profile.name.clone(),
@@ -909,7 +909,7 @@ impl ConfigurationRepository {
     pub fn delete_account(&self, id: &str) -> Result<(), String> {
         let mut current = self.write()?;
         if !current.accounts.iter().any(|account| account.id == id) {
-            return Err("Provider account was not found.".to_owned());
+            return Err("Provider was not found.".to_owned());
         }
         if current
             .configurations
@@ -917,7 +917,7 @@ impl ConfigurationRepository {
             .any(|profile| profile.account_id == id)
         {
             return Err(
-                "Remove all model profiles using this account before deleting it.".to_owned(),
+                "Remove all model profiles using this provider before deleting it.".to_owned(),
             );
         }
         let mut next = current.clone();
@@ -937,7 +937,7 @@ impl ConfigurationRepository {
             .accounts
             .iter()
             .find(|account| account.id == account_id)
-            .ok_or_else(|| "Provider account was not found.".to_owned())?;
+            .ok_or_else(|| "Provider was not found.".to_owned())?;
         validate_fields(
             account.interaction_method,
             input.name,
@@ -1125,7 +1125,7 @@ impl ConfigurationRepository {
             .accounts
             .iter()
             .find(|account| account.id == account_id)
-            .ok_or_else(|| "AI model profile refers to a missing provider account.".to_owned())?;
+            .ok_or_else(|| "AI model profile refers to a missing provider.".to_owned())?;
         Ok(account.discovery.clone())
     }
 
@@ -1163,7 +1163,7 @@ impl ConfigurationRepository {
             .accounts
             .iter()
             .find(|account| account.id == account_id)
-            .ok_or_else(|| "AI model profile refers to a missing provider account.".to_owned())?;
+            .ok_or_else(|| "AI model profile refers to a missing provider.".to_owned())?;
         if account.interaction_method != method
             || normalize_url(&account.url)? != normalize_url(url)?
         {
@@ -1185,7 +1185,7 @@ impl ConfigurationRepository {
             .accounts
             .iter()
             .find(|account| account.id == id)
-            .ok_or_else(|| "Provider account was not found.".to_owned())?;
+            .ok_or_else(|| "Provider was not found.".to_owned())?;
         Ok((account.interaction_method, self.discovery_target(account)?))
     }
 
@@ -1220,7 +1220,7 @@ impl ConfigurationRepository {
             .accounts
             .iter()
             .find(|account| account.id == account_id)
-            .ok_or_else(|| "AI model profile refers to a missing provider account.".to_owned())?;
+            .ok_or_else(|| "AI model profile refers to a missing provider.".to_owned())?;
         if account.interaction_method != method
             || normalize_url(&account.url)? != normalize_url(url)?
         {
@@ -1256,7 +1256,7 @@ impl ConfigurationRepository {
         validate_api_key(key)?;
         let current = self.write()?;
         if !current.accounts.iter().any(|account| account.id == id) {
-            return Err("Provider account was not found.".to_owned());
+            return Err("Provider was not found.".to_owned());
         }
         self.vault.save(id, key.trim())
     }
@@ -1332,11 +1332,11 @@ fn validate_file(file: &ConfigurationFile) -> Result<(), String> {
     for account in &file.accounts {
         if account.id.is_empty() || !account_ids.insert(account.id.as_str()) {
             return Err(
-                "AI configuration file contains an invalid or duplicate account ID.".to_owned(),
+                "AI configuration file contains an invalid or duplicate provider ID.".to_owned(),
             );
         }
         if account.name.trim().is_empty() || account.name.trim().len() > MAX_NAME_BYTES {
-            return Err("AI configuration file contains an invalid account name.".to_owned());
+            return Err("AI configuration file contains an invalid provider name.".to_owned());
         }
         if !is_supported_interaction_method(account.interaction_method) {
             return Err("Unsupported AI interaction method.".to_owned());
@@ -1508,7 +1508,7 @@ fn apply_account_connection(
         .accounts
         .iter_mut()
         .find(|account| account.id == id)
-        .ok_or_else(|| "Provider account was not found.".to_owned())?;
+        .ok_or_else(|| "Provider was not found.".to_owned())?;
     if let Some((method, url)) = expected_connection {
         if account.interaction_method != method
             || normalize_url(&account.url)? != normalize_url(url)?
@@ -1548,7 +1548,7 @@ fn apply_account_discovery(
         .accounts
         .iter()
         .find(|account| account.id == account_id)
-        .ok_or_else(|| "Provider account was not found.".to_owned())?;
+        .ok_or_else(|| "Provider was not found.".to_owned())?;
     if let Some((method, expected_url)) = expected_connection {
         if account.interaction_method != method
             || normalize_url(&account.url)? != normalize_url(expected_url)?
@@ -1570,7 +1570,7 @@ fn apply_account_discovery(
         let discovery_origin = url_origin(&url)?;
         let external = discovery_origin != chat_origin;
         if external && !confirm_external {
-            return Err("Confirm that the account's API key may be sent to the different model-list origin.".to_owned());
+            return Err("Confirm that the provider's API key may be sent to the different model-list origin.".to_owned());
         }
         Some(DiscoveryOverride {
             url,
@@ -1589,14 +1589,14 @@ fn apply_account_discovery(
         && !confirm_shared
     {
         return Err(
-            "Confirm that changing model discovery affects every profile sharing this account."
+            "Confirm that changing model discovery affects every profile sharing this provider."
                 .to_owned(),
         );
     }
     file.accounts
         .iter_mut()
         .find(|account| account.id == account_id)
-        .ok_or_else(|| "Provider account was not found.".to_owned())?
+        .ok_or_else(|| "Provider was not found.".to_owned())?
         .discovery = discovery;
     Ok(())
 }
@@ -1604,7 +1604,7 @@ fn apply_account_discovery(
 fn validate_account_fields(name: &str, method: AdapterKind, url: &str) -> Result<(), String> {
     if name.trim().is_empty() || name.trim().len() > MAX_NAME_BYTES {
         return Err(format!(
-            "Account name must contain between 1 and {MAX_NAME_BYTES} bytes."
+            "Provider name must contain between 1 and {MAX_NAME_BYTES} bytes."
         ));
     }
     if !is_supported_interaction_method(method) {
@@ -1718,7 +1718,7 @@ fn ensure_unique_account_name(
         Some(account.id.as_str()) != except_id && account.name.eq_ignore_ascii_case(name.trim())
     }) {
         return Err(format!(
-            "A provider account named \"{}\" already exists.",
+            "A provider named \"{}\" already exists.",
             name.trim()
         ));
     }

@@ -1313,7 +1313,7 @@ async fn should_label_management_lists_without_redundant_saved_headings() {
     let app = crate::app::tests::new_for_test();
     for (path, title) in [
         ("/ai-configurations", "AI model profiles"),
-        ("/ai-accounts", "Provider accounts"),
+        ("/ai-accounts", "Providers"),
         ("/ai-personas", "Personas"),
     ] {
         let response = router(app.clone())
@@ -1500,8 +1500,8 @@ async fn should_keep_the_accessible_add_button_after_saved_account_drafts() {
     let account = html.find(&format!("id=\"account-{id}\"")).unwrap();
     let add = html.find("data-management-add").unwrap();
     assert!(account < add);
-    assert!(html.contains("title=\"Add a new provider account\""));
-    assert!(html.contains("aria-label=\"Add a new provider account\""));
+    assert!(html.contains("title=\"Add a new provider\""));
+    assert!(html.contains("aria-label=\"Add a new provider\""));
     assert!(!html.contains("hx-post=\"/fragments/ai-accounts\""));
     assert!(!html.contains("name=\"original_method\""));
     assert!(!html.contains("name=\"original_url\""));
@@ -1735,7 +1735,7 @@ async fn should_link_settings_menu_directly_to_management_views_and_global_setti
     for link in [
         "<a href=\"/ai-personas\">Personas…</a>",
         "<a href=\"/ai-configurations\">Models…</a>",
-        "<a href=\"/ai-accounts\">Provider accounts…</a>",
+        "<a href=\"/ai-accounts\">Providers…</a>",
         "<a href=\"/ai-keys\">API keys…</a>",
     ] {
         assert!(settings_html.contains(link), "{link}");
@@ -2758,7 +2758,7 @@ async fn should_scope_model_discovery_errors_to_the_requested_new_draft() {
         )
         .unwrap();
         assert!(html.contains(&format!("id=\"model-discovery-new-{number}\"")));
-        assert!(html.contains("Choose a provider account"));
+        assert!(html.contains("Choose a provider"));
     }
 }
 
