@@ -122,15 +122,26 @@ containing `dfhack-config` — and the DFHack installation root — the director
 containing `hack\scripts`:
 
 ```powershell
-.\tools\setup-workspace.ps1 -DfInstallDir 'E:\SteamLibrary\steamapps\common\Dwarf Fortress' -DfhackInstallDir 'E:\SteamLibrary\steamapps\common\DFHack'
+.\tools\Update-WorkspaceSettings.ps1 -DfInstallDir 'E:\SteamLibrary\steamapps\common\Dwarf Fortress' -DfhackInstallDir 'E:\SteamLibrary\steamapps\common\DFHack'
 ```
 
 This stores `DF_INSTALL_DIR` and `DFHACK_INSTALL_DIR` in the git-ignored
-`.dfcompanion.local.json`, adds the project's `lua` directory to
-`dfhack-config\script-paths.txt` under the DF installation, and generates
-`.luarc.json`. DFHack reads `script-paths.txt` only at startup, so restart it
-to apply changes. To change installations, rerun setup with the new paths. The
-local settings file is for development paths, not credentials.
+`.dfcompanion.local.json` and generates `.luarc.json`. To change installations,
+rerun the script with the new paths. The local settings file is for development
+paths, not credentials.
+
+Optionally, you can then register the project's `lua\scripts_modinstalled`
+directory in `dfhack-config\script-paths.txt` under the DF installation by
+running `.\tools\Update-DFHackScriptPaths.ps1`. DFHack reads `script-paths.txt`
+only at startup, so restart it to apply changes. This allows DFHack to use the
+copies of Lua scripts that are in your project worktree, without copying them to
+the Dwarf Forterss installation.
+
+- Without options, reports the DFCompanion project script path currently
+  registered in `script-paths.txt`, or that there is none.
+- `-Add` adds or replaces the single managed entry.
+- `-Remove` removes the entry, for example to test with an installed copy of
+  the mod instead of the project scripts.
 
 ### Lua language server configuration
 

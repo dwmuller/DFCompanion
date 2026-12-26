@@ -4,7 +4,7 @@ This outlines the steps needed to get DFCompanion release-ready. After
 implementation, it will be replaced by documentation of the repeatable release
 process.
 
-## Restructure Lua tree
+## ~~Restructure Lua tree~~
 
 The structure under ``<proj-root>/lua`` will mirror the installed target structure
 under `<df-root>/mods/dfcompanion/scripts_modinstalled`.
@@ -15,23 +15,25 @@ Will refer to that installed location as <dfc-root> henceforth.
 
 Adjust tests that use Lua as needed and verify.
 
-## Add mod metadata 
+## ~~Add mod metadata~~
 
 Need `info.txt` and `README.md` in <dfc-root>.
 
 I'll do this step manually. The info.txt file *might* be necessary for the next
 step to work.
 
-## Configure and verify live testing
+## ~~Configure and verify live testing~~
 
 This allows edited files in a project workspace to be the live files used by the
 local DF installation for testing.
 
-Change `<proj-root>/tools/setup_workspace` so that it updates
+~~Change `<proj-root>/tools/setup_workspace` so that it updates
 `<df-root>/dfhack-config/script-paths.txt` to have a single line referencing
 dfcompanion that points to this project's `<proj-root>/lua` folder. Don't change
 any other lines. Note that there should not be a line here for an *installed*
-copy of dfcompanion -- that's not needed by DFHack.
+copy of dfcompanion -- that's not needed by DFHack.~~
+
+Use `tools/Update-DFHackScriptPaths.ps1` to manage this.
 
 Also provide a means of *removing* this line.
 
