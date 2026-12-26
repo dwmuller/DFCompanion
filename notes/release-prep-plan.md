@@ -64,7 +64,7 @@ Add a packaging tool, distinct from builds, to:
    The resulting zip file is a release package.
 4. Optionally, publish the release.
 
-## Local deployment
+## ~~Local deployment~~
 
 Replace `<proj-root>/tools/install-dfcompanion-lua.ps1` with:
 1. `<proj-root>/tools/install-dfcompanion.ps1` - replaces or creates the target dfcompanion
