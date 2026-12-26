@@ -40,7 +40,7 @@ $ErrorActionPreference = 'Stop'
 if ($Add -and $Remove) {
     throw 'Specify either -Add or -Remove, not both.'
 }
-Import-Module (Join-Path $PSScriptRoot 'dfhack.psm1') -Force -ErrorAction Stop
+Import-Module (Join-Path $PSScriptRoot 'WorktreeSettings.psm1') -Force -ErrorAction Stop
 if (-not $DfInstallDir) { $DfInstallDir = Get-DfInstallDir }
 
 $root = Split-Path -Parent $PSScriptRoot

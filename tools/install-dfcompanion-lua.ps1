@@ -15,7 +15,7 @@ Skip reloading the installed modules in DFHack.
 param([switch]$NoReload)
 
 $ErrorActionPreference = 'Stop'
-Import-Module (Join-Path $PSScriptRoot 'dfhack.psm1') -ErrorAction Stop
+Import-Module (Join-Path $PSScriptRoot 'WorktreeSettings.psm1') -ErrorAction Stop
 $installDir = Get-DfHackInstallDir
 $workspaceRoot = Split-Path -Parent $PSScriptRoot
 $sourceRoot = Join-Path $workspaceRoot 'lua'

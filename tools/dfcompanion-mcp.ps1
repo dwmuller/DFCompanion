@@ -66,7 +66,7 @@ function Invoke-DfHackCommand($Arguments) {
         throw 'args must be an array of strings.'
     }
     # Resolve only for game calls, so telemetry also works without DFHack installed.
-    Import-Module (Join-Path $PSScriptRoot 'dfhack.psm1') -ErrorAction Stop
+    Import-Module (Join-Path $PSScriptRoot 'WorktreeSettings.psm1') -ErrorAction Stop
     $exe = Resolve-DfHackExe
     $tokens = [System.Management.Automation.PSParser]::Tokenize($Arguments.command, [ref]$null) |
         Where-Object { $_.Type -in 'Command', 'CommandArgument', 'String' } |

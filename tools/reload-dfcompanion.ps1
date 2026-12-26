@@ -11,7 +11,7 @@ facade, reloads the dfcompanion plugin script, and enables the plugin.
 #>
 $ErrorActionPreference = 'Stop'
 
-Import-Module (Join-Path $PSScriptRoot 'dfhack.psm1') -ErrorAction Stop
+Import-Module (Join-Path $PSScriptRoot 'WorktreeSettings.psm1') -ErrorAction Stop
 $DfHackExe = Resolve-DfHackExe
 
 function Invoke-DfHackCommand {

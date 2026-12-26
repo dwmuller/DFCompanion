@@ -285,7 +285,7 @@ function Resolve-DfHackExe {
     Join-Path $PSScriptRoot 'fake-dfhack.ps1'
 }
 Export-ModuleMember -Function Resolve-DfHackExe
-'@ | Set-Content -LiteralPath (Join-Path $directory 'dfhack.psm1') -Encoding UTF8
+'@ | Set-Content -LiteralPath (Join-Path $directory 'WorktreeSettings.psm1') -Encoding UTF8
     @'
 if ($args[0] -eq 'fail') {
     $global:LASTEXITCODE = 7

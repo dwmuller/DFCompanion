@@ -20,12 +20,12 @@ function Assert($Condition, [string]$Message) {
 
 try {
     [void](New-Item -ItemType Directory -Path $tools -Force)
-    foreach ($name in @('dfhack.psm1', 'Update-WorkspaceSettings.ps1', 'generate-luarc.ps1', 'install-dfcompanion-lua.ps1',
+    foreach ($name in @('WorktreeSettings.psm1', 'Update-WorkspaceSettings.ps1', 'generate-luarc.ps1', 'install-dfcompanion-lua.ps1',
             'Update-DFHackScriptPaths.ps1')) {
         Copy-Item -LiteralPath (Join-Path $sourceRoot "tools\$name") -Destination $tools
     }
     Copy-Item -LiteralPath (Join-Path $sourceRoot '.luarc.json.in') -Destination $workspace
-    Import-Module (Join-Path $tools 'dfhack.psm1') -Force
+    Import-Module (Join-Path $tools 'WorktreeSettings.psm1') -Force
     Assert ((Resolve-DfHackExe) -eq 'dfhack-run.exe') 'Missing local settings should use PATH.'
 
     $update = Join-Path $tools 'Update-DFHackScriptPaths.ps1'
