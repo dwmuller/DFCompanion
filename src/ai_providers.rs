@@ -12,6 +12,11 @@ pub struct ProviderPreset {
     pub name: String,
     pub api_url: String,
     pub adapter_kind: AdapterKind,
+    /// Blank when the provider uses the default discovery route for `adapter_kind`.
+    pub discovery_url: String,
+    /// Blank when `discovery_url` is blank; otherwise the model-list protocol to use.
+    #[serde(default)]
+    pub discovery_protocol: String,
     pub models: Vec<String>,
 }
 
@@ -34,6 +39,30 @@ pub fn built_in_provider_presets() -> Result<Vec<ProviderPreset>, String> {
                 preset.name
             )
         })?;
+        if !preset.discovery_url.trim().is_empty() {
+            crate::ai_config::normalize_discovery_url(&preset.discovery_url).map_err(|error| {
+                format!(
+                    "Invalid model-list URL for built-in provider preset {}: {error}",
+                    preset.name
+                )
+            })?;
+            if !matches!(
+                crate::ai_config::supported_interaction_method_from_name(
+                    &preset.discovery_protocol
+                ),
+                Some(AdapterKind::OpenAI | AdapterKind::Anthropic)
+            ) {
+                return Err(format!(
+                    "Invalid model-list protocol for built-in provider preset {}.",
+                    preset.name
+                ));
+            }
+        } else if !preset.discovery_protocol.is_empty() {
+            return Err(format!(
+                "Built-in provider preset {} specifies a model-list protocol without a URL.",
+                preset.name
+            ));
+        }
         if preset.models.iter().any(|model| {
             model.trim().is_empty() || model.len() > crate::ai_config::MAX_MODEL_ID_BYTES
         }) {
@@ -212,6 +241,22 @@ mod tests {
         assert!(presets.iter().any(|preset| {
             preset.name == "OpenAI: Responses API" && preset.adapter_kind == AdapterKind::OpenAIResp
         }));
+        let openai_chat = presets
+            .iter()
+            .find(|preset| preset.name == "OpenAI: Chat Completions API")
+            .unwrap();
+        let anthropic = presets
+            .iter()
+            .find(|preset| preset.name == "Anthropic")
+            .unwrap();
+        assert!(openai_chat.discovery_url.is_empty());
+        assert!(openai_chat.discovery_protocol.is_empty());
+        assert_eq!(anthropic.api_url, "https://api.anthropic.com/v1/");
+        assert!(anthropic.discovery_url.is_empty());
+        assert!(anthropic.discovery_protocol.is_empty());
+        assert!(presets
+            .iter()
+            .all(|preset| preset.api_url.ends_with('/') && !preset.api_url.ends_with("//")));
     }
 
     #[tokio::test]
@@ -220,6 +265,23 @@ mod tests {
 
         let models = discover_models(DiscoveryTarget {
             protocol: AdapterKind::OpenAI,
+            url,
+            custom: false,
+            key: Some("test-key".to_owned()),
+        })
+        .await
+        .unwrap();
+        server.abort();
+
+        assert_eq!(models, ["alpha-model", "zeta-model"]);
+    }
+
+    #[tokio::test]
+    async fn default_anthropic_discovery_should_append_models_to_the_base_url() {
+        let (url, server) = start_models_server().await;
+
+        let models = discover_models(DiscoveryTarget {
+            protocol: AdapterKind::Anthropic,
             url,
             custom: false,
             key: Some("test-key".to_owned()),

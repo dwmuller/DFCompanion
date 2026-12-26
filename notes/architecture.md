@@ -677,8 +677,12 @@ Enter accepts them, and Escape closes the list before the management dialog.
 Discovery merges provider suggestions with returned IDs and uses only a saved
 credential-vault key. Manual entry remains available throughout. By default it uses
 `genai`; provider-level overrides specify an exact URL and an OpenAI- or
-Anthropic-compatible list protocol. Because `genai` 0.7.6 appends `models` to a
-base URL, exact overrides use `reqwest` directly with a bounded response.
+Anthropic-compatible list protocol. Built-in provider presets can supply that
+override so choosing a preset fills or clears the model-list URL and protocol in
+a new provider draft; a blank preset URL selects the default route. API base
+URLs are normalized to end with `/` because `genai` 0.7.6 appends `models` (or
+`messages`) directly to the base; exact model-list overrides are stored as
+complete endpoints and use `reqwest` directly with a bounded response.
 Discovery does not follow redirects, and a different origin requires explicit
 approval bound to both origins. List URLs cannot contain credentials, query
 strings, or fragments. Credential lookup checks that the requested chat adapter

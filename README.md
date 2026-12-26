@@ -92,10 +92,14 @@ close or switch management views with unsaved edits only after confirmation. The
 Chat controls share those menus for model selection and fortress-specific
 Persona selection. Manage provider interaction methods (OpenAI Chat Completions,
 OpenAI Responses, or Anthropic) and API URLs in **Providers**. Built-in presets
-suggest editable provider settings, and the preset choice itself is not saved. A
-**Custom** choice makes no changes to the fields. Use an HTTPS API base URL and
-the exact model ID accepted by the selected service. HTTP is allowed only for
-localhost. Provider, profile, Persona, and global selection metadata is stored
+suggest editable provider settings, including the model-list URL and protocol
+where the provider needs a custom discovery route; a blank URL uses the default
+route for the interaction method. The default route appends `models` to the API
+base URL (for example `https://api.anthropic.com/v1/models`). The preset choice
+itself is not saved. A **Custom** choice makes no changes to the fields. Use an
+HTTPS API base URL ending in a trailing slash and the exact model ID accepted by
+the selected service. HTTP is allowed only for localhost. A custom model-list URL
+is a complete endpoint, so no trailing slash is added or required. Provider, profile, Persona, and global selection metadata is stored
 in `ai-configurations.json` in per-user local application data; a
 fortress-specific Persona selection is stored with that fortress in DFHack site
 data. Older profiles receive backward-compatible token-budget defaults and their
@@ -132,7 +136,8 @@ its save, replace and delete actions take effect immediately.
 
 Use **Model discovery settings** on a provider to configure a full model-list URL
 and an OpenAI- or Anthropic-compatible list protocol independently of the chat
-route. The setting is shared by the provider's profiles. A different origin
+route. Selecting a provider preset fills or clears these fields with that
+provider's discovery settings. The setting is shared by the provider's profiles. A different origin
 requires explicit approval to send the provider's key there; redirects are not
 followed. URLs cannot contain credentials, query strings, or fragments. Clear
 custom discovery on the provider page before changing the chat service origin.

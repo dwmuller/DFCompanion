@@ -505,10 +505,13 @@ test("choosing a provider preset marks the filled draft as unsaved, or displays 
     form.setAttribute("data-configuration-form", "");
     const method = new current.context.HTMLInputElement("interaction_method", "OpenAI", form);
     const url = new current.context.HTMLInputElement("url", "", form);
-    form.elements.push(method, url);
+    const discoveryUrl = new current.context.HTMLInputElement("discovery_url", "", form);
+    const discoveryProtocol = new current.context.HTMLInputElement("discovery_protocol", "", form);
+    form.elements.push(method, url, discoveryUrl, discoveryProtocol);
     const status = new current.context.Element();
     form.queries = {
       "[name=name]": rows[2].name, "[name=url]": url, "[data-configuration-method]": method,
+      "[name=discovery_url]": discoveryUrl, "[name=discovery_protocol]": discoveryProtocol,
       '[role="alert"], [role="status"]': status,
     };
     const preset = new current.context.Element("", { "data-configuration-preset": "" }, form);
@@ -516,7 +519,14 @@ test("choosing a provider preset marks the filled draft as unsaved, or displays 
     current.context.fetch = async () => {
       if (fail) throw new Error("Offline");
       return { ok: true, json: async () => [
-        { name: "Example", adapter_kind: "Anthropic", api_url: "https://example.com/", models: [] },
+        {
+          name: "Example", adapter_kind: "Anthropic", api_url: "https://example.com/",
+          discovery_url: "https://example.com/v1/models", discovery_protocol: "Anthropic", models: [],
+        },
+        {
+          name: "Example Default", adapter_kind: "OpenAI", api_url: "https://api.example.com/v1/",
+          discovery_url: "", discovery_protocol: "", models: [],
+        },
       ] };
     };
     const event = current.emit("change", preset);
@@ -528,12 +538,25 @@ test("choosing a provider preset marks the filled draft as unsaved, or displays 
       assert.equal(rows[2].name.value, "Example");
       assert.equal(method.value, "Anthropic");
       assert.equal(url.value, "https://example.com/");
+      assert.equal(discoveryUrl.value, "https://example.com/v1/models");
+      assert.equal(discoveryProtocol.value, "Anthropic");
       assert.equal(apply.disabled, false);
       assert.equal(rows[2].marker.hidden, false);
+      preset.value = "Example Default";
+      await Promise.all(current.emit("change", preset).pending);
+      assert.equal(rows[2].name.value, "Example Default");
+      assert.equal(method.value, "OpenAI");
+      assert.equal(url.value, "https://api.example.com/v1/");
+      assert.equal(discoveryUrl.value, "");
+      assert.equal(discoveryProtocol.value, "");
+      preset.value = "Example";
+      await Promise.all(current.emit("change", preset).pending);
       preset.value = "custom";
       await Promise.all(current.emit("change", preset).pending);
       assert.equal(rows[2].name.value, "Example");
       assert.equal(url.value, "https://example.com/");
+      assert.equal(discoveryUrl.value, "https://example.com/v1/models");
+      assert.equal(discoveryProtocol.value, "Anthropic");
     }
   }
 });

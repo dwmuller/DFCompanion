@@ -2503,9 +2503,33 @@ async fn provider_catalog_route_returns_setup_presets_without_configuration_ids(
         .iter()
         .find(|preset| preset["name"] == "OpenAI: Responses API")
         .unwrap();
+    let anthropic = presets
+        .iter()
+        .find(|preset| preset["name"] == "Anthropic")
+        .unwrap();
+    let deepseek_chat = presets
+        .iter()
+        .find(|preset| preset["name"] == "DeepSeek: Chat Completions API")
+        .unwrap();
+    let deepseek_anthropic = presets
+        .iter()
+        .find(|preset| preset["name"] == "DeepSeek: AnthropicAPI")
+        .unwrap();
     assert_eq!(openai_chat["adapter_kind"], "OpenAI");
     assert_eq!(openai_responses["adapter_kind"], "OpenAIResp");
     assert!(openai_chat["api_url"].is_string());
+    assert_eq!(openai_chat["discovery_url"], "");
+    assert_eq!(openai_chat["discovery_protocol"], "");
+    assert_eq!(anthropic["api_url"], "https://api.anthropic.com/v1/");
+    assert_eq!(anthropic["discovery_url"], "");
+    assert_eq!(anthropic["discovery_protocol"], "");
+    assert_eq!(deepseek_chat["discovery_url"], "");
+    assert_eq!(deepseek_chat["discovery_protocol"], "");
+    assert_eq!(
+        deepseek_anthropic["discovery_url"],
+        "https://api.deepseek.com/models"
+    );
+    assert_eq!(deepseek_anthropic["discovery_protocol"], "OpenAI");
     assert!(openai_chat["models"].is_array());
     assert!(openai_chat.get("id").is_none());
 }

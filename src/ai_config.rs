@@ -1578,7 +1578,7 @@ pub(crate) fn normalize_url(url: &str) -> Result<String, String> {
     Ok(parsed.to_string())
 }
 
-fn normalize_discovery_url(url: &str) -> Result<String, String> {
+pub(crate) fn normalize_discovery_url(url: &str) -> Result<String, String> {
     if url.trim().is_empty() || url.trim().len() > MAX_URL_BYTES {
         return Err(format!(
             "Model-list URL must contain between 1 and {MAX_URL_BYTES} bytes."

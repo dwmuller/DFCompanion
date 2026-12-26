@@ -22,7 +22,9 @@ Keep the page a single column, labels above fields, max width about 720px. Prima
 
 ## Provider presets
 
-- Selecting a preset fills URL, interaction method and suggested models, but every field stays editable.
+- Selecting a preset fills the name, interaction method, API URL, and model-discovery URL and protocol where needed; every field stays editable.
+- API base URLs end with `/`; custom model-discovery URLs are complete endpoints without an added trailing slash.
+- A preset with no custom model-discovery route clears the discovery URL and protocol fields; discovery then appends `models` to the API base URL.
 - The preset choice itself is not saved; do not imply it is. Label it "Start from a preset".
 - Show where suggestions come from and that model names change; manual entry is always allowed.
 

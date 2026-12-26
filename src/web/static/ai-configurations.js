@@ -633,6 +633,10 @@ function applyProviderPreset(form, preset) {
   form.dataset.previousPresetName = preset.name;
   field(form, "[data-configuration-method]").value = preset.adapter_kind;
   field(form, "[name=url]").value = preset.api_url;
+  const discoveryUrl = field(form, "[name=discovery_url]");
+  if (discoveryUrl) discoveryUrl.value = preset.discovery_url ?? "";
+  const discoveryProtocol = field(form, "[name=discovery_protocol]");
+  if (discoveryProtocol) discoveryProtocol.value = preset.discovery_protocol ?? "";
 }
 
 document.addEventListener("change", async (event) => {
