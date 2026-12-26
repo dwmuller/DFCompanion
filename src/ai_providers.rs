@@ -22,8 +22,9 @@ pub struct ProviderPreset {
     pub discovery_protocol: String,
 }
 
+/// Loads and validates the built-in provider presets in alphabetical order.
 pub fn built_in_provider_presets() -> Result<Vec<ProviderPreset>, String> {
-    let presets: Vec<ProviderPreset> =
+    let mut presets: Vec<ProviderPreset> =
         serde_json::from_str(include_str!("../data/ai-provider-presets.json"))
             .map_err(|error| format!("Could not load built-in AI provider presets: {error}"))?;
     let mut names = std::collections::HashSet::new();
@@ -72,6 +73,7 @@ pub fn built_in_provider_presets() -> Result<Vec<ProviderPreset>, String> {
             ));
         }
     }
+    presets.sort_by(|a, b| crate::ai_config::compare_names(&a.name, &b.name));
     Ok(presets)
 }
 
@@ -242,6 +244,19 @@ mod tests {
         assert!(presets
             .iter()
             .all(|preset| preset.api_url.ends_with('/') && !preset.api_url.ends_with("//")));
+    }
+
+    #[test]
+    fn built_in_presets_are_returned_alphabetically() {
+        let presets = built_in_provider_presets().unwrap();
+        let names: Vec<_> = presets
+            .iter()
+            .map(|preset| preset.name.to_lowercase())
+            .collect();
+        let mut expected = names.clone();
+        expected.sort();
+        assert!(!names.is_empty());
+        assert_eq!(names, expected);
     }
 
     #[tokio::test]

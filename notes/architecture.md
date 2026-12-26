@@ -641,7 +641,12 @@ or a second name field. Keeping the input out of the summary prevents typing a
 space from also activating the disclosure. Expanded
 summaries show the editable name instead of the read-only name and secondary
 metadata. Collapsed row summaries track edited names; saved names remain the deletion/Undo
-baseline. Batch validation reports the first duplicated name in list order.
+baseline. Batch validation reports the first duplicated name in list order, and
+snapshot rows are presented sorted by name (case-insensitive, ID tiebreak). The
+same name ordering is used by provider, model and Persona selectors and the
+built-in preset list; repository list methods (`list`, `list_personas`,
+`list_providers`, `list_credentials`) return sorted results, with the built-in
+None Persona kept first.
 
 The private `ai_config::management` module exposes crate-visible typed snapshots
 and drafts through `ai_config`, with repository methods for snapshotting and

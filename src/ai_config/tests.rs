@@ -187,6 +187,108 @@ fn provider_id(repository: &ConfigurationRepository, profile: &AiConfiguration) 
 }
 
 #[test]
+fn should_list_providers_personas_and_model_profiles_alphabetically() {
+    let repository = test_repository();
+    create(&repository, "Zeta");
+    create(&repository, "alpha");
+    create(&repository, "Beta");
+
+    let (models, _) = repository.list().unwrap();
+    assert_eq!(
+        models
+            .iter()
+            .map(|model| model.name.as_str())
+            .collect::<Vec<_>>(),
+        ["alpha", "Beta", "Zeta"]
+    );
+    assert_eq!(
+        repository
+            .list_providers()
+            .unwrap()
+            .iter()
+            .map(|provider| provider.name.as_str())
+            .collect::<Vec<_>>(),
+        ["alpha", "Beta", "Zeta"]
+    );
+    let (personas, _) = repository.list_personas().unwrap();
+    assert!(personas[0].built_in);
+    assert_eq!(
+        personas
+            .iter()
+            .map(|persona| persona.name.as_str())
+            .collect::<Vec<_>>(),
+        ["None", "alpha Persona", "Beta Persona", "Zeta Persona"]
+    );
+}
+
+#[test]
+fn should_present_management_rows_and_snapshot_providers_alphabetically() {
+    let repository = test_repository();
+    let zeta = repository
+        .create_provider("Zeta", AdapterKind::OpenAI, "https://zeta.example/")
+        .unwrap();
+    let alpha = repository
+        .create_provider("alpha", AdapterKind::OpenAI, "https://alpha.example/")
+        .unwrap();
+    let beta = repository
+        .create_provider("Beta", AdapterKind::OpenAI, "https://beta.example/")
+        .unwrap();
+    for (provider, name) in [
+        (&zeta, "Zeta profile"),
+        (&alpha, "alpha profile"),
+        (&beta, "Beta profile"),
+    ] {
+        create_model_for_provider(&repository, provider, name, "model").unwrap();
+    }
+    for name in ["Zeta Persona", "alpha Persona", "Beta Persona"] {
+        repository.create_persona(name, "Instructions").unwrap();
+    }
+
+    let models_snapshot = repository
+        .management_snapshot(ManagementKind::Models)
+        .unwrap();
+    assert_eq!(
+        models_snapshot
+            .providers
+            .iter()
+            .map(|provider| provider.name.as_str())
+            .collect::<Vec<_>>(),
+        ["alpha", "Beta", "Zeta"]
+    );
+    let ManagementRows::Models(rows) = models_snapshot.rows else {
+        panic!("wrong snapshot kind")
+    };
+    assert_eq!(
+        rows.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(),
+        ["alpha profile", "Beta profile", "Zeta profile"]
+    );
+
+    let ManagementRows::Providers(rows) = repository
+        .management_snapshot(ManagementKind::Providers)
+        .unwrap()
+        .rows
+    else {
+        panic!("wrong snapshot kind")
+    };
+    assert_eq!(
+        rows.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(),
+        ["alpha", "Beta", "Zeta"]
+    );
+
+    let ManagementRows::Personas(rows) = repository
+        .management_snapshot(ManagementKind::Personas)
+        .unwrap()
+        .rows
+    else {
+        panic!("wrong snapshot kind")
+    };
+    assert_eq!(
+        rows.iter().map(|row| row.name.as_str()).collect::<Vec<_>>(),
+        ["alpha Persona", "Beta Persona", "Zeta Persona"]
+    );
+}
+
+#[test]
 fn should_trace_provider_listing_timings_without_provider_or_vault_data() {
     use std::{io::Write, sync::Arc};
 
@@ -261,7 +363,16 @@ fn should_trace_provider_listing_timings_without_provider_or_vault_data() {
         .with_writer(move || Writer(writer.clone()))
         .finish();
     tracing::subscriber::with_default(subscriber, || {
-        assert!(repository.list_providers().unwrap()[0].api_key_saved);
+        let providers = repository.list_providers().unwrap();
+        assert_eq!(
+            providers
+                .iter()
+                .map(|provider| provider.name.as_str())
+                .collect::<Vec<_>>(),
+            ["another provider", "private provider name"]
+        );
+        assert!(!providers[0].api_key_saved);
+        assert!(providers[1].api_key_saved);
         repository.vault = Box::new(FailingVault);
         assert_eq!(
             repository.list_providers().unwrap_err(),
@@ -1149,7 +1260,10 @@ fn should_create_multiple_new_rows_in_each_management_list() {
             .iter()
             .map(|r| r["name"].as_str().unwrap())
             .collect::<Vec<_>>();
-        assert_eq!(&names[names.len() - 2..], ["new 1", "new 2"]);
+        assert_eq!(names.len(), 3);
+        assert!(names.contains(&"new 1"), "{names:?}");
+        assert!(names.contains(&"new 2"), "{names:?}");
+        assert_eq!(&names[..2], ["new 1", "new 2"], "{names:?}");
     }
 }
 
@@ -1195,10 +1309,10 @@ fn should_persist_all_persona_drafts_together_including_name_swaps() {
         new_configuration_id().unwrap()
     ));
     let repository = ConfigurationRepository::load(path.clone()).unwrap();
-    repository
+    let first_id = repository
         .create_persona("First", "First instructions")
         .unwrap();
-    repository
+    let second_id = repository
         .create_persona("Second", "Second instructions")
         .unwrap();
     let mut draft = management_draft(&repository, ManagementKind::Personas);
@@ -1213,9 +1327,15 @@ fn should_persist_all_persona_drafts_together_including_name_swaps() {
         .unwrap();
     let reloaded = ConfigurationRepository::load(path.clone()).unwrap();
     let saved = reloaded.list_personas().unwrap().0;
-    assert_eq!(saved[1].name, "Second");
-    assert_eq!(saved[2].name, "First");
-    assert_eq!(saved[2].persona_text, "Changed second instructions");
+    assert_eq!(
+        saved.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
+        ["None", "First", "Second"]
+    );
+    let first = saved.iter().find(|p| p.id == first_id).unwrap();
+    let second = saved.iter().find(|p| p.id == second_id).unwrap();
+    assert_eq!(first.name, "Second");
+    assert_eq!(second.name, "First");
+    assert_eq!(second.persona_text, "Changed second instructions");
     fs::remove_file(path).unwrap();
 }
 

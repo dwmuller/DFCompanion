@@ -2513,7 +2513,7 @@ async fn provider_catalog_route_returns_setup_presets_without_configuration_ids(
         .unwrap();
     let deepseek_anthropic = presets
         .iter()
-        .find(|preset| preset["name"] == "DeepSeek: AnthropicAPI")
+        .find(|preset| preset["name"] == "DeepSeek: Anthropic API")
         .unwrap();
     assert_eq!(openai_chat["adapter_kind"], "OpenAI");
     assert_eq!(openai_responses["adapter_kind"], "OpenAIResp");

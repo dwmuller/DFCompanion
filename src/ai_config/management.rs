@@ -137,11 +137,17 @@ impl ConfigurationRepository {
         kind: ManagementKind,
     ) -> Result<ManagementSnapshot, String> {
         let current = self.read()?;
+        let mut personas: Vec<_> = current.personas.iter().collect();
+        personas.sort_by(|a, b| compare_names(&a.name, &b.name).then_with(|| a.id.cmp(&b.id)));
+        let mut providers: Vec<_> = current.providers.iter().collect();
+        providers.sort_by(|a, b| compare_names(&a.name, &b.name).then_with(|| a.id.cmp(&b.id)));
+        let mut configurations: Vec<_> = current.configurations.iter().collect();
+        configurations
+            .sort_by(|a, b| compare_names(&a.name, &b.name).then_with(|| a.id.cmp(&b.id)));
         let rows = match kind {
             ManagementKind::Personas => ManagementRows::Personas(
-                current
-                    .personas
-                    .iter()
+                personas
+                    .into_iter()
                     .map(|p| PersonaDraft {
                         id: p.id.clone(),
                         deleted: false,
@@ -151,8 +157,7 @@ impl ConfigurationRepository {
                     .collect(),
             ),
             ManagementKind::Providers => ManagementRows::Providers(
-                current
-                    .providers
+                providers
                     .iter()
                     .map(|a| ProviderDraft {
                         id: a.id.clone(),
@@ -181,9 +186,8 @@ impl ConfigurationRepository {
                     .collect(),
             ),
             ManagementKind::Models => ManagementRows::Models(
-                current
-                    .configurations
-                    .iter()
+                configurations
+                    .into_iter()
                     .map(|m| ModelDraft {
                         id: m.id.clone(),
                         deleted: false,
@@ -203,9 +207,8 @@ impl ConfigurationRepository {
         Ok(ManagementSnapshot {
             baseline: baseline(&current, kind)?,
             rows,
-            providers: current
-                .providers
-                .iter()
+            providers: providers
+                .into_iter()
                 .map(|a| ProviderSummary {
                     id: a.id.clone(),
                     name: a.name.clone(),

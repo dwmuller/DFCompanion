@@ -47,6 +47,14 @@ pub(crate) const fn default_max_output_tokens() -> u32 {
     DEFAULT_MAX_OUTPUT_TOKENS
 }
 
+/// Case-insensitive alphabetical order for user-facing lists, with a
+/// deterministic case-sensitive tiebreak.
+pub(crate) fn compare_names(a: &str, b: &str) -> std::cmp::Ordering {
+    a.to_lowercase()
+        .cmp(&b.to_lowercase())
+        .then_with(|| a.cmp(b))
+}
+
 /// In-memory token limits used to validate and build a model request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TokenBudget {
@@ -576,14 +584,16 @@ impl ConfigurationRepository {
 
     pub fn list(&self) -> Result<(Vec<AiConfiguration>, Option<String>), String> {
         let configurations = self.read()?;
-        let profiles = configurations
+        let mut profiles = configurations
             .configurations
             .iter()
             .map(|profile| configurations.resolved(profile))
             .collect::<Result<Vec<_>, _>>()?;
+        profiles.sort_by(|a, b| compare_names(&a.name, &b.name).then_with(|| a.id.cmp(&b.id)));
         Ok((profiles, configurations.active_id.clone()))
     }
 
+    /// Lists the built-in None Persona first, then custom Personas alphabetically.
     pub fn list_personas(&self) -> Result<(Vec<PersonaSummary>, Option<String>), String> {
         let current = self.read()?;
         let mut personas = vec![PersonaSummary {
@@ -592,12 +602,18 @@ impl ConfigurationRepository {
             persona_text: String::new(),
             built_in: true,
         }];
-        personas.extend(current.personas.iter().map(|persona| PersonaSummary {
-            id: persona.id.clone(),
-            name: persona.name.clone(),
-            persona_text: persona.persona_text.clone(),
-            built_in: false,
-        }));
+        let mut custom: Vec<_> = current
+            .personas
+            .iter()
+            .map(|persona| PersonaSummary {
+                id: persona.id.clone(),
+                name: persona.name.clone(),
+                persona_text: persona.persona_text.clone(),
+                built_in: false,
+            })
+            .collect();
+        custom.sort_by(|a, b| compare_names(&a.name, &b.name).then_with(|| a.id.cmp(&b.id)));
+        personas.extend(custom);
         Ok((
             personas,
             Some(
@@ -773,9 +789,10 @@ impl ConfigurationRepository {
         );
         let result = (|| {
             let current = current?;
-            current
-                .providers
-                .iter()
+            let mut providers: Vec<_> = current.providers.iter().collect();
+            providers.sort_by(|a, b| compare_names(&a.name, &b.name).then_with(|| a.id.cmp(&b.id)));
+            providers
+                .into_iter()
                 .enumerate()
                 .map(|(index, provider)| {
                     let lookup_started = Instant::now();
@@ -1206,12 +1223,7 @@ impl ConfigurationRepository {
         let current = self.read()?;
         let mut saved = self.vault.list()?;
         let mut providers: Vec<_> = current.providers.iter().collect();
-        providers.sort_by(|a, b| {
-            a.name
-                .to_lowercase()
-                .cmp(&b.name.to_lowercase())
-                .then_with(|| a.id.cmp(&b.id))
-        });
+        providers.sort_by(|a, b| compare_names(&a.name, &b.name).then_with(|| a.id.cmp(&b.id)));
         let mut entries: Vec<CredentialSummary> = providers
             .into_iter()
             .map(|provider| {

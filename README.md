@@ -130,7 +130,10 @@ changes since the last Apply. **Discard new ...** removes a never-saved row
 immediately. Deletion of saved rows is staged with struck-through text and an
 **Undo** button. Undo restores the last saved row, not abandoned edits.
 Duplicate-name errors identify the first repeated name; names must be unique
-within each list.
+within each list. Rows in the provider, model and Persona dialogs are presented
+in case-insensitive alphabetical order by name. The same ordering applies to the
+provider, preset, model and Persona drop-down lists and model-profile selectors;
+the built-in **None** Persona remains first.
 Changes to a connection affect all its profiles. Deleting a profile retains the
 provider and key; deleting an unused provider retains its key as an unassigned
 credential. **API keys** lists every provider alphabetically, with or without a

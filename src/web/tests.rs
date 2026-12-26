@@ -1647,6 +1647,163 @@ async fn should_open_global_settings_dialog_with_current_global_selections() {
 }
 
 #[tokio::test]
+async fn should_present_management_lists_and_dropdown_lists_alphabetically() {
+    let app = crate::app::tests::new_for_test();
+    let zeta = app
+        .ai
+        .configurations
+        .create_provider(
+            "Zeta",
+            genai::adapter::AdapterKind::OpenAI,
+            "https://zeta.example/",
+        )
+        .unwrap();
+    let alpha = app
+        .ai
+        .configurations
+        .create_provider(
+            "alpha",
+            genai::adapter::AdapterKind::OpenAI,
+            "https://alpha.example/",
+        )
+        .unwrap();
+    let beta = app
+        .ai
+        .configurations
+        .create_provider(
+            "Beta",
+            genai::adapter::AdapterKind::OpenAI,
+            "https://beta.example/",
+        )
+        .unwrap();
+    let zeta_profile = crate::ai_config::tests::create_model_for_provider(
+        &app.ai.configurations,
+        &zeta,
+        "Zeta profile",
+        "model",
+    )
+    .unwrap();
+    let alpha_profile = crate::ai_config::tests::create_model_for_provider(
+        &app.ai.configurations,
+        &alpha,
+        "alpha profile",
+        "model",
+    )
+    .unwrap();
+    let beta_profile = crate::ai_config::tests::create_model_for_provider(
+        &app.ai.configurations,
+        &beta,
+        "Beta profile",
+        "model",
+    )
+    .unwrap();
+    let zeta_persona = app
+        .ai
+        .configurations
+        .create_persona("Zeta Persona", "Instructions")
+        .unwrap();
+    let alpha_persona = app
+        .ai
+        .configurations
+        .create_persona("alpha Persona", "Instructions")
+        .unwrap();
+    let beta_persona = app
+        .ai
+        .configurations
+        .create_persona("Beta Persona", "Instructions")
+        .unwrap();
+
+    async fn fetch(app: &Arc<CompanionApp>, uri: &str, htmx: bool) -> String {
+        let mut request = Request::builder().uri(uri).header(header::HOST, HTTP_HOST);
+        if htmx {
+            request = request.header("HX-Request", "true");
+        }
+        let response = router(app.clone())
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{uri}");
+        String::from_utf8(
+            to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap()
+                .to_vec(),
+        )
+        .unwrap()
+    }
+
+    fn row_names(html: &str) -> Vec<String> {
+        let document = scraper::Html::parse_fragment(html);
+        let selector =
+            scraper::Selector::parse(".management-rows > article.management-row").unwrap();
+        let label = scraper::Selector::parse("[data-row-label]").unwrap();
+        document
+            .select(&selector)
+            .filter(|row| !row.value().attr("data-id").unwrap_or("").is_empty())
+            .map(|row| row.select(&label).next().unwrap().text().collect())
+            .collect()
+    }
+
+    fn option_values(html: &str, selector: &str) -> Vec<String> {
+        let document = scraper::Html::parse_fragment(html);
+        document
+            .select(&scraper::Selector::parse(selector).unwrap())
+            .map(|option| option.value().attr("value").unwrap_or("").to_owned())
+            .collect()
+    }
+
+    let providers_html = fetch(&app, "/ai-providers", true).await;
+    assert_eq!(row_names(&providers_html), ["alpha", "Beta", "Zeta"]);
+    let preset_values = option_values(&providers_html, "#draft-provider-preset option");
+    assert_eq!(preset_values.first().map(String::as_str), Some("custom"));
+    let preset_names = crate::ai_providers::built_in_provider_presets()
+        .unwrap()
+        .into_iter()
+        .map(|preset| preset.name)
+        .collect::<Vec<_>>();
+    assert_eq!(preset_values[1..], preset_names[..]);
+
+    let models_html = fetch(&app, "/ai-configurations", true).await;
+    assert_eq!(
+        row_names(&models_html),
+        ["alpha profile", "Beta profile", "Zeta profile"]
+    );
+    let provider_options = option_values(&models_html, "#new-model-provider option");
+    assert_eq!(
+        provider_options,
+        ["", alpha.as_str(), beta.as_str(), zeta.as_str()]
+    );
+
+    let personas_html = fetch(&app, "/ai-personas", true).await;
+    assert_eq!(
+        row_names(&personas_html),
+        ["alpha Persona", "Beta Persona", "Zeta Persona"]
+    );
+
+    let global_html = fetch(&app, "/fragments/global-settings", false).await;
+    let global_personas = option_values(&global_html, "#global-persona option");
+    assert_eq!(
+        global_personas,
+        [
+            "builtin-default",
+            alpha_persona.as_str(),
+            beta_persona.as_str(),
+            zeta_persona.as_str()
+        ]
+    );
+    let global_models = option_values(&global_html, "#global-model option");
+    assert_eq!(
+        global_models,
+        [
+            "",
+            alpha_profile.id.as_str(),
+            beta_profile.id.as_str(),
+            zeta_profile.id.as_str()
+        ]
+    );
+}
+
+#[tokio::test]
 async fn should_show_fortress_persona_choices_without_changing_the_global_default() {
     let app = crate::app::tests::new_for_test();
     app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
