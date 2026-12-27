@@ -2,16 +2,6 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "Build and Install DFCompanion (Debug)",
-      "dependsOn": ["Build DFCompanion", "Install DFCompanion Lua"],
-      "dependsOrder": "sequence",
-      "problemMatcher": [],
-      "group": {
-        "kind": "build",
-        "isDefault": true
-      }
-    },
-    {
       "label": "Build DFCompanion",
       "type": "process",
       "command": "cargo",
@@ -22,35 +12,42 @@
       "problemMatcher": []
     },
     {
-      "label": "Build and Install DFCompanion (Playtest)",
-      "dependsOn": ["Build DFCompanion (Playtest)", "Install DFCompanion Lua"],
-      "dependsOrder": "sequence",
-      "problemMatcher": []
-    },
-    {
-      "label": "Build DFCompanion (Playtest)",
+      "label": "Build DFCompanion (Debug)",
       "type": "process",
       "command": "cargo",
-      "args": ["build", "--target-dir", "target\\playtest"],
+      "args": ["build", "--profile", "dev"],
       "options": {
         "cwd": "${workspaceFolder}"
       },
       "problemMatcher": []
     },
     {
-      "label": "Install DFCompanion Lua",
-      "type": "process",
+      "label": "Build and Install DFCompanion (Debug)",
+      "dependsOn": ["Build DFCompanion (Debug)"],
+      "type": "shell",
       "command": "pwsh",
-      "args": ["-NoProfile", "-File", "${workspaceFolder}/tools/Install-DFCompanion.ps1"],
-      "options": {
-        "cwd": "${workspaceFolder}"
-      },
-      "problemMatcher": []
+      "args": ["${workspaceFolder}/tools/Install-DFCompanion.ps1", "-CargoProfile", "dev"],
+      "group": {
+        "kind": "build",
+        "isDefault": false
+      }
     },
     {
-      "label": "Run DFCompanion Server (Playtest)",
+      "label": "Build and Stage DFCompanion (Debug)",
+      "dependsOn": ["Build DFCompanion (Debug)"],
+      "type": "shell",
+      "command": "pwsh",
+      "args": ["${workspaceFolder}/tools/Install-DFCompanion.ps1", "-Stage", "-CargoProfile", "dev"],
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
+    },
+    {
+      "label": "Run DFCompanion (staged, Debug)",
       "type": "process",
-      "command": "cargo",
+      "dependsOn": ["Build and Stage DFCompanion (Debug)"],
+      "command": "${workspaceFolder}/lua/scripts_modinstalled/internal/x64/dfcompanion.exe",
       "args": ["run", "--target-dir", "target\\playtest"],
       "options": {
         "cwd": "${workspaceFolder}"
@@ -68,22 +65,5 @@
         }
       }
     },
-    {
-      "label": "Run DFCompanion Server",
-      "type": "shell",
-      "command": "cargo run",
-      "isBackground": true,
-      "problemMatcher": {
-        "owner": "rust",
-        "pattern": {
-          "regexp": "^$"
-        },
-        "background": {
-          "activeOnStart": true,
-          "beginsPattern": "Compiling|Running",
-          "endsPattern": "listening on http://127\\.0\\.0\\.1:3000"
-        }
-      }
-    }
   ]
 }

@@ -5,14 +5,15 @@ Installs the DFCompanion mod tree and/or binaries.
 .DESCRIPTION
 Without -Stage: copies the project's lua directory (info.txt, README.md, and
 scripts_modinstalled) to a new target directory, and copies the built
-dfcompanion.exe and WebView2Loader.dll to <target>/scripts_modinstalled/internal/bin/x64. Fails if the
-target directory already exists; uninstall it first with
-Uninstall-DFCompanion.ps1.
+dfcompanion.exe and WebView2Loader.dll to
+<target>/scripts_modinstalled/internal/bin/x64. Fails if the target directory
+already exists; uninstall it first with Uninstall-DFCompanion.ps1.
 
-With -Stage: copies only the built binaries to <target>/scripts_modinstalled/internal/bin/x64. The target
-must already exist and contain scripts_modinstalled/dfcompanion.lua. Existing
-binaries are overwritten. Defaults the target to the project's lua/ directory
-so you can stage binaries alongside the development Lua files.
+With -Stage: copies only the built binaries to
+<target>/scripts_modinstalled/internal/bin/x64. The target must already exist
+and contain scripts_modinstalled/dfcompanion.lua. Existing binaries are
+overwritten. Defaults the target to the project's lua/ directory so you can
+stage binaries alongside the development Lua files.
 
 .PARAMETER TargetDir
 Directory for the installed mod. Without -Stage, defaults to
@@ -20,9 +21,9 @@ Directory for the installed mod. Without -Stage, defaults to
 <project-root>/lua and must exist.
 
 .PARAMETER CargoProfile
-Cargo profile to source binaries from. Built-in values: dev (default),
-release. Custom profile names defined in Cargo.toml are also accepted. The
-profile controls which target subdirectory the binaries are taken from.
+Cargo profile to source binaries from. Built-in values: dev (default), release.
+Custom profile names defined in Cargo.toml are also accepted. The profile
+controls which target subdirectory the binaries are taken from.
 
 .PARAMETER Build
 Run 'cargo build --profile <Profile>' before copying. Exits on build failure.
@@ -44,7 +45,7 @@ scripts_modinstalled/dfcompanion.lua. Binaries are overwritten.
 .\tools\Install-DFCompanion.ps1 -Stage -Build
 #>
 param(
-    [Parameter(Position = 0)][Alias("Profile")][string]$TargetDir,
+    [Parameter(Position = 0)][string]$TargetDir,
     [string]$CargoProfile = 'dev',
     [switch]$Build,
     [switch]$Stage

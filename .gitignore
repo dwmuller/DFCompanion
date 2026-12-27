@@ -7,3 +7,4 @@
 /.dfcompanion.local.json
 /.luarc.json
 *.log
+/lua/scripts_modinstalled/internal/bin

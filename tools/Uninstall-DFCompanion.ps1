@@ -27,6 +27,9 @@ if (-not (Test-Path -LiteralPath $TargetDir -PathType Container)) {
     throw "Target directory not found at '$TargetDir'."
 }
 $target = (Resolve-Path -LiteralPath $TargetDir).ProviderPath
+if ((Split-Path $target -Leaf) -ne 'dfcompanion') {
+    throw "Target directory '$target' does not appear to be a DFCompanion mod directory."
+}
 $infoFile = Join-Path $target 'info.txt'
 if (-not (Test-Path -LiteralPath $infoFile -PathType Leaf)) {
     throw "Refusing to remove '$target': info.txt not found, so it does not appear to be an installed DFCompanion mod directory."
