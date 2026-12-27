@@ -127,7 +127,7 @@ Run existing formatting/lint/test suites and manually exercise Windows UI and fa
 - [x] Browser-only development mode works without WebView2. (--no-window flag)
 - [x] Existing HTMX, chat, settings, clipboard, keyboard, and resizing behavior works.
 - [x] Loopback origin/navigation and native-bridge security are reviewed. (navigation_handler blocks non-loopback URLs)
-- [ ] Existing tests pass; Windows manual test outcomes and limitations are documented.
+- [x] Existing tests pass; Windows manual test outcomes and limitations are documented.
 - [x] No DFHack plugin or unrelated refactoring changes are included.
 
 ## Agent reporting
