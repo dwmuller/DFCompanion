@@ -308,6 +308,8 @@ pub struct CompanionApp {
     knowledge_changed: watch::Sender<()>,
     /// How far the game has loaded, kept current by the lifecycle poller.
     lifecycle: watch::Sender<LifecycleStatus>,
+    /// Set to `true` to begin graceful shutdown. Background loops observe this.
+    shutdown: watch::Sender<bool>,
 }
 
 impl CompanionApp {
@@ -393,6 +395,7 @@ impl CompanionApp {
             knowledge_problem: Mutex::new(None),
             knowledge_changed: watch::channel(()).0,
             lifecycle,
+            shutdown: watch::channel(false).0,
         });
         app.evaluate_disabled_budget_warning();
         app
@@ -410,6 +413,16 @@ impl CompanionApp {
         self.inspection.enable_tool_capture();
     }
 
+    /// Signal graceful shutdown. Background loops will observe this and exit.
+    pub fn initiate_shutdown(&self) {
+        let _ = self.shutdown.send(true);
+    }
+
+    /// Returns a receiver that becomes `true` when shutdown has been initiated.
+    pub fn shutdown_requested(&self) -> watch::Receiver<bool> {
+        self.shutdown.subscribe()
+    }
+
     pub async fn run_knowledge_watcher(self: Arc<Self>) {
         if !self.ai.knowledge.live_loading_enabled() {
             return;
@@ -423,6 +436,7 @@ impl CompanionApp {
             }
         };
         let mut previous = std::collections::BTreeSet::new();
+        let mut shutdown = self.shutdown.subscribe();
         loop {
             let knowledge = self.ai.knowledge.clone();
             let result = tokio::task::spawn_blocking(move || {
@@ -449,7 +463,10 @@ impl CompanionApp {
                     .notify(DisplayMessage::new(DisplayMessageKind::Warning, error));
             }
             previous = errors;
-            tokio::time::sleep(Duration::from_secs(2)).await;
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+                _ = shutdown.wait_for(|v| *v) => break,
+            }
         }
     }
 
@@ -1118,10 +1135,11 @@ impl CompanionApp {
         }
     }
 
-    /// Polls DFHack for lifecycle, announcement, and check-in state until aborted.
+    /// Polls DFHack for lifecycle, announcement, and check-in state until shutdown.
     pub async fn run_lifecycle_poller(self: Arc<CompanionApp>) {
         let mut last_snapshot = None;
         let mut unreachable = false;
+        let mut shutdown = self.shutdown.subscribe();
         loop {
             match self.game_state.run(|game| game.query_lifecycle()).await {
                 Ok(snapshot) => {
@@ -1149,7 +1167,10 @@ impl CompanionApp {
                     }
                 }
             }
-            tokio::time::sleep(LIFECYCLE_POLL_INTERVAL).await;
+            tokio::select! {
+                _ = tokio::time::sleep(LIFECYCLE_POLL_INTERVAL) => {}
+                _ = shutdown.wait_for(|v| *v) => break,
+            }
         }
     }
 

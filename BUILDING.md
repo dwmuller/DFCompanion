@@ -105,6 +105,47 @@ a Rust release containing that change is available, check its release notes
 before updating. Native dependencies such as `zstd-sys` will still need a C
 toolchain and its DLLs available.
 
+### Other potential target architectures
+
+**NOTE:** DFCompanion has been tested with x64 builds *only*.
+
+`build.rs` is written to accommodate x86 and arm64 targets, but this is
+untested. You need additional toolchains for these other targets.
+
+#### x86
+
+```ps
+rustup target add i686-pc-windows-gnu
+```
+
+Potential complication: The build may need an appropriate 32-bit MinGW linker
+and libraries. Installing the Rust target alone doesn't guarantee that all
+native dependencies can be linked.
+
+If it fails, the linker error should tell you what needs configuring.
+
+#### amd64
+
+```ps
+rustup target add aarch64-pc-windows-gnullvm
+```
+
+The gnullvm target uses LLVM-based tools rather than GCC/Binutils.
+
+Rust officially documents support for this target, including cross-compilation
+from another architecture.
+
+However, it requires an appropriate LLVM-based C toolchain for projects with
+native dependencies.
+
+The recommended choices include:
+
+- llvm-mingw
+- MSYS2's LLVM/Clang environment
+
+Check that native dependencies of dfcompanion like Wry and the WebView2 bindings
+support the ARM64 target.
+
 ### Agent sandbox configuration
 
 For sandboxed GNU builds, the agent needs read and execute access to the
@@ -227,6 +268,31 @@ cargo build --release
 The first Cargo build downloads dependencies, so network access is required.
 Cargo places outputs under `target`. `Cargo.lock` is committed for reproducible
 application dependency resolution.
+
+## Native window
+
+DFCompanion opens its UI in a native window backed by Microsoft Edge WebView2.
+Pass `--no-window` to run headlessly and open the printed URL in a browser
+instead (useful for development and testing).
+
+### WebView2 runtime requirement
+
+Install the free
+[Microsoft Edge WebView2 Evergreen Runtime](https://developer.microsoft.com/en-us/microsoft-edge/webview2/)
+before running DFCompanion. If the runtime is missing or broken, DFCompanion
+shows a native error dialog with a link to the download page and exits.
+
+Do **not** confuse an installed Microsoft Edge browser with the WebView2
+Runtime; they are separate components.
+
+### Bundled WebView2Loader.dll
+
+The build script copies `WebView2Loader.dll` from `bin/x64/` into the build
+output directory alongside `dfcompanion.exe`. This is the loader shim from the
+WebView2 SDK — it is not the runtime itself and does not constitute bundling the
+runtime. Its presence lets the process start and reach `main()` on both MSVC and
+GNU toolchains, so that a missing runtime produces an actionable error dialog
+rather than a silent OS-loader failure.
 
 ## Tests
 

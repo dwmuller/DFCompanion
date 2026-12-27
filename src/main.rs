@@ -1,10 +1,10 @@
 use std::{
     ffi::OsString,
     fs::{self, File, OpenOptions},
-    net::{Ipv4Addr, SocketAddr},
     num::NonZeroU16,
     path::{Path, PathBuf},
     sync::Mutex,
+    time::Duration,
 };
 
 use anyhow::{anyhow, Context};
@@ -15,7 +15,6 @@ use dfcompanion::{
     user_events::UserEventLayer,
     web,
 };
-use tokio::net::TcpListener;
 use tracing_subscriber::{
     self, fmt::format::FmtSpan, fmt::MakeWriter, layer::SubscriberExt, registry::LookupSpan,
     util::SubscriberInitExt, EnvFilter, Layer,
@@ -33,13 +32,17 @@ struct Options {
     start_paused: bool,
     read_only: bool,
     port: Option<NonZeroU16>,
+    /// Skip native window creation; use a browser instead. Required on systems
+    /// without WebView2 and for the VS Code debugging workflow.
+    no_window: bool,
     help: bool,
 }
 
 const HELP: &str = "\
 Usage: dfcompanion [OPTIONS]
 
-  --port <PORT>             HTTP port on 127.0.0.1 (default: 3000)
+  --port <PORT>             HTTP port on 127.0.0.1 (default: OS-assigned)
+  --no-window               Run without a native window; open a browser manually
   --read-only               Do not save fortress or configuration changes; disable telemetry
   --start-paused            Start with AI processing paused
   --research <DIRECTORY>    Load and watch articles (read-only requires existing articles directory)
@@ -104,6 +107,8 @@ fn parse_options(args: impl IntoIterator<Item = OsString>) -> anyhow::Result<Opt
                 .filter(|value| !value.is_empty() && !value.to_string_lossy().starts_with("--"))
                 .ok_or_else(|| anyhow!("--research requires a base directory path"))?;
             options.research = Some(path.into());
+        } else if arg == "--no-window" {
+            options.no_window = true;
         } else {
             return Err(anyhow!("Invalid argument: {}", arg.to_string_lossy()));
         }
@@ -182,28 +187,27 @@ where
     enabled.then(|| UserEventLayer::new(notifier).with_filter(filter))
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
     let options = parse_options(std::env::args_os().skip(1))?;
     if options.help {
         print!("{HELP}");
         return Ok(());
     }
+
     let _writer_lock = if options.read_only {
         None
     } else {
         Some(acquire_writer_lock()?)
     };
+
     if options.capture_ai_failures {
         dfcompanion::diagnostics::enable_ai_failure_captures();
     }
-    let http_address = SocketAddr::from((
-        Ipv4Addr::LOCALHOST,
-        options.port.map_or(3000, NonZeroU16::get),
-    ));
-    let http_listener = TcpListener::bind(http_address)
-        .await
-        .with_context(|| format!("Could not bind the localhost HTTP listener at {http_address}"))?;
+
+    // Extract fields used after the partial move of `options.research`.
+    let port = options.port;
+    let http_tracing = options.http_tracing;
+    let no_window = options.no_window;
 
     let app =
         CompanionApp::load(options.research, options.read_only).map_err(std::io::Error::other)?;
@@ -213,6 +217,8 @@ async fn main() -> anyhow::Result<()> {
     if options.start_paused {
         app.set_paused(true);
     }
+
+    // Set up tracing before starting the runtime.
     let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
     let trace_file = options
         .trace_file
@@ -255,43 +261,133 @@ async fn main() -> anyhow::Result<()> {
         .with(fmt_layer)
         .with(user_event_layer)
         .init();
-    tracing::info!(http_address = %http_address, "Starting DFCompanion");
+
+    // Build the Tokio runtime with worker threads. The main thread stays free
+    // for the winit event loop, which requires it on Windows.
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .context("Could not build the Tokio runtime")?;
+
+    // Phase 1: start the HTTP server and spawn background workers. block_on
+    // only drives the async bind + serve setup; the workers keep running on
+    // the runtime's threads after block_on returns.
+    let startup = rt.block_on(start_backend(app.clone(), port, http_tracing));
+    let outcome = match startup {
+        Err(e) => Err(e),
+        Ok((http_handle, url)) => {
+            // Phase 2: run the UI. On Windows this hands the main thread to
+            // the winit event loop until the window closes; headless mode
+            // blocks on Ctrl-C instead.
+            let window_result = run_ui(app.clone(), url, no_window);
+
+            // Phase 3: shut down the backend regardless of how the UI ended.
+            app.initiate_shutdown();
+            let _ = rt.block_on(http_handle.shutdown());
+            window_result
+        }
+    };
+
+    if outcome.is_ok() {
+        tracing::info!(
+            target: telemetry::TARGET,
+            telemetry = r#"{"event":"process_stopping","in_flight_may_be_interrupted":true}"#
+        );
+    }
+
+    // Bounded shutdown: give in-flight blocking tasks (e.g. budget saves)
+    // up to 10 seconds to complete before the runtime is dropped.
+    rt.shutdown_timeout(Duration::from_secs(10));
+
+    // `_telemetry_guard` drops here, flushing the telemetry writer thread.
+    outcome
+}
+
+/// Binds the HTTP listener, starts the server task, and spawns background
+/// workers. Returns the server handle and the listening URL. Runs entirely
+/// on the Tokio runtime — do not call this on the main thread after phase 2.
+async fn start_backend(
+    app: std::sync::Arc<CompanionApp>,
+    port: Option<NonZeroU16>,
+    http_tracing: bool,
+) -> anyhow::Result<(web::HttpServerHandle, String)> {
+    let (http_addr, http_handle) = web::start_http_server(app.clone(), port, http_tracing).await?;
+
+    tracing::info!(http_address = %http_addr, "Starting DFCompanion");
     tracing::info!(target: telemetry::TARGET, telemetry = r#"{"event":"process_started"}"#);
 
-    let worker = tokio::spawn(app.clone().run_companion_worker());
-    let lifecycle_poller = tokio::spawn(app.clone().run_lifecycle_poller());
-    let knowledge_watcher = tokio::spawn(app.clone().run_knowledge_watcher());
-    let http_service = if options.http_tracing {
-        web::with_request_tracing(web::router(app.clone(), http_address.port()))
-    } else {
-        web::router(app.clone(), http_address.port())
-    };
-    let http_server = axum::serve(http_listener, http_service);
+    tokio::spawn(app.clone().run_companion_worker());
+    tokio::spawn(app.clone().run_lifecycle_poller());
+    tokio::spawn(app.clone().run_knowledge_watcher());
 
-    println!("DFCompanion web UI listening on http://{http_address}");
+    Ok((http_handle, format!("http://{http_addr}")))
+}
 
-    let outcome = tokio::select! {
-        result = http_server => match result {
-            Ok(()) => {
-                tracing::error!("HTTP server stopped unexpectedly");
+/// Runs the UI on the calling (main) thread until shutdown is requested.
+/// On Windows this opens the native window; otherwise blocks on Ctrl-C.
+fn run_ui(app: std::sync::Arc<CompanionApp>, url: String, no_window: bool) -> anyhow::Result<()> {
+    #[cfg(windows)]
+    if !no_window {
+        println!("DFCompanion opening at {url}");
+        return run_window_on_main(app, url);
+    }
+    let _ = no_window;
+    println!("DFCompanion web UI listening on {url}");
+    // Headless: park the main thread until Ctrl-C or a shutdown signal.
+    let mut shutdown = app.shutdown_requested();
+    tokio::runtime::Handle::current().block_on(async {
+        tokio::select! {
+            result = tokio::signal::ctrl_c() => {
+                result.context("Could not listen for Ctrl-C")?;
+                tracing::info!("Shutdown requested via Ctrl-C");
                 Ok(())
-            }
-            Err(error) => {
-                tracing::error!(error = %error, "HTTP server stopped with an error");
-                Err(error).map_err(|error| anyhow!("HTTP server stopped: {error:?}"))
-            }
-        },
-        result = tokio::signal::ctrl_c() => {
-            result?;
-            tracing::info!("Shutdown requested");
-            Ok(())
-        },
+            },
+            _ = shutdown.wait_for(|v| *v) => {
+                tracing::info!("Shutdown requested");
+                Ok(())
+            },
+        }
+    })
+}
+
+/// Runs the native window event loop on the calling (main) thread and returns
+/// when the window is closed. Reports WebView2 failures via a native dialog.
+#[cfg(windows)]
+fn run_window_on_main(app: std::sync::Arc<CompanionApp>, url: String) -> anyhow::Result<()> {
+    use dfcompanion_window::{run_window, show_native_error, WindowConfig, WindowError};
+
+    let shutdown_rx = app.shutdown_requested();
+    let config = WindowConfig {
+        url,
+        title: "DFCompanion".to_owned(),
     };
-    worker.abort();
-    lifecycle_poller.abort();
-    knowledge_watcher.abort();
-    tracing::info!(target: telemetry::TARGET, telemetry = r#"{"event":"process_stopping","in_flight_may_be_interrupted":true}"#);
-    outcome
+    let mut proxy_out = None;
+    let result = run_window(config, shutdown_rx, &mut proxy_out);
+
+    match result {
+        Ok(()) => {
+            tracing::info!("Window closed normally");
+            Ok(())
+        }
+        Err(WindowError::WebViewInit { message }) => {
+            tracing::error!("WebView2 initialization failed: {message}");
+            show_native_error(
+                "DFCompanion – WebView2 Error",
+                &format!(
+                    "DFCompanion could not initialize the WebView2 component.\n\n\
+                     Error detail: {message}\n\n\
+                     Microsoft Edge WebView2 Runtime may need to be installed, updated, or repaired.\n\n\
+                     Download the free Evergreen Runtime from:\n\
+                     https://developer.microsoft.com/en-us/microsoft-edge/webview2/"
+                ),
+            );
+            Err(anyhow!("WebView2 initialization failed: {message}"))
+        }
+        Err(WindowError::EventLoop { message }) => {
+            tracing::error!("Event loop error: {message}");
+            Err(anyhow!("Window event loop error: {message}"))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -349,6 +445,7 @@ mod tests {
                 start_paused: false,
                 read_only: false,
                 port: None,
+                no_window: false,
                 help: false,
             }
         );
@@ -425,6 +522,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(options.research, Some(PathBuf::from("research files")));
+    }
+
+    #[test]
+    fn should_parse_no_window_flag() {
+        let options = parse_options(["--no-window"].into_iter().map(OsString::from)).unwrap();
+        assert!(options.no_window);
     }
 
     #[test]

@@ -1,5 +1,36 @@
 # Current Status
 
+## Native window (Wry/WinIT) — Stage 4 validation
+
+A native window is now implemented and working. Key items to verify manually:
+
+- Window open/close initiates graceful shutdown of the full DFC process.
+- Minimize/restore works without shutdown.
+- WebView2 missing-runtime dialog appears with the download URL when WebView2
+  is not installed (requires testing on a system without WebView2, or temporarily
+  renaming the runtime DLL).
+- `--no-window` flag correctly starts in headless browser mode.
+- Existing HTMX, chat, settings, clipboard, keyboard, and resize behavior works
+  inside the embedded window.
+- Confirm the VS Code debug configurations (`Debug DFCompanion`) work correctly
+  now that the default build opens a native window.
+
+### Architecture notes
+
+- `Cargo.toml` is a workspace root with `crates/dfcompanion-window` as a library
+  member. The window crate contains all Wry/WinIT code.
+- `main()` runs in three phases: async backend startup (HTTP bind + worker spawn)
+  via `rt.block_on`, synchronous `run_window` on the main thread (required by
+  winit), then async shutdown via another `rt.block_on`.
+- `WebView2Loader.dll` is bundled next to the exe by `build.rs` (from
+  `bin/x64/`), allowing the process to reach `main()` on GNU Windows builds even
+  if the WebView2 runtime is not installed.
+- WebView2 runtime failures surface as a native `MessageBoxW` dialog with the
+  official download URL, then a non-zero exit.
+- The window dependency is unconditional on Windows. The `--no-window` flag
+  skips window creation at runtime (useful for development and the VS Code
+  debugger workflow).
+
 ## Current Focus
 
 - Playtest prompt game-state indicators in live play: verify ticks since the

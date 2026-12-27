@@ -1,3 +1,7 @@
+[workspace]
+members = [".", "crates/dfcompanion-window"]
+resolver = "2"
+
 [package]
 name = "dfcompanion"
 version = "0.1.0"
@@ -40,6 +44,7 @@ serde_yaml_ng = "0.10.0"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Security_Credentials"] }
+dfcompanion-window = { path = "crates/dfcompanion-window" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3", features = ["async-secret-service", "tokio", "crypto-rust"] }
@@ -50,3 +55,6 @@ secret-service = { version = "4", features = ["rt-tokio-crypto-rust"] }
 prost_014 = { package = "prost", version = "0.14" }
 tower = { version = "0.5", features = ["util"] }
 tokio = { version = "1", features = ["test-util"] }
+
+[build-dependencies]
+winres = "0.1.12"

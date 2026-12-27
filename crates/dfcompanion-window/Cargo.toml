@@ -1,0 +1,20 @@
+[package]
+name = "dfcompanion-window"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+tracing = "0.1"
+tokio = { version = "1", features = ["sync"] }
+
+[target.'cfg(windows)'.dependencies]
+wry = { version = "0.58", default-features = false, features = ["os-webview"] }
+winit = "0.30"
+windows-sys = { version = "0.60", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+png = "0.18.1"

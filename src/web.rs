@@ -2,7 +2,12 @@ mod inspection;
 mod management;
 mod templates;
 
-use std::{convert::Infallible, sync::Arc};
+use std::{
+    convert::Infallible,
+    net::{Ipv4Addr, SocketAddr},
+    num::NonZeroU16,
+    sync::Arc,
+};
 
 use axum::{
     body::Body,
@@ -18,7 +23,11 @@ use axum::{
 };
 use futures_util::{stream::BoxStream, StreamExt as _};
 use serde::Deserialize;
-use tokio::sync::broadcast::error::RecvError;
+use tokio::{
+    net::TcpListener,
+    sync::{broadcast::error::RecvError, watch},
+    task::JoinHandle,
+};
 
 use crate::{
     ai_config::{supported_interaction_method_from_name, ConfigurationRepository},
@@ -118,6 +127,66 @@ struct SelectConfigurationForm {
 }
 
 /// Emits INFO tracing for HTTP requests and responses when enabled by `--trace-http`.
+/// Handle for the running HTTP server task. Dropping this does not stop the server;
+/// call [`HttpServerHandle::shutdown`] first.
+pub struct HttpServerHandle {
+    task: JoinHandle<Result<(), std::io::Error>>,
+    shutdown_tx: watch::Sender<bool>,
+}
+
+impl HttpServerHandle {
+    /// Signal the server to stop accepting new connections and await its task.
+    /// Returns the server task's result.
+    pub async fn shutdown(self) -> Result<(), std::io::Error> {
+        let _ = self.shutdown_tx.send(true);
+        self.task.await.unwrap_or_else(|join_err| {
+            Err(std::io::Error::other(format!(
+                "HTTP server task panicked: {join_err}"
+            )))
+        })
+    }
+}
+
+/// Bind the loopback listener, start the HTTP server task, and return the
+/// bound address and a handle for lifecycle management.
+///
+/// Uses `port_override` when given, otherwise lets the OS assign a port.
+/// The listener is bound and ready to accept connections before this returns.
+pub async fn start_http_server(
+    app: Arc<CompanionApp>,
+    port_override: Option<NonZeroU16>,
+    enable_request_tracing: bool,
+) -> anyhow::Result<(SocketAddr, HttpServerHandle)> {
+    let address = SocketAddr::from((
+        Ipv4Addr::LOCALHOST,
+        port_override.map_or(0, NonZeroU16::get),
+    ));
+    let listener = TcpListener::bind(address).await.map_err(|e| {
+        anyhow::anyhow!("Could not bind the localhost HTTP listener at {address}: {e}")
+    })?;
+    let bound_addr = listener
+        .local_addr()
+        .map_err(|e| anyhow::anyhow!("Could not read listener address: {e}"))?;
+
+    let service = if enable_request_tracing {
+        with_request_tracing(router(app, bound_addr.port()))
+    } else {
+        router(app, bound_addr.port())
+    };
+
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let task = tokio::spawn(async move {
+        axum::serve(listener, service)
+            .with_graceful_shutdown(async move {
+                let mut rx = shutdown_rx;
+                let _ = rx.wait_for(|v| *v).await;
+            })
+            .await
+    });
+
+    Ok((bound_addr, HttpServerHandle { task, shutdown_tx }))
+}
+
 pub fn with_request_tracing(router: Router) -> Router {
     use tower_http::trace::{DefaultMakeSpan, DefaultOnRequest, DefaultOnResponse, TraceLayer};
     use tracing::Level;

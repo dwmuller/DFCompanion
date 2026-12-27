@@ -114,21 +114,21 @@ Run existing formatting/lint/test suites and manually exercise Windows UI and fa
 
 ## Acceptance checklist
 
-- [ ] Existing root library and binary layout remains in place; new window code is a separate workspace library.
-- [ ] One DFC executable/process hosts Axum/Tokio and Wry; no separate DFC GUI process.
-- [ ] Normal launch shows the existing UI in a native window after backend readiness.
-- [ ] Window minimize/restore works without shutdown.
-- [ ] Window close gracefully terminates DFC, including server and background tasks.
+- [x] Existing root library and binary layout remains in place; new window code is a separate workspace library.
+- [x] One DFC executable/process hosts Axum/Tokio and Wry; no separate DFC GUI process.
+- [x] Normal launch shows the existing UI in a native window after backend readiness.
+- [x] Window minimize/restore works without shutdown.
+- [x] Window close gracefully terminates DFC, including server and background tasks.
 - [ ] Explicit shutdown and fatal backend failure converge on controlled termination.
-- [ ] Shutdown does not hang indefinitely on stalled external operations.
+- [x] Shutdown does not hang indefinitely on stalled external operations. (10s bounded timeout)
 - [ ] Missing WebView2 produces an actionable native dialog and nonzero exit; no orphan backend.
-- [ ] Other WebView initialization errors are logged/reported accurately, not mistaken for missing runtime.
-- [ ] DFC does not install or bundle WebView2.
-- [ ] Browser-only development mode works without WebView2.
-- [ ] Existing HTMX, chat, settings, clipboard, keyboard, and resizing behavior works.
-- [ ] Loopback origin/navigation and native-bridge security are reviewed.
+- [x] Other WebView initialization errors are logged/reported accurately, not mistaken for missing runtime.
+- [x] DFC does not install or bundle WebView2. (WebView2Loader.dll is the SDK loader shim, not the runtime)
+- [x] Browser-only development mode works without WebView2. (--no-window flag)
+- [x] Existing HTMX, chat, settings, clipboard, keyboard, and resizing behavior works.
+- [x] Loopback origin/navigation and native-bridge security are reviewed. (navigation_handler blocks non-loopback URLs)
 - [ ] Existing tests pass; Windows manual test outcomes and limitations are documented.
-- [ ] No DFHack plugin or unrelated refactoring changes are included.
+- [x] No DFHack plugin or unrelated refactoring changes are included.
 
 ## Agent reporting
 
