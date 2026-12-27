@@ -5,11 +5,11 @@ Installs the DFCompanion mod tree and/or binaries.
 .DESCRIPTION
 Without -Stage: copies the project's lua directory (info.txt, README.md, and
 scripts_modinstalled) to a new target directory, and copies the built
-dfcompanion.exe and WebView2Loader.dll to <target>/bin/x64. Fails if the
+dfcompanion.exe and WebView2Loader.dll to <target>/scripts_modinstalled/internal/bin/x64. Fails if the
 target directory already exists; uninstall it first with
 Uninstall-DFCompanion.ps1.
 
-With -Stage: copies only the built binaries to <target>/bin/x64. The target
+With -Stage: copies only the built binaries to <target>/scripts_modinstalled/internal/bin/x64. The target
 must already exist and contain scripts_modinstalled/dfcompanion.lua. Existing
 binaries are overwritten. Defaults the target to the project's lua/ directory
 so you can stage binaries alongside the development Lua files.
@@ -19,7 +19,7 @@ Directory for the installed mod. Without -Stage, defaults to
 <df-root>/mods/dfcompanion and must not exist. With -Stage, defaults to
 <project-root>/lua and must exist.
 
-.PARAMETER Profile
+.PARAMETER CargoProfile
 Cargo profile to source binaries from. Built-in values: dev (default),
 release. Custom profile names defined in Cargo.toml are also accepted. The
 profile controls which target subdirectory the binaries are taken from.
@@ -44,8 +44,8 @@ scripts_modinstalled/dfcompanion.lua. Binaries are overwritten.
 .\tools\Install-DFCompanion.ps1 -Stage -Build
 #>
 param(
-    [Parameter(Position = 0)][string]$TargetDir,
-    [string]$Profile = 'dev',
+    [Parameter(Position = 0)][Alias("Profile")][string]$TargetDir,
+    [string]$CargoProfile = 'dev',
     [switch]$Build,
     [switch]$Stage
 )
@@ -72,20 +72,20 @@ foreach ($line in Get-Content -LiteralPath $cargoToml) {
 }
 
 $profileOutputDir = $null
-if ($builtInProfiles.ContainsKey($Profile)) {
-    $profileOutputDir = Join-Path $root 'target' $builtInProfiles[$Profile]
-} elseif ($customProfiles.Contains($Profile)) {
-    $profileOutputDir = Join-Path $root 'target' $Profile
+if ($builtInProfiles.ContainsKey($CargoProfile)) {
+    $profileOutputDir = Join-Path $root 'target' $builtInProfiles[$CargoProfile]
+} elseif ($customProfiles.Contains($CargoProfile)) {
+    $profileOutputDir = Join-Path $root 'target' $CargoProfile
 } else {
     $known = (@($builtInProfiles.Keys) + @($customProfiles)) -join ', '
-    throw "Unknown Cargo profile '$Profile'. Known profiles: $known."
+    throw "Unknown Cargo profile '$CargoProfile'. Known profiles: $known."
 }
 
 # --- Optionally build ---
 
 if ($Build) {
-    Write-Host "Building profile '$Profile'..."
-    $cargoArgs = @('build', '--profile', $Profile)
+    Write-Host "Building profile '$CargoProfile'..."
+    $cargoArgs = @('build', '--profile', $CargoProfile)
     & cargo @cargoArgs
     if ($LASTEXITCODE -ne 0) {
         throw "cargo build failed with exit code $LASTEXITCODE."
@@ -147,8 +147,8 @@ if (-not $Stage) {
     }
 }
 
-$binDest = Join-Path $target 'bin\x64'
+$binDest = Join-Path $target 'scripts_modinstalled\internal\bin\x64'
 [void](New-Item -ItemType Directory -Path $binDest -Force)
 Copy-Item -LiteralPath $exeSource -Destination (Join-Path $binDest 'dfcompanion.exe') -Force -ErrorAction Stop
 Copy-Item -LiteralPath $dllSource -Destination (Join-Path $binDest 'WebView2Loader.dll') -Force -ErrorAction Stop
-Write-Host "Copied binaries (profile '$Profile') to '$binDest'."
+Write-Host "Copied binaries (profile '$CargoProfile') to '$binDest'."

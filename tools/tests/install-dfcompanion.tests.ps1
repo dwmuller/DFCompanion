@@ -105,7 +105,7 @@ try {
     # -------------------------------------------------------------------------
     Run-Test 'should reject unknown profile' {
         $ws = New-Fixture -Base (Join-Path $testBase 't1') -WithLua -WithBinaries
-        Assert-Throws { Invoke-Install $ws @{ Profile = 'bogus' } } `
+        Assert-Throws { Invoke-Install $ws @{ CargoProfile = 'bogus' } } `
             'Unknown Cargo profile' 'Unknown profile must be reported.'
     }
 
@@ -114,8 +114,8 @@ try {
         foreach ($p in @('dev', 'release')) {
             $ws = New-Fixture -Base (Join-Path $testBase "t2-$p") -WithLua -WithBinaries -Profile $p
             $dest = Join-Path $ws 'target-install'
-            Invoke-Install $ws @{ TargetDir = $dest; Profile = $p }
-            Assert (Test-Path (Join-Path $dest 'bin\x64\dfcompanion.exe')) "exe must be copied for profile $p."
+            Invoke-Install $ws @{ TargetDir = $dest; CargoProfile = $p }
+            Assert (Test-Path (Join-Path $dest 'scripts_modinstalled\internal\bin\x64\dfcompanion.exe')) "exe must be copied for profile $p."
         }
     }
 
@@ -123,14 +123,14 @@ try {
     Run-Test 'should accept custom profile defined in Cargo.toml' {
         $ws = New-Fixture -Base (Join-Path $testBase 't3') -WithLua -WithBinaries -Profile 'custom' -WithCustomProfile
         $dest = Join-Path $ws 'target-install'
-        Invoke-Install $ws @{ TargetDir = $dest; Profile = 'custom' }
-        Assert (Test-Path (Join-Path $dest 'bin\x64\dfcompanion.exe')) 'exe must be copied for custom profile.'
+        Invoke-Install $ws @{ TargetDir = $dest; CargoProfile = 'custom' }
+        Assert (Test-Path (Join-Path $dest 'scripts_modinstalled\internal\bin\x64\dfcompanion.exe')) 'exe must be copied for custom profile.'
     }
 
     # -------------------------------------------------------------------------
     Run-Test 'should reject custom profile not in Cargo.toml' {
         $ws = New-Fixture -Base (Join-Path $testBase 't4') -WithLua -WithBinaries
-        Assert-Throws { Invoke-Install $ws @{ Profile = 'playtest'; TargetDir = (Join-Path $ws 'dest') } } `
+        Assert-Throws { Invoke-Install $ws @{ CargoProfile = 'playtest'; TargetDir = (Join-Path $ws 'dest') } } `
             'Unknown Cargo profile' 'Profile not in Cargo.toml must be rejected.'
     }
 
@@ -156,8 +156,8 @@ try {
         Invoke-Install $ws @{ TargetDir = $dest }
         Assert (Test-Path (Join-Path $dest 'info.txt')) 'info.txt must be copied.'
         Assert (Test-Path (Join-Path $dest 'scripts_modinstalled\dfcompanion.lua')) 'Lua stub must be copied.'
-        Assert (Test-Path (Join-Path $dest 'bin\x64\dfcompanion.exe')) 'exe must be copied.'
-        Assert (Test-Path (Join-Path $dest 'bin\x64\WebView2Loader.dll')) 'DLL must be copied.'
+        Assert (Test-Path (Join-Path $dest 'scripts_modinstalled\internal\bin\x64\dfcompanion.exe')) 'exe must be copied.'
+        Assert (Test-Path (Join-Path $dest 'scripts_modinstalled\internal\bin\x64\WebView2Loader.dll')) 'DLL must be copied.'
     }
 
     # -------------------------------------------------------------------------
@@ -181,8 +181,8 @@ try {
         $ws = New-Fixture -Base (Join-Path $testBase 't10') -WithLua -WithBinaries
         $lua = Join-Path $ws 'lua'
         Invoke-Install $ws @{ Stage = $true; TargetDir = $lua }
-        Assert (Test-Path (Join-Path $lua 'bin\x64\dfcompanion.exe')) 'exe must be staged.'
-        Assert (Test-Path (Join-Path $lua 'bin\x64\WebView2Loader.dll')) 'DLL must be staged.'
+        Assert (Test-Path (Join-Path $lua 'scripts_modinstalled\internal\bin\x64\dfcompanion.exe')) 'exe must be staged.'
+        Assert (Test-Path (Join-Path $lua 'scripts_modinstalled\internal\bin\x64\WebView2Loader.dll')) 'DLL must be staged.'
         Assert (-not (Test-Path (Join-Path $lua 'lua'))) 'Lua subtree must not be copied in stage mode.'
     }
 
@@ -193,7 +193,7 @@ try {
         Invoke-Install $ws @{ Stage = $true; TargetDir = $lua }
         Set-Content -LiteralPath (Join-Path $ws 'target\debug\dfcompanion.exe') -Value 'updated-exe'
         Invoke-Install $ws @{ Stage = $true; TargetDir = $lua }
-        $content = Get-Content -LiteralPath (Join-Path $lua 'bin\x64\dfcompanion.exe') -Raw
+        $content = Get-Content -LiteralPath (Join-Path $lua 'scripts_modinstalled\internal\bin\x64\dfcompanion.exe') -Raw
         Assert ($content.Trim() -eq 'updated-exe') 'Second stage must overwrite the existing binary.'
     }
 
@@ -201,7 +201,7 @@ try {
     Run-Test 'should use lua/ as default target dir in stage mode' {
         $ws = New-Fixture -Base (Join-Path $testBase 't12') -WithLua -WithBinaries
         Invoke-Install $ws @{ Stage = $true }
-        Assert (Test-Path (Join-Path $ws 'lua\bin\x64\dfcompanion.exe')) 'Default stage target must be <root>/lua.'
+        Assert (Test-Path (Join-Path $ws 'lua\scripts_modinstalled\internal\bin\x64\dfcompanion.exe')) 'Default stage target must be <root>/lua.'
     }
 
     # -------------------------------------------------------------------------
@@ -226,7 +226,7 @@ try {
         $ws = New-Fixture -Base (Join-Path $testBase 't15') -WithLua -WithBinaries -Profile 'dev'
         $dest = Join-Path $ws 'dest'
         Invoke-Install $ws @{ TargetDir = $dest }
-        $content = Get-Content -LiteralPath (Join-Path $dest 'bin\x64\dfcompanion.exe') -Raw
+        $content = Get-Content -LiteralPath (Join-Path $dest 'scripts_modinstalled\internal\bin\x64\dfcompanion.exe') -Raw
         Assert ($content.Trim() -eq 'fake-exe') 'Default profile must source binaries from target/debug.'
     }
 
