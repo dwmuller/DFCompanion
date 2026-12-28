@@ -245,11 +245,7 @@ local function dead_row(unit, status)
     -- Only deaths recorded as incidents have a date; many animal deaths do not.
     local incident = df.incident.find(unit.counters.death_id)
     if incident and incident.event_year >= 0 then
-        row.died = {
-            year = incident.event_year,
-            month = incident.event_time // 33600 + 1,
-            day = incident.event_time % 33600 // 1200 + 1,
-        }
+        row.died = format_date(incident.event_year, incident.event_time)
     end
     return row
 end
@@ -913,11 +909,6 @@ function find_candidates(options_json)
         }
     end
     return json.encode(result, {pretty = false})
-end
-
-local function format_date(year, tick_in_year)
-    return string.format('%03d-%02d-%02d:%d', year, tick_in_year // 33600 + 1,
-        tick_in_year % 33600 // 1200 + 1, tick_in_year % 1200)
 end
 
 -- Need fulfillment bands by focus_level, from DFHack's allneeds script.

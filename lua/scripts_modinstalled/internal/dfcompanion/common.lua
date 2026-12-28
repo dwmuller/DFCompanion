@@ -85,9 +85,14 @@ function unit_name_by_id(id)
     return unit and name_of(unit) or nil
 end
 
+-- Emits the sortable game time that DFCompanion parses (see src/df_time.rs and
+-- the "Game time" knowledge article): YYYYY-MM-DDFHH:MM:SS. A tick is 72
+-- game-seconds, so the seconds field only ever reads :00, :12, :24, :36 or :48.
 function format_date(year, tick_in_year)
-    return string.format('%03d-%02d-%02d:%d', year, tick_in_year // 33600 + 1,
-        tick_in_year % 33600 // 1200 + 1, tick_in_year % 1200)
+    local seconds = tick_in_year % 1200 * 72
+    return string.format('%05d-%02d-%02dF%02d:%02d:%02d', year,
+        tick_in_year // 33600 + 1, tick_in_year % 33600 // 1200 + 1,
+        seconds // 3600, seconds % 3600 // 60, seconds % 60)
 end
 
 function is_finished(building)

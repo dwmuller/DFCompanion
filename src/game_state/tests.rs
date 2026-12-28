@@ -60,6 +60,11 @@ fn should_convert_game_dates_to_year_relative_ticks() {
     assert_eq!(game_date_to_tick("250-01-01:600"), Some(100_800_600));
     assert_eq!(game_date_to_tick("250-02-01"), Some(100_800_000 + 33_600));
     assert_eq!(game_date_to_tick("250-12-28:1199"), Some(251 * 403_200 - 1));
+    // The sortable form names the same instant as the date-only form.
+    assert_eq!(
+        game_date_to_tick("00250-02-01F00:00:00"),
+        Some(100_800_000 + 33_600)
+    );
     assert_eq!(game_date_to_tick("invalid"), None);
 }
 
@@ -320,7 +325,14 @@ fn should_reject_chat_state_when_decompressed_size_exceeds_limit() {
 
 #[test]
 fn game_dates_are_validated() {
-    for ok in ["254-07-05", "254-7-5:0", "1-12-28:1199"] {
+    for ok in [
+        "254-07-05",
+        "254-7-5:0",
+        "1-12-28:1199",
+        "00254-07-05F14:00:00",
+        "254-07-05F00:00",
+        "254-01-01 12:00:00",
+    ] {
         assert!(validate_game_date(ok).is_ok(), "{ok}");
     }
     for bad in [
@@ -332,16 +344,28 @@ fn game_dates_are_validated() {
         "254-01-01:x",
         "a-b-c",
         "-1-01-01",
+        "00254-07-05F14:05:00",
     ] {
         assert!(validate_game_date(bad).is_err(), "{bad}");
     }
 }
 
 #[test]
-fn should_extract_calendar_day_from_a_game_timestamp() {
-    assert_eq!(parse_game_day("254-12-28:1199").unwrap(), (254, 12, 28));
-    assert_eq!(parse_game_day("255-01-01:0").unwrap(), (255, 1, 1));
-    assert!(parse_game_day("255-01-01:1200").is_err());
+fn should_read_calendar_fields_from_a_legacy_game_date() {
+    let timestamp = "254-12-28:1199"
+        .parse::<crate::df_time::Timestamp>()
+        .unwrap();
+    assert_eq!(timestamp.year(), 254);
+    assert_eq!(timestamp.month(), 12);
+    assert_eq!(timestamp.day(), 28);
+    assert_eq!(timestamp.tick_in_day(), 1199);
+    assert_eq!(
+        game_date_to_tick("254-12-28:1199"),
+        Some(u64::try_from(timestamp.absolute_ticks()).unwrap())
+    );
+    assert!("255-01-01:1200"
+        .parse::<crate::df_time::Timestamp>()
+        .is_err());
 }
 
 #[test]

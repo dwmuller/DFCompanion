@@ -5,24 +5,37 @@ local json = common.json
 local text = common.text
 local format_date = common.format_date
 
--- Parses "YYYY-MM-DD" or "YYYY-MM-DD:T" into a tick count since year 0.
--- A date without ticks covers the whole day: it maps to the start of the day
--- for a lower bound and to the end of the day for an upper bound.
+-- Parses the sortable game time "YYYYY-MM-DDFHH:MM:SS", a bare "YYYY-MM-DD",
+-- or the legacy "YYYY-MM-DD:T" (T = ticks into the day) into a tick count since
+-- year 0. A value given without a clock time covers the whole day: it maps to
+-- the start of the day for a lower bound and to the end of the day for an upper
+-- bound. Surrounding whitespace is ignored, and a space may stand in for the
+-- "F" marker, matching the Rust parser in src/df_time.rs.
 local function parse_date(s, is_upper)
-    local y, m, d, t = tostring(s):match('^(%d+)-(%d+)-(%d+):(%d+)$')
-    if not y then
-        y, m, d = tostring(s):match('^(%d+)-(%d+)-(%d+)$')
+    s = tostring(s):match('^%s*(.-)%s*$')
+    local date, ticks
+    local df_date, hour, minute, second = s:match('^(.*)[ F](%d+):(%d+):(%d+)$')
+    if df_date then
+        local seconds = (tonumber(hour) * 60 + tonumber(minute)) * 60 + tonumber(second)
+        if seconds % 72 ~= 0 then
+            error('Invalid game time "' .. s .. '": a tick is 72 game-seconds, so the clock must land on a tick boundary.')
+        end
+        date, ticks = df_date, seconds // 72
+    else
+        date, ticks = s:match('^(.*):(%d+)$')
+        date = date or s
     end
+    local y, m, d = date:match('^(%d+)-(%d+)-(%d+)$')
     if not y then
-        error('Invalid game date "' .. tostring(s) .. '"; expected YYYY-MM-DD or YYYY-MM-DD:T.')
+        error('Invalid game date "' .. s .. '"; expected YYYYY-MM-DDFHH:MM:SS, YYYY-MM-DD or YYYY-MM-DD:T.')
     end
     y, m, d = tonumber(y), tonumber(m), tonumber(d)
     if m < 1 or m > 12 or d < 1 or d > 28 then
         error('Invalid game date "' .. s .. '": month must be 1-12 and day 1-28.')
     end
     local base = y * 403200 + (m - 1) * 33600 + (d - 1) * 1200
-    if t then
-        return base + tonumber(t)
+    if ticks then
+        return base + tonumber(ticks)
     end
     return is_upper and base + 1199 or base
 end

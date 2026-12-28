@@ -18,8 +18,12 @@ local env = setmetatable({
     },
     reqscript = function(name)
         assert(name == 'internal/dfcompanion/common')
+        -- Mirrors the output shape of common.format_date; no assertion depends
+        -- on the exact value.
         return {json = json, text = function(value) return value end,
-            format_date = function(year, tick) return ('%d-01-01:%d'):format(year, tick) end}
+            format_date = function(year, tick)
+                return ('%05d-01-01F%02d:%02d:00'):format(year, math.floor(tick / 60), tick % 60)
+            end}
     end,
     require = function(name)
         assert(name == 'utils')

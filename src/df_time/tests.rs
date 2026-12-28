@@ -49,10 +49,10 @@ fn clock_is_exact_game_seconds() {
 
 #[test]
 fn display_is_padded_and_sortable() {
-    assert_eq!(at(250, 0).to_string(), "00250-01-01DF00:00:00");
+    assert_eq!(at(250, 0).to_string(), "00250-01-01F00:00:00");
     assert_eq!(
         at(250, TICKS_PER_YEAR - 1).to_string(),
-        "00250-12-28DF23:58:48"
+        "00250-12-28F23:58:48"
     );
     // Padding keeps string order equal to chronological order.
     assert!(at(250, 0).to_string() < at(250, TICKS_PER_YEAR - 1).to_string());
@@ -80,6 +80,27 @@ fn friendly_names_the_month_and_season_phase() {
 }
 
 #[test]
+fn documented_examples_are_real_timestamps() {
+    // These strings are quoted in `friendly`'s doc comment, the game-time KB
+    // article, and the format_game_time tool description. Nothing else checks
+    // that they describe times the game can actually produce, so pin them.
+    let timestamp = "00250-01-05F14:00:00".parse::<Timestamp>().unwrap();
+    assert_eq!(
+        timestamp.friendly().to_string(),
+        "5th Granite, Early Spring, Year 250 14:00:00"
+    );
+    // Clock readings sit on a 72-second grid, so only some exist: the seconds
+    // must be a multiple of 12 and the minute is never 5 modulo 6.
+    for impossible in [
+        "00250-01-05F14:05:00",
+        "00250-01-05F00:05:00",
+        "00250-01-05F00:00:01",
+    ] {
+        assert!(impossible.parse::<Timestamp>().is_err(), "{impossible}");
+    }
+}
+
+#[test]
 fn season_names_cover_every_season() {
     assert_eq!(
         (0..4).map(Timestamp::season_name).collect::<Vec<_>>(),
@@ -90,17 +111,17 @@ fn season_names_cover_every_season() {
 #[test]
 fn parses_padded_and_unpadded_dates() {
     assert_eq!(
-        "00250-01-01DF00:00:00".parse::<Timestamp>().unwrap(),
+        "00250-01-01F00:00:00".parse::<Timestamp>().unwrap(),
         at(250, 0)
     );
     assert_eq!("250-01-01".parse::<Timestamp>().unwrap(), at(250, 0));
     // `00:01:12` is one tick into the day.
     assert_eq!(
-        "250-01-01DF00:01:12".parse::<Timestamp>().unwrap(),
+        "250-01-01F00:01:12".parse::<Timestamp>().unwrap(),
         at(250, 1)
     );
     assert_eq!(
-        "250-12-28DF23:58:48".parse::<Timestamp>().unwrap(),
+        "250-12-28F23:58:48".parse::<Timestamp>().unwrap(),
         at(250, TICKS_PER_YEAR - 1)
     );
 }
@@ -142,18 +163,38 @@ fn rejects_invalid_dates_and_times() {
         Err(ParseTimestampError::InvalidFormat)
     );
     assert_eq!(
-        "250-01-01DF24:00".parse::<Timestamp>(),
+        "250-01-01F24:00".parse::<Timestamp>(),
         Err(ParseTimestampError::InvalidTime)
     );
     // 00:00:01 is not a whole number of game ticks (each tick is 72 seconds).
     assert_eq!(
-        "250-01-01DF00:00:01".parse::<Timestamp>(),
+        "250-01-01F00:00:01".parse::<Timestamp>(),
         Err(ParseTimestampError::InvalidTime)
     );
-    // ISO-8601-style separators are rejected, so a formatted game time can
-    // never be mistaken for a real-world one.
+    // ISO-8601-style `T` is rejected, so a formatted game time can never be
+    // mistaken for a real-world one. A space is accepted instead; see
+    // `accepts_a_space_in_place_of_the_separator`.
     assert!("250-01-01T00:00:00".parse::<Timestamp>().is_err());
-    assert!("250-01-01 00:00:00".parse::<Timestamp>().is_err());
+}
+
+#[test]
+fn accepts_a_space_in_place_of_the_separator() {
+    // Hand-typed text may use a space where the module writes `F`. The space
+    // is accepted on input only and is never produced.
+    assert_eq!(
+        "250-01-01 00:00:00".parse::<Timestamp>().unwrap(),
+        at(250, 0)
+    );
+    assert_eq!(
+        "00250-01-05 14:00:00".parse::<Timestamp>().unwrap(),
+        "00250-01-05F14:00:00".parse::<Timestamp>().unwrap()
+    );
+    // Surrounding whitespace is ignored as well.
+    assert_eq!(
+        "  250-01-01 02:00:00  ".parse::<Timestamp>().unwrap(),
+        at(250, 100)
+    );
+    assert_eq!(at(250, 100).to_string(), "00250-01-01F02:00:00");
 }
 
 #[test]
@@ -166,7 +207,7 @@ fn parses_legacy_tick_dates() {
     );
     assert_eq!(
         "250-01-02:100".parse::<Timestamp>().unwrap(),
-        "250-01-02DF02:00:00".parse::<Timestamp>().unwrap()
+        "250-01-02F02:00:00".parse::<Timestamp>().unwrap()
     );
     assert_eq!("250-01-01:0".parse::<Timestamp>().unwrap(), at(250, 0));
     // `%03d` pads the year to three digits but longer years still print whole.
@@ -256,7 +297,7 @@ fn duration_display_shows_days_and_clock() {
 fn timestamps_serialize_as_padded_strings() {
     let timestamp = at(250, 0);
     let json = serde_json::to_string(&timestamp).unwrap();
-    assert_eq!(json, "\"00250-01-01DF00:00:00\"");
+    assert_eq!(json, "\"00250-01-01F00:00:00\"");
     assert_eq!(serde_json::from_str::<Timestamp>(&json).unwrap(), timestamp);
 }
 

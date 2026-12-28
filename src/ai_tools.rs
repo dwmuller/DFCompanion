@@ -20,6 +20,7 @@ use genai::chat::{Tool, ToolCall, ToolName};
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
 
+use crate::df_time::Timestamp;
 use crate::game_state::{
     CandidateQuery, CreatureGroup, DeityQuery, GameState, ListDetail, MAX_CREATURE_PAGE_SIZE,
     MAX_DETAIL_UNITS, MAX_ITEM_PAGE_SIZE, MAX_REPORTS,
@@ -158,20 +159,12 @@ fn tool_with_cursor_validation<A: DeserializeOwned>(
             "additionalProperties": false,
         }),
         handler: Box::new(move |game, arguments, announcement_cursor| {
-            // Arguments are validated first so bad calls fail the same way
-            // regardless of game state. Every current tool reads fort data, so
-            // the fortress gate and session check apply to all of them.
-            let parsed = match parse_args(arguments.clone()) {
+            // Every tool built here reads fort data, so the fortress gate and
+            // the session check apply to all of them.
+            let parsed = match checked_args(name, &constraints, &arguments, &validate) {
                 Ok(parsed) => parsed,
-                Err(error) => {
-                    return ToolOutput::error(ToolFailureCategory::InvalidArguments, error)
-                }
+                Err(error) => return error,
             };
-            if let Err(error) = validate_constraints(name, &constraints, &arguments)
-                .and_then(|()| validate(&parsed))
-            {
-                return ToolOutput::error(ToolFailureCategory::InvalidArguments, error);
-            }
             if !game.map_loaded() {
                 return ToolOutput::error(
                     ToolFailureCategory::FortressUnavailable,
@@ -182,6 +175,48 @@ fn tool_with_cursor_validation<A: DeserializeOwned>(
                 return ToolOutput::error(ToolFailureCategory::SessionCheck, error);
             }
             ToolOutput::from_result(run(game, parsed, announcement_cursor))
+        }),
+    }
+}
+
+/// Parses and validates tool arguments so that a bad call fails the same way
+/// regardless of game state, and before any game data is read.
+fn checked_args<A: DeserializeOwned>(
+    name: &str,
+    constraints: &Value,
+    arguments: &Value,
+    validate: &dyn Fn(&A) -> Result<(), String>,
+) -> Result<A, ToolOutput> {
+    let parsed = parse_args::<A>(arguments.clone())
+        .map_err(|error| ToolOutput::error(ToolFailureCategory::InvalidArguments, error))?;
+    validate_constraints(name, constraints, arguments)
+        .and_then(|()| validate(&parsed))
+        .map_err(|error| ToolOutput::error(ToolFailureCategory::InvalidArguments, error))?;
+    Ok(parsed)
+}
+
+/// Builds a tool that answers from its arguments alone. It reads no game state,
+/// so it stays available before a fortress is loaded.
+fn stateless_tool<A: DeserializeOwned>(
+    name: &'static str,
+    description: &'static str,
+    properties: Value,
+    run: impl Fn(A) -> Result<Value, String> + Send + Sync + 'static,
+) -> ToolSpec {
+    let constraints = properties.clone();
+    ToolSpec {
+        name,
+        description,
+        schema: json!({
+            "type": "object",
+            "properties": properties,
+            "additionalProperties": false,
+        }),
+        handler: Box::new(move |_game, arguments, _| {
+            match checked_args(name, &constraints, &arguments, &|_: &A| Ok(())) {
+                Ok(parsed) => ToolOutput::from_result(run(parsed)),
+                Err(error) => error,
+            }
         }),
     }
 }
@@ -281,6 +316,12 @@ impl ToolSpec {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NoArgs {}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FormatGameTimeArgs {
+    game_time: String,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -609,10 +650,32 @@ fn registry() -> &'static [ToolSpec] {
             }), &["id"]),
             tool(
                 "get_fortress_overview",
-                "Get a snapshot of the current game: world name, pause state, game date and time, map size, view position, and known creature counts by group. Start here for general questions about the fortress. game_date uses YYYY-MM-DD:T, month 1-12, day 1-28, T = ticks into the day (0-1199). map_size_in_blocks and view_position z levels match the game's UI. known_creature_counts groups are residents, pets and livestock, other creatures, and dead or missing. This is read-only.",
+                "Get a snapshot of the current game: world name, pause state, game date and time, map size, view position, and known creature counts by group. Start here for general questions about the fortress. game_date is the sortable game time, YYYYY-MM-DDFHH:MM:SS; convert it with format_game_time before telling the player a date. map_size_in_blocks and view_position z levels match the game's UI. known_creature_counts groups are residents, pets and livestock, other creatures, and dead or missing. This is read-only.",
                 json!({}),
                 |game, _: NoArgs| game.fortress_overview(),
             ),
+            stateless_tool(
+                "format_game_time",
+                "Convert a sortable game time such as 00250-01-05F14:00:00 into words a player reads easily, for example 5th Granite, Early Spring, Year 250 14:00:00. Use it whenever you would otherwise repeat a raw game date: the game interface shows almost no time information, so name the month, season and year instead. Bare dates like 00250-01-05 and legacy dates like 250-01-05:100 are accepted too. This is read-only, and calling it does not count against the per-turn tool call limit.",
+                json!({
+                    "game_time": {"type": "string", "description": "Sortable game time, for example 00250-01-05F14:00:00."}
+                }),
+                |args: FormatGameTimeArgs| {
+                    let timestamp = args
+                        .game_time
+                        .parse::<Timestamp>()
+                        .map_err(|error| error.to_string())?;
+                    Ok(json!({
+                        "friendly": timestamp.friendly().to_string(),
+                        "game_time": timestamp.to_string(),
+                        "year": timestamp.year(),
+                        "month": Timestamp::month_name(timestamp.month()),
+                        "day": timestamp.day(),
+                        "season": Timestamp::season_phase_name(timestamp.month()),
+                    }))
+                },
+            )
+            .required(&["game_time"]),
             tool(
                 "get_fortress_geometry",
                 "Get a compact fortress geometry overview: map size, current viewport, and place counts by z level for housing, zones, workshops and stockpiles. map_size_in_tiles, view_position (the viewport's top-left tile), and view_size are in tiles; their z matches the game's UI. Use get_floor_plan to inspect the visible layout of one bounded level. This is read-only.",
@@ -697,7 +760,7 @@ fn registry() -> &'static [ToolSpec] {
             ),
             list_tool(
                 "list_dead_missing",
-                "List dead and missing creatures, like the Dead/Missing tab of the game's Creatures screen. Covers fortress members and visible creatures that died, and fortress animals missing from the map. Each has a status of deceased or missing; deceased creatures include a died date (year, month 1-12, day 1-28) when the game recorded one. Request another page with the returned next_offset when needed. This is read-only.",
+                "List dead and missing creatures, like the Dead/Missing tab of the game's Creatures screen. Covers fortress members and visible creatures that died, and fortress animals missing from the map. Each has a status of deceased or missing; deceased creatures include a died game time in the sortable YYYYY-MM-DDFHH:MM:SS format when the game recorded one. Request another page with the returned next_offset when needed. This is read-only.",
                 CreatureGroup::DeadOrMissing,
             ),
             tool(
@@ -1303,6 +1366,7 @@ pub(crate) fn is_inspection_tool(name: &str) -> bool {
     matches!(
         name,
         "tool_help"
+            | "format_game_time"
             | "search_knowledge"
             | "read_knowledge"
             | "search_notes"
@@ -1637,6 +1701,11 @@ fn execute_help(arguments: Value) -> ToolOutput {
     }
 }
 
+/// Tools that only reshape information the model already has. They never need a
+/// round of information gathering, so charging them to the same budget as game
+/// queries would only discourage the model from naming dates for the player.
+const BUDGET_EXEMPT_TOOLS: &[&str] = &["format_game_time"];
+
 /// Per-turn limit on tool calls.
 pub struct ToolBudget {
     remaining: usize,
@@ -1649,9 +1718,12 @@ impl ToolBudget {
         }
     }
 
-    /// Consumes one call. When exhausted, returns the message to give the model
-    /// instead of running the tool.
-    pub fn take(&mut self) -> Result<(), String> {
+    /// Consumes one call for `tool`. When exhausted, returns the message to give
+    /// the model instead of running the tool.
+    pub fn take(&mut self, tool: &str) -> Result<(), String> {
+        if BUDGET_EXEMPT_TOOLS.contains(&tool) {
+            return Ok(());
+        }
         if self.remaining == 0 {
             return Err(format!(
                 "Tool call limit of {MAX_TOOL_CALLS_PER_TURN} per turn reached. Answer with the information already gathered."

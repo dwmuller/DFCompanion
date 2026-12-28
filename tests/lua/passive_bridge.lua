@@ -49,7 +49,7 @@ local first = assert(lifecycle.current_session())
 raw = '{"version":1,"enabled":false,"messages":[]}'
 local restored = json.decode(lifecycle.load_chat_state(first):sub(6))
 assert(restored.enabled == nil and #restored.messages == 0)
-assert(lifecycle.save_chat_state(first, '250-01-01:0', 'history', 'notes', '') == 'true')
+assert(lifecycle.save_chat_state(first, '00250-01-01F00:00:00', 'history', 'notes', '') == 'true')
 assert(json.decode(raw).enabled == nil)
 assert(json.decode(lifecycle.load_chat_state(first):sub(7)).chat_history == 'history')
 

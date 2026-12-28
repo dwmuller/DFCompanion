@@ -925,7 +925,16 @@ fn list_creatures_defaults() {
 fn budget_is_capped_per_turn() {
     let mut budget = ToolBudget::new();
     for _ in 0..MAX_TOOL_CALLS_PER_TURN {
-        assert!(budget.take().is_ok());
+        assert!(budget.take("get_fortress_overview").is_ok());
     }
-    assert!(budget.take().is_err());
+    assert!(budget.take("get_fortress_overview").is_err());
+}
+
+#[test]
+fn budget_does_not_charge_format_game_time() {
+    let mut budget = ToolBudget::new();
+    for _ in 0..MAX_TOOL_CALLS_PER_TURN + 5 {
+        assert!(budget.take("format_game_time").is_ok());
+    }
+    assert!(!budget.exhausted());
 }

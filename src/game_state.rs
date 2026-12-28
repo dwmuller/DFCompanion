@@ -2449,58 +2449,22 @@ fn version_mismatch_warning(
     })
 }
 
-/// Checks a "YYYY-MM-DD" or "YYYY-MM-DD:T" game date.
+/// Checks a game date in any form [`crate::df_time::Timestamp`] accepts: the
+/// sortable `YYYYY-MM-DDFHH:MM:SS`, a bare date, or the legacy `YYYY-MM-DD:T`.
 pub(crate) fn validate_game_date(value: &str) -> Result<(), String> {
-    parse_game_day(value).map(|_| ())
+    value
+        .parse::<crate::df_time::Timestamp>()
+        .map(|_| ())
+        .map_err(|error| format!("\"{value}\" is not a game date: {error}"))
 }
 
-/// Converts a validated "YYYY-MM-DD" or "YYYY-MM-DD:T" game date to ticks
-/// since year 0, matching the game's `cur_year * 403200 + cur_year_tick`.
+/// Converts a validated game date to ticks since year 0, matching the game's
+/// `cur_year * 403200 + cur_year_tick`.
 pub(crate) fn game_date_to_tick(value: &str) -> Option<u64> {
-    let (year, month, day) = parse_game_day(value).ok()?;
-    let ticks = match value.split_once(':') {
-        Some((_, ticks)) => ticks.parse::<u32>().ok()?,
-        None => 0,
-    };
-    Some(
-        u64::from(year) * 403200
-            + u64::from(month - 1) * 33600
-            + u64::from(day - 1) * 1200
-            + u64::from(ticks),
-    )
-}
-
-pub(crate) fn parse_game_day(value: &str) -> Result<(u32, u32, u32), String> {
-    let error = || {
-        format!("\"{value}\" is not a game date; expected YYYY-MM-DD or YYYY-MM-DD:T (month 1-12, day 1-28).")
-    };
-    let (date, ticks) = match value.split_once(':') {
-        Some((date, ticks)) => (date, Some(ticks)),
-        None => (value, None),
-    };
-    let parts = date
-        .split('-')
-        .map(|p| {
-            (!p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
-                .then(|| p.parse::<u32>().ok())
-                .flatten()
-        })
-        .collect::<Option<Vec<_>>>()
-        .ok_or_else(error)?;
-    let [year, month, day] = parts[..] else {
-        return Err(error());
-    };
-    if !(1..=12).contains(&month) || !(1..=28).contains(&day) {
-        return Err(error());
-    }
-    if let Some(ticks) = ticks {
-        if ticks.parse::<u32>().map_or(true, |t| t >= 1200)
-            || !ticks.bytes().all(|b| b.is_ascii_digit())
-        {
-            return Err(error());
-        }
-    }
-    Ok((year, month, day))
+    value
+        .parse::<crate::df_time::Timestamp>()
+        .ok()
+        .map(|timestamp| u64::try_from(timestamp.absolute_ticks()).unwrap_or(0))
 }
 
 #[cfg(test)]

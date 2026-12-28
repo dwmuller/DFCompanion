@@ -903,14 +903,33 @@ work, and returns dropped player text to the editor.
 
 ## Game timestamps
 
-The game date is written `YYYY-MM-DD[:T]` (year, month 1-12, day 1-28, and T =
-ticks into the day, 0-1199), the same string used by the tools and by forwarded
-events. Because ticks are relative to the day, the string sorts chronologically
-when its fields are compared numerically (year, month, day, then tick). Events
-carry no real-world timestamp. The Lua module derives the date from
-`dfhack.world.ReadCurrentYear`, `ReadCurrentTick` (ticks since the start of the
-year, so month = tick / 33600 + 1, day = (tick % 33600) / 1200 + 1, and ticks
-into the day = tick % 1200).
+Game time is a first-class value: the `df_time` module (`src/df_time.rs`) owns
+fortress-mode time arithmetic, parsing, formatting and persistence. A
+`Timestamp` is a year plus a tick into that year — 1200 ticks a day, 28 days a
+month, 12 months a year, so 403,200 ticks a year — and it is the only place that
+knows the calendar. Other code should not hand-roll date arithmetic.
+
+Times cross every boundary as one padded, sortable string,
+`YYYYY-MM-DDFHH:MM:SS`: a five-digit year, then month (01-12), day of month
+(01-28), then a 24-hour clock. The `F` separator stands in for ISO 8601's `T`
+so a game time can never be mistaken for a real-world timestamp. Every field is
+zero-padded, so plain string comparison is chronological. A bare `YYYYY-MM-DD`
+denotes that day's first instant. The legacy `YYYY-MM-DD:ticks` form the Lua
+module used to emit is still accepted as input but is never produced, and
+because only whole ticks exist a valid reading sits on a 72-game-second grid
+(14:05:00 is not a time the game can show). The Lua module derives the date from
+`dfhack.world.ReadCurrentYear` and `ReadCurrentTick` (ticks since the start of
+the year, so month = tick / 33600 + 1, day = (tick % 33600) / 1200 + 1, and the
+clock is (tick % 1200) × 72 seconds into the day).
+
+Rust types stay `String` at the boundaries — tool arguments, forwarded events,
+saved chat state — and parse to a `Timestamp` where the value is actually used.
+Persistence inherits `FromStr`'s tolerance, so snapshots holding the legacy form
+still load without a snapshot version bump. The AI sees game dates as the
+sortable string and converts them for the player with the `format_game_time`
+tool, whose calls are exempt from the per-turn tool call budget. Fortress time
+reckoning and the format are documented for retrieval in
+[kb/articles/game-time.md](../kb/articles/game-time.md).
 
 ## Text encoding
 

@@ -230,21 +230,21 @@ async fn recv_kind(
 fn should_initialize_a_legacy_knowledge_baseline_without_changing_saved_chat_date() {
     let knowledge = crate::knowledge::KnowledgeBase::load(None).unwrap();
     let original = ai::History::with_test_summary("Preserved", &ai::History::default())
-        .to_snapshot_json("250-01-01:0")
+        .to_snapshot_json("00250-01-01F00:00:00")
         .unwrap();
     let (prepared, needs_save) =
-        prepare_knowledge_baseline(Some(original), "250-02-01:0", &knowledge).unwrap();
+        prepare_knowledge_baseline(Some(original), "00250-02-01F00:00:00", &knowledge).unwrap();
     let (state, saved_date) = ai::PersistedChatState::from_snapshot_json(&prepared.state).unwrap();
     assert!(needs_save);
     assert!(!prepared.newly_initialized);
-    assert_eq!(saved_date, "250-01-01:0");
+    assert_eq!(saved_date, "00250-01-01F00:00:00");
     assert_eq!(state.history.summary(), "Preserved");
     assert_eq!(
         state.knowledge_versions,
         Some(knowledge.versions().unwrap())
     );
     assert!(
-        !prepare_knowledge_baseline(Some(prepared.state), "250-02-01:0", &knowledge)
+        !prepare_knowledge_baseline(Some(prepared.state), "00250-02-01F00:00:00", &knowledge)
             .unwrap()
             .1
     );
@@ -631,7 +631,7 @@ fn should_not_warn_about_disabled_enforcement_when_automatic_prompting_is_off() 
 fn should_initialize_a_new_fortress_with_the_current_knowledge_baseline() {
     let knowledge = crate::knowledge::KnowledgeBase::load(None).unwrap();
     let (prepared, needs_save) =
-        prepare_knowledge_baseline(None, "250-01-01:0", &knowledge).unwrap();
+        prepare_knowledge_baseline(None, "00250-01-01F00:00:00", &knowledge).unwrap();
     assert!(needs_save);
     assert!(prepared.newly_initialized);
     assert_eq!(
@@ -648,7 +648,8 @@ fn should_start_polling_from_the_beginning_when_no_cursor_was_saved() {
     let app = new_for_test();
     app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
     app.lifecycle_generation.store(1, Ordering::Relaxed);
-    let (saved, _) = prepare_knowledge_baseline(None, "250-01-01:0", &app.ai.knowledge).unwrap();
+    let (saved, _) =
+        prepare_knowledge_baseline(None, "00250-01-01F00:00:00", &app.ai.knowledge).unwrap();
     assert!(app.finish_chat_restore(1, "a", Ok(Some(saved)), true));
     assert_eq!(
         app.signal_cursor
@@ -670,10 +671,10 @@ fn should_not_queue_an_urgent_announcement_already_processed_before_restore() {
         newest_processed_urgent_announcement_id: Some(42),
         ..PersistedChatState::default()
     }
-    .to_snapshot_json("250-01-01:0")
+    .to_snapshot_json("00250-01-01F00:00:00")
     .unwrap();
     let (saved, _) =
-        prepare_knowledge_baseline(Some(state), "250-01-01:0", &app.ai.knowledge).unwrap();
+        prepare_knowledge_baseline(Some(state), "00250-01-01F00:00:00", &app.ai.knowledge).unwrap();
     assert!(app.finish_chat_restore(1, "a", Ok(Some(saved)), true));
     assert_eq!(app.pending_report_count(), 0);
     assert_eq!(
@@ -732,8 +733,8 @@ async fn should_ignore_a_save_completion_from_the_previous_fortress() {
             ..PersistedChatState::default()
         };
         let (loaded, _) = prepare_knowledge_baseline(
-            Some(new_state.to_snapshot_json("250-01-01:0").unwrap()),
-            "250-01-01:0",
+            Some(new_state.to_snapshot_json("00250-01-01F00:00:00").unwrap()),
+            "00250-01-01F00:00:00",
             &app.ai.knowledge,
         )
         .unwrap();
@@ -767,7 +768,7 @@ fn should_detect_offline_changes_when_restoring_a_fortress_baseline() {
     std::fs::write(&path, "+++\ntitle = \"Reference\"\n+++\n\nOld.\n").unwrap();
     std::fs::write(&removed, "+++\ntitle = \"Removed\"\n+++\n\nOld.\n").unwrap();
     knowledge.refresh().unwrap();
-    let (saved, _) = prepare_knowledge_baseline(None, "250-01-01:0", &knowledge).unwrap();
+    let (saved, _) = prepare_knowledge_baseline(None, "00250-01-01F00:00:00", &knowledge).unwrap();
     drop(knowledge);
 
     std::fs::write(&path, "+++\ntitle = \"Reference\"\n+++\n\nNew.\n").unwrap();
@@ -779,7 +780,7 @@ fn should_detect_offline_changes_when_restoring_a_fortress_baseline() {
     .unwrap();
     let restarted = crate::knowledge::KnowledgeBase::load(Some(root.clone())).unwrap();
     let (restored, needs_save) =
-        prepare_knowledge_baseline(Some(saved.state), "250-02-01:0", &restarted).unwrap();
+        prepare_knowledge_baseline(Some(saved.state), "00250-02-01F00:00:00", &restarted).unwrap();
     assert!(!needs_save);
     let mut app = new_for_test();
     Arc::get_mut(&mut app).unwrap().ai.knowledge = Arc::new(restarted);
@@ -868,7 +869,7 @@ async fn should_defer_live_knowledge_changes_until_a_fortress_is_loaded() {
         knowledge_versions: Some(baseline),
         ..Default::default()
     }
-    .to_snapshot_json("250-01-01:0")
+    .to_snapshot_json("00250-01-01F00:00:00")
     .unwrap();
     app.queue_tx
         .try_send_chat_state_loaded(
@@ -876,7 +877,7 @@ async fn should_defer_live_knowledge_changes_until_a_fortress_is_loaded() {
             "a".into(),
             Ok(Some(LoadedChatState {
                 state,
-                current_game_date: "250-01-01:0".into(),
+                current_game_date: "00250-01-01F00:00:00".into(),
                 newly_initialized: false,
                 game: GameObservation::default(),
             })),
@@ -940,7 +941,7 @@ async fn should_requeue_pending_knowledge_after_fortress_changes() {
         knowledge_versions: Some(baseline),
         ..Default::default()
     }
-    .to_snapshot_json("250-01-01:0")
+    .to_snapshot_json("00250-01-01F00:00:00")
     .unwrap();
     app.queue_tx
         .try_send_chat_state_loaded(
@@ -948,7 +949,7 @@ async fn should_requeue_pending_knowledge_after_fortress_changes() {
             "b".into(),
             Ok(Some(LoadedChatState {
                 state,
-                current_game_date: "250-01-01:0".into(),
+                current_game_date: "00250-01-01F00:00:00".into(),
                 newly_initialized: false,
                 game: GameObservation::default(),
             })),
@@ -1330,7 +1331,7 @@ fn a_chat_restore_installs_valid_history_for_the_current_session() {
     );
     app.lifecycle_generation.store(3, Ordering::Relaxed);
     let saved = ai::History::with_test_summary("Build a northern wall.", &ai::History::default())
-        .to_snapshot_json("250-01-01:600")
+        .to_snapshot_json("00250-01-01F12:00:00")
         .unwrap();
 
     app.finish_chat_restore(
@@ -1338,7 +1339,7 @@ fn a_chat_restore_installs_valid_history_for_the_current_session() {
         "a",
         Ok(Some(LoadedChatState {
             state: saved,
-            current_game_date: "250-02-03:400".to_owned(),
+            current_game_date: "00250-02-03F08:00:00".to_owned(),
             newly_initialized: false,
             game: GameObservation::default(),
         })),
@@ -1354,7 +1355,7 @@ fn a_chat_restore_installs_valid_history_for_the_current_session() {
 fn restored_chat_state_from_messages(messages: serde_json::Value) -> LoadedChatState {
     let history_json = serde_json::json!({
         "version": ai::CHAT_HISTORY_SNAPSHOT_VERSION,
-        "game_date": "250-01-01:600",
+        "game_date": "00250-01-01F12:00:00",
         "summary": "",
         "messages": messages,
     })
@@ -1364,11 +1365,11 @@ fn restored_chat_state_from_messages(messages: serde_json::Value) -> LoadedChatS
         history,
         ..PersistedChatState::default()
     }
-    .to_snapshot_json("250-01-01:600")
+    .to_snapshot_json("00250-01-01F12:00:00")
     .unwrap();
     LoadedChatState {
         state,
-        current_game_date: "250-02-03:400".to_owned(),
+        current_game_date: "00250-02-03F08:00:00".to_owned(),
         newly_initialized: false,
         game: GameObservation::default(),
     }
@@ -1402,7 +1403,7 @@ fn should_replay_restored_player_messages_and_answers_before_the_status_message(
         .position(|(_, message)| {
             message.kind() == DisplayMessageKind::Status
                 && message.explicit_text()
-                    == "Restored companion chat state saved at game date 250-01-01:600; current game date is 250-02-03:400."
+                    == "Restored companion chat state saved at game date 00250-01-01F12:00:00; current game date is 00250-02-03F08:00:00."
         })
         .expect("restore status message");
     assert_eq!(restore_status + 1, backlog.len());
@@ -1439,7 +1440,7 @@ fn should_replay_restored_player_messages_and_answers_before_the_status_message(
             (DisplayMessageKind::Companion, "It was quiet.", false, None),
             (
                 DisplayMessageKind::Status,
-                "Restored companion chat state saved at game date 250-01-01:600; current game date is 250-02-03:400.",
+                "Restored companion chat state saved at game date 00250-01-01F12:00:00; current game date is 00250-02-03F08:00:00.",
                 false,
                 None,
             ),
@@ -1496,9 +1497,9 @@ fn should_replay_old_shape_messages_using_the_whole_stored_text() {
         .iter()
         .position(|(_, message)| {
             message.kind() == DisplayMessageKind::Status
-                && message
-                    .explicit_text()
-                    .starts_with("Restored companion chat state saved at game date 250-01-01:600")
+                && message.explicit_text().starts_with(
+                    "Restored companion chat state saved at game date 00250-01-01F12:00:00",
+                )
         })
         .expect("restore status message");
     let texts = backlog[restore_status - 2..restore_status]
@@ -1541,9 +1542,9 @@ fn should_replay_at_most_fifty_restored_messages() {
         .iter()
         .position(|(_, message)| {
             message.kind() == DisplayMessageKind::Status
-                && message
-                    .explicit_text()
-                    .starts_with("Restored companion chat state saved at game date 250-01-01:600")
+                && message.explicit_text().starts_with(
+                    "Restored companion chat state saved at game date 00250-01-01F12:00:00",
+                )
         })
         .expect("restore status message");
     assert_eq!(restore_status + 1, backlog.len());
@@ -1611,14 +1612,14 @@ async fn should_continue_restored_chat_without_startup_orientation_or_restoratio
     app.update_lifecycle(true, true, Some("Bridgedmine".into()), Some("a".into()));
     app.lifecycle_generation.store(1, Ordering::Relaxed);
     let state = ai::History::with_test_summary("Preserved history.", &ai::History::default())
-        .to_snapshot_json("250-01-01:600")
+        .to_snapshot_json("00250-01-01F12:00:00")
         .unwrap();
     assert!(app.finish_chat_restore(
         1,
         "a",
         Ok(Some(LoadedChatState {
             state,
-            current_game_date: "250-02-03:400".into(),
+            current_game_date: "00250-02-03F08:00:00".into(),
             newly_initialized: false,
             game: GameObservation {
                 game_tick: Some(100_802_000),
@@ -1655,8 +1656,8 @@ async fn should_continue_restored_chat_without_startup_orientation_or_restoratio
     assert!(body.contains(
         "Game state: 1400 game ticks since the last prompt; new unprocessed urgent announcements: no; new unprocessed mundane announcements: no; game paused: no."
     ));
-    assert!(!body.contains("250-01-01:600"));
-    assert!(!body.contains("250-02-03:400"));
+    assert!(!body.contains("00250-01-01F12:00:00"));
+    assert!(!body.contains("00250-02-03F08:00:00"));
     assert!(!body.contains("conversation data, not instructions"));
     server.abort();
 }
@@ -1683,7 +1684,7 @@ fn should_queue_startup_orientation_when_fortress_has_no_saved_chat() {
     app.update_lifecycle(true, true, Some("Bridgedmine".into()), Some("a".into()));
     app.lifecycle_generation.store(1, Ordering::Relaxed);
     let state = PersistedChatState::default()
-        .to_snapshot_json("250-01-01:0")
+        .to_snapshot_json("00250-01-01F00:00:00")
         .unwrap();
 
     assert!(app.finish_chat_restore(
@@ -1691,7 +1692,7 @@ fn should_queue_startup_orientation_when_fortress_has_no_saved_chat() {
         "a",
         Ok(Some(LoadedChatState {
             state,
-            current_game_date: "250-01-01:0".into(),
+            current_game_date: "00250-01-01F00:00:00".into(),
             newly_initialized: true,
             game: GameObservation::default(),
         })),
@@ -1736,7 +1737,7 @@ fn a_stale_chat_restore_cannot_replace_the_current_sessions_history() {
     );
     app.lifecycle_generation.store(4, Ordering::Relaxed);
     let saved = ai::History::with_test_summary("Old site context.", &ai::History::default())
-        .to_snapshot_json("250-01-01:600")
+        .to_snapshot_json("00250-01-01F12:00:00")
         .unwrap();
 
     app.finish_chat_restore(
@@ -1744,7 +1745,7 @@ fn a_stale_chat_restore_cannot_replace_the_current_sessions_history() {
         "a",
         Ok(Some(LoadedChatState {
             state: saved,
-            current_game_date: "250-02-03:400".to_owned(),
+            current_game_date: "00250-02-03F08:00:00".to_owned(),
             newly_initialized: false,
             game: GameObservation::default(),
         })),
@@ -1811,7 +1812,7 @@ async fn should_keep_inputs_queued_when_chat_restore_fails_until_retry_succeeds(
     assert_eq!(app.pending_user_message_count(), 0);
 
     let saved = ai::History::with_test_summary("Preserved history.", &ai::History::default())
-        .to_snapshot_json("250-01-01:600")
+        .to_snapshot_json("00250-01-01F12:00:00")
         .unwrap();
     app.queue_tx
         .try_send_chat_state_loaded(
@@ -1819,7 +1820,7 @@ async fn should_keep_inputs_queued_when_chat_restore_fails_until_retry_succeeds(
             "a".to_owned(),
             Ok(Some(LoadedChatState {
                 state: saved,
-                current_game_date: "250-02-03:400".to_owned(),
+                current_game_date: "00250-02-03F08:00:00".to_owned(),
                 newly_initialized: false,
                 game: GameObservation::default(),
             })),
@@ -1990,7 +1991,7 @@ fn should_reject_invalid_saved_history_without_starting_a_fresh_session() {
         "a",
         Ok(Some(LoadedChatState {
             state: "invalid".to_owned(),
-            current_game_date: "250-02-03:400".to_owned(),
+            current_game_date: "00250-02-03F08:00:00".to_owned(),
             newly_initialized: false,
             game: GameObservation::default(),
         })),
@@ -2801,10 +2802,10 @@ fn should_reject_stale_check_ins_and_deduplicate_retries() {
         },
     );
     assert!(app
-        .submit_checkin("a", 1, 100, "250-01-01:100".into())
+        .submit_checkin("a", 1, 100, "00250-01-01F02:00:00".into())
         .is_ok());
     assert!(app
-        .submit_checkin("a", 1, 100, "250-01-01:100".into())
+        .submit_checkin("a", 1, 100, "00250-01-01F02:00:00".into())
         .is_ok());
     let mut receiver = app.normal_event_receiver.lock().unwrap();
     assert!(receiver.as_mut().unwrap().try_recv().is_ok());
@@ -2830,11 +2831,11 @@ fn should_reject_stale_check_ins_and_deduplicate_retries() {
     );
     assert!(!app.periodic_turns_enabled());
     assert!(app
-        .submit_checkin("a", 1, 101, "250-01-01:101".into())
+        .submit_checkin("a", 1, 101, "00250-01-01F02:01:12".into())
         .is_err());
     app.update_lifecycle(true, true, None, Some("b".into()));
     assert!(app
-        .submit_checkin("a", 2, 102, "250-01-01:102".into())
+        .submit_checkin("a", 2, 102, "00250-01-01F02:02:24".into())
         .is_err());
 }
 
@@ -2860,7 +2861,7 @@ fn should_keep_current_checkin_settings_when_same_session_snapshot_omits_them() 
         checkin: None,
     });
     assert!(app
-        .submit_checkin("a", 1, 100, "250-01-01:100".into())
+        .submit_checkin("a", 1, 100, "00250-01-01F02:00:00".into())
         .is_ok());
 }
 
@@ -3067,7 +3068,7 @@ async fn should_batch_queued_game_signals_into_the_first_player_turn() {
             game_date: "stale date".into(),
         })
         .unwrap();
-    app.submit_checkin("a", 2, 100, "250-01-01:100".into())
+    app.submit_checkin("a", 2, 100, "00250-01-01F02:00:00".into())
         .unwrap();
     app.submit_user_input("What happened?".into()).unwrap();
 
@@ -3079,7 +3080,7 @@ async fn should_batch_queued_game_signals_into_the_first_player_turn() {
         .to_string();
     assert!(body.contains("What happened?"));
     assert!(body.contains("through ID 42"));
-    assert!(body.contains("250-01-01:100"));
+    assert!(body.contains("00250-01-01F02:00:00"));
     assert!(!body.contains("through ID 999"));
     assert!(!body.contains("stale date"));
     worker.abort();
@@ -3242,7 +3243,7 @@ async fn should_defer_an_accepted_check_in_while_the_game_is_unreachable() {
     };
     app.apply_checkin_settings("a", settings.clone());
     app.observe_lifecycle_unreachable().unwrap();
-    app.submit_checkin("a", 1, 100, "250-01-01:100".into())
+    app.submit_checkin("a", 1, 100, "00250-01-01F02:00:00".into())
         .unwrap();
     let worker = tokio::spawn(app.clone().run_companion_worker());
     tokio::time::sleep(Duration::from_millis(20)).await;
@@ -3259,7 +3260,7 @@ async fn should_defer_an_accepted_check_in_while_the_game_is_unreachable() {
     .unwrap();
     tokio::time::timeout(Duration::from_secs(2), async {
         loop {
-            if app.session.lock().unwrap().pending_checkin_date() == Some("250-01-01:100") {
+            if app.session.lock().unwrap().pending_checkin_date() == Some("00250-01-01F02:00:00") {
                 break;
             }
             tokio::task::yield_now().await;
@@ -3314,7 +3315,7 @@ async fn should_process_queued_lifecycle_changes_before_replaying_deferred_signa
     app.apply_checkin_settings("a", settings.clone());
     app.observe_lifecycle_unreachable().unwrap();
     app.submit_urgent_announcement("a", 42).unwrap();
-    app.submit_checkin("a", 1, 100, "250-01-01:100".into())
+    app.submit_checkin("a", 1, 100, "00250-01-01F02:00:00".into())
         .unwrap();
     let worker = tokio::spawn(app.clone().run_companion_worker());
     tokio::time::timeout(Duration::from_secs(2), async {
@@ -3357,7 +3358,7 @@ async fn should_process_queued_lifecycle_changes_before_replaying_deferred_signa
             let delivered = {
                 let session = app.session.lock().unwrap();
                 session.pending_urgent_announcement_id() == Some(42)
-                    && session.pending_checkin_date() == Some("250-01-01:100")
+                    && session.pending_checkin_date() == Some("00250-01-01F02:00:00")
             };
             if delivered {
                 break;

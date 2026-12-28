@@ -30,10 +30,6 @@ prepare underlying infrastructure.
     comparative evidence.
   - Improve recovery UX for failures that remain after the bounded retry,
     preserving history and pending user context without requiring deletion.
-- Revisit the game time representation. Consider a machine-readable form of year
-  plus ticks since the start of that year, and/or a fixed-width, zero-padded
-  string format (for example `YYYYY-MM-DD:TTTT`) so that dates sort correctly as
-  plain strings. The current `YYYY-MM-DD[:T]` string has variable-width parts.
 - ? Refactor AI tools as an MCP service.
 - ? Provide a static reference fortress for live tests, so assertions about
   specific fortress content (for example named stockpiles) can be strict

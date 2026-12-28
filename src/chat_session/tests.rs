@@ -33,7 +33,7 @@ fn context(_now: Instant) -> Context {
 }
 
 fn checkin(day: u32) -> String {
-    format!("250-01-{day:02}:100")
+    format!("00250-01-{day:02}F02:00:00")
 }
 
 fn game_state_line(ticks: &str, urgent: &str, mundane: &str, paused: &str) -> String {
@@ -1037,7 +1037,7 @@ fn should_retain_batched_signals_and_player_input_when_paused() {
         "question".into(),
         NotificationId(1),
         Some(42),
-        Some("250-01-01:100".into()),
+        Some("00250-01-01F02:00:00".into()),
     );
     let (turn_id, prompt, _, cancel) = started_turn(&effects).unwrap();
     assert_eq!(prompt.included_inputs, 3);
@@ -1046,7 +1046,7 @@ fn should_retain_batched_signals_and_player_input_when_paused() {
     session.turn_finished(&ctx, turn_id, Err(TurnError::Cancelled));
     assert_eq!(session.pending_request_count(), 1);
     assert_eq!(session.pending_urgent_announcement_id(), Some(42));
-    assert_eq!(session.pending_checkin_date(), Some("250-01-01:100"));
+    assert_eq!(session.pending_checkin_date(), Some("00250-01-01F02:00:00"));
     let (_, resumed_prompt, _, _) = started_turn(&session.set_paused(&ctx, false)).unwrap();
     assert_eq!(resumed_prompt.included_inputs, 3);
 }
@@ -1339,7 +1339,7 @@ fn should_coalesce_missed_days_while_another_turn_is_in_flight() {
     session.periodic_check_due(&ctx, checkin(2));
     session.periodic_check_due(&ctx, checkin(3));
     assert!(
-        matches!(session.queue.back(), Some(AiInput::PeriodicCheck { game_date }) if game_date == "250-01-03:100")
+        matches!(session.queue.back(), Some(AiInput::PeriodicCheck { game_date }) if game_date == "00250-01-03F02:00:00")
     );
     let effects = session.turn_finished(&ctx, id, answer(&history, &prompt, "done"));
     let (_, prompt, _, _) = started_turn(&effects).unwrap();
@@ -1398,7 +1398,7 @@ fn should_coalesce_a_failed_in_flight_check_in_with_a_newer_pending_one() {
     session.turn_finished(&ctx, id, Err(TurnError::Failed("test".into())));
     assert_eq!(session.queue.len(), 1);
     assert!(
-        matches!(session.queue.front(), Some(AiInput::PeriodicCheck { game_date }) if game_date == "250-01-03:100")
+        matches!(session.queue.front(), Some(AiInput::PeriodicCheck { game_date }) if game_date == "00250-01-03F02:00:00")
     );
 }
 
@@ -1415,7 +1415,7 @@ fn should_preserve_a_new_check_in_when_an_older_check_in_succeeds() {
     assert_eq!(next.kind, crate::ai::PromptKind::PeriodicCheck);
     assert!(matches!(
         session.queue.front(),
-        Some(AiInput::PeriodicCheck { game_date }) if game_date == "250-01-03:100"
+        Some(AiInput::PeriodicCheck { game_date }) if game_date == "00250-01-03F02:00:00"
     ));
 }
 
@@ -1443,12 +1443,12 @@ fn should_not_start_a_check_in_without_a_configuration() {
     assert!(started_turn(&session.periodic_check_due(&ctx, checkin(2))).is_none());
     assert_eq!(session.chat_state(), ChatState::Idle);
     assert!(
-        matches!(session.queue.front(), Some(AiInput::PeriodicCheck { game_date }) if game_date == "250-01-02:100")
+        matches!(session.queue.front(), Some(AiInput::PeriodicCheck { game_date }) if game_date == "00250-01-02F02:00:00")
     );
     session.periodic_check_due(&ctx, checkin(3));
     assert_eq!(session.queue.len(), 1);
     assert!(
-        matches!(session.queue.front(), Some(AiInput::PeriodicCheck { game_date }) if game_date == "250-01-03:100")
+        matches!(session.queue.front(), Some(AiInput::PeriodicCheck { game_date }) if game_date == "00250-01-03F02:00:00")
     );
 }
 
@@ -2012,7 +2012,7 @@ fn restored_history_does_not_add_a_restoration_note_to_the_next_turn() {
     let effects = session.user_request(&context(now), "one".to_owned(), Some(NotificationId(1)));
     let (_, prompt, _, _) = started_turn(&effects).unwrap();
     assert!(!prompt.content().contains("restored"));
-    assert!(!prompt.content().contains("250-01-01:0"));
+    assert!(!prompt.content().contains("00250-01-01F00:00:00"));
     assert!(!prompt.content().contains("Note:"));
 }
 
@@ -2233,7 +2233,7 @@ fn a_turn_compacts_when_its_snapshot_exceeds_the_byte_limit() {
     assert!(session.announcement_progress_unpersisted);
     assert!(session
         .persisted_state(context.next_note_id)
-        .to_snapshot_json("250-01-01:0")
+        .to_snapshot_json("00250-01-01F00:00:00")
         .is_err());
 }
 

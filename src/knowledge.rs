@@ -102,6 +102,7 @@ const BUNDLED: &[(&str, &str)] = &[
         "immigration-and-missing-migrant-waves.md",
         include_str!("../kb/articles/immigration-and-missing-migrant-waves.md"),
     ),
+    ("game-time.md", include_str!("../kb/articles/game-time.md")),
 ];
 const MAX_ARTICLE_BYTES: usize = 16 * 1024;
 const MAX_TITLE_BYTES: usize = 128;

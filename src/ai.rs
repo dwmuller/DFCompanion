@@ -59,7 +59,7 @@ pub(crate) const MAX_SNAPSHOT_BYTES: usize = 2 * HISTORY_SNAPSHOT_HARD_LIMIT;
 /// Keep the existing history-compaction threshold while reserving more room for notes.
 pub(crate) const HISTORY_SNAPSHOT_BUDGET: usize = 768 * 1024;
 // Game dates emitted by DFHack use a u32 year, so this is their largest form.
-const MAX_GAME_DATE_FOR_SIZE_ESTIMATE: &str = "4294967295-12-28:1199";
+const MAX_GAME_DATE_FOR_SIZE_ESTIMATE: &str = "4294967295-12-28F23:58:48";
 
 /// This text is included as the start of the system text with every regular
 /// conversation prompt sent to the model. It's primarily about safety and
@@ -1884,7 +1884,7 @@ impl AiRuntime {
                         .saturating_add(tool_round_tokens)
                         .saturating_add(FINALIZATION_INPUT_RESERVE),
                 );
-                let call_count_error = budget.take().err();
+                let call_count_error = budget.take(&call.fn_name).err();
                 let mut attempted_tokens = None;
                 let mut omitted = false;
                 let mut executed = false;

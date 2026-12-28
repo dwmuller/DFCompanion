@@ -160,17 +160,17 @@ saved_persona = settings_raw
 local current_session = lifecycle.current_session()
 local saved_checkin = checkin_raw
 local knowledge = '{"reference":{"fingerprint":"sha256-v1:test"}}'
-raw = json.encode({version = 3, enabled = false, game_date = '250-01-01:0',
+raw = json.encode({version = 3, enabled = false, game_date = '00250-01-01F00:00:00',
     chat_history = 'old-history', chat_notes = 'old-notes'})
-assert(lifecycle.save_chat_state(current_session, '250-01-02:0', 'history', 'notes', knowledge) == 'true')
+assert(lifecycle.save_chat_state(current_session, '00250-01-02F00:00:00', 'history', 'notes', knowledge) == 'true')
 local saved = json.decode(raw)
 assert(saved.version == 4 and saved.enabled == nil)
 assert(saved.knowledge_versions == knowledge)
 local loaded = json.decode(lifecycle.load_chat_state(current_session):sub(7))
 assert(loaded.knowledge_versions == knowledge and loaded.chat_history == 'history')
 local before_invalid = raw
-assert(not pcall(lifecycle.save_chat_state, current_session, '250-01-02:0', 'history', 'notes'))
-assert(not pcall(lifecycle.save_chat_state, current_session, '250-01-02:0', nil, 'notes', knowledge))
+assert(not pcall(lifecycle.save_chat_state, current_session, '00250-01-02F00:00:00', 'history', 'notes'))
+assert(not pcall(lifecycle.save_chat_state, current_session, '00250-01-02F00:00:00', nil, 'notes', knowledge))
 assert(raw == before_invalid)
 
 local prompt

@@ -459,6 +459,9 @@ const RETRIEVAL_CASES: &[(&str, &str)] = &[
         "does creating wealth after the caravan leaves attract migrants next season",
         "immigration-and-missing-migrant-waves",
     ),
+    ("sortable game time format", "game-time"),
+    ("what are the dwarven month names", "game-time"),
+    ("how is the fortress date reckoned", "game-time"),
 ];
 
 #[test]

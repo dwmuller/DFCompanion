@@ -37,7 +37,7 @@ local lifecycle = load_with_env(lifecycle_path, {
     reqscript = function(name)
         assert(name == 'internal/dfcompanion/common')
         return {json = json, z_offset = function() return '0' end, ui_z = function(z) return z end,
-            format_date = function() return '250-01-01:50' end}
+            format_date = function() return '00250-01-01F01:00:00' end}
     end,
 })
 local reports = {
@@ -96,7 +96,7 @@ saved = lifecycle.load_settings(session)
 assert(saved.persona_id == 'persona' and saved.checkin.next_due == due + 1200)
 
 saved.checkin.pending_tick = due
-saved.checkin.pending_date = '250-01-01:50'
+saved.checkin.pending_date = '00250-01-01F01:00:00'
 lifecycle.save_settings(session, nil, saved.checkin)
 assert(not pcall(facade.advance_checkin, session, '1', tostring(due + 1200), '', tostring(due + 2400)))
 assert(facade.advance_checkin(session, '1', tostring(due + 1200), tostring(due),

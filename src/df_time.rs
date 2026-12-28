@@ -31,11 +31,13 @@ pub const MONTHS_PER_YEAR: u32 = 12;
 pub const DAYS_PER_YEAR: u32 = DAYS_PER_MONTH * MONTHS_PER_YEAR;
 /// Ticks in one game year.
 pub const TICKS_PER_YEAR: u32 = TICKS_PER_DAY * DAYS_PER_YEAR;
-/// Separator between the date and time fields of a formatted game time.
+/// Marker between the date and time fields of the sortable format: `F`, for
+/// Fortress.
 ///
-/// Deliberately not the ISO 8601 `T` (or its permitted space), so a formatted
-/// game time cannot be mistaken for a real-world date.
-const DATE_TIME_SEPARATOR: &str = "DF";
+/// Deliberately not the ISO 8601 `T`, so a formatted game time cannot be
+/// mistaken for a real-world timestamp. Parsing also accepts a space in its
+/// place, but the space is never produced.
+const DATE_TIME_SEPARATOR: &str = "F";
 
 /// A game time: a year plus a tick offset into that year.
 ///
@@ -157,7 +159,7 @@ impl Timestamp {
     /// Renders the timestamp for people, for use with `format!`.
     ///
     /// The result is unpadded and names the game month and season phase, for
-    /// example `5th Granite, Early Spring, Year 250 14:05:00`. The clock is
+    /// example `5th Granite, Early Spring, Year 250 14:00:00`. The clock is
     /// always padded `HH:MM:SS`.
     pub fn friendly(&self) -> Friendly<'_> {
         Friendly(self)
@@ -167,12 +169,15 @@ impl Timestamp {
         self.tick_in_day() * SECONDS_PER_TICK
     }
 
-    fn absolute_ticks(self) -> i64 {
+    /// Ticks since the start of year 0, matching the game's own reckoning
+    /// (`cur_year * 403200 + cur_year_tick`). Fits in `i64` for every valid
+    /// timestamp.
+    pub fn absolute_ticks(self) -> i64 {
         self.year as i64 * i64::from(TICKS_PER_YEAR) + self.tick_in_year as i64
     }
 }
 
-/// Padded, sortable form, for example `00250-03-05DF14:05:00`.
+/// Padded, sortable form, for example `00250-01-05F14:00:00`.
 ///
 /// Padding keeps plain string comparison in the same order as the timestamps.
 impl Display for Timestamp {
@@ -194,7 +199,7 @@ impl Display for Timestamp {
 /// [`Timestamp::friendly`].
 ///
 /// Implements [`Display`] so it can be used directly in `format!`. For example
-/// `5th Granite, Early Spring, Year 250 14:05:00`.
+/// `5th Granite, Early Spring, Year 250 14:00:00`.
 pub struct Friendly<'a>(&'a Timestamp);
 
 impl Display for Friendly<'_> {
@@ -230,19 +235,25 @@ fn ordinal_suffix(day: u32) -> &'static str {
 impl FromStr for Timestamp {
     type Err = ParseTimestampError;
 
-    /// Parses `YYYY-MM-DD`, `YYYY-MM-DDDFH:MM` or `YYYY-MM-DDDFH:MM:SS`.
+    /// Parses `YYYY-MM-DD`, `YYYY-MM-DDFH:MM` or `YYYY-MM-DDFH:MM:SS`.
     ///
-    /// Leading zeros are accepted. The time must be a whole number of ticks
-    /// (each tick is 72 game-seconds).
+    /// Leading zeros are accepted, a space may stand in for the `F` marker, and
+    /// surrounding whitespace is ignored. The time must be a whole number of
+    /// ticks (each tick is 72 game-seconds).
     ///
     /// The legacy `YYYY-MM-DD:T` form, where `T` is the tick offset into the day
     /// in `0..1200`, is accepted too. Both forms name the same instant, so text
     /// saved in either one parses to the same [`Timestamp`].
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        // Only the legacy form has a colon that does not follow
-        // `DATE_TIME_SEPARATOR`, so the separator alone tells the forms apart.
-        match s.split_once(DATE_TIME_SEPARATOR) {
-            Some((date, time)) => Self::from_date_and_time(date, Some(time)),
+        let s = s.trim();
+        // A date holds only digits and dashes, so it never contains the marker
+        // or a space, and only the legacy form uses a colon that is not part of
+        // a clock time. These probes therefore tell the forms apart.
+        match s
+            .split_once(DATE_TIME_SEPARATOR)
+            .or_else(|| s.split_once(' '))
+        {
+            Some((date, time)) => Self::from_date_and_time(date, Some(time.trim())),
             None => match s.split_once(':') {
                 Some((date, tick_in_day)) => Self::from_date_and_tick(date, tick_in_day),
                 None => Self::from_date_and_time(s, None),
@@ -360,7 +371,7 @@ impl Display for ParseTimestampError {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
             Self::InvalidFormat => {
-                f.write_str("expected a game date like \"250-03-05\" or \"250-03-05DF14:05:00\"")
+                f.write_str("expected a game date like \"250-01-05\" or \"250-01-05F14:00:00\"")
             }
             Self::InvalidYear => f.write_str("invalid game year"),
             Self::InvalidMonth => f.write_str("invalid game month, expected 1-12"),
