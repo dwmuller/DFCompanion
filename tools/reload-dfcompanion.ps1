@@ -29,7 +29,6 @@ for name in pairs(package.loaded) do
         package.loaded[name] = nil
     end
 end
-require('rpc.dfcompanion')
 '@
 
 Invoke-DfHackCommand -Arguments @('lua', $moduleReload)
