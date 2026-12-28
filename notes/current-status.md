@@ -33,14 +33,6 @@ A native window is now implemented and working. Key items to verify manually:
 
 ## Current Focus
 
-- Playtest the sortable game time format with a live game. Reload the Lua
-  modules (or restart DF/DFHack) so `common.format_date` emits
-  `YYYYY-MM-DDFHH:MM:SS`, then confirm that forwarded events,
-  `get_fortress_overview`'s `game_date`, the dead-and-missing `died` field and
-  report `from`/`to` filters all round-trip through it. Check that the AI renders
-  dates with the `format_game_time` tool instead of quoting the raw sortable
-  string, and that those calls stay exempt from the per-turn tool budget. Chat
-  state saved in the legacy `YYYY-MM-DD:ticks` form must still load unchanged.
 - Playtest prompt game-state indicators in live play: verify ticks since the
   last prompt (including restored saves), unprocessed urgent/mundane
   announcement flags, pause state, and the appended startup-orientation

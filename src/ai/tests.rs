@@ -192,6 +192,22 @@ fn should_preserve_unreserved_headroom_when_multiple_list_results_are_omitted() 
     }
 }
 
+#[test]
+fn should_summarize_repeated_omissions_of_the_same_tool() {
+    let text = tool_result_omission_repeat("format_game_time", 41);
+    let error: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(error["tool"], "format_game_time");
+    assert_eq!(error["omitted_calls"], 41);
+    assert!(text.contains("Tool result omitted"));
+    // Repeats exist so they do not spend the budget they describe: they carry
+    // none of the detailed notice's budget facts and stay smaller than it.
+    assert!(error.get("result_tokens").is_none());
+    assert!(error.get("remaining_tokens").is_none());
+    assert!(error.get("input_budget").is_none());
+    let detailed = tool_result_omission("format_game_time", "{}", 57, 0, 24_576);
+    assert!(estimate_token_count(&text) < estimate_token_count(&detailed));
+}
+
 impl TelemetryCapture {
     fn records(&self, event: &str) -> Vec<Value> {
         self.0
@@ -3013,6 +3029,81 @@ async fn oversized_tool_results_should_be_reported_without_blocking_the_turn() {
     assert_eq!(result.answer, "Answered with available context.");
     assert!(second_request.to_string().contains("Tool result omitted"));
     server.abort();
+}
+
+#[tokio::test]
+async fn a_wide_batch_of_small_tool_results_keeps_what_fits_the_budget() {
+    use genai::adapter::AdapterKind;
+
+    let runtime = make_test_runtime();
+    let tool_calls: Vec<Value> = (0..8)
+        .map(|index| {
+            json!({
+                "id": format!("call-{index}"),
+                "type": "function",
+                "function": {"name": "unknown_test_tool", "arguments": "{}"}
+            })
+        })
+        .collect();
+    let (url, mut requests, server) = start_mock_provider(vec![
+        json!({
+            "id": "chatcmpl-tools",
+            "object": "chat.completion",
+            "created": 1,
+            "model": "test-model",
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": null, "tool_calls": tool_calls},
+                "finish_reason": "tool_calls"
+            }],
+            "usage": {"prompt_tokens": 2000, "completion_tokens": 100, "total_tokens": 2100}
+        }),
+        json!({
+            "id": "chatcmpl-final",
+            "object": "chat.completion",
+            "created": 2,
+            "model": "test-model",
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": "Answered from what fit."},
+                "finish_reason": "stop"
+            }]
+        }),
+    ])
+    .await;
+    let mut configuration = compaction_configuration(url);
+    configuration.interaction_method = AdapterKind::OpenAI;
+    configuration.context_window_tokens = 3_000;
+    configuration.max_output_tokens = 1;
+    let prompt = test_prompt(PromptKind::UserRequest, "Use several tools.");
+
+    let result = run_turn_with_key(
+        &runtime,
+        &configuration,
+        "test-secret",
+        &History::default(),
+        &prompt,
+        &CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let _ = requests.recv().await.unwrap();
+    let (_, _, _, second_request) = requests.recv().await.unwrap();
+    server.abort();
+
+    assert_eq!(result.answer, "Answered from what fit.");
+    let serialized = second_request.to_string();
+    // Per-call envelope overhead must not be reserved before any result is
+    // kept, or a batch like this would discard every result it asked for.
+    assert!(serialized.contains("Unknown tool: unknown_test_tool"));
+    // Only the first omission for a tool carries the full notice.
+    assert_eq!(
+        serialized
+            .matches("would exceed the configured input token budget")
+            .count(),
+        1
+    );
+    assert!(serialized.contains("Tool result omitted again"));
 }
 
 #[tokio::test]

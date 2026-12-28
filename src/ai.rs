@@ -47,7 +47,12 @@ pub const COMPACTION_SUMMARY_TOKEN_HARD_LIMIT: usize = 5_120;
 const MIN_CURRENT_PROMPT_TOKENS: usize = 1_024;
 const COMPACTION_HISTORY_FRACTION_NUMERATOR: usize = if cfg!(debug_assertions) { 4 } else { 2 };
 const COMPACTION_HISTORY_FRACTION_DENOMINATOR: usize = if cfg!(debug_assertions) { 5 } else { 3 };
+/// Standing allowance for the message envelope that carries one result: the
+/// tool name, call id and JSON framing the provider charges for beyond the
+/// result text itself. This measures framing, not content.
 const TOOL_RESULT_OVERHEAD_TOKENS: usize = 128;
+/// Held back from every tool round so the final answer still has room to be
+/// requested after exploration stops.
 const FINALIZATION_INPUT_RESERVE: usize = 512;
 pub const CHAT_HISTORY_SNAPSHOT_VERSION: u32 = 2;
 // Accept development-policy saves in release builds too; byte limits remain unchanged.
@@ -1870,8 +1875,14 @@ impl AiRuntime {
             // tool_result for a turn in the single message after the tool_use turn.
             let mut responses = Vec::with_capacity(tool_calls.len());
             let fixed_next_request_tokens = prompt_tokens.saturating_add(completion_tokens);
-            let mut tool_round_tokens =
-                tool_calls.len().saturating_mul(TOOL_RESULT_OVERHEAD_TOKENS);
+            // Envelope overhead is charged as results are kept, not reserved for
+            // every call the model asked for: a wide batch of small results must
+            // not be starved by overhead that a handful of them would never use.
+            let mut tool_round_tokens = 0;
+            // How many results this round has already discarded per tool, so the
+            // first omission can carry detail and its repeats a bare count.
+            let mut omission_counts: std::collections::BTreeMap<&str, usize> =
+                std::collections::BTreeMap::new();
             purpose = "tool round".to_owned();
             let mut input_omitted = false;
             for call in &tool_calls {
@@ -1961,13 +1972,22 @@ impl AiRuntime {
                             serde_json::json!({"reason": "tool_result_omitted", "attempted_tokens": result_tokens, "remaining_tokens": remaining}),
                         );
                         workspace = before;
-                        tool_result_omission(
-                            &call.fn_name,
-                            &result,
-                            result_tokens,
-                            remaining,
-                            configuration.input_token_budget(),
-                        )
+                        let omission_count = {
+                            let count = omission_counts.entry(call.fn_name.as_str()).or_insert(0);
+                            *count += 1;
+                            *count
+                        };
+                        if omission_count == 1 {
+                            tool_result_omission(
+                                &call.fn_name,
+                                &result,
+                                result_tokens,
+                                remaining,
+                                configuration.input_token_budget(),
+                            )
+                        } else {
+                            tool_result_omission_repeat(&call.fn_name, omission_count)
+                        }
                     }
                 };
                 if !omitted
@@ -2011,7 +2031,9 @@ impl AiRuntime {
                     }
                 }
                 let returned_tokens = estimate_token_count(&result);
-                tool_round_tokens = tool_round_tokens.saturating_add(returned_tokens);
+                tool_round_tokens = tool_round_tokens
+                    .saturating_add(returned_tokens)
+                    .saturating_add(TOOL_RESULT_OVERHEAD_TOKENS);
                 let error = serde_json::from_str::<serde_json::Value>(&result)
                     .ok()
                     .is_some_and(|value| value.get("error").is_some());
@@ -2370,6 +2392,19 @@ fn tool_result_omission(
         }
     }
     error.to_string()
+}
+
+/// Later omissions of the same tool in one round: the model cannot act on more
+/// than the round has room for, and repeating the full notice would spend the
+/// budget it describes. `omission_count` is the round's running total for the
+/// tool, so the final notice of a run reports how many results were discarded.
+fn tool_result_omission_repeat(tool: &str, omission_count: usize) -> String {
+    serde_json::json!({
+        "error": "Tool result omitted again because this round has no input token budget left.",
+        "tool": tool,
+        "omitted_calls": omission_count
+    })
+    .to_string()
 }
 
 /// Telemetry-only estimate: JSON escaping is not model-visible token overhead.

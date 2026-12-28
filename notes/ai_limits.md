@@ -37,11 +37,14 @@ Sources: `prompt construction`, `tool execution loop`.
 | **Automatic note excerpt** | **512 characters per note** | Keeps ordinary prompts compact. Ordinary notes use prefixes; append-only notes use recent suffixes. |
 | **Tool short description** | **180 bytes per tool** | Reduces fixed overhead paid on every request. Full descriptions remain available through `tool_help`; schemas are still supplied. |
 | **Tool-call allowance** | Development **40**; release **20 calls per turn** | Bounds exploration and repeated querying. Counts calls, not provider rounds; invalid calls also consume the allowance. |
-| **Tool-result accounting overhead** | **128 tokens per requested call** | Conservatively allows for tool-result envelopes and associated protocol overhead. |
+| **Tool-result accounting overhead** | **128 tokens per kept result** | Conservatively allows for tool-result envelopes and associated protocol overhead. It is charged as each result is kept, not reserved for every call the model requested, so a wide batch of small results is not refused for overhead it never uses. |
 | **Finalization input reserve** | **512 tokens** | Leaves room for a “stop exploring and answer” instruction and bounded error information. |
 | **Enriched omission error** | At most **1 KiB / 256 estimated tokens**, further constrained by remaining headroom | Lets an oversized list result report useful paging/filter metadata without replacing one oversized payload with another. |
+| **Repeat omission notice** | A bare error, tool name and the round’s omission count for that tool | The model cannot act on more detail than the round has room for, and repeating the full notice would spend the budget it describes. The count on the last notice of a run is the total discarded for that tool. |
 
-There is **no single fixed token maximum for every tool result**. Its allowance is calculated from remaining input capacity after the preceding request, assistant/tool-call output, result overhead and finalization reserve.
+There is **no single fixed token maximum for every tool result**. Its allowance is calculated from remaining input capacity after the preceding request, the assistant/tool-call output, the overhead of results already kept this round and the finalization reserve.
+
+**A measured example** (debug profile, 40-call allowance, default 24,576-token input budget). A turn that asked for 41 identical `format_game_time` calls reported a 19,474-token prompt and a 2,568-token completion, leaving `24,576 − 19,474 − 2,568 − 512 = 2,022` tokens for results. At 34 tokens per result plus the 128-token envelope, 13 results were kept; the 14th was omitted, and the remaining 27 calls produced repeat notices. The prompt was already at the 4/5 history soft threshold, so the round had roughly one fifth of the input budget to spend on results. This is the ordinary case in a long conversation rather than a defect in the allowance, and it means a long run of calls in a filled conversation returns only a small fraction of its results however few calls are made.
 
 If a result does not fit, it is replaced with an omission error. Notebook changes from that omitted call are rolled back. **An omitted result or exhausted call allowance ends exploration and requests a final answer**, rather than allowing indefinite narrowing attempts.
 

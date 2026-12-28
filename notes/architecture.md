@@ -817,6 +817,11 @@ that do not fit are omitted explicitly and the model receives a structured error
 for that tool, so it can answer from the remaining evidence without blocking the
 conversation. Tool calls are also bounded in number; tools should still return
 compact data to preserve useful evidence within the available budget.
+Per-call result-envelope overhead is charged as each result is kept rather than
+reserved for every call in the batch, so a wide batch of small results is not
+starved by overhead most of those results would not have used. Only the first
+omitted result for a given tool carries the detailed notice; further omissions
+of the same tool report just the round's count for that tool.
 For these three list tools, omission errors can also retain discarded-result
 byte/row counts, matching/paging metadata, detail and bounded narrowing hints.
 No discarded row text is returned. These errors are capped at 1 KiB and 256
