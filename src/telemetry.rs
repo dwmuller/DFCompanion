@@ -123,7 +123,6 @@ pub async fn operation<T>(
             "policy": crate::ai::LIMIT_POLICY,
             "history_message_limit": crate::ai::MAX_HISTORY_MESSAGES,
             "tool_call_limit": crate::ai_tools::MAX_TOOL_CALLS_PER_TURN,
-            "history_soft_fraction": crate::ai::HISTORY_SOFT_FRACTION,
             "keep_recent_messages": crate::ai::COMPACTION_KEEP_RECENT_MESSAGES,
             "summary_token_target": crate::ai::COMPACTION_SUMMARY_TOKEN_TARGET,
             "summary_token_limit": crate::ai::COMPACTION_SUMMARY_TOKEN_HARD_LIMIT,

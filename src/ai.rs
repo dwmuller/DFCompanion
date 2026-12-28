@@ -32,7 +32,6 @@ pub const LIMIT_POLICY: &str = if cfg!(debug_assertions) {
     "normal-v1"
 };
 pub const MAX_HISTORY_MESSAGES: usize = if cfg!(debug_assertions) { 60 } else { 20 };
-pub const HISTORY_SOFT_FRACTION: &str = if cfg!(debug_assertions) { "4/5" } else { "2/3" };
 pub const REQUEST_TIMEOUT_SECONDS: u64 = if cfg!(debug_assertions) { 120 } else { 60 };
 
 /// Number of most-recent messages kept verbatim outside the summary when
