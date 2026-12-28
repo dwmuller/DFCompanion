@@ -7,6 +7,7 @@ pub mod app;
 mod budget;
 pub mod chat_commands;
 pub mod chat_session;
+pub mod df_time;
 mod dfhack_docs;
 pub mod diagnostics;
 pub mod game_state;
