@@ -321,6 +321,8 @@ struct NoArgs {}
 #[serde(deny_unknown_fields)]
 struct FormatGameTimeArgs {
     game_time: String,
+    /// `"full"` (the default) or `"date"`; the schema restricts it to those.
+    detail: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -656,22 +658,28 @@ fn registry() -> &'static [ToolSpec] {
             ),
             stateless_tool(
                 "format_game_time",
-                "Convert a sortable game time such as 00250-01-05F14:00:00 into words a player reads easily, for example 5th Granite, Early Spring, Year 250 14:00:00. Use it whenever you would otherwise repeat a raw game date: the game interface shows almost no time information, so name the month, season and year instead. Bare dates like 00250-01-05 and legacy dates like 250-01-05:100 are accepted too. This is read-only, and calling it does not count against the per-turn tool call limit.",
+                "Convert a sortable game time such as 00250-01-05F14:00:00 into words a player reads easily, for example 5th Granite, Early Spring, Year 250 14:00:00. Use it whenever you would otherwise repeat a raw game date: the game interface shows almost no time information, so name the month, season and year instead. Bare dates like 00250-01-05 and legacy dates like 250-01-05:100 are accepted too; the reply repeats the canonical sortable time alongside the friendly wording. Pass detail \"date\" to leave out the clock reading when the time of day does not matter, which is most of the time. This is read-only, and calling it does not count against the per-turn tool call limit.",
                 json!({
-                    "game_time": {"type": "string", "description": "Sortable game time, for example 00250-01-05F14:00:00."}
+                    "game_time": {"type": "string", "description": "Sortable game time, for example 00250-01-05F14:00:00."},
+                    "detail": {
+                        "type": "string",
+                        "enum": ["full", "date"],
+                        "description": "full (the default) adds the clock reading; date stops at the day."
+                    }
                 }),
                 |args: FormatGameTimeArgs| {
                     let timestamp = args
                         .game_time
                         .parse::<Timestamp>()
                         .map_err(|error| error.to_string())?;
+                    let friendly = match args.detail.as_deref().unwrap_or("full") {
+                        "full" => timestamp.friendly().to_string(),
+                        "date" => timestamp.friendly_date().to_string(),
+                        detail => return Err(format!("detail must be full or date, not {detail}.")),
+                    };
                     Ok(json!({
-                        "friendly": timestamp.friendly().to_string(),
+                        "friendly": friendly,
                         "game_time": timestamp.to_string(),
-                        "year": timestamp.year(),
-                        "month": Timestamp::month_name(timestamp.month()),
-                        "day": timestamp.day(),
-                        "season": Timestamp::season_phase_name(timestamp.month()),
                     }))
                 },
             )

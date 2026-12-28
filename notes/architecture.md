@@ -932,8 +932,12 @@ saved chat state — and parse to a `Timestamp` where the value is actually used
 Persistence inherits `FromStr`'s tolerance, so snapshots holding the legacy form
 still load without a snapshot version bump. The AI sees game dates as the
 sortable string and converts them for the player with the `format_game_time`
-tool, whose calls are exempt from the per-turn tool call budget. Fortress time
-reckoning and the format are documented for retrieval in
+tool, whose calls are exempt from the per-turn tool call budget. Its `detail`
+argument selects between the full `5th Granite, Early Spring, Year 250
+14:00:00` and a clock-free `5th Granite, Early Spring, Year 250`; the
+`friendly_date` rendering behind it shares one `Display` implementation with
+`friendly`, so the two can never drift apart. Fortress time reckoning and the
+format are documented for retrieval in
 [kb/articles/game-time.md](../kb/articles/game-time.md).
 
 ## Text encoding

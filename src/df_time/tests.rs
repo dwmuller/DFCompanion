@@ -80,14 +80,38 @@ fn friendly_names_the_month_and_season_phase() {
 }
 
 #[test]
+fn friendly_date_omits_the_clock() {
+    assert_eq!(
+        at(250, 0).friendly_date().to_string(),
+        "1st Granite, Early Spring, Year 250"
+    );
+    assert_eq!(
+        at(250, TICKS_PER_YEAR - 1).friendly_date().to_string(),
+        "28th Obsidian, Late Winter, Year 250"
+    );
+    // The date form is the friendly form minus its trailing clock, so the two
+    // cannot drift apart when months or season names change.
+    let timestamp = at(250, 0);
+    assert_eq!(
+        timestamp.friendly().to_string(),
+        format!("{} 00:00:00", timestamp.friendly_date())
+    );
+}
+
+#[test]
 fn documented_examples_are_real_timestamps() {
-    // These strings are quoted in `friendly`'s doc comment, the game-time KB
-    // article, and the format_game_time tool description. Nothing else checks
-    // that they describe times the game can actually produce, so pin them.
+    // These strings are quoted in `friendly`'s and `friendly_date`'s doc
+    // comments, the game-time KB article, and the format_game_time tool
+    // description. Nothing else checks that they describe times the game can
+    // actually produce, so pin them.
     let timestamp = "00250-01-05F14:00:00".parse::<Timestamp>().unwrap();
     assert_eq!(
         timestamp.friendly().to_string(),
         "5th Granite, Early Spring, Year 250 14:00:00"
+    );
+    assert_eq!(
+        timestamp.friendly_date().to_string(),
+        "5th Granite, Early Spring, Year 250"
     );
     // Clock readings sit on a 72-second grid, so only some exist: the seconds
     // must be a multiple of 12 and the minute is never 5 modulo 6.

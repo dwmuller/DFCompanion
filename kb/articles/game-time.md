@@ -47,7 +47,9 @@ ticks into the day (0-1199); it is accepted as input but is never produced.
 
 Call the `format_game_time` tool to turn one of these strings into text for the
 player, for example `5th Granite, Early Spring, Year 250 14:00:00`. Never quote
-the sortable string itself to the player.
+the sortable string itself to the player. Pass `detail` as `date` to leave out
+the clock reading and get `5th Granite, Early Spring, Year 250`: the game UI
+shows no time of day at all, so the clock is usually not worth naming.
 
 ## Telling the player the time
 

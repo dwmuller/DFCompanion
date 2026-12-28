@@ -162,7 +162,18 @@ impl Timestamp {
     /// example `5th Granite, Early Spring, Year 250 14:00:00`. The clock is
     /// always padded `HH:MM:SS`.
     pub fn friendly(&self) -> Friendly<'_> {
-        Friendly(self)
+        Friendly::new(self, FriendlyDetail::DateAndTime)
+    }
+
+    /// Renders the date alone, without the clock reading, for use with
+    /// `format!`.
+    ///
+    /// For example `5th Granite, Early Spring, Year 250`. Prefer it when the
+    /// time of day would be noise: the game interface shows no time of day at
+    /// all, and almost every fact worth telling the player is recorded to the
+    /// day.
+    pub fn friendly_date(&self) -> Friendly<'_> {
+        Friendly::new(self, FriendlyDetail::Date)
     }
 
     fn seconds_in_day(&self) -> u32 {
@@ -195,29 +206,54 @@ impl Display for Timestamp {
     }
 }
 
+/// How much of a [`Timestamp`] a [`Friendly`] rendering spells out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FriendlyDetail {
+    /// Date and clock reading.
+    DateAndTime,
+    /// Date alone.
+    Date,
+}
+
 /// Human-readable rendering of a [`Timestamp`], created by
-/// [`Timestamp::friendly`].
+/// [`Timestamp::friendly`] or [`Timestamp::friendly_date`].
 ///
 /// Implements [`Display`] so it can be used directly in `format!`. For example
 /// `5th Granite, Early Spring, Year 250 14:00:00`.
-pub struct Friendly<'a>(&'a Timestamp);
+pub struct Friendly<'a> {
+    timestamp: &'a Timestamp,
+    detail: FriendlyDetail,
+}
+
+impl<'a> Friendly<'a> {
+    const fn new(timestamp: &'a Timestamp, detail: FriendlyDetail) -> Self {
+        Self { timestamp, detail }
+    }
+}
 
 impl Display for Friendly<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        let timestamp = self.0;
+        let timestamp = self.timestamp;
         let day = timestamp.day();
         write!(
             f,
-            "{}{} {}, {}, Year {} {:02}:{:02}:{:02}",
+            "{}{} {}, {}, Year {}",
             day,
             ordinal_suffix(day),
             Timestamp::month_name(timestamp.month()),
             Timestamp::season_phase_name(timestamp.month()),
-            timestamp.year(),
-            timestamp.hour(),
-            timestamp.minute(),
-            timestamp.second()
-        )
+            timestamp.year()
+        )?;
+        if self.detail == FriendlyDetail::DateAndTime {
+            write!(
+                f,
+                " {:02}:{:02}:{:02}",
+                timestamp.hour(),
+                timestamp.minute(),
+                timestamp.second()
+            )?;
+        }
+        Ok(())
     }
 }
 

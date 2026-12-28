@@ -938,3 +938,34 @@ fn budget_does_not_charge_format_game_time() {
     }
     assert!(!budget.exhausted());
 }
+
+#[tokio::test]
+async fn format_game_time_returns_a_clock_only_when_asked() {
+    // The tool answers from its arguments, so no fortress is needed.
+    let game = game_state_with(LifecycleState::Unreachable);
+    let time = json!({"game_time": "00250-01-05F14:00:00"});
+
+    let full = execute_named(&game, "format_game_time", time.clone()).await;
+    let full: Value = serde_json::from_str(&full).unwrap();
+    assert_eq!(
+        full["friendly"],
+        "5th Granite, Early Spring, Year 250 14:00:00"
+    );
+    assert_eq!(full["game_time"], "00250-01-05F14:00:00");
+
+    let mut date_only = time.clone();
+    date_only["detail"] = json!("date");
+    let date = execute_named(&game, "format_game_time", date_only).await;
+    let date: Value = serde_json::from_str(&date).unwrap();
+    assert_eq!(date["friendly"], "5th Granite, Early Spring, Year 250");
+    // The canonical sortable time is returned either way, so the assistant can
+    // quote or re-format it without another call.
+    assert_eq!(date["game_time"], "00250-01-05F14:00:00");
+
+    // An unadvertised detail level is refused rather than silently ignored.
+    let mut unknown = time;
+    unknown["detail"] = json!("clock");
+    let error = execute_named(&game, "format_game_time", unknown).await;
+    let error: Value = serde_json::from_str(&error).unwrap();
+    assert_eq!(error["error"], "detail must be one of [\"full\",\"date\"].");
+}
