@@ -6,7 +6,6 @@ let notificationsAtBottom = true;
 let rollbackFloor;
 
 const notificationFilters = {
-  status: document.getElementById("show-status"),
   diagnostic: document.getElementById("show-diagnostic"),
   tracing: document.getElementById("show-tracing"),
   automatic: document.getElementById("show-automatic"),
@@ -343,11 +342,14 @@ document.addEventListener("htmx:after:swap", (event) => {
     content?.querySelector("#budget-dialog-title"))?.focus();
 });
 
+// The server records the outcome as a Status message in the conversation pane,
+// so this request must not also write one here. The element only reports
+// failures, which the server cannot observe.
 document.getElementById("copy-conversation").addEventListener("click", async () => {
   const status = document.getElementById("copy-conversation-status");
+  status.textContent = "";
   try {
     const filters = new URLSearchParams({
-      status: notificationFilters.status.checked,
       diagnostic: notificationFilters.diagnostic.checked,
       tracing: notificationFilters.tracing.checked,
       automatic: notificationFilters.automatic.checked,
@@ -357,12 +359,9 @@ document.getElementById("copy-conversation").addEventListener("click", async () 
       throw new Error(`Request failed with status ${response.status}`);
     }
     const transcript = await response.text();
-    if (transcript.length === 0) {
-      status.textContent = "There is no conversation to copy.";
-      return;
+    if (transcript.length > 0) {
+      await navigator.clipboard.writeText(transcript);
     }
-    await navigator.clipboard.writeText(transcript);
-    status.textContent = "Conversation copied as Markdown.";
   } catch (error) {
     status.textContent = `Could not copy conversation: ${error.message}`;
   }

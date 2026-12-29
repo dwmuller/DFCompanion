@@ -1156,7 +1156,6 @@ async fn should_expose_shared_navigation_and_chat_controls_on_their_pages() {
             assert!(!html.contains("<summary>Companion check-ins</summary>"));
             for id in [
                 "checkin-control",
-                "show-status",
                 "show-diagnostic",
                 "show-tracing",
                 "persona-selector",
@@ -3396,7 +3395,7 @@ async fn conversation_markdown_endpoint_uses_all_messages() {
     let response = router(app)
         .oneshot(
             Request::builder()
-                .uri("/conversation.md?status=true&diagnostic=true&tracing=true")
+                .uri("/conversation.md?diagnostic=true&tracing=true")
                 .header(header::HOST, HTTP_HOST)
                 .body(Body::empty())
                 .unwrap(),
@@ -3417,11 +3416,67 @@ async fn conversation_markdown_endpoint_uses_all_messages() {
 }
 
 #[tokio::test]
+async fn copying_the_conversation_reports_success_without_including_the_notice() {
+    let app = crate::app::tests::new_for_test();
+    app.notifier()
+        .notify(DisplayMessage::new(DisplayMessageKind::User, "Question"));
+    for _ in 0..50 {
+        if app.history.subscribe(None).0.len() == 1 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .uri("/conversation.md")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let transcript = String::from_utf8(body.to_vec()).unwrap();
+    assert_eq!(transcript, "**You:**\n\nQuestion");
+    assert!(!transcript.contains("Conversation copied as Markdown."));
+
+    // The confirmation is a side effect of the request, so it appears in the
+    // notification stream the browser is already consuming.
+    let events = get_events_body(&app, None).await;
+    assert!(events.contains("Conversation copied as Markdown."));
+}
+
+#[tokio::test]
+async fn copying_an_empty_conversation_reports_that_there_is_nothing_to_copy() {
+    let app = crate::app::tests::new_for_test();
+
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .uri("/conversation.md")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    assert_eq!(String::from_utf8(body.to_vec()).unwrap(), "");
+
+    let events = get_events_body(&app, None).await;
+    assert!(events.contains("There is no conversation to copy."));
+}
+
+#[tokio::test]
 async fn should_filter_and_group_copied_notifications_when_kinds_are_hidden() {
     let app = crate::app::tests::new_for_test();
     for (kind, text) in [
         (DisplayMessageKind::User, "first"),
-        (DisplayMessageKind::Status, "hidden"),
+        (DisplayMessageKind::Status, "always visible"),
         (DisplayMessageKind::User, "second"),
         (DisplayMessageKind::Warning, "warning"),
         (DisplayMessageKind::User, "third"),
@@ -3432,7 +3487,7 @@ async fn should_filter_and_group_copied_notifications_when_kinds_are_hidden() {
     let response = router(app)
         .oneshot(
             Request::builder()
-                .uri("/conversation.md?status=false&diagnostic=false")
+                .uri("/conversation.md?diagnostic=false")
                 .header(header::HOST, HTTP_HOST)
                 .body(Body::empty())
                 .unwrap(),
@@ -3443,12 +3498,12 @@ async fn should_filter_and_group_copied_notifications_when_kinds_are_hidden() {
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     assert_eq!(
         String::from_utf8(body.to_vec()).unwrap(),
-        "**You:**\n\nfirst\n\nsecond\n\n**Warning:**\n\nwarning\n\n**You:**\n\nthird"
+        "**You:**\n\nfirst\n\n**Status:**\n\nalways visible\n\n**You:**\n\nsecond\n\n**Warning:**\n\nwarning\n\n**You:**\n\nthird"
     );
 }
 
 #[tokio::test]
-async fn should_show_a_new_group_in_copied_notifications_when_a_filter_is_enabled() {
+async fn should_include_status_messages_in_copied_notifications_without_a_filter() {
     let app = crate::app::tests::new_for_test();
     for (kind, text) in [
         (DisplayMessageKind::User, "first"),
@@ -3461,7 +3516,7 @@ async fn should_show_a_new_group_in_copied_notifications_when_a_filter_is_enable
     let response = router(app)
         .oneshot(
             Request::builder()
-                .uri("/conversation.md?status=true")
+                .uri("/conversation.md")
                 .header(header::HOST, HTTP_HOST)
                 .body(Body::empty())
                 .unwrap(),
@@ -3564,7 +3619,9 @@ async fn should_include_italicized_automatic_prompt_cards_only_when_enabled() {
         expected,
         vec![
             "**Companion:**\n\nAnswer".to_owned(),
-            "**Automatic prompt:**\n\n*No player message.*\n\n*Check in.*\n\n**Companion:**\n\nAnswer"
+            // The confirmation from the first copy is itself a status message,
+            // so it is part of the transcript served to the second copy.
+            "**Automatic prompt:**\n\n*No player message.*\n\n*Check in.*\n\n**Companion:**\n\nAnswer\n\n**Status:**\n\nConversation copied as Markdown."
                 .to_owned(),
         ]
     );

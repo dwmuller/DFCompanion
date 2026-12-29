@@ -469,7 +469,8 @@ reconnect.
 The conversation window retains the same maximum of 500 notifications as the
 service history, including unfiltered notifications. Browser-local filters hide
 categories and remember their choices; the automatic prompt text filter is off
-by default. Player requests are right-aligned framed cards with left-aligned
+by default. Status messages have no filter and are always shown, in the pane and
+in the Markdown copy. Player requests are right-aligned framed cards with left-aligned
 text; Companion replies are left-aligned cards with a gem-cyan edge.
 Informational rows use original angular, tile-like icons with accessible type
 labels; warnings retain a visible label and an amber edge. Conversation and Chat
@@ -488,6 +489,15 @@ automatic text option, to the service, which retains textual type labels and
 groups consecutive messages by kind independently of the browser presentation.
 Automatic text paragraphs—including fully automatic prompt cards—are italicized
 in the copied Markdown.
+
+The browser writes the clipboard itself, so the copy endpoint reports its
+outcome by posting a `Status` message ("Conversation copied as Markdown." or,
+for an empty transcript, "There is no conversation to copy.") to the
+notification stream after it builds the transcript. The notice is therefore
+never part of the copy it describes, and the browser element next to the button
+reports only local failures the service cannot observe. Because subsequent
+copies include status messages, a later copy can contain the previous copy's
+confirmation.
 
 The chat editor retains a visually hidden Message label. Its keyboard hint sits
 in the upper-right frame legend and describes the textarea, including after

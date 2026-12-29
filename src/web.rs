@@ -1643,10 +1643,10 @@ fn notification_stream(
     backlog.chain(live)
 }
 
+/// Status messages are always shown, so they are not filterable here.
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct NotificationFilters {
-    status: bool,
     diagnostic: bool,
     tracing: bool,
     automatic: bool,
@@ -1656,7 +1656,6 @@ impl NotificationFilters {
     fn includes(&self, kind: DisplayMessageKind) -> bool {
         match kind {
             DisplayMessageKind::Automatic => self.automatic,
-            DisplayMessageKind::Status => self.status,
             DisplayMessageKind::Diagnostic => self.diagnostic,
             DisplayMessageKind::Tracing => self.tracing,
             _ => true,
@@ -1665,18 +1664,31 @@ impl NotificationFilters {
 }
 
 /// Serves the notification history that is currently visible in the browser,
-/// grouped by kind.
+/// grouped by kind, and reports the outcome in the conversation pane.
+///
+/// The report is a side effect of the request because the browser writes the
+/// result to the clipboard itself; the notice is added after the transcript is
+/// built so it never appears in the copy it accompanies.
 async fn copy_conversation(
     State(app): State<Arc<CompanionApp>>,
     Query(filters): Query<NotificationFilters>,
 ) -> Response {
+    let transcript = app
+        .history
+        .display_history_markdown(|kind| filters.includes(kind), filters.automatic);
+    let notice = if transcript.is_empty() {
+        "There is no conversation to copy."
+    } else {
+        "Conversation copied as Markdown."
+    };
+    app.notifier()
+        .notify(DisplayMessage::new(DisplayMessageKind::Status, notice));
     (
         [
             (header::CONTENT_TYPE, "text/markdown; charset=utf-8"),
             (header::CACHE_CONTROL, "no-store"),
         ],
-        app.history
-            .display_history_markdown(|kind| filters.includes(kind), filters.automatic),
+        transcript,
     )
         .into_response()
 }
