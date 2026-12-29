@@ -11,5 +11,5 @@ global alias so it remains available after this script finishes.
 #>
 $ErrorActionPreference = 'Stop'
 
-Import-Module (Join-Path $PSScriptRoot 'dfhack.psm1') -ErrorAction Stop
+Import-Module (Join-Path $PSScriptRoot 'WorktreeSettings.psm1') -ErrorAction Stop
 Set-Alias -Name dfh -Value (Resolve-DfHackExe) -Scope Global
