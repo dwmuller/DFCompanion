@@ -13,7 +13,9 @@ With -Stage: copies only the built binaries to
 <target>/scripts_modinstalled/internal/bin/x64. The target must already exist
 and contain scripts_modinstalled/dfcompanion.lua. Existing binaries are
 overwritten. Defaults the target to the project's lua/ directory so you can
-stage binaries alongside the development Lua files.
+stage binaries alongside the development Lua files. Fails if an instance is
+still running from the target, because Windows cannot overwrite a running
+executable.
 
 .PARAMETER TargetDir
 Directory for the installed mod. Without -Stage, defaults to
@@ -30,7 +32,8 @@ Run 'cargo build --profile <Profile>' before copying. Exits on build failure.
 
 .PARAMETER Stage
 Copy only the binaries. The target must already exist and contain
-scripts_modinstalled/dfcompanion.lua. Binaries are overwritten.
+scripts_modinstalled/dfcompanion.lua. Binaries are overwritten. Fails if an
+instance is running from the target.
 
 .EXAMPLE
 .\tools\Install-DFCompanion.ps1
@@ -134,6 +137,23 @@ if ($Stage) {
     }
 }
 
+# --- Guard against overwriting a running instance ---
+
+# Windows refuses to overwrite a running executable or a DLL it has loaded, so an
+# instance left running from the target would fail the copy below with a bare
+# sharing violation. Report the process instead, before writing anything.
+$binDest = Join-Path $target 'scripts_modinstalled\internal\bin\x64'
+$destExe = Join-Path $binDest 'dfcompanion.exe'
+$running = @(Get-Process -Name 'dfcompanion' -ErrorAction SilentlyContinue | Where-Object {
+        $path = $null
+        try { $path = $_.Path } catch { }
+        $path -and [string]::Equals([IO.Path]::GetFullPath($path), $destExe, [StringComparison]::OrdinalIgnoreCase)
+    })
+if ($running.Count -gt 0) {
+    $pids = ($running | ForEach-Object { $_.Id }) -join ', '
+    throw "dfcompanion.exe is running from '$destExe' (PID $pids). Stop that instance and rerun; Windows cannot overwrite a running executable."
+}
+
 # --- Copy ---
 
 if (-not $Stage) {
@@ -148,7 +168,6 @@ if (-not $Stage) {
     }
 }
 
-$binDest = Join-Path $target 'scripts_modinstalled\internal\bin\x64'
 [void](New-Item -ItemType Directory -Path $binDest -Force)
 Copy-Item -LiteralPath $exeSource -Destination (Join-Path $binDest 'dfcompanion.exe') -Force -ErrorAction Stop
 Copy-Item -LiteralPath $dllSource -Destination (Join-Path $binDest 'WebView2Loader.dll') -Force -ErrorAction Stop

@@ -8,7 +8,7 @@
       "program": "${workspaceFolder}/target/debug/dfcompanion.exe",
       "cwd": "${workspaceFolder}",
       "args": ["--start-paused", "--capture-tool-evidence", "--trace-to-file", "trace.log", "--trace-to-conversation", "--research", "kb"],
-      "preLaunchTask": "Build DFCompanion",
+      "preLaunchTask": "Build DFCompanion (Debug)",
       "terminal": "integrated",
       "env": {
         "RUST_LOG": "dfcompanion=debug",
@@ -19,7 +19,7 @@
       "name": "Debug DFCompanion (Staged)",
       "type": "lldb",
       "request": "launch",
-      "program": "${workspaceFolder}\\lua\\scripts_modinstalled\\internal\\bin\\x64\\dfcompanion.exe",
+      "program": "${workspaceFolder}/lua/scripts_modinstalled/internal/bin/x64/dfcompanion.exe",
       "cwd": "${workspaceFolder}",
       "args": ["--start-paused", "--capture-tool-evidence", "--trace-to-file", "trace.log", "--trace-to-conversation", "--research", "kb"],
       "preLaunchTask": "Build and Stage DFCompanion (Debug)",

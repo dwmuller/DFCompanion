@@ -119,6 +119,14 @@ try {
     }
     Set-Content -LiteralPath (Join-Path $luaRoot 'scripts_modinstalled\dfcompanion.lua') -Value 'scripts_modinstalled\dfcompanion.lua'
     Set-Content -LiteralPath (Join-Path $luaRoot 'info.txt') -Value @('[ID:dfcompanion]', '[NAME:Fixture]')
+    # Install-DFCompanion.ps1 resolves the cargo profile from Cargo.toml and
+    # copies the built binaries from target\<profile>, so the fixture needs both
+    # even though the mod content is what these tests exercise.
+    Set-Content -LiteralPath (Join-Path $workspace 'Cargo.toml') -Value @('[package]', 'name = "dfcompanion"')
+    $binSource = Join-Path $workspace 'target\debug'
+    [void](New-Item -ItemType Directory -Path $binSource -Force)
+    Set-Content -LiteralPath (Join-Path $binSource 'dfcompanion.exe') -Value 'fake-exe'
+    Set-Content -LiteralPath (Join-Path $binSource 'WebView2Loader.dll') -Value 'fake-dll'
     $installScript = Join-Path $tools 'Install-DFCompanion.ps1'
     $uninstallScript = Join-Path $tools 'unInstall-DFCompanion.ps1'
     $defaultModDir = Join-Path $dfInstall 'mods\dfcompanion'

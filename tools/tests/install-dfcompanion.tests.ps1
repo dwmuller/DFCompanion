@@ -230,6 +230,37 @@ try {
         Assert ($content.Trim() -eq 'fake-exe') 'Default profile must source binaries from target/debug.'
     }
 
+    # -------------------------------------------------------------------------
+    Run-Test 'should reject stage while an instance runs from the target' {
+        $ws = New-Fixture -Base (Join-Path $testBase 't16') -WithLua -WithBinaries
+        $destExe = Join-Path $ws 'lua\scripts_modinstalled\internal\bin\x64\dfcompanion.exe'
+        [void](New-Item -ItemType Directory -Path (Split-Path -Parent $destExe) -Force)
+        # A copy of cmd.exe occupies the destination path as a process named
+        # dfcompanion, without needing a game or a visible window.
+        Copy-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\cmd.exe') -Destination $destExe -Force
+        $proc = $null
+        try {
+            $proc = Start-Process -FilePath $destExe -ArgumentList '/c', 'ping -n 30 127.0.0.1 > nul' -PassThru -WindowStyle Hidden
+            $deadline = (Get-Date).AddSeconds(15)
+            $found = @()
+            while ((Get-Date) -lt $deadline) {
+                $found = @(Get-Process -Name 'dfcompanion' -ErrorAction SilentlyContinue | Where-Object { $_.Id -eq $proc.Id })
+                if ($found.Count -gt 0) { break }
+                Start-Sleep -Milliseconds 100
+            }
+            if ($found.Count -eq 0) { throw "Test setup failed: '$destExe' never appeared as a running process." }
+            Assert-Throws { Invoke-Install $ws @{ Stage = $true } } `
+                'is running from' 'A running instance must be reported before anything is copied.'
+            $content = Get-Content -LiteralPath $destExe -Raw
+            Assert ($content -ne 'fake-exe') 'Rejected install must not overwrite the running binary.'
+        } finally {
+            if ($proc) {
+                Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+                Wait-Process -Id $proc.Id -Timeout 15 -ErrorAction SilentlyContinue
+            }
+        }
+    }
+
 } finally {
     Remove-Item -LiteralPath $testBase -Recurse -Force -ErrorAction SilentlyContinue
 }

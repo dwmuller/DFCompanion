@@ -2,16 +2,6 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "Build DFCompanion",
-      "type": "process",
-      "command": "cargo",
-      "args": ["build"],
-      "options": {
-        "cwd": "${workspaceFolder}"
-      },
-      "problemMatcher": []
-    },
-    {
       "label": "Build DFCompanion (Debug)",
       "type": "process",
       "command": "cargo",
@@ -19,7 +9,7 @@
       "options": {
         "cwd": "${workspaceFolder}"
       },
-      "problemMatcher": []
+      "problemMatcher": ["$rustc"]
     },
     {
       "label": "Build and Install DFCompanion (Debug)",
@@ -42,28 +32,6 @@
         "kind": "build",
         "isDefault": true
       }
-    },
-    {
-      "label": "Run DFCompanion (staged, Debug)",
-      "type": "process",
-      "dependsOn": ["Build and Stage DFCompanion (Debug)"],
-      "command": "${workspaceFolder}/lua/scripts_modinstalled/internal/x64/dfcompanion.exe",
-      "args": ["run", "--target-dir", "target\\playtest"],
-      "options": {
-        "cwd": "${workspaceFolder}"
-      },
-      "isBackground": true,
-      "problemMatcher": {
-        "owner": "rust",
-        "pattern": {
-          "regexp": "^$"
-        },
-        "background": {
-          "activeOnStart": true,
-          "beginsPattern": "Compiling|Running",
-          "endsPattern": "listening on http://127\\.0\\.0\\.1:3000"
-        }
-      }
-    },
+    }
   ]
 }
