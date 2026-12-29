@@ -286,7 +286,7 @@ subdirectory of the application's per-user local-data directory. Use
 appear in ordinary trace files or conversation tracing.
 
 JSONL records contain schema version, UTC timestamp, process-run ID, application
-version and a source-content fingerprint (including uncommitted source changes).
+version and the path and link time of the running executable.
 Turn and compaction operations have distinct IDs. Their records repeat the model,
 profile ID and effective settings, so retained file fragments remain identifiable.
 Records cover context estimates, provider attempts and latency, normalized token
@@ -335,7 +335,7 @@ or a directory:
 ```
 
 Without `-AsJson`, it returns a PowerShell object for filtering. The report groups
-by run, source fingerprint and full effective settings, and summarizes outcomes,
+by run, executable and full effective settings, and summarizes outcomes,
 latency distributions, actual/estimated input ratios, per-tool contributions,
 guards/recoveries, compaction sizes, and reported usage by turn source and
 suppressed answer. Counter totals include observed failed/cancelled attempts;

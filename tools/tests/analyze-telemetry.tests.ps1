@@ -9,7 +9,8 @@ function Assert($Condition, [string]$Message) {
 
 function Record([string]$Run, $Operation, [string]$Event, [hashtable]$Fields = @{}, [string]$Model = 'model', [string]$Kind = 'turn') {
     $record = [ordered]@{
-        schema_version = 1; run_id = $Run; source_fingerprint = 'build'; event = $Event
+        schema_version = 1; run_id = $Run; executable_path = 'C:\stage\dfcompanion.exe'
+        executable_mtime_utc = '2026-01-01T00:00:00+00:00'; event = $Event
     }
     if ($null -ne $Operation) {
         $record.operation_id = $Operation

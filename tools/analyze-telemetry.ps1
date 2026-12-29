@@ -3,9 +3,9 @@
 Summarizes metadata-only Companion JSONL captures without inferring missing usage.
 .DESCRIPTION
 Reads files, wildcard paths, or directories (companion-*.jsonl). Correlates rotated
-fragments by run_id and operation_id and separates runs, builds and full effective
-settings. Each file is read through a shared, length-bounded snapshot so active
-writers can continue; an unterminated final line is skipped and reported. Returned
+fragments by run_id and operation_id and separates runs, executables and full
+effective settings. Each file is read through a shared, length-bounded snapshot so
+active writers can continue; an unterminated final line is skipped and reported. Returned
 objects can be filtered in PowerShell; -AsJson produces JSON. Loss markers,
 malformed records and missing operation/request boundaries make the capture
 incomplete. Terminal outcomes are observations, not proof of completeness.
@@ -222,7 +222,8 @@ $operations = @($records | Where-Object { $null -ne $_.operation_id } |
         [pscustomobject]@{
             run_id = $events[0].run_id
             operation_id = $events[0].operation_id
-            source_fingerprint = $events[0].source_fingerprint
+            executable_path = $events[0].executable_path
+            executable_mtime_utc = $events[0].executable_mtime_utc
             settings = [pscustomobject]$settings
             source = $source
             outcome = if ($end) { $end.outcome } else { 'incomplete' }
@@ -243,7 +244,7 @@ $operations = @($records | Where-Object { $null -ne $_.operation_id } |
 
 function Get-Groups($Operations) {
 @($Operations | Group-Object -CaseSensitive -Property {
-    Get-Key @($_.run_id, $_.source_fingerprint, $_.settings)
+    Get-Key @($_.run_id, $_.settings)
 } | ForEach-Object {
     $ops = @($_.Group)
     $events = @($ops | ForEach-Object events)
@@ -259,7 +260,8 @@ function Get-Groups($Operations) {
     $turns = @($ops | Where-Object { $_.settings.kind -eq 'turn' })
     [pscustomobject]@{
         run_id = $ops[0].run_id
-        source_fingerprint = $ops[0].source_fingerprint
+        executable_path = $ops[0].executable_path
+        executable_mtime_utc = $ops[0].executable_mtime_utc
         settings = $ops[0].settings
         operations = $ops.Count
         incomplete_operations = @($ops | Where-Object { !$_.records_complete }).Count
@@ -384,7 +386,8 @@ if ($View -ne 'full') {
             'overview' {
                 foreach ($group in $groups) {
                     [pscustomobject]@{
-                        run_id = $group.run_id; source_fingerprint = $group.source_fingerprint
+                        run_id = $group.run_id; executable_path = $group.executable_path
+                        executable_mtime_utc = $group.executable_mtime_utc
                         settings_id = Get-SettingsId $group.settings; settings = $group.settings
                         operations = $group.operations; incomplete_operations = $group.incomplete_operations
                         incomplete_requests = $group.incomplete_requests; outcomes = $group.outcomes
@@ -403,7 +406,7 @@ if ($View -ne 'full') {
                 $property = @{ requests = 'request_count'; tools = 'tool_count'; latency_ms = 'latency_ms'; operation_id = 'operation_id' }[$SortBy]
                 foreach ($op in $operations | Sort-Object @{ Expression = $property; Descending = $true }, run_id, operation_id) {
                     [pscustomobject]@{
-                        run_id = $op.run_id; source_fingerprint = $op.source_fingerprint
+                        run_id = $op.run_id
                         settings_id = Get-SettingsId $op.settings; operation_id = $op.operation_id
                         source = $op.source; outcome = $op.outcome; records_complete = $op.records_complete
                         committed = $op.committed; suppressed = $op.suppressed; notes_changed = $op.notes_changed
@@ -419,7 +422,7 @@ if ($View -ne 'full') {
                     foreach ($request in $op.requests | Sort-Object request) {
                         [pscustomobject]@{
                             run_id = $op.run_id; operation_id = $op.operation_id
-                            settings_id = Get-SettingsId $op.settings; source_fingerprint = $op.source_fingerprint
+                            settings_id = Get-SettingsId $op.settings
                             request = $request.request; purpose = $request.purpose
                             outcome = $request.outcome; error_category = $request.error_category
                             latency_ms = $request.latency_ms; estimated_input = $request.estimated_input
@@ -431,7 +434,7 @@ if ($View -ne 'full') {
             { $_ -in @('tools', 'compactions') } {
                 foreach ($group in $groups) {
                     foreach ($item in $group.$View | Sort-Object tool, operation_id) {
-                        $row = [ordered]@{ run_id = $group.run_id; source_fingerprint = $group.source_fingerprint
+                        $row = [ordered]@{ run_id = $group.run_id; executable_path = $group.executable_path
                             settings_id = Get-SettingsId $group.settings }
                         foreach ($property in $item.PSObject.Properties) { $row[$property.Name] = $property.Value }
                         [pscustomobject]$row

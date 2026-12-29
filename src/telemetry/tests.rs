@@ -118,9 +118,20 @@ fn should_write_only_telemetry_metadata_when_other_tracing_contains_payloads() {
     assert_eq!(record["event"], "request_finished");
     assert_eq!(record["usage"]["prompt_tokens"], Value::Null);
     assert!(record["run_id"].as_str().is_some_and(|id| !id.is_empty()));
+    let executable = std::env::current_exe().unwrap();
     assert_eq!(
-        record["source_fingerprint"],
-        env!("DFCOMPANION_SOURCE_FINGERPRINT")
+        record["executable_path"],
+        Value::from(executable.to_string_lossy().as_ref())
+    );
+    assert_eq!(
+        record["executable_mtime_utc"],
+        Value::from(
+            std::fs::metadata(&executable)
+                .unwrap()
+                .modified()
+                .map(|time| chrono::DateTime::<chrono::Utc>::from(time).to_rfc3339())
+                .unwrap()
+        )
     );
     assert!(!record.to_string().contains("secret user text"));
 }

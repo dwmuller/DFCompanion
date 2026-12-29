@@ -268,7 +268,6 @@ pub(super) async fn activity(
     let mut envelope = json!({
         "instance_id": app.inspection.instance_id,
         "observed_at_utc": chrono::Utc::now().to_rfc3339(),
-        "source_fingerprint": option_env!("DFCOMPANION_SOURCE_FINGERPRINT").unwrap_or("unknown"),
         "chat_state": match app.chat_state() {
             crate::chat_session::ChatState::Idle => "idle",
             crate::chat_session::ChatState::Processing => "processing",

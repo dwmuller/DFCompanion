@@ -72,7 +72,7 @@ A native window is now implemented and working. Key items to verify manually:
 - Collect Companion telemetry in live play before tightening limits. Review
   per-request estimate error, long-latency tails, tool-result contributions,
   guard hits, first-attempt versus recovered success, and compaction size/cache
-  effects by model/profile and source fingerprint. Check file rotation and
+  effects by model/profile and executable. Check file rotation and
   telemetry warnings during longer sessions. Debug builds intentionally use
   looser development limits.
   Use the [local analyzer](../tools/analyze-telemetry.ps1) on supplied captures.

@@ -3,6 +3,7 @@
 
 use std::{
     cell::RefCell,
+    env,
     fs::{self, File, OpenOptions},
     future::Future,
     io::{self, Write},
@@ -10,7 +11,7 @@ use std::{
     sync::{
         atomic::{AtomicU64, Ordering},
         mpsc::{self, RecvTimeoutError, SyncSender, TrySendError},
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
     },
     thread::JoinHandle,
     time::{Duration, Instant},
@@ -385,10 +386,33 @@ impl<S: Subscriber> Layer<S> for TelemetryLayer {
     }
 }
 
+/// Identity of the running image: where it lives and when it was linked.
+///
+/// Windows denies write access to a loaded image, so both values stay fixed for
+/// the process lifetime. Together they answer the only question the previous
+/// source fingerprint could answer -- whether two runs used the same artifact --
+/// without hashing any content or holding locks. The lookup is deferred to the
+/// first record so a run with telemetry disabled never touches the filesystem.
+fn executable_identity() -> &'static (String, String) {
+    static IDENTITY: OnceLock<(String, String)> = OnceLock::new();
+    IDENTITY.get_or_init(|| {
+        let Ok(path) = env::current_exe() else {
+            return ("unknown".to_owned(), "unknown".to_owned());
+        };
+        let modified = fs::metadata(&path)
+            .and_then(|metadata| metadata.modified())
+            .map(|time| chrono::DateTime::<chrono::Utc>::from(time).to_rfc3339())
+            .unwrap_or_else(|_| "unknown".to_owned());
+        (path.to_string_lossy().into_owned(), modified)
+    })
+}
+
 fn record_bytes(mut value: Value, run_id: &str) -> Vec<u8> {
+    let (executable_path, executable_mtime_utc) = executable_identity();
     value["schema_version"] = json!(SCHEMA_VERSION);
     value["run_id"] = json!(run_id);
-    value["source_fingerprint"] = json!(env!("DFCOMPANION_SOURCE_FINGERPRINT"));
+    value["executable_path"] = json!(executable_path);
+    value["executable_mtime_utc"] = json!(executable_mtime_utc);
     value["app_version"] = json!(env!("CARGO_PKG_VERSION"));
     value["timestamp"] = json!(chrono::Utc::now().to_rfc3339());
     let mut record = value.to_string().into_bytes();

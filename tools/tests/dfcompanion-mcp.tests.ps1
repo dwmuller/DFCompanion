@@ -193,7 +193,7 @@ try {
     ) | ForEach-Object {
         $_.schema_version = 1
         $_.run_id = 'test-run'
-        $_.source_fingerprint = 'test-build'
+        $_.executable_path = 'C:\stage\dfcompanion.exe'
         $_.settings = @{ kind = 'turn'; model = 'model'; profile_id = 'profile' }
         ConvertTo-Json -InputObject $_ -Compress -Depth 10
     }
@@ -242,7 +242,7 @@ try {
     @(
         for ($id = 1; $id -le 40; $id++) {
             foreach ($event in @('operation_started', 'operation_finished')) {
-                @{ schema_version = 1; run_id = 'many'; source_fingerprint = 'build'; operation_id = $id
+                @{ schema_version = 1; run_id = 'many'; executable_path = 'C:\stage\dfcompanion.exe'; operation_id = $id
                     event = $event; outcome = 'completed'; latency_ms = $id
                     settings = @{ kind = 'turn'; model = 'model' } } | ConvertTo-Json -Compress
             }
