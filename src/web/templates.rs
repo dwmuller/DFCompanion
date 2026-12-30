@@ -14,9 +14,10 @@ use crate::{
         ReasoningMode, TokenBudget,
     },
     ai_providers::ProviderPreset,
-    app::ChatState,
+    app::{install::InstallStatus, ChatState},
     budget::{format_amount, BudgetStatus, BudgetViolation},
     game_state::{LifecycleState, LifecycleStatus},
+    lua_install::{InstallCounts, InstallState},
     notifications::{DisplayMessage, DisplayMessageKind, InputState, NOTIFICATION_HISTORY_LIMIT},
     settings::{Theme, CURRENCY_SYMBOL_CHOICES},
 };
@@ -839,6 +840,182 @@ impl BudgetDialogView {
     }
 }
 
+/// One file the installation dialog names, so the user can see what would be
+/// written before agreeing to it.
+struct InstallFileView {
+    path: String,
+    /// The classification, already reduced to a short phrase. A file that
+    /// somebody else changed is marked here rather than flagged separately,
+    /// because the phrase is what tells the user why the file is listed.
+    label: &'static str,
+}
+
+/// The single action the dialog offers for the current installation state.
+///
+/// The key travels back to the server, which re-derives the state from a fresh
+/// examination rather than trusting it; the label is for display only.
+struct InstallActionView {
+    key: &'static str,
+    label: &'static str,
+}
+
+/// Everything the installation dialog shows.
+///
+/// The wording for a state comes from [`InstallState`](crate::lua_install::InstallState)
+/// rather than being
+/// restated here, so the dialog and the notice that follows an installation all
+/// describe the same state with the same words.
+pub(super) struct InstallDialogView {
+    /// A stable identifier for the state, for the stylesheet and the scripts.
+    state_key: &'static str,
+    /// The dialog heading, which is also its accessible name.
+    title: &'static str,
+    /// A sentence or two describing the state and what it means for the user.
+    explanation: String,
+    /// How the installed scripts compare with this build, counted rather than
+    /// named. Empty when no examination has produced counts yet.
+    summary: String,
+    /// The action to carry out, absent when the state calls for none.
+    action: Option<InstallActionView>,
+    /// The files that are not already correct.
+    files: Vec<InstallFileView>,
+    /// Files a previous installation recorded that this build no longer ships.
+    obsolete: Vec<String>,
+    /// Extra detail about the running bridge when it is not compatible with this
+    /// build. The files on disk and the scripts the game is running are
+    /// independent, so this can be interesting even when everything matches.
+    bridge_detail: Option<String>,
+    /// The bridge's own status, in the same words the logs use.
+    bridge_label: &'static str,
+    /// Whether the user must acknowledge replacing modified files.
+    requires_confirmation: bool,
+    /// Whether the Details overlay is offered. A pending restart already
+    /// explains itself and has no install decision to inform, so the button
+    /// would only open a panel repeating that the bridge is not loaded.
+    show_details: bool,
+    /// Whether the dialog should present itself without being asked.
+    open: bool,
+    /// Whether a check or an installation is currently running.
+    busy: bool,
+    /// The version of the embedded scripts this build would install.
+    version: String,
+    /// The mod directory an installation would write to, once it is known.
+    target: Option<String>,
+}
+
+impl InstallDialogView {
+    pub(super) fn from_status(status: &InstallStatus) -> Self {
+        Self {
+            state_key: status.state.key(),
+            title: status.state.label(),
+            explanation: status.state.explanation(),
+            summary: install_summary(status.counts),
+            action: status.state.action().map(|action| InstallActionView {
+                key: action.key(),
+                label: action.label(),
+            }),
+            files: status
+                .files
+                .iter()
+                .map(|file| InstallFileView {
+                    path: file.path.clone(),
+                    label: file.label,
+                })
+                .collect(),
+            obsolete: status.obsolete.clone(),
+            bridge_detail: status.bridge_detail.clone(),
+            bridge_label: status.bridge.label(),
+            requires_confirmation: status.requires_confirmation(),
+            show_details: !matches!(status.state, InstallState::RestartRequired { .. }),
+            open: status.prompt,
+            busy: status.busy,
+            version: status.version.clone(),
+            target: status.target.clone(),
+        }
+    }
+}
+
+/// A one-line count of how the installed scripts compare with this build.
+///
+/// Which files are involved is the details panel's job; a user deciding whether
+/// to act needs to know how much is at stake, not which file is which. Modified
+/// and unknown-provenance files are combined because both mean "changed since
+/// DFCompanion installed them", which is the point the confirmation gate makes.
+/// An empty string means no examination has produced counts, or the trees are
+/// empty, so there is nothing to count.
+fn install_summary(counts: Option<InstallCounts>) -> String {
+    let Some(counts) = counts.filter(|counts| counts.total() > 0) else {
+        return String::new();
+    };
+    let mut parts = Vec::new();
+    if counts.current > 0 {
+        parts.push(format!("{} up to date", counts.current));
+    }
+    if counts.outdated > 0 {
+        parts.push(format!("{} out of date", counts.outdated));
+    }
+    if counts.missing > 0 {
+        parts.push(format!("{} missing", counts.missing));
+    }
+    let changed = counts.modified + counts.unknown;
+    if changed > 0 {
+        parts.push(format!(
+            "{changed} changed since DFCompanion installed them"
+        ));
+    }
+    format!(
+        "{} managed script files: {}.",
+        counts.total(),
+        parts.join(", ")
+    )
+}
+
+/// The label the header pill should show instead of the game's state, if any.
+///
+/// The pill reports the installation rather than the game while the
+/// installation needs attention: there is no point naming a fortress when the
+/// scripts this app uses are not the ones this build expects. Only a reachable
+/// DFHack with an actionable installation qualifies. A read-only instance is
+/// reported like any other: it cannot act on the news, but it is still the
+/// honest answer to "what is this game running?". Closing the dialog does not
+/// clear this; Settings > "Check mod health…" brings the dialog back.
+///
+/// A pending restart gets its own wording so a successful install does not keep
+/// telling the user that an update or install is still needed.
+pub(super) fn mod_pill_label(status: &InstallStatus) -> Option<&'static str> {
+    if !(status.reachable && status.is_visible() && status.state.is_actionable()) {
+        return None;
+    }
+    Some(match status.state {
+        InstallState::RestartRequired { .. } => "Restart Dwarf Fortress",
+        _ => "DFCompanion mod needs update/install",
+    })
+}
+
+/// The install-related views for one installation status, or nothing when an
+/// unknown connection means there is nothing worth saying at all.
+///
+/// A read-only instance still yields a value here, because its header reports
+/// the installation state; only its `dialog` is absent.
+pub(super) struct InstallViews {
+    /// The dialog's content, or nothing when this instance must not offer to
+    /// write scripts. The dialog is the only part of the install UI that acts,
+    /// so withholding it is what makes a read-only instance harmless.
+    pub(super) dialog: Option<InstallDialogView>,
+    /// See [`mod_pill_label`], evaluated here so both the page and the UI event
+    /// stream read the label from one place.
+    pub(super) mod_pill_label: Option<&'static str>,
+}
+
+impl InstallViews {
+    pub(super) fn new(status: &InstallStatus) -> Option<Self> {
+        status.is_visible().then(|| Self {
+            dialog: (!status.read_only).then(|| InstallDialogView::from_status(status)),
+            mod_pill_label: mod_pill_label(status),
+        })
+    }
+}
+
 #[derive(Template)]
 #[template(path = "index.html")]
 struct IndexTemplate<'a> {
@@ -852,6 +1029,7 @@ struct IndexTemplate<'a> {
     lifecycle: LifecycleStateView,
     estimated_cost: EstimatedCostView,
     budget_dialog: Option<BudgetDialogView>,
+    install_dialog: Option<InstallDialogView>,
     oob: bool,
     value: &'a str,
     chat_autofocus: bool,
@@ -886,6 +1064,16 @@ pub(super) fn render_budget_dialog(view: &BudgetDialogView) -> Result<String, Re
 
 pub(super) fn render_budget_warning() -> Result<String, RenderError> {
     Ok(BudgetWarningTemplate {}.render()?)
+}
+
+#[derive(Template)]
+#[template(path = "install-dialog-content.html")]
+struct InstallDialogTemplate<'a> {
+    view: &'a InstallDialogView,
+}
+
+pub(super) fn render_install_dialog(view: &InstallDialogView) -> Result<String, RenderError> {
+    Ok(InstallDialogTemplate { view }.render()?)
 }
 
 #[derive(Template)]
@@ -1016,41 +1204,53 @@ pub struct LifecycleStateView {
 }
 
 impl LifecycleStateView {
-    fn new(status: &LifecycleStatus) -> Self {
+    /// Builds the header pill. `mod_pill` replaces the game's own state with
+    /// the installation's: see [`mod_pill_label`] for when that happens.
+    fn new(status: &LifecycleStatus, mod_pill: Option<&'static str>) -> Self {
         let retained = status.fortress_name.as_deref().map(str::trim);
-        let (state_class, label, detail) = match status.state {
-            LifecycleState::Unreachable => (
-                "unreachable",
-                "DFHack unavailable",
+        let (state_class, label, detail) = if let Some(label) = mod_pill {
+            (
+                "mod-unavailable",
+                label,
                 retained
                     .filter(|name| !name.is_empty())
                     .map(|name| format!("Last fortress: {name}")),
-            ),
-            LifecycleState::Initialized => (
-                "initialized",
-                "DFHack connected",
-                Some(match retained {
-                    Some(name) if !name.is_empty() => {
-                        format!("No world loaded · last fortress: {name}")
-                    }
-                    _ => "No world loaded".to_owned(),
-                }),
-            ),
-            LifecycleState::WorldLoaded => (
-                "world-loaded",
-                "World loaded",
-                Some(match retained {
-                    Some(name) if !name.is_empty() => {
-                        format!("No fortress loaded · last: {name}")
-                    }
-                    _ => "No fortress loaded".to_owned(),
-                }),
-            ),
-            LifecycleState::MapLoaded => (
-                "map-loaded",
-                "Fortress loaded",
-                retained.filter(|name| !name.is_empty()).map(str::to_owned),
-            ),
+            )
+        } else {
+            match status.state {
+                LifecycleState::Unreachable => (
+                    "unreachable",
+                    "DFHack unavailable",
+                    retained
+                        .filter(|name| !name.is_empty())
+                        .map(|name| format!("Last fortress: {name}")),
+                ),
+                LifecycleState::Initialized => (
+                    "initialized",
+                    "DFHack connected",
+                    Some(match retained {
+                        Some(name) if !name.is_empty() => {
+                            format!("No world loaded · last fortress: {name}")
+                        }
+                        _ => "No world loaded".to_owned(),
+                    }),
+                ),
+                LifecycleState::WorldLoaded => (
+                    "world-loaded",
+                    "World loaded",
+                    Some(match retained {
+                        Some(name) if !name.is_empty() => {
+                            format!("No fortress loaded · last: {name}")
+                        }
+                        _ => "No fortress loaded".to_owned(),
+                    }),
+                ),
+                LifecycleState::MapLoaded => (
+                    "map-loaded",
+                    "Fortress loaded",
+                    retained.filter(|name| !name.is_empty()).map(str::to_owned),
+                ),
+            }
         };
         let accessible_description = match &detail {
             Some(detail) => format!("{label}. {detail}"),
@@ -1061,7 +1261,7 @@ impl LifecycleStateView {
             label: label.to_owned(),
             detail,
             accessible_description,
-            session_id: if status.state == LifecycleState::MapLoaded {
+            session_id: if mod_pill.is_none() && status.state == LifecycleState::MapLoaded {
                 status.session_id.clone().unwrap_or_default()
             } else {
                 String::new()
@@ -1232,8 +1432,13 @@ pub fn render_index(
     global_persona_id: Option<&str>,
     (chat_autofocus, theme, estimated_cost): (bool, Theme, EstimatedCostView),
     budget_dialog: Option<BudgetDialogView>,
+    install: Option<InstallViews>,
 ) -> Result<String, RenderError> {
     let (chat_state_message, chat_state_blocked) = chat_state_content(chat_state);
+    let (install_dialog, mod_pill) = match install {
+        Some(views) => (views.dialog, views.mod_pill_label),
+        None => (None, None),
+    };
     Ok(IndexTemplate {
         theme: theme.key(),
         configurations,
@@ -1243,9 +1448,10 @@ pub fn render_index(
         chat_state_blocked,
         chat_paused: chat_state == ChatState::Paused,
         persona: PersonaSelectorView::new(personas, global_persona_id, lifecycle, ""),
-        lifecycle: LifecycleStateView::new(lifecycle),
+        lifecycle: LifecycleStateView::new(lifecycle, mod_pill),
         estimated_cost,
         budget_dialog,
+        install_dialog,
         oob: false,
         value: "",
         chat_autofocus,
@@ -1295,9 +1501,12 @@ pub fn render_chat_actions(state: ChatState) -> Result<String, RenderError> {
     .replace('\r', ""))
 }
 
-pub fn render_lifecycle_state_content(lifecycle: &LifecycleStatus) -> Result<String, RenderError> {
+pub fn render_lifecycle_state_content(
+    lifecycle: &LifecycleStatus,
+    mod_pill: Option<&'static str>,
+) -> Result<String, RenderError> {
     Ok(LifecycleStateContentTemplate {
-        lifecycle: LifecycleStateView::new(lifecycle),
+        lifecycle: LifecycleStateView::new(lifecycle, mod_pill),
     }
     .render()?
     .replace('\r', ""))
@@ -1403,9 +1612,311 @@ pub fn render_model_discovery_result(
 
 #[cfg(test)]
 mod test {
+    use crate::app::install::InstallFileLine;
+    use crate::lua_bridge::BridgeCompatibility;
+    use crate::lua_install::InstallState;
     use crate::notifications::DisplayMessageKind;
 
     use super::*;
+
+    /// One writable-instance status with a modified file, an obsolete file, and
+    /// the dialog prompt under the caller's control.
+    fn install_status(state: InstallState, prompt: bool, busy: bool) -> InstallStatus {
+        InstallStatus {
+            state,
+            bridge: BridgeCompatibility::Compatible,
+            reachable: true,
+            version: "0.1.0".to_string(),
+            target: Some("C:/Dwarf Fortress/mods/dfcompanion".to_string()),
+            counts: None,
+            files: vec![InstallFileLine {
+                path: "internal/dfcompanion/creatures.lua".to_string(),
+                label: "changed since installation",
+                needs_confirmation: true,
+            }],
+            obsolete: vec!["internal/dfcompanion/old.lua".to_string()],
+            problem: None,
+            bridge_detail: None,
+            prompt,
+            busy,
+            read_only: false,
+        }
+    }
+
+    /// The pill takes over the header whenever the installation itself needs
+    /// attention, so the predicate has to cover every actionable state and
+    /// nothing else. A state the dialog would not volunteer must leave the
+    /// game's own state on screen.
+    #[test]
+    fn mod_unavailable_should_report_only_actionable_installations() {
+        let actionable = [
+            InstallState::NotInstalled,
+            InstallState::UpdateAvailable,
+            InstallState::RepairNeeded,
+            InstallState::Modified,
+            InstallState::Failed {
+                message: "DFHack refused the copy".to_owned(),
+            },
+            InstallState::RestartRequired {
+                message: "restart DFHack".to_owned(),
+            },
+        ];
+        for state in actionable {
+            let status = install_status(state.clone(), false, false);
+            assert!(
+                mod_pill_label(&status).is_some(),
+                "{state:?} needs the user, so the pill should report the mod"
+            );
+        }
+
+        let quiet = [
+            InstallState::Current,
+            InstallState::Unknown,
+            InstallState::Installing,
+            InstallState::Unavailable,
+        ];
+        for state in quiet {
+            let status = install_status(state.clone(), false, false);
+            assert!(
+                mod_pill_label(&status).is_none(),
+                "{state:?} must not displace the game's own state"
+            );
+        }
+
+        let mut unreachable = install_status(InstallState::NotInstalled, false, false);
+        unreachable.reachable = false;
+        assert!(
+            mod_pill_label(&unreachable).is_none(),
+            "with no DFHack there is nothing to install, so the game's state stands"
+        );
+
+        let mut read_only = install_status(InstallState::UpdateAvailable, false, false);
+        read_only.read_only = true;
+        assert!(
+            mod_pill_label(&read_only).is_some(),
+            "a read-only instance still reports an installation it cannot act on"
+        );
+
+        let restarting = install_status(
+            InstallState::RestartRequired {
+                message: "restart DF".to_owned(),
+            },
+            false,
+            false,
+        );
+        assert_eq!(
+            mod_pill_label(&restarting),
+            Some("Restart Dwarf Fortress"),
+            "a completed install waiting for a restart must not still say update/install"
+        );
+    }
+
+    /// A read-only instance reports the installation in its header but is never
+    /// handed the dialog: the dialog is the only part of the install UI that
+    /// acts, so withholding it is what makes such an instance harmless.
+    #[test]
+    fn install_views_should_withhold_the_dialog_from_read_only_instances() {
+        let mut status = install_status(InstallState::UpdateAvailable, false, false);
+        status.read_only = true;
+
+        let views = InstallViews::new(&status).expect("the header still has something to say");
+
+        assert!(
+            views.dialog.is_none(),
+            "a read-only instance cannot install anything"
+        );
+        assert!(
+            views.mod_pill_label.is_some(),
+            "the header still reports the installation"
+        );
+    }
+
+    /// Focus has to land inside an open modal, and the dialog needs a
+    /// description so the modal announcement says what the state means.
+    #[test]
+    fn install_dialog_should_render_a_focusable_status_and_a_description() {
+        let views = InstallViews::new(&install_status(InstallState::UpdateAvailable, true, true))
+            .expect("a writable instance should show the dialog");
+        let rendered = render_install_dialog(
+            views
+                .dialog
+                .as_ref()
+                .expect("a writable instance offers the dialog"),
+        )
+        .unwrap();
+
+        assert!(
+            rendered.contains(
+                "<p class=\"install-dialog-status\" role=\"status\" tabindex=\"-1\">Working…</p>"
+            ),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("<h2 id=\"install-dialog-title\" tabindex=\"-1\">"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("<p id=\"install-dialog-explanation\">"),
+            "{rendered}"
+        );
+    }
+
+    /// The prompt has to describe the installation as a whole. A user deciding
+    /// whether to act needs to know how much is at stake; naming individual
+    /// files in the prompt buries that in noise, so the paths belong to the
+    /// details panel alone.
+    #[test]
+    fn install_dialog_should_summarise_counts_without_naming_files() {
+        let mut status = install_status(InstallState::Modified, true, false);
+        status.counts = Some(InstallCounts {
+            current: 12,
+            missing: 1,
+            modified: 1,
+            unknown: 1,
+            ..InstallCounts::default()
+        });
+        let views = InstallViews::new(&status).expect("a writable instance should show the dialog");
+        let rendered = render_install_dialog(
+            views
+                .dialog
+                .as_ref()
+                .expect("a writable instance offers the dialog"),
+        )
+        .unwrap();
+        let (prompt, details) = rendered
+            .split_once("<dialog id=\"install-dialog-details\"")
+            .expect("the details panel is always rendered");
+
+        assert!(
+            prompt.contains(
+                "<p class=\"install-dialog-summary\">15 managed script files: 12 up to date, 1 missing, 2 changed since DFCompanion installed them.</p>"
+            ),
+            "{prompt}"
+        );
+        assert!(
+            !prompt.contains("creatures.lua") && !prompt.contains("old.lua"),
+            "the prompt must not name files: {prompt}"
+        );
+        assert!(
+            !prompt.contains("C:/Dwarf Fortress/mods/dfcompanion"),
+            "the install target belongs to the details panel: {prompt}"
+        );
+        assert!(
+            details.contains("<code>internal/dfcompanion/creatures.lua</code>"),
+            "{details}"
+        );
+        assert!(
+            details.contains("<code>internal/dfcompanion/old.lua</code>"),
+            "{details}"
+        );
+        assert!(
+            details.contains("<code>C:/Dwarf Fortress/mods/dfcompanion</code>"),
+            "{details}"
+        );
+    }
+
+    /// The two branches a user actually has to tell apart: an update that can
+    /// proceed, and an update that would discard local edits.
+    #[test]
+    fn install_summary_should_distinguish_updates_from_modified_files() {
+        let cases = [
+            (
+                InstallCounts {
+                    current: 13,
+                    outdated: 2,
+                    ..InstallCounts::default()
+                },
+                "15 managed script files: 13 up to date, 2 out of date.",
+            ),
+            (
+                InstallCounts {
+                    current: 15,
+                    ..InstallCounts::default()
+                },
+                "15 managed script files: 15 up to date.",
+            ),
+        ];
+        for (counts, expected) in cases {
+            assert_eq!(install_summary(Some(counts)), expected);
+        }
+    }
+
+    /// Nothing to count means no summary line, rather than a puzzling
+    /// "0 managed script files".
+    #[test]
+    fn install_summary_should_be_empty_without_counts() {
+        assert_eq!(install_summary(None), "");
+        assert_eq!(install_summary(Some(InstallCounts::default())), "");
+    }
+
+    /// The details panel is a second modal layer, so it needs its own heading
+    /// and its own way out; the prompt must keep exactly one submit button for
+    /// the action, with the details trigger outside that role.
+    #[test]
+    fn install_dialog_should_separate_the_details_panel_from_the_prompt() {
+        let views =
+            InstallViews::new(&install_status(InstallState::Modified, true, false)).unwrap();
+        let rendered = render_install_dialog(
+            views
+                .dialog
+                .as_ref()
+                .expect("a writable instance offers the dialog"),
+        )
+        .unwrap();
+
+        assert!(
+            rendered.contains(
+                "<dialog id=\"install-dialog-details\" class=\"install-dialog install-dialog-details\" aria-labelledby=\"install-dialog-details-title\">"
+            ),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("<h2 id=\"install-dialog-details-title\" tabindex=\"-1\">"),
+            "{rendered}"
+        );
+        assert!(
+            rendered
+                .contains("<button type=\"button\" data-install-details-open>Details…</button>"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("<button type=\"button\" data-install-details-close>Close</button>"),
+            "{rendered}"
+        );
+        assert_eq!(
+            rendered.matches("type=\"submit\"").count(),
+            1,
+            "the prompt drives its action from a single submit button: {rendered}"
+        );
+        assert!(
+            !rendered.contains("role=\"status\"") && !rendered.contains("role=\"alert\""),
+            "the details panel must not compete with the prompt to be announced: {rendered}"
+        );
+    }
+
+    #[test]
+    fn install_dialog_should_hide_details_when_restart_is_all_that_is_needed() {
+        let views = InstallViews::new(&install_status(
+            InstallState::RestartRequired {
+                message: "restart Dwarf Fortress".to_owned(),
+            },
+            true,
+            false,
+        ))
+        .unwrap();
+        let rendered = render_install_dialog(
+            views
+                .dialog
+                .as_ref()
+                .expect("a writable instance offers the dialog"),
+        )
+        .unwrap();
+
+        assert!(
+            !rendered.contains("data-install-details-open"),
+            "a pending restart needs no Details button: {rendered}"
+        );
+    }
 
     #[test]
     fn should_render_the_current_fortress_checkin_setting() {
@@ -1652,6 +2163,7 @@ mod test {
                 ),
             ),
             None,
+            None,
         )
         .expect("index should render");
         assert!(index.contains("id=\"active-configuration\""));
@@ -1876,13 +2388,53 @@ mod test {
             fortress_persona_id: None,
         };
 
-        let rendered = render_lifecycle_state_content(&lifecycle).unwrap();
+        let rendered = render_lifecycle_state_content(&lifecycle, None).unwrap();
 
         assert!(
             rendered.contains("data-lifecycle-state=\"map-loaded\"")
                 && rendered.contains("Fortress loaded")
                 && rendered.contains("&#60;Bridgedmine&#62;")
                 && !rendered.contains("<Bridgedmine>")
+        );
+    }
+
+    /// When the installation needs the user, the pill names the mod rather than
+    /// the fortress - but it still remembers which fortress was last open, and it
+    /// must not hand out a session id, because that state came from scripts this
+    /// build does not trust yet.
+    #[test]
+    fn lifecycle_content_should_report_the_mod_instead_of_the_fortress() {
+        let lifecycle = LifecycleStatus {
+            state: LifecycleState::MapLoaded,
+            fortress_name: Some("Bridgedmine".to_owned()),
+            session_id: Some("a".to_owned()),
+            fortress_persona_id: None,
+        };
+
+        let rendered = render_lifecycle_state_content(
+            &lifecycle,
+            Some("DFCompanion mod needs update/install"),
+        )
+        .unwrap();
+
+        assert!(
+            rendered.contains("data-lifecycle-state=\"mod-unavailable\"")
+                && rendered.contains("DFCompanion mod needs update/install")
+                && rendered.contains("Last fortress: Bridgedmine"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("data-fortress-session=\"\""),
+            "an untrusted installation must not publish a fortress session: {rendered}"
+        );
+
+        let restarting =
+            render_lifecycle_state_content(&lifecycle, Some("Restart Dwarf Fortress")).unwrap();
+        assert!(
+            restarting.contains("data-lifecycle-state=\"mod-unavailable\"")
+                && restarting.contains("Restart Dwarf Fortress")
+                && !restarting.contains("needs update/install"),
+            "{restarting}"
         );
     }
 
@@ -1895,7 +2447,7 @@ mod test {
             fortress_persona_id: None,
         };
 
-        let rendered = render_lifecycle_state_content(&lifecycle).unwrap();
+        let rendered = render_lifecycle_state_content(&lifecycle, None).unwrap();
 
         assert!(
             rendered.contains("data-lifecycle-state=\"world-loaded\"")
@@ -1906,13 +2458,17 @@ mod test {
 
     #[test]
     fn lifecycle_content_should_distinguish_dfhack_from_world_state() {
-        let disconnected = render_lifecycle_state_content(&LifecycleStatus::default()).unwrap();
-        let no_world = render_lifecycle_state_content(&LifecycleStatus {
-            state: LifecycleState::Initialized,
-            fortress_name: None,
-            session_id: None,
-            fortress_persona_id: None,
-        })
+        let disconnected =
+            render_lifecycle_state_content(&LifecycleStatus::default(), None).unwrap();
+        let no_world = render_lifecycle_state_content(
+            &LifecycleStatus {
+                state: LifecycleState::Initialized,
+                fortress_name: None,
+                session_id: None,
+                fortress_persona_id: None,
+            },
+            None,
+        )
         .unwrap();
 
         assert!(

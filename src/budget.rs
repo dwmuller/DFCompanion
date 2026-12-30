@@ -135,6 +135,11 @@ impl BudgetRuntime {
     }
 
     #[cfg(test)]
+    pub(crate) fn reset_for_test(&self) {
+        *self.inner.lock().unwrap() = BudgetState::default();
+    }
+
+    #[cfg(test)]
     pub(crate) fn use_file_for_test(&self, path: PathBuf) -> Result<(), String> {
         *self.inner.lock().unwrap() = BudgetState::default();
         self.initialize(path)

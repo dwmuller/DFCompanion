@@ -1251,6 +1251,15 @@ textarea {
   background: var(--df-ok);
 }
 
+/* The pill reports the installation instead of the game while the DFCompanion
+   scripts still need installing or updating. Danger is the right weight: chat
+   history cannot be restored and no game tool can be trusted until this is
+   dealt with. The wording, not the colour, carries the meaning. */
+
+[data-lifecycle-state="mod-unavailable"] .lifecycle-dot {
+  background: var(--df-danger);
+}
+
 .lifecycle-detail {
   color: var(--df-text-muted);
 }
@@ -1955,6 +1964,119 @@ button {
 
 .budget-missing-pricing {
   margin: 0.5rem 0;
+}
+
+.install-dialog {
+  background: var(--df-surface);
+  border: 2px solid var(--df-border);
+  border-radius: var(--df-radius-panel);
+  box-shadow: 0 1rem 2.5rem color-mix(in srgb, var(--df-shadow) 30%, transparent);
+  color: var(--df-text);
+  max-height: calc(100vh - 2rem);
+  max-height: calc(100dvh - 2rem);
+  max-width: calc(100vw - 2rem);
+  overflow: auto;
+  padding: 1rem;
+  width: min(34rem, calc(100vw - 2rem));
+}
+
+.install-dialog::backdrop {
+  background: color-mix(in srgb, var(--df-shadow) 45%, transparent);
+}
+
+/* Nested inside the prompt, which is already modal. It is wider than its parent
+   on purpose: the file list shows long relative paths, and keeping them on one
+   line is easier to scan than letting every path wrap. */
+.install-dialog-details {
+  width: min(45rem, calc(100vw - 2rem));
+}
+
+.install-dialog-body h2 {
+  margin: 0 0 0.75rem;
+}
+
+.install-dialog-body h3 {
+  font-size: 0.9rem;
+  margin: 0 0 0.25rem;
+}
+
+.install-dialog-body p {
+  line-height: 1.45;
+}
+
+.install-dialog-body ul {
+  margin: 0;
+  padding-left: 1.25rem;
+}
+
+.install-dialog-body code {
+  overflow-wrap: anywhere;
+}
+
+.install-dialog-source,
+.install-dialog-bridge,
+.install-file-label {
+  color: var(--df-text-muted);
+  font-size: 0.8125rem;
+}
+
+.install-dialog-summary,
+.install-dialog-files,
+.install-dialog-obsolete,
+.install-dialog-confirm {
+  background: var(--df-surface-2);
+  border-radius: var(--df-radius-panel);
+  margin-top: 0.75rem;
+  padding: 0.5rem 0.75rem;
+}
+
+.install-dialog-obsolete {
+  color: var(--df-text-muted);
+}
+
+.install-dialog-confirm {
+  border-left: 3px solid var(--df-warn);
+}
+
+.install-dialog-confirm label {
+  align-items: flex-start;
+  display: flex;
+  gap: 0.4rem;
+  margin-top: 0.5rem;
+}
+
+.install-dialog-form {
+  margin-top: 1rem;
+}
+
+.install-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: flex-end;
+  margin-top: 1rem;
+}
+
+.install-dialog-actions button {
+  align-items: center;
+  display: inline-flex;
+  min-height: 2rem;
+}
+
+.install-dialog-actions .install-primary {
+  background: var(--df-accent);
+  border-color: var(--df-accent);
+  color: var(--df-on-accent);
+}
+
+.install-dialog-actions .install-primary:not(:disabled):hover {
+  background: var(--df-accent-hover);
+}
+
+.install-dialog-status {
+  background: var(--df-surface-2);
+  border-left: 3px solid var(--df-warn);
+  padding: 0.5rem 0.75rem;
 }
 
 .management-row {

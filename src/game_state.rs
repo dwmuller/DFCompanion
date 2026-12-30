@@ -14,7 +14,7 @@
 //! list when that module is unavailable.
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
-use dfhack_remote::{BlockRequest, Client, CoreRunLuaRequest};
+use dfhack_remote::{BlockRequest, Client, CoreRunCommandRequest, CoreRunLuaRequest};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -30,8 +30,8 @@ use crate::geometry::{
 };
 use crate::notifications::{DisplayMessage, DisplayMessageKind, Notifier};
 
-const TESTED_DWARF_FORTRESS_VERSION: &str = "53.16";
-const TESTED_DFHACK_VERSION: &str = "53.16-r2";
+const TESTED_DWARF_FORTRESS_VERSION: &str = "53.18";
+const TESTED_DFHACK_VERSION: &str = "53.18-r1";
 pub const MAX_CREATURE_PAGE_SIZE: usize = 50;
 pub const MAX_REPORTS: usize = 50;
 pub const MAX_ITEM_PAGE_SIZE: usize = 50;
@@ -1311,6 +1311,44 @@ impl GameState {
                 Err(error) => return Err(format!("{what}: {error}")),
             }
         }
+    }
+
+    /// Runs a Lua snippet through DFHack's core console interface and returns
+    /// everything the snippet printed.
+    ///
+    /// Unlike [`GameState::run_lua`], this does not go through the DFCompanion
+    /// Lua module, so it works before that module is installed and while it is
+    /// out of date. That is exactly what the installer needs for its discovery
+    /// and bridge probes, which must behave on a stock DFHack. Because the
+    /// snippet runs through the console, the answer is whatever it `print`ed;
+    /// callers therefore delimit their payload with recognizable markers, and
+    /// the fragments are concatenated without added separators so a payload
+    /// split across fragments stays contiguous.
+    pub(crate) fn run_lua_snippet(&self, what: &str, code: &str) -> Result<String, String> {
+        let reply = self.with_client(what, |client| {
+            client.core().run_command(CoreRunCommandRequest {
+                command: "lua".to_owned(),
+                arguments: vec![code.to_owned()],
+            })
+        })?;
+        Ok(reply
+            .fragments
+            .iter()
+            .map(|fragment| fragment.text.as_str())
+            .collect())
+    }
+
+    /// Checks that DFHack's core remote interface is answering, without using
+    /// any DFCompanion Lua script or printing anything to the DFHack console.
+    ///
+    /// The installation check uses this to notice when DFHack becomes
+    /// reachable or goes away while the DFCompanion scripts themselves are
+    /// missing or unusable.
+    pub(crate) fn core_reachable(&self) -> Result<(), String> {
+        self.with_client("Could not reach DFHack", |client| {
+            client.remote_fortress_reader().get_version_info()
+        })
+        .map(|_| ())
     }
 
     fn establish(&self, connection: &mut Connection) -> Result<(), String> {

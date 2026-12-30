@@ -7,6 +7,7 @@ use std::time::Duration;
 use tokio::sync::{broadcast, mpsc, watch};
 use tracing::debug;
 
+pub(crate) mod install;
 mod worker;
 
 use crate::ai::PersistedChatState;
@@ -48,6 +49,9 @@ enum ExternalEvent {
     UrgentAnnouncement { session_id: String, id: i64 },
     /// A loading-state observation, processed ahead of ordinary inputs.
     Lifecycle(LifecycleEvent),
+    /// A request about the installed DFHack scripts, either from the lifecycle
+    /// poller or from the installation dialog.
+    Install(install::InstallRequest),
     /// Completion of a restore attempt, fenced by generation and session.
     ChatStateLoaded {
         generation: u64,
@@ -298,8 +302,14 @@ pub struct CompanionApp {
     chat_state: watch::Sender<ChatState>,
     /// Installation-global cumulative estimated expenditure.
     budget: BudgetRuntime,
+    /// Test override for the DFHack budget directory lookup, so loading the
+    /// spending file can be exercised without a running game.
+    #[cfg(test)]
+    budget_directory_override: Mutex<Option<Result<std::path::PathBuf, String>>>,
     budget_changed: watch::Sender<BudgetStatus>,
     budget_dialog_tx: broadcast::Sender<BudgetDialogEvent>,
+    /// Installation state of DFCompanion's own DFHack scripts.
+    install: Arc<install::InstallCoordinator>,
     budget_warning_tx: broadcast::Sender<()>,
     pending_budget_warning: Mutex<bool>,
     disabled_budget_warning_active: Mutex<bool>,
@@ -360,6 +370,7 @@ impl CompanionApp {
             ));
         }
         let lifecycle = watch::channel(LifecycleStatus::default()).0;
+        let install = Arc::new(install::InstallCoordinator::new(read_only));
         let game_state =
             GameState::new_with_mode(notifier.clone(), lifecycle.subscribe(), read_only);
         let ai = ai::AiRuntime::with_knowledge(configurations, game_state.clone(), knowledge);
@@ -386,8 +397,11 @@ impl CompanionApp {
             game_state,
             chat_state: watch::channel(ChatState::Idle).0,
             budget,
+            #[cfg(test)]
+            budget_directory_override: Mutex::new(None),
             budget_changed: watch::channel(BudgetStatus::default()).0,
             budget_dialog_tx: broadcast::channel(16).0,
+            install,
             budget_warning_tx: broadcast::channel(8).0,
             pending_budget_warning: Mutex::new(false),
             disabled_budget_warning_active: Mutex::new(false),
@@ -554,14 +568,11 @@ impl CompanionApp {
             }
             return Err(violation.notification_text());
         }
-        if self.is_paused() && self.is_budget_paused() {
-            self.set_paused(false);
-            if self.is_paused() {
-                return Err(
-                    "AI processing is still paused at the spending safeguard. Check the budget dialog before sending."
-                        .to_owned(),
-                );
-            }
+        if self.is_paused() && self.is_budget_paused() && !self.resume_processing().await {
+            return Err(
+                "AI processing is still paused at the spending safeguard. Check the budget dialog before sending."
+                    .to_owned(),
+            );
         }
         self.submit_user_input(text)
     }
@@ -590,6 +601,23 @@ impl CompanionApp {
         self.budget_warning_tx.subscribe()
     }
 
+    pub(crate) fn subscribe_install_dialog(
+        &self,
+    ) -> broadcast::Receiver<install::InstallDialogEvent> {
+        self.install.subscribe()
+    }
+
+    pub(crate) fn install_status(&self) -> install::InstallStatus {
+        self.install.status()
+    }
+
+    /// Queue an installation request for the worker, which runs it away from the
+    /// conversation loop and admits only one at a time.
+    pub(crate) fn request_install(&self, request: install::InstallRequest) -> Result<(), String> {
+        self.queue_tx
+            .try_send_priority(ExternalEvent::Install(request))
+    }
+
     pub(crate) fn take_pending_budget_warning(&self) -> bool {
         let mut pending = self.pending_budget_warning.lock().unwrap();
         std::mem::take(&mut *pending)
@@ -597,11 +625,22 @@ impl CompanionApp {
 
     /// Resolves the installation-local budget path through DFHack and loads it
     /// once. Read errors are retained in the runtime state and never reset.
-    async fn ensure_budget_path(self: &Arc<Self>) -> Result<(), String> {
+    ///
+    /// Blocks while talking to DFHack; async callers use
+    /// [`Self::ensure_budget_path`]. The installation coordinator already runs
+    /// on a blocking thread, so it can resume processing without hopping back
+    /// to the async runtime.
+    fn ensure_budget_path_blocking(&self) -> Result<(), String> {
         if self.budget.is_ready() {
             return Ok(());
         }
-        let result = self.game_state.run(|game| game.budget_directory()).await;
+        #[cfg(test)]
+        let result = match self.budget_directory_override.lock().unwrap().clone() {
+            Some(result) => result,
+            None => self.game_state.budget_directory(),
+        };
+        #[cfg(not(test))]
+        let result = self.game_state.budget_directory();
         let outcome = match result {
             Ok(directory) => match self.budget.initialize(directory.join(BUDGET_FILE_NAME)) {
                 Ok(()) => Ok(()),
@@ -617,8 +656,18 @@ impl CompanionApp {
         outcome
     }
 
-    pub(crate) async fn ensure_budget_loaded(self: &Arc<Self>) -> Result<(), String> {
-        match self.ensure_budget_path().await {
+    async fn ensure_budget_path(self: &Arc<Self>) -> Result<(), String> {
+        if self.budget.is_ready() {
+            return Ok(());
+        }
+        let this = self.clone();
+        tokio::task::spawn_blocking(move || this.ensure_budget_path_blocking())
+            .await
+            .map_err(|error| format!("Budget path task failed: {error}"))?
+    }
+
+    fn ensure_budget_loaded_blocking(&self) -> Result<(), String> {
+        match self.ensure_budget_path_blocking() {
             Ok(()) => {}
             Err(error) => return Err(error),
         }
@@ -626,6 +675,35 @@ impl CompanionApp {
             Some(error) => Err(error),
             None => Ok(()),
         }
+    }
+
+    pub(crate) async fn ensure_budget_loaded(self: &Arc<Self>) -> Result<(), String> {
+        let this = self.clone();
+        tokio::task::spawn_blocking(move || this.ensure_budget_loaded_blocking())
+            .await
+            .map_err(|error| format!("Budget loading task failed: {error}"))?
+    }
+
+    /// Loads the spending file if needed and unpauses AI processing.
+    ///
+    /// Resuming runs the spending safeguard, and with no spending data loaded
+    /// that check reports a storage failure. Every resume therefore loads the
+    /// file first, so its location is resolved before the budget is judged.
+    /// Returns whether processing is running afterwards: the safeguard can
+    /// leave it paused when spending is over the limit or unreadable.
+    pub(crate) async fn resume_processing(self: &Arc<Self>) -> bool {
+        let this = self.clone();
+        tokio::task::spawn_blocking(move || this.resume_processing_blocking())
+            .await
+            .unwrap_or(false)
+    }
+
+    /// Blocking form of [`Self::resume_processing`] for callers already on a
+    /// blocking thread, such as the installation coordinator.
+    fn resume_processing_blocking(self: &Arc<Self>) -> bool {
+        let _ = self.ensure_budget_loaded_blocking();
+        self.set_paused(false);
+        !self.is_paused()
     }
 
     pub(crate) async fn record_budget_spend(self: &Arc<Self>, amount: f64) -> Result<(), String> {
@@ -723,6 +801,20 @@ impl CompanionApp {
     pub(crate) fn set_budget_for_test(&self, expenditure: f64) {
         self.budget.set_in_memory_for_test(expenditure);
         self.publish_budget_status();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn unload_budget_for_test(&self) {
+        self.budget.reset_for_test();
+        self.publish_budget_status();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_budget_directory_for_test(
+        &self,
+        directory: Result<std::path::PathBuf, String>,
+    ) {
+        *self.budget_directory_override.lock().unwrap() = Some(directory);
     }
 
     #[cfg(test)]
@@ -1141,7 +1233,7 @@ impl CompanionApp {
         let mut unreachable = false;
         let mut shutdown = self.shutdown.subscribe();
         loop {
-            match self.game_state.run(|game| game.query_lifecycle()).await {
+            let reachable = match self.game_state.run(|game| game.query_lifecycle()).await {
                 Ok(snapshot) => {
                     if unreachable || last_snapshot.as_ref() != Some(&snapshot) {
                         if let Err(error) = self.observe_lifecycle(snapshot.clone()) {
@@ -1156,17 +1248,36 @@ impl CompanionApp {
                             tracing::warn!(%error, "Could not poll game signals");
                         }
                     }
+                    true
                 }
-                Err(_) => {
-                    if !unreachable {
+                Err(error) => {
+                    // The lifecycle query goes through the DFCompanion scripts,
+                    // so it fails both when DFHack is gone and when the scripts
+                    // are missing or unusable. Ask DFHack core, which does not
+                    // depend on those scripts, so the installation check can
+                    // tell the two apart and notice a new connection. Only a
+                    // core failure is "lost contact"; a script problem must not
+                    // clear the last known fortress or claim DFHack is gone.
+                    tracing::debug!(%error, "Lifecycle query failed; checking DFHack core");
+                    let reachable = self
+                        .game_state
+                        .run(|game| game.core_reachable())
+                        .await
+                        .is_ok();
+                    if !reachable && !unreachable {
                         if let Err(error) = self.observe_lifecycle_unreachable() {
                             tracing::warn!(%error, "Could not queue unreachable lifecycle");
                         } else {
                             unreachable = true;
                         }
                     }
+                    reachable
                 }
-            }
+            };
+            worker::spawn_install_request(
+                Arc::clone(&self),
+                install::InstallRequest::Reachability { reachable },
+            );
             tokio::select! {
                 _ = tokio::time::sleep(LIFECYCLE_POLL_INTERVAL) => {}
                 _ = shutdown.wait_for(|v| *v) => break,

@@ -11,6 +11,7 @@ use tokio::time::{sleep_until, Instant};
 use tracing::debug;
 
 use super::{
+    install::{AppInstallHost, InstallRequest},
     prepare_knowledge_baseline, run_chat_command, ChatSaveRequest, CompanionApp, ExternalEvent,
     GameObservation, LifecycleEvent, LoadedChatState, SignalCursor,
 };
@@ -37,6 +38,19 @@ fn take_receiver<T>(slot: &Mutex<Option<T>>, missing: &str) -> Option<T> {
         tracing::error!("Could not start companion worker because {missing} is not available");
         None
     })
+}
+
+/// Runs one installation request on a blocking task.
+///
+/// Examining and installing scripts takes several game round trips and disk
+/// work, so it must not run on the conversation loop. The coordinator
+/// serializes the requests it receives, so overlapping operations cannot
+/// interleave.
+pub(super) fn spawn_install_request(app: Arc<CompanionApp>, request: InstallRequest) {
+    tokio::task::spawn_blocking(move || {
+        let host = AppInstallHost(Arc::clone(&app));
+        app.install.handle(request, &host);
+    });
 }
 
 struct CompanionWorker {
@@ -721,6 +735,9 @@ impl CompanionApp {
             }
             ExternalEvent::ChatStateSaveRequested(_) | ExternalEvent::ChatStateSaved { .. } => {
                 unreachable!("chat save events are coordinated by the worker loop")
+            }
+            ExternalEvent::Install(request) => {
+                spawn_install_request(Arc::clone(self), request);
             }
         }
     }

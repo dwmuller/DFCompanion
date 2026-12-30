@@ -297,6 +297,81 @@ document.addEventListener("budget-dialog-close", () => {
   if (budgetDialog?.open) budgetDialog.close();
 });
 
+const installDialog = document.getElementById("install-dialog");
+
+function installDialogContent() {
+  return document.getElementById("install-dialog-content");
+}
+
+// The confirmation checkbox only appears when files would be replaced, and
+// choosing to replace them has to be deliberate.
+function updateInstallDialogActions() {
+  const form = document.getElementById("install-dialog-form");
+  if (!form) return;
+  const confirm = form.querySelector("[data-install-confirm]");
+  const submit = form.querySelector('button[type="submit"]');
+  if (!submit) return;
+  submit.disabled = Boolean(confirm) && !confirm.checked;
+}
+
+function focusInstallDialogContent() {
+  const content = installDialogContent();
+  const focusTarget =
+    content?.querySelector('[role="alert"]') ||
+    content?.querySelector('[role="status"]') ||
+    content?.querySelector("#install-dialog-title");
+  focusTarget?.focus();
+}
+
+// The details panel lives inside the prompt's content, so a content swap would
+// destroy it while it is still open, leaving a modal overlay over nothing.
+function closeInstallDetails() {
+  const details = document.getElementById("install-dialog-details");
+  if (details?.open) details.close();
+}
+
+function showInstallDialogContent(html) {
+  const content = installDialogContent();
+  if (!installDialog || !content) return;
+  closeInstallDetails();
+  // An empty payload means there is nothing to say, so the dialog goes away.
+  if (!html) {
+    if (installDialog.open) installDialog.close();
+    content.replaceChildren();
+    return;
+  }
+  content.innerHTML = html;
+  htmx.process(content);
+  updateInstallDialogActions();
+  // The server marks whether this update should bring the dialog forward.
+  // A background update only refreshes the contents, and Settings >
+  // "Check mod health..." brings them up on request. Once an installation
+  // becomes current without a prompt, close the dialog on success.
+  const body = content.querySelector(".install-dialog-body");
+  if (body?.dataset.installOpen === "true") {
+    if (!installDialog.open) installDialog.showModal();
+  } else if (body?.dataset.installState === "current" && installDialog.open) {
+    installDialog.close();
+  }
+  // A modal dialog has to hold focus, and the swap has just replaced whatever
+  // element held it - including the details panel. Letting focus fall to the
+  // page behind would take the keyboard out of the dialog.
+  if (installDialog.open) focusInstallDialogContent();
+}
+
+document.addEventListener("install-dialog", (event) => {
+  showInstallDialogContent(event.detail?.data || "");
+});
+
+// Esc closes the dialog natively. Record the dismissal the same way as the
+// close button, so the dialog is not brought forward again for this connection.
+installDialog?.addEventListener("cancel", (event) => {
+  // A nested dialog's cancel bubbles up to here, which would look like the
+  // user dismissed the whole prompt. Only the prompt's own Esc counts.
+  if (event.target !== installDialog) return;
+  document.querySelector("#install-dialog-content [data-install-dialog-close]")?.click();
+});
+
 document.addEventListener("budget-warning", (event) => {
   const content = document.getElementById("budget-warning-content");
   if (!budgetWarningDialog || !content || !event.detail?.data) return;
@@ -313,6 +388,21 @@ document.addEventListener("click", (event) => {
   if (event.target.closest?.("[data-budget-warning-close]")) {
     budgetWarningDialog?.close();
   }
+  if (event.target.closest?.("[data-install-dialog-close]")) {
+    if (installDialog?.open) installDialog.close();
+  }
+  if (event.target.closest?.("[data-install-details-open]")) {
+    const details = document.getElementById("install-dialog-details");
+    if (details && !details.open) {
+      details.showModal();
+      details.querySelector("#install-dialog-details-title")?.focus();
+    }
+  }
+  if (event.target.closest?.("[data-install-details-close]")) {
+    // Closing a modal dialog returns focus to the control that opened it, which
+    // is the "Details..." button this panel was opened from.
+    closeInstallDetails();
+  }
 });
 
 document.addEventListener("input", (event) => {
@@ -321,25 +411,37 @@ document.addEventListener("input", (event) => {
 
 document.addEventListener("change", (event) => {
   if (event.target.closest?.("#budget-dialog-form")) updateBudgetDialogActions();
+  if (event.target.closest?.("#install-dialog-form")) updateInstallDialogActions();
 });
 
 document.addEventListener("DOMContentLoaded", () => {
   updateBudgetDialogActions();
+  updateInstallDialogActions();
   if (budgetDialog?.dataset.open === "true" && !budgetDialog.open) {
     budgetDialog.showModal();
     budgetDialog.querySelector("#budget-dialog-title")?.focus();
+  }
+  if (installDialog?.dataset.open === "true" && !installDialog.open) {
+    installDialog.showModal();
+    focusInstallDialogContent();
   }
 });
 
 document.addEventListener("htmx:after:swap", (event) => {
   const rawTarget = event.detail?.ctx?.target;
   const target = typeof rawTarget === "string" ? document.querySelector(rawTarget) : rawTarget;
-  if (target?.id !== "budget-dialog-content" && event.target?.id !== "budget-dialog-content") return;
-  updateBudgetDialogActions();
-  const content = document.getElementById("budget-dialog-content");
-  (content?.querySelector('[role="alert"]') ||
-    content?.querySelector('[role="status"]') ||
-    content?.querySelector("#budget-dialog-title"))?.focus();
+  const targetId = target?.id || event.target?.id;
+  if (targetId === "budget-dialog-content") {
+    updateBudgetDialogActions();
+    const content = document.getElementById("budget-dialog-content");
+    (content?.querySelector('[role="alert"]') ||
+      content?.querySelector('[role="status"]') ||
+      content?.querySelector("#budget-dialog-title"))?.focus();
+  }
+  if (targetId === "install-dialog-content") {
+    updateInstallDialogActions();
+    focusInstallDialogContent();
+  }
 });
 
 // The server records the outcome as a Status message in the conversation pane,

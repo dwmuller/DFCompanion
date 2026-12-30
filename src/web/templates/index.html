@@ -112,6 +112,9 @@
       </div>
     </div>
     <div id="checkin-control" hidden>Loading check-in settings...</div>
+    <dialog id="install-dialog" class="install-dialog" aria-labelledby="install-dialog-title" aria-describedby="install-dialog-explanation"{% if let Some(view) = install_dialog %}{% if view.open %} data-open="true"{% endif %}{% endif %}>
+      <div id="install-dialog-content">{% if let Some(view) = install_dialog %}{% include "install-dialog-content.html" %}{% endif %}</div>
+    </dialog>
     <dialog id="budget-dialog" class="budget-dialog" aria-labelledby="budget-dialog-title"{% if budget_dialog.is_some() %} data-open="true"{% endif %}>
       <div id="budget-dialog-content">{% if let Some(view) = budget_dialog %}{% include "budget-dialog-content.html" %}{% endif %}</div>
     </dialog>

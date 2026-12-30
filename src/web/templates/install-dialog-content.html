@@ -1,0 +1,66 @@
+<div class="install-dialog-body" data-install-state="{{ view.state_key }}" data-install-open="{{ view.open }}">
+<h2 id="install-dialog-title" tabindex="-1">{{ view.title }}</h2>
+{% if view.busy %}<p class="install-dialog-status" role="status" tabindex="-1">Working…</p>{% endif %}
+<p id="install-dialog-explanation">{{ view.explanation }}</p>
+{% if !view.summary.is_empty() %}
+<p class="install-dialog-summary">{{ view.summary }}</p>
+{% endif %}
+{% if let Some(action) = view.action %}
+<form id="install-dialog-form" class="install-dialog-form" method="post" action="/install/accept" hx-post="/install/accept" hx-target="#install-dialog-content" hx-swap="innerHTML" hx-sync="this:drop" hx-disable="find button, input">
+  <input type="hidden" name="action" value="{{ action.key }}">
+  {% if view.requires_confirmation %}
+  <div class="install-dialog-confirm">
+    <p id="install-dialog-confirm-note">Replacing the changed files discards any edits they contain. This cannot be undone.</p>
+    <label>
+      <input type="checkbox" name="confirm" value="yes" required data-install-confirm aria-describedby="install-dialog-confirm-note">
+      Replace the changed files with the version DFCompanion ships.
+    </label>
+  </div>
+  {% endif %}
+  <div class="install-dialog-actions">
+    {% if view.show_details %}<button type="button" data-install-details-open>Details…</button>{% endif %}
+    <button type="button"
+            data-install-dialog-close
+            hx-post="/install/dismiss"
+            hx-swap="none">Not now</button>
+    <button type="submit" class="install-primary">{{ action.label }}</button>
+  </div>
+</form>
+{% else %}
+<div class="install-dialog-actions">
+  {% if view.show_details %}<button type="button" data-install-details-open>Details…</button>{% endif %}
+  <button type="button"
+          data-install-dialog-close
+          hx-post="/install/dismiss"
+          hx-swap="none">Close</button>
+</div>
+{% endif %}
+<dialog id="install-dialog-details" class="install-dialog install-dialog-details" aria-labelledby="install-dialog-details-title">
+  <h2 id="install-dialog-details-title" tabindex="-1">Installation details</h2>
+  <p class="install-dialog-source">
+    This copy of DFCompanion ships script version <strong>{{ view.version }}</strong>.
+    {% if let Some(target) = view.target %}It installs into <code>{{ target }}</code>.{% endif %}
+  </p>
+  <p class="install-dialog-bridge">Scripts loaded in the running game: <strong>{{ view.bridge_label }}</strong>{% if let Some(detail) = view.bridge_detail %} — {{ detail }}{% endif %}</p>
+  {% if !view.files.is_empty() %}
+  <div class="install-dialog-files" role="group" aria-labelledby="install-dialog-files-title">
+    <h3 id="install-dialog-files-title">Files that are not up to date</h3>
+    <ul>
+    {% for file in view.files %}
+      <li><code>{{ file.path }}</code> <span class="install-file-label">{{ file.label }}</span></li>
+    {% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+  {% if !view.obsolete.is_empty() %}
+  <div class="install-dialog-obsolete" role="group" aria-labelledby="install-dialog-obsolete-title">
+    <h3 id="install-dialog-obsolete-title">Files left over from an older version</h3>
+    <p>These are no longer used. DFCompanion leaves them alone; you can delete them if you like.</p>
+    <ul>{% for path in view.obsolete %}<li><code>{{ path }}</code></li>{% endfor %}</ul>
+  </div>
+  {% endif %}
+  <div class="install-dialog-actions">
+    <button type="button" data-install-details-close>Close</button>
+  </div>
+</dialog>
+</div>

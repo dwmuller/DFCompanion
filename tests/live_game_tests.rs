@@ -1340,10 +1340,9 @@ async fn ai_tools_end_to_end() {
     assert_eq!(reports["oldest_id"].as_i64(), report_ids.last().copied());
 
     let date = overview["game_date"].as_str().expect("game_date string");
-    let today = &date[..date.rfind(':').unwrap()];
     let ranged = call(
         "get_recent_announcements",
-        serde_json::json!({"from": "000-01-01", "to": today}),
+        serde_json::json!({"from": "000-01-01", "to": date}),
     )
     .await;
     assert!(ranged.get("error").is_none(), "{ranged}");

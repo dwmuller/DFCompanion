@@ -279,7 +279,7 @@ fn main() -> anyhow::Result<()> {
             // Phase 2: run the UI. On Windows this hands the main thread to
             // the winit event loop until the window closes; headless mode
             // blocks on Ctrl-C instead.
-            let window_result = run_ui(app.clone(), url, no_window);
+            let window_result = run_ui(app.clone(), url, no_window, &rt);
 
             // Phase 3: shut down the backend regardless of how the UI ended.
             app.initiate_shutdown();
@@ -325,7 +325,12 @@ async fn start_backend(
 
 /// Runs the UI on the calling (main) thread until shutdown is requested.
 /// On Windows this opens the native window; otherwise blocks on Ctrl-C.
-fn run_ui(app: std::sync::Arc<CompanionApp>, url: String, no_window: bool) -> anyhow::Result<()> {
+fn run_ui(
+    app: std::sync::Arc<CompanionApp>,
+    url: String,
+    no_window: bool,
+    runtime: &tokio::runtime::Runtime,
+) -> anyhow::Result<()> {
     #[cfg(windows)]
     if !no_window {
         println!("DFCompanion opening at {url}");
@@ -333,9 +338,11 @@ fn run_ui(app: std::sync::Arc<CompanionApp>, url: String, no_window: bool) -> an
     }
     let _ = no_window;
     println!("DFCompanion web UI listening on {url}");
-    // Headless: park the main thread until Ctrl-C or a shutdown signal.
+    // Headless: park the main thread until Ctrl-C or a shutdown signal. The
+    // main thread is outside the runtime here, so use the runtime directly
+    // rather than `Handle::current()`.
     let mut shutdown = app.shutdown_requested();
-    tokio::runtime::Handle::current().block_on(async {
+    runtime.block_on(async {
         tokio::select! {
             result = tokio::signal::ctrl_c() => {
                 result.context("Could not listen for Ctrl-C")?;

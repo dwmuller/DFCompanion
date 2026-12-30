@@ -32,8 +32,12 @@ use tokio::{
 use crate::{
     ai_config::{supported_interaction_method_from_name, ConfigurationRepository},
     ai_providers::{self, built_in_provider_presets},
-    app::{BudgetDialogEvent, CompanionApp},
+    app::{
+        install::{InstallDialogEvent, InstallRequest},
+        BudgetDialogEvent, CompanionApp,
+    },
     budget::BudgetViolation,
+    lua_install::InstallAction,
     notifications::{DisplayMessage, DisplayMessageKind, HistoryEvent, InputState, NotificationId},
     web::templates::{ConfigurationListItem, RenderError},
 };
@@ -124,6 +128,14 @@ struct ApiKeyForm {
 #[serde(deny_unknown_fields)]
 struct SelectConfigurationForm {
     id: String,
+}
+
+/// The install dialog's primary button, as `InstallAction::key()`, plus the
+/// acknowledgement checkbox required before overwriting locally modified files.
+#[derive(Deserialize)]
+struct InstallAcceptForm {
+    action: String,
+    confirm: Option<String>,
 }
 
 /// Emits INFO tracing for HTTP requests and responses when enabled by `--trace-http`.
@@ -250,6 +262,9 @@ pub fn router(app: Arc<CompanionApp>, port: u16) -> Router {
             "/api/budget/disable-enforcement",
             post(disable_budget_enforcement),
         )
+        .route("/install/accept", post(install_accept))
+        .route("/install/dismiss", post(install_dismiss))
+        .route("/install/check", post(install_check))
         .route("/fragments/help/system-text", get(help_system_text))
         .route(
             "/fragments/help/tool-descriptions",
@@ -355,6 +370,7 @@ async fn index(State(app): State<Arc<CompanionApp>>) -> Response {
     } else {
         None
     };
+    let install = templates::InstallViews::new(&app.install_status());
     match (
         configuration_items(&app.ai.configurations),
         app.ai.configurations.list_personas(),
@@ -383,6 +399,7 @@ async fn index(State(app): State<Arc<CompanionApp>>) -> Response {
                     estimated_cost_view_with_currency(&app, &currency_symbol),
                 ),
                 budget_dialog,
+                install,
             ),
             "page",
         ),
@@ -984,7 +1001,7 @@ async fn save_budget_dialog(
     let action = form.action.as_deref().unwrap_or("save");
     if form.mode == "exhausted" && matches!(action, "continue" | "ok") {
         if action == "continue" && app.current_budget_violation().is_none() {
-            app.set_paused(false);
+            let _ = app.resume_processing().await;
         }
         return close_budget_dialog_response();
     }
@@ -1554,6 +1571,7 @@ async fn ui_events(
         budget_status_stream(app.clone()).boxed(),
         budget_dialog_stream(app.clone()).boxed(),
         budget_warning_stream(app.clone()).boxed(),
+        install_dialog_stream(app.clone()).boxed(),
         rollback_floor_stream(app).boxed(),
     ];
     Sse::new(futures_util::stream::select_all(streams)).keep_alive(KeepAlive::default())
@@ -1789,10 +1807,11 @@ async fn set_companion_pause(
     if let Err(status) = validate_local_origin(&headers) {
         return (status, "Request origin not allowed.").into_response();
     }
-    if !form.paused {
-        let _ = app.ensure_budget_loaded().await;
+    if form.paused {
+        app.set_paused(true);
+    } else {
+        let _ = app.resume_processing().await;
     }
-    app.set_paused(form.paused);
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -1895,6 +1914,116 @@ fn budget_dialog_stream(
     })
 }
 
+/// Streams the install dialog's contents as a named event so the browser can
+/// open, refresh or close it without reloading the page.
+///
+/// The current status is sent as soon as this stream is subscribed. Detection
+/// usually finishes during startup, before the browser has opened this
+/// connection, and the open-decision travels in the rendered payload; without
+/// the initial send a needed installation would go unmentioned until something
+/// happened to change it.
+fn install_dialog_stream(
+    app: Arc<CompanionApp>,
+) -> impl tokio_stream::Stream<Item = Result<Event, Infallible>> {
+    futures_util::stream::unfold(
+        (app.subscribe_install_dialog(), app, true),
+        |(mut receiver, app, initial)| async move {
+            let status = match initial {
+                true => app.install_status(),
+                false => loop {
+                    match receiver.recv().await {
+                        Ok(InstallDialogEvent::Status(status)) => break *status,
+                        Err(RecvError::Lagged(_)) => continue,
+                        Err(RecvError::Closed) => return None,
+                    }
+                },
+            };
+            let html = match templates::InstallViews::new(&status).and_then(|views| views.dialog) {
+                Some(dialog) => templates::render_install_dialog(&dialog),
+                None => Ok(String::new()),
+            };
+            let html = html.unwrap_or_else(|error| {
+                eprintln!("Could not render install dialog: {error}");
+                "<div class=\"install-dialog-body\"><h2 id=\"install-dialog-title\">Script installation</h2><p role=\"alert\">The script installation dialog could not be displayed. Refresh the page.</p><div class=\"install-dialog-actions\"><button type=\"button\" data-install-dialog-close>Close</button></div></div>".to_owned()
+            });
+            Some((
+                Ok(Event::default().event("install-dialog").data(html)),
+                (receiver, app, false),
+            ))
+        },
+    )
+}
+
+async fn install_accept(
+    State(app): State<Arc<CompanionApp>>,
+    headers: HeaderMap,
+    Form(form): Form<InstallAcceptForm>,
+) -> Response {
+    if let Err(status) = validate_local_origin(&headers) {
+        return (status, "Request origin not allowed.").into_response();
+    }
+    let request = match InstallAction::parse(&form.action) {
+        Some(_) => InstallRequest::Accept {
+            overwrite_confirmed: form.confirm.is_some(),
+        },
+        None => return (StatusCode::BAD_REQUEST, "Unknown install action.").into_response(),
+    };
+    match app.request_install(request) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => {
+            app.notifier().notify(DisplayMessage::new(
+                DisplayMessageKind::Warning,
+                format!("Could not install scripts: {error}"),
+            ));
+            (StatusCode::CONFLICT, error).into_response()
+        }
+    }
+}
+
+/// Records that the user closed the prompt, so it is not brought forward again
+/// during this connection. The condition is still reported in the header, and
+/// Settings > "Check mod health…" asks for it again. AI processing remains
+/// paused until the user resolves the condition or resumes it manually.
+async fn install_dismiss(State(app): State<Arc<CompanionApp>>, headers: HeaderMap) -> Response {
+    if let Err(status) = validate_local_origin(&headers) {
+        return (status, "Request origin not allowed.").into_response();
+    }
+    match app.request_install(InstallRequest::Dismiss) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => {
+            app.notifier().notify(DisplayMessage::new(
+                DisplayMessageKind::Warning,
+                format!("Could not dismiss the script installation prompt: {error}"),
+            ));
+            (StatusCode::CONFLICT, error).into_response()
+        }
+    }
+}
+
+/// Examines the installation again because the user asked, from the settings
+/// menu, to be told about its health.
+///
+/// The answer arrives through the install dialog stream: the coordinator marks
+/// the check as requested, and the next published snapshot opens the dialog
+/// even when the state would not otherwise be worth interrupting for. A check
+/// the user asked for is therefore always answered, including after an earlier
+/// dismissal and including when everything is already up to date.
+async fn install_check(State(app): State<Arc<CompanionApp>>, headers: HeaderMap) -> Response {
+    if let Err(status) = validate_local_origin(&headers) {
+        return (status, "Request origin not allowed.").into_response();
+    }
+    match app.request_install(InstallRequest::UserCheck) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => {
+            app.notifier().notify(DisplayMessage::new(
+                DisplayMessageKind::Warning,
+                format!("Could not check the script installation: {error}"),
+            ));
+            (StatusCode::CONFLICT, error).into_response()
+        }
+    }
+}
+
 /// Sends the informational disabled-budget warning once per condition change.
 /// A startup warning without a connected page stays pending until the first
 /// connection, but a later browser refresh or reconnect does not replay it.
@@ -1926,22 +2055,61 @@ fn budget_warning_stream(
 
 /// Streams the current game lifecycle state and subsequent changes as
 /// server-rendered HTML.
+///
+/// The installation status is watched as well as the lifecycle: until the
+/// DFCompanion scripts are confirmed usable, the header names the mod instead of
+/// the game, and that decision lives in the installation status.
 fn lifecycle_state_stream(
     app: Arc<CompanionApp>,
 ) -> impl tokio_stream::Stream<Item = Result<Event, Infallible>> {
     futures_util::stream::unfold(
-        (app.subscribe_lifecycle(), app, true),
-        |(mut receiver, app, initial)| async move {
-            if !initial && receiver.changed().await.is_err() {
-                return None;
+        (
+            app.subscribe_lifecycle(),
+            app.subscribe_install_dialog(),
+            app,
+            true,
+            false,
+        ),
+        |(mut receiver, mut installs, app, initial, mut install_closed)| async move {
+            if !initial {
+                loop {
+                    let changed = tokio::select! {
+                        result = receiver.changed() => result.is_ok(),
+                        result = installs.recv(), if !install_closed => match result {
+                            Ok(_) => true,
+                            Err(RecvError::Lagged(_)) => continue,
+                            Err(RecvError::Closed) => {
+                                install_closed = true;
+                                false
+                            }
+                        },
+                    };
+                    if !changed {
+                        if install_closed {
+                            continue;
+                        }
+                        return None;
+                    }
+                    break;
+                }
             }
             let lifecycle = receiver.borrow_and_update().clone();
-            let html = templates::render_lifecycle_state_content(&lifecycle).and_then(|status| {
-                let (personas, global_id) = app.ai.configurations.list_personas()
-                    .map_err(|error| RenderError::new(&error))?;
-                let selector = templates::render_persona_selector(&personas, global_id.as_deref(), &lifecycle, "")?;
-                Ok(format!("<div id=\"lifecycle-state\" hx-swap-oob=\"innerHTML\">{status}</div><div id=\"persona-selector\" hx-swap-oob=\"innerHTML\">{selector}</div>"))
-            });
+            let mod_pill = templates::mod_pill_label(&app.install_status());
+            let html = templates::render_lifecycle_state_content(&lifecycle, mod_pill)
+                .and_then(|status| {
+                    let (personas, global_id) = app
+                        .ai
+                        .configurations
+                        .list_personas()
+                        .map_err(|error| RenderError::new(&error))?;
+                    let selector = templates::render_persona_selector(
+                        &personas,
+                        global_id.as_deref(),
+                        &lifecycle,
+                        "",
+                    )?;
+                    Ok(format!("<div id=\"lifecycle-state\" hx-swap-oob=\"innerHTML\">{status}</div><div id=\"persona-selector\" hx-swap-oob=\"innerHTML\">{selector}</div>"))
+                });
             let html = match html {
                 Ok(html) => html,
                 Err(error) => {
@@ -1949,7 +2117,10 @@ fn lifecycle_state_stream(
                     "<div id=\"lifecycle-state\" hx-swap-oob=\"innerHTML\">Game status is unavailable. Refresh the page.</div>".to_owned()
                 }
             };
-            Some((Ok(Event::default().data(html)), (receiver, app, false)))
+            Some((
+                Ok(Event::default().data(html)),
+                (receiver, installs, app, false, install_closed),
+            ))
         },
     )
 }

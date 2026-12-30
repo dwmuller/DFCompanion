@@ -12,7 +12,7 @@ supports one of these APIs and for which you have an API key.
 
 ## Getting started
 
-The Lua bridge targets Dwarf Fortress 53.16 and DFHack 53.16-r2 on Windows. You
+The Lua bridge targets Dwarf Fortress 53.18 and DFHack 53.18-r1 on Windows. You
 need a local DFHack installation and a DFCompanion build. See
 [BUILDING.md](./BUILDING.md) for developer setup and instructions to build and
 install the Lua script.

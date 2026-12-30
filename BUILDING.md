@@ -15,7 +15,7 @@ Install:
 - PowerShell 7
 - Rust stable through [rustup](https://rustup.rs/), with either the MSVC or GNU
   Windows toolchain described below
-- Dwarf Fortress and DFHack (tested with Dwarf Fortress 53.16 and DFHack 53.16-r2)
+- Dwarf Fortress and DFHack (tested with Dwarf Fortress 53.18 and DFHack 53.18-r1)
 
 Optional: [pnpm](https://pnpm.io/) (for example `winget install pnpm.pnpm`),
 only to update the vendored web UI libraries; see [Web UI
@@ -372,9 +372,14 @@ $root = (Get-Location).Path
 & "$dfhack\hack\dfhack-run.exe" lua "local f=assert(loadfile([[$root\tests\lua\unit_relations.lua]])); f([[$root]])"
 ```
 
-The fixtures are `announcement_urgency.lua`, `candidate_coverage.lua`,
-`clear_chat_data.lua`, `passive_bridge.lua`, `polling_settings.lua`, and
-`unit_relations.lua`. The `unit_relations.lua` fixture checks complete deity
+The fixtures are `announcement_urgency.lua`, `bridge_info.lua`,
+`candidate_coverage.lua`, `clear_chat_data.lua`, `passive_bridge.lua`,
+`polling_settings.lua`, and `unit_relations.lua`.
+The `bridge_info.lua` fixture loads the real RPC facade with faked game modules
+and checks the bridge's lifecycle report against proxy, table and rejecting
+registries, so a bridge that is actually loaded is never mistaken for one that
+is not.
+The `unit_relations.lua` fixture checks complete deity
 relationships, filtering, both paging cursors, missing data and the 12 KiB
 response budget without changing the game. `candidate_coverage.lua` checks
 candidate skill matching and labor-coverage evidence using mock units. These

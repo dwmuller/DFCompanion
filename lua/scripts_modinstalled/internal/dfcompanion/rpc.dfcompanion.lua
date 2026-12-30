@@ -23,6 +23,10 @@ function guarded(f)
     end
 end
 
+function lifecycle_state_read_only()
+    return modules.lifecycle.lifecycle_state(true)
+end
+
 -- Re-export module functions, most with session guards applied via `guarded`
 budget_directory = modules.lifecycle.budget_directory
 building_counts = guarded(modules.places.building_counts)
@@ -59,16 +63,10 @@ search_items = guarded(modules.items.search_items)
 strange_moods = guarded(modules.moods.strange_moods)
 z_offset = modules.common.z_offset
 
--- Load the bridge so its session lifecycle callback is registered.
-function lifecycle_state()
-    reqscript('dfcompanion')
-    return modules.lifecycle.lifecycle_state()
-end
-
-function lifecycle_state_read_only()
-    reqscript('dfcompanion')
-    return modules.lifecycle.lifecycle_state(true)
-end
+-- The bridge registers its session lifecycle callback when DFHack loads the
+-- mod's `dfcompanion.lua` at startup or world load. Lifecycle queries must not
+-- re-run that script: doing so reads the installed files on every poll and
+-- fails if the mod directory was removed while the game kept running.
 
 local function poll_signals_impl(expected_session, since_id, read_only)
     modules.lifecycle.require_session(expected_session)
@@ -193,4 +191,88 @@ function set_checkin_event_turns(expected_session, enabled)
         modules.lifecycle.save_settings(expected_session, nil, state)
     end
     return encode_checkin(state)
+end
+
+-- Bridge runtime identity.
+--
+-- The Companion ships this file and also talks to whatever copy of it DFHack
+-- currently has loaded. Those are not necessarily the same thing: after the
+-- Companion installs an update, the copy executing inside a running game stays
+-- the old one until DFHack reloads it at the next world load or Dwarf Fortress
+-- is restarted.
+--
+-- Bump BRIDGE_PROTOCOL_VERSION whenever the set of functions, argument shapes,
+-- or return shapes that the Companion depends on changes incompatibly; the
+-- Companion refuses to use a bridge whose protocol version it does not expect.
+
+local BRIDGE_PROTOCOL_VERSION = 2
+
+local function strip_source_prefix(source)
+    if type(source) ~= 'string' or source == '' then return '' end
+    if source:sub(1, 1) == '@' or source:sub(1, 1) == '=' then
+        return source:sub(2)
+    end
+    return source
+end
+
+local function mod_root_from_source(path)
+    if type(path) ~= 'string' or path == '' then return nil end
+    return path:match('^(.*)[\\/]scripts_modinstalled[\\/]internal[\\/]dfcompanion[\\/][^\\/]*$')
+end
+
+local function read_file(path)
+    local ok, file = pcall(io.open, path, 'r')
+    if not ok or not file then return nil end
+    local contents = file:read('*a')
+    file:close()
+    return type(contents) == 'string' and contents or nil
+end
+
+local loaded_path = ''
+do
+    local ok, info = pcall(function() return debug.getinfo(1, 'S') end)
+    if ok and type(info) == 'table' then
+        loaded_path = strip_source_prefix(info.source)
+    end
+end
+local loaded_root = mod_root_from_source(loaded_path)
+local loaded_set_hash = nil
+if loaded_root then
+    local metadata = read_file(loaded_root .. '/data/dfcompanion-install.yaml')
+    if metadata then
+        loaded_set_hash = metadata:match('bundled_set_hash:%s*([0-9a-fA-F]+)')
+    end
+end
+
+-- Reads the distributed version of the mod whose files provided this module,
+-- or nil when the layout is not the expected one.
+local function mod_version_from_source(root)
+    if not root then return nil end
+    local contents = read_file(root .. '/info.txt')
+    if not contents then return nil end
+    return contents:match('%[DISPLAYED_VERSION:([^%]]+)%]')
+end
+
+-- Reports which bridge implementation is executing, so the Companion can
+-- compare it with the copy it shipped. `loaded_set_hash` is the installation
+-- record read when this module was loaded: after an update the file on disk
+-- carries a new hash while the running game still holds the old one, which is
+-- how a pending restart is detected even across Companion restarts. Never
+-- raises: callers treat a failure to answer as "the bridge is not usable".
+function bridge_info()
+    -- DFHack exposes onStateChange as a proxy object -- userdata with
+    -- metamethods, not a table -- so type() cannot classify it and the
+    -- registration must be looked up directly. The lookup itself may raise if
+    -- the proxy rejects the key, so any failure means "not registered".
+    local ok, callback = pcall(function()
+        return dfhack.onStateChange.dfcompanion_lifecycle
+    end)
+    if not ok then callback = nil end
+    return require('json').encode({
+        protocol_version = BRIDGE_PROTOCOL_VERSION,
+        module_path = loaded_path,
+        lifecycle_registered = type(callback) == 'function',
+        mod_version = mod_version_from_source(loaded_root),
+        loaded_set_hash = loaded_set_hash,
+    }, {pretty = false})
 end

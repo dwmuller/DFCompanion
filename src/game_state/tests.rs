@@ -878,13 +878,13 @@ fn empty_reaction_definition_lists_are_restored() {
 #[test]
 fn version_preflight_warns_when_either_version_differs() {
     assert_eq!(
-        version_mismatch_warning(Some("53.16"), Some("53.16-r2")),
+        version_mismatch_warning(Some("53.18"), Some("53.18-r1")),
         None
     );
-    assert!(version_mismatch_warning(Some("53.17"), Some("53.16-r2"))
+    assert!(version_mismatch_warning(Some("53.17"), Some("53.18-r1"))
         .unwrap()
         .contains("Dwarf Fortress 53.17"));
-    assert!(version_mismatch_warning(Some("53.16"), Some("53.17-r1"))
+    assert!(version_mismatch_warning(Some("53.18"), Some("53.17-r1"))
         .unwrap()
         .contains("DFHack 53.17-r1"));
     assert!(version_mismatch_warning(None, None)

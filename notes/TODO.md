@@ -364,6 +364,10 @@ fortress-management questions.
 
 - ? Automated builds on GitHub.
 - Build a method of release and distribution.
+  - The Lua side no longer needs separate packaging: DFCompanion embeds its
+    DFHack scripts and installs or updates them in the connection target. See
+    [embedded-lua-installation.md](./embedded-lua-installation.md). Distribution
+    only has to deliver the executable and `WebView2Loader.dll`.
   - ? Via winget -- easy to explain, should work on all current Windows systems.
   - Figure out an affordable method of providing a trusted image/installation.
     - Look up discussion of this topic by Steve Gibson on Security Now!.

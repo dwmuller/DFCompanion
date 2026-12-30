@@ -230,6 +230,112 @@ the conversation option, these tracing-based user events are not delivered to
 notification history. Structured prompt estimates and provider-usage records use
 Companion telemetry, not a duplicate formatted tracing path.
 
+### Embedded Lua distribution and installation
+
+DFCompanion ships its DFHack Lua scripts inside the executable. `lua_dist` owns a
+single explicit `include_str!` table covering every file under `lua/` that
+belongs to the mod, plus functions for the embedded set hash, per-file SHA-256,
+and mod identity parsed from the embedded `info.txt`. Because the table is
+explicit rather than produced by a build-time directory walk, a guard test walks
+`lua/` at test time and fails when a source file is neither embedded nor on the
+documented exclusion list. Staged executables are the only exclusion; bytes are
+embedded verbatim because `include_str!` preserves the file. `build.rs` performs
+no Lua discovery.
+
+Installing those scripts is a runtime concern, not a packaging one. `lua_install`
+decides what to write, `lua_install::discovery` resolves the target directory,
+and `lua_install::metadata` persists what was written. There is no live reload:
+DFHack loads the installed mod script itself at startup or world load, so DFC
+asks for a Dwarf Fortress restart after writing files. `lua_bridge` owns bridge
+compatibility: the facade exposes `bridge_info()`, Rust compares the reported
+protocol version against a compiled-in expectation, requires the lifecycle
+callback, checks the facade's `loaded_set_hash` against the embedded set hash
+(the facade reads the installation record at load time, so a game still
+running earlier scripts reports a mismatch even after a Companion restart),
+and separately checks whether the loaded facade's source matches the embedded
+copy. An `Unknown` bridge result (the probe could not be completed) is
+inconclusive rather than a failure, so it does not by itself make a current
+installation fail. The coordinator also remembers a pending restart in memory
+after writing files, so checks on the same connection cannot conclude
+`Current` before DF reconnects.
+
+Discovery uses core RPC only, never filesystem guessing: a Lua snippet reports
+`dfhack.getDFPath()` and its siblings between sentinel markers, and Rust
+validates that the resolved directory is absolute, exists, and contains DF data
+before any write. Installing into `mods/dfcompanion/` therefore works without
+the DFHack installation and the DFC executable sharing a filesystem location, and
+executable-relative path resolution is deliberately not implemented anywhere.
+
+Three independent SHA-256 values per file — bundled, installed, and recorded —
+drive classification into current, missing, outdated-unmodified, modified, and
+unknown-provenance, which map onto the user-visible install states. A file whose
+content already matches the bundled content is current even without metadata.
+Install operations require explicit approval, and files that differ from both
+their recorded hash and the bundled content need a second confirmation. Files
+recorded in metadata but no longer bundled are reported as obsolete and never
+deleted, and files outside the embedded set are never touched.
+
+Installation traffic travels over the existing `GameState::with_client` path, so
+a mid-install disconnect surfaces as a command failure and success is never
+reported after a lost link. The coordinator's checks and installs run on blocking
+tasks and are serialized with a lock, so overlapping operations cannot
+interleave. UI requests are driven by an `ExternalEvent` to the worker; HTTP
+handlers only enqueue them.
+
+Detection is unconditional at startup and on each transition from "DFHack not
+detected" to "DFHack detected". The lifecycle poller reaches the DFCompanion Lua
+facade, so it succeeds when the scripts are loaded and fails when they are
+missing or unusable; on failure the poller asks DFHack core (`get_version_info`)
+whether DFHack answers at all, which needs no DFCompanion script and prints
+nothing to the console. It sends that reachability to the coordinator every
+poll. The coordinator examines once per connection: a reachable report while
+already detected does nothing, losing reachability resets to `Unavailable`, and
+the next reachability examines afresh. "Check mod health…" requests a check at
+any time. A missing mod leaves `LifecycleState` at `Unreachable` even though
+DFHack is healthy, so the header pill takes a display-level override: when the
+installation is reachable and actionable, the pill reads "Restart Dwarf
+Fortress" for `RestartRequired` and "DFCompanion mod needs update/install"
+otherwise instead of the lifecycle wording. This is a view-layer decision, not a
+new `LifecycleState` variant. There is no separate install chip; Settings "Check
+mod health…" is the deliberate way back to the dialog. A read-only instance
+reports the same pill but is never handed the dialog.
+
+Any actionable state other than `Current` — missing, outdated, modified,
+restart-required, or a failed check — pauses AI processing through the existing
+pause mechanism and records a warning notice; the dialog explains the detail. If
+the user resumes manually, DFC does not re-pause on a later check of the same
+connection. When a check finds `Current` and the coordinator itself had paused
+AI processing, it shares the manual Resume path: it loads the spending file
+before unpausing so the spending safeguard judges the resume with real data,
+and records a status notice only when processing is actually running (a
+safeguard-blocked resume says the scripts are up to date but AI remains paused);
+a pause the user set is never lifted. After writing files the coordinator
+re-inspects the installation and probes the running bridge. A replacement that
+matches the script set the game already loaded becomes `Current` immediately,
+closes the dialog, and resumes AI; otherwise the state becomes
+`RestartRequired` because DFHack re-scans mod script paths and the facade only
+at startup or world load, and the dialog hides its Details button since the
+prompt only asks for a restart. Replacing a locally modified or
+unknown-provenance file always requires a restart, because the running game may
+have loaded the edited code and its recorded set hash cannot reveal the edit.
+Failed writes refresh the inventory before publishing the failure. Successful
+writes record a Status notice; failed writes record a Warning. When the
+restarted game is detected and found current and compatible, the check resumes
+AI processing. Closing the dialog only suppresses it for the current connection;
+the header pill and notices keep reporting the condition.
+
+Bridge compatibility is decided by reading the live registration, not by
+classifying it. `dfhack.onStateChange` is a proxy object in live DFHack -- a
+userdata whose metatable carries no `__index` or `__pairs`, yet which enumerates
+callbacks and returns a function for
+`dfhack.onStateChange.dfcompanion_lifecycle`. A guard written as
+`type(dfhack.onStateChange) == 'table'` is therefore false in every real game and
+reports `lifecycle_registered` as false against a perfectly good bridge. The
+facade reads the callback directly inside a `pcall` instead, treating a raise or a
+non-function as "not registered", and `tests/lua/bridge_info.lua` reproduces the
+old false negative using real userdata proxies so the guard cannot silently
+regress.
+
 ### Companion telemetry and recovery
 
 `telemetry` owns a separate, versioned metadata-only tracing target,
@@ -450,7 +556,11 @@ global settings, fortresses, models and providers; a missing file initializes
 to zero and an unreadable file is retained as a storage violation. At most one
 turn runs, and the safeguard is checked between turns: before the worker
 dequeues work, before a prompt enters the queue, when unpausing or changing
-relevant settings. A violation pauses the existing session pause mechanism,
+relevant settings. Every resume path — the Resume button, sending a prompt,
+Continue in the budget dialog, and automatic resume after a script install —
+loads the spending file first, so a file not yet loaded after startup or a DF
+restart is not misreported as a storage violation. A violation pauses the
+existing session pause mechanism,
 leaves queued work and the composed prompt intact, and sends a modal budget
 dialog using the same "Global spending safeguard" card as Global settings.
 Editing budget values in Global settings never resumes processing. On the
@@ -969,7 +1079,20 @@ reliably through DFHack.
 
 AI configuration metadata and the active selection are stored in a local
 settings file. API keys are stored separately in the operating system credential
-vault. The active conversation history is in memory, with a durable copy in the
+vault. Lua installation metadata is recorded next to the scripts it describes,
+in `<Dwarf Fortress>/mods/dfcompanion/data/dfcompanion-install.yaml`, because it
+records state that belongs to the installed script set rather than to this
+machine's settings: the format version, the DFCompanion version that installed
+the files, the hash of the whole embedded set at that time, an install timestamp
+for troubleshooting, and each written file's relative path, SHA-256 and size.
+Uninstalling the scripts removes the record with them, and a second DFCompanion
+build pointed at the same Dwarf Fortress installation sees the same installation
+state. Paths are stored relative to the mod directory so a mod folder copied
+between installations keeps its meaning. The file is YAML so it stays readable
+and editable by hand, is written through a temporary file and a rename so a
+crash cannot leave a half-written record, and a missing or unparsable record is
+treated as "no record" or as an unusable record, which makes the installer
+verify file content instead of trusting it. The active conversation history is in memory, with a durable copy in the
 fortress save. The notification transcript is process-local and is reset
 when a different fortress activation begins. After a fortress's saved chat state
 is restored, the up to 50 most recent messages with content are replayed into the

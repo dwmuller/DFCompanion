@@ -586,6 +586,62 @@ async fn should_reject_prompt_submission_when_the_budget_file_is_corrupt_without
     std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
 
+#[tokio::test]
+async fn should_load_spending_before_resuming_ai_processing() {
+    let directory = std::env::temp_dir().join(format!(
+        "dfcompanion-app-resume-budget-{}",
+        rand::random::<u64>()
+    ));
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(
+        directory.join(crate::budget::BUDGET_FILE_NAME),
+        r#"{"version":1,"expenditure":0.5}"#,
+    )
+    .unwrap();
+    let app = new_for_test();
+    app.unload_budget_for_test();
+    app.set_budget_directory_for_test(Ok(directory.clone()));
+    app.settings.set_budget_enforcement_enabled(true).unwrap();
+    app.settings.set_spending_limit(2.0).unwrap();
+    let profile = create_profile_with_pricing(&app, "Priced", complete_pricing());
+    app.ai.configurations.set_active(Some(&profile.id)).unwrap();
+    assert!(!app.budget_status().loaded);
+    app.set_paused(true);
+
+    assert!(app.resume_processing().await);
+
+    assert!(!app.is_paused());
+    let status = app.budget_status();
+    assert!(
+        status.loaded,
+        "resuming must load the spending file before judging the budget"
+    );
+    assert_eq!(status.expenditure, 0.5);
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+#[tokio::test]
+async fn should_keep_ai_paused_when_resuming_at_the_spending_limit() {
+    let app = new_for_test();
+    let profile = create_profile_with_pricing(&app, "Priced", complete_pricing());
+    app.ai.configurations.set_active(Some(&profile.id)).unwrap();
+    app.settings.set_budget_enforcement_enabled(true).unwrap();
+    app.settings.set_spending_limit(2.0).unwrap();
+    app.set_budget_for_test(2.0);
+    let mut dialogs = app.subscribe_budget_dialog();
+    app.set_paused(true);
+
+    assert!(!app.resume_processing().await);
+
+    assert!(app.is_paused() && app.is_budget_paused());
+    assert!(matches!(
+        dialogs.try_recv(),
+        Ok(BudgetDialogEvent::Violation(
+            crate::budget::BudgetViolation::LimitReached { .. }
+        ))
+    ));
+}
+
 #[test]
 fn should_warn_only_when_budget_enforcement_is_disabled_with_automatic_prompting() {
     let app = new_for_test();
@@ -744,7 +800,7 @@ async fn should_ignore_a_save_completion_from_the_previous_fortress() {
             .unwrap();
 
         // Poll the worker without running its spawned DFHack tasks.
-        let mut worker = Box::pin(app.clone().run_companion_worker());
+        let mut worker = std::pin::pin!(app.clone().run_companion_worker());
         let mut context = Context::from_waker(Waker::noop());
         assert!(worker.as_mut().poll(&mut context).is_pending());
 
@@ -1801,7 +1857,11 @@ async fn should_keep_inputs_queued_when_chat_restore_fails_until_retry_succeeds(
         .unwrap();
     let worker = tokio::spawn(app.clone().run_companion_worker());
     let warning = recv_kind(&mut notifications, DisplayMessageKind::Warning).await;
-    assert!(warning.explicit_text().contains("retry automatically"));
+    assert!(
+        warning.explicit_text().contains("retry automatically"),
+        "unexpected warning: {}",
+        warning.explicit_text()
+    );
     app.queue_tx
         .try_send(ExternalEvent::UserInput {
             text: "Keep this message".to_owned(),
