@@ -4,21 +4,26 @@ applyTo: "lua/**"
 
 # Using dfhack-run
 
-An MCP server is defined named "dfhack" to allow you to run dfhack-run commands
-through the MCP protocol. This enables you to execute Lua fragments, reload
-scripts, and interact with the game without directly modifying the running
-instance. Arguments are generally interpreted as if typed directly into the
-DFHack console in the game. One exception is the command `lua`. (In the console
-the user must give it as `:lua`.)
+The project's `dfcompanion-dev` MCP server is configured in `opencode.json` for
+OpenCode and in `.mcp.json` for other MCP clients, and is launched via
+`tools/dfcompanion-mcp.ps1`. It provides the `dfhack_run` tool to run
+dfhack-run commands through the MCP protocol. This enables you to execute Lua
+fragments, reload scripts, and interact with the game without directly
+modifying the running instance. `dfhack_run` takes a `command` string and an
+optional `args` array; arguments are tokenized like PowerShell command lines
+before being passed to `dfhack-run.exe`. Arguments are generally interpreted as
+if typed directly into the DFHack console in the game. One exception is the
+command `lua` (in the console the user must give it as `:lua`).
 
-The `lua` argument to `dfhack_run` executes the following string as a Lua fragment
-in the game's Lua environment. The fragment has access to all global variables
-and functions available in the game's Lua environment, including `df`, `dfhack`,
-and any installed modules.
+To execute a Lua fragment, pass the `lua` command with the fragment as one
+argument, for example `command: 'lua "print(df.global.cur_year)"'` or
+`command: 'lua', args: ['print(df.global.cur_year)']`. The fragment runs in the
+game's Lua environment and has access to all global variables and functions
+available there, including `df`, `dfhack`, and any installed modules.
 
 `dfhack_run` requires a running game but can run commands at the main menu.
-Commands that inspect fortress data or enable `dfcompanion` require a loaded
-fortress. It does not start the game.
+Commands that inspect fortress data or use fortress-scoped DFCompanion RPCs
+require a loaded fortress. It does not start the game.
 
 
 # Probing DFHack behavior
@@ -112,8 +117,8 @@ changes. To reload the plugin after editing it:
 lua "reqscript('dfcompanion')"
 ```
 
-If a fortress is loaded, the reloaded plugin should receive an SC_MAP_LOADED
-event, which will adjust the plugin's internal state accordingly.
+If a fortress is loaded, reloading the plugin re-registers its state-change
+callback and preserves the cached lifecycle module's current session state.
 
 ## Reload changed Lua script modules in the running game
 

@@ -9,8 +9,9 @@ applyTo: "src/**/*.rs"
 - Use `pub(super)` for access by the immediate parent module.
 - Use `pub(crate)` for access by other same-crate modules.
 - Use `pub` only for modules and their items consumed by an external crate or
-  re-exported as library API. In this project, the only user of the library
-  crate is the module `main`.
+  re-exported as library API. In this project, production code consumes the
+  library through the binary module `main`; integration tests under `tests/`
+  also use its public API.
 - Keep implementation modules private unless external crates require direct
   access; expose a smaller API through `pub use` when possible.
 
@@ -48,8 +49,7 @@ summarize them after implementation.
 After editing Rust files:
 
   1. Run `cargo fmt`.
-  2. Run `cargo check` if verifying only one or two changed files. Otherwise
-     skip it.
+  2. Run `cargo check`.
     - Correct any issues reported by `cargo check` and re-run it. Repeat this
       at most 3 times before asking the user for help.
     - After a clean run of `cargo check`, proceed to the next step.

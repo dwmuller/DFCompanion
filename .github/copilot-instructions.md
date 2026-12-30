@@ -11,21 +11,12 @@ UI), and with the game through Lua RPC and plugin scripts.
 
 ### Tool use during development
 
-- Always prefer using available MCP tools over shell commands.
-  - Examples:
-    - Language Server Protocol (LSP) tools over string searches for
-      finding usages and references in the code.
-    - git tools over shell-based git commands.
-    - Rust cargo over shell-based cargo commands.
-    - For DFHack CLI tasks, use the DFHack MCP tool when
-      available; otherwise use shell commands.
-    - For Companion telemetry reviews, use `list_telemetry_logs` and
-      `analyze_telemetry_logs` from the project's `dfcompanion-dev` MCP server
-      when available. It also provides the existing `dfhack_run` tool.
-  - Known exceptions:
-    - Use shell commands for CMake tasks when no MCP equivalents are available.
-    - If any MCP tool that replaces shell commands is failing, notify the user
-      and then offer to fall back to shell commands.
+- The project's `dfcompanion-dev` MCP server provides `dfhack_run` for DFHack
+  commands, `list_telemetry_logs` and `analyze_telemetry_logs` for telemetry
+  reviews, and runtime inspection tools.
+- MCP tools and shell/CLI commands are both available; use whichever is
+  appropriate. If an MCP tool fails, notify the user and then offer to fall back
+  to shell commands.
 - Rust tooling: `cargo` for building, checking, linting, and testing.
 - DFHack CLI and Lua scripting for interacting with the game.
 - HTTP client tools for testing the web interface.
@@ -98,26 +89,32 @@ UI), and with the game through Lua RPC and plugin scripts.
 
 ### Key files and directories
 
-- `src/` contains the main application code, written in Rust. It is a single
-  binary crate.
+- `src/` contains the main Rust application: the workspace root `dfcompanion`
+  package builds both the library (`src/lib.rs`) and the binary (`src/main.rs`).
+  The workspace also includes the Windows WebView2 window library crate in
+  `crates/dfcompanion-window`.
 - Lua code runs in a context provided by DFHack. All lua code is under `lua/`,
   whose layout mirrors the installed mod: `lua/scripts_modinstalled/` is the
   DFHack script directory and `lua/info.txt` and `lua/README.md` are the mod
   metadata.
-  - `lua/scripts_modinstalled/dfcompanion.lua` is a DFHack plugin. It notifies
-    DFCompanion of game events (via `lifecycle`), publishes the
-    `rpc.dfcompanion` module for RunLua, and reports the game's loading state
-    so the AI's game tools stay inert until a fortress is ready. The service
-    also polls DFHack for that state on its own.
+  - `lua/scripts_modinstalled/dfcompanion.lua` is the passive DFHack bridge
+    plugin. It publishes the `rpc.dfcompanion` module for RunLua, registers
+    state-change callbacks that start/clear the ephemeral fortress session and
+    report AI-block pauses, and provides the `dfcompanion status|clear-all`
+    command. It does not push game events; DFCompanion polls DFHack for game
+    state and signals, keeping the AI's game tools inert until a fortress is
+    ready.
   - `lua/scripts_modinstalled/internal/dfcompanion/` contains the domain
     modules (`common`, `lifecycle`, `creatures`, `work`, `reports`, `items`,
     `places`, `squads`, `moods`, `automation`, `tile`) and the
     `rpc.dfcompanion` facade. Modules are DFHack scripts loaded with
     `reqscript('internal/dfcompanion/<name>')`, not Lua `require` modules.
-- `tests/` contains test code for the application that is not associated with a
-  specific Rust module, written in Rust using the standard testing framework.
-- The web UI is implemented by `src/web.rs` and files in `src/web/` using HTMX
-  and askama templates.
+- `tests/` contains Rust integration tests not tied to a specific module
+  (notably the ignored `live_game_tests.rs`), standalone Lua test/probe scripts,
+  and Lua fixtures under `tests/lua/`.
+- The web UI is implemented by `src/web.rs` and files in `src/web/` using HTMX,
+  with Askama templates in `src/web/templates` (configured by `askama.toml`)
+  and static assets in `src/web/static`.
 - Consult `BUILDING.md` for build and setup steps.
 
 ### Other resources
@@ -140,15 +137,15 @@ UI), and with the game through Lua RPC and plugin scripts.
 
 ## Coding standards
 
-- This is an unreleased application, which justifies a lack of branch
-  management. All work occurs in the main branch by default.
 - Provide a brief descriptive comment on functions whose purpose is not
   immediately obvious from the name, or if the inputs, outputs, or calling
   prerequisites have noteworthy requirements.
 - When uncertain about something, ask for direction.
-- Do not commit changes without an explicit request to do so.
-- It is OK to use genai data types in your code. In fact, prefer them over
-  custom types when possible.
+
+# Git workflow
+- By default, work on branch `agent/wip`.
+- Make small, logical commits after running `cargo fmt` and after `cargo check` passes.
+- Never attempt to push to remote or switch to branch `main`.
 
 ## Design resources
 
