@@ -1,9 +1,31 @@
 {
   "$schema": "https://opencode.ai",
+  "default_agent": "plan",
+  "model": "deepseek/deepseek-chat",
+  "small_model": "deepseek/deepseek-chat",
   "instructions": [
     ".github/copilot-instructions.md",
     ".github/instructions/*.instructions.md"
   ],
+  "agent": {
+    "plan": {
+      "model": "openrouter/anthropic/claude-sonnet-5.6"
+    },
+    "build": {
+      "model": "deepseek/deepseek-chat",
+      "steps": 30
+    },
+    "reviewer": {
+      "description": "Read-only diff and invariant reviewer for Rust, Lua, and HTMX changes",
+      "mode": "subagent",
+      "model": "openrouter/anthropic/claude-sonnet-5.6",
+      "permission": {
+        "edit": "deny",
+        "bash": "deny"
+      },
+      "steps": 10
+    }
+  },
   "mcp": {
     "dfcompanion-dev": {
       "type": "local",
@@ -23,6 +45,7 @@
       "cargo check*": "allow",
       "cargo clippy*": "allow",
       "cargo test*": "allow",
+      "cargo test --test live_game_tests*": "ask",
       "cargo build*": "allow",
       "cargo fmt*": "allow",
       "rustc --version": "allow",
