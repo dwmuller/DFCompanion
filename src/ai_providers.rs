@@ -25,7 +25,7 @@ pub struct ProviderPreset {
 /// Loads and validates the built-in provider presets in alphabetical order.
 pub fn built_in_provider_presets() -> Result<Vec<ProviderPreset>, String> {
     let mut presets: Vec<ProviderPreset> =
-        serde_json::from_str(include_str!("../data/ai-provider-presets.json"))
+        serde_yaml_ng::from_str(include_str!("../data/ai-provider-presets.yaml"))
             .map_err(|error| format!("Could not load built-in AI provider presets: {error}"))?;
     let mut names = std::collections::HashSet::new();
     for preset in &presets {

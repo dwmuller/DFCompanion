@@ -39,8 +39,7 @@ cover.
 
 ## Architecture and gotchas
 
-- `BUILDING.md` and `README.md` contain stale claims (for example the default port and
-  vendor asset paths). Prefer `src/main.rs`, `src/web.rs`, scripts, and tests when docs
+- `BUILDING.md` contains stale claims (for example vendor asset paths). Prefer `src/main.rs`, `src/web.rs`, scripts, and tests when docs
   disagree.
 - Entrypoint: `src/main.rs` runs async backend startup (`rt.block_on`), then a
   synchronous Wry window on the main thread, then async shutdown; `--no-window` skips

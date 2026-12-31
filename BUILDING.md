@@ -411,6 +411,20 @@ Each chat page uses one persistent event stream for notifications and live
 controls, including in background tabs. Reconnection replays missed retained
 notifications and refreshes the current control state.
 
+### Multiple instances
+
+Only one writable instance can run at a time. To run a second one alongside it,
+start it with `--read-only`. A read-only instance cannot change fortress
+settings, configuration, credentials or UI preferences, or pause the game. Its
+chat and notebook changes are temporary, and automatic turns and disk telemetry
+are disabled. Startup orientation and AI calls you initiate can still use
+provider quota. `--capture-ai-failures` and `--trace-to-file` cannot be combined
+with `--read-only`, and with `--research` the `articles` directory must already
+exist. Configuration is loaded when an instance starts. Read-only game access
+requires the matching Lua bridge to be installed and Dwarf Fortress restarted.
+
+Run `dfcompanion --help` for all command-line options.
+
 Console tracing goes to stdout at WARN or ERROR, independently of `RUST_LOG`.
 To write tracing output to a file, specify `--trace-to-file <path>`; the file
 is created or overwritten at startup. To send tracing events to the conversation,
@@ -446,7 +460,7 @@ Structured prompt estimates and provider-usage records use the default-on,
 metadata-only Companion telemetry rather than formatted usage messages, including
 for turns or compactions that later fail or are cancelled. Telemetry is independent
 of `RUST_LOG` and does not enter these tracing destinations; see
-[Companion telemetry and development limits](./README.md#companion-telemetry-and-development-limits).
+[Telemetry and development limits](./docs/telemetry.md).
 The [telemetry analyzer tests](./tools/tests/analyze-telemetry.tests.ps1) and
 [MCP subprocess tests](./tools/tests/dfcompanion-mcp.tests.ps1) run locally
 without a provider or game:

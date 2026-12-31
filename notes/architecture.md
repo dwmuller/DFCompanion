@@ -868,9 +868,11 @@ strings, or fragments. Credential lookup checks that the requested chat adapter
 and endpoint still match the saved connection, both for discovery and AI
 requests.
 
-Google Gemini is intentionally unsupported because the limitations on age and
-application purpose in its [terms](https://aistudio.google.com/docs/terms) do
-not permit the project's intended use.
+Judging whether a provider's terms permit their use is largely up to the user.
+Google Gemini is the exception: it has no preset because the limitations on age
+and application purpose in its
+[terms](https://ai.google.dev/gemini-api/terms) are clearly at odds with the
+project's audience. Manual provider entry is not restricted.
 
 Player messages trigger sequential AI turns. The Companion polls IDs of
 urgent announcements, using the same classification as the retrieval tool;

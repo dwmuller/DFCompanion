@@ -370,12 +370,13 @@ fortress-management questions.
 
 ## Documentation
 
-- README.md
-  - Description of the ordering of game events versus user requests to the AI is
-    stale and incorrect.
-  - Description of output cap is stale and probably doesn't need to be here.
-  - "Current limitations" is stale, for example about what is persisted.
-- Get a start on user-oriented documentation.
+- Add screenshots to `README.md` and `docs/user-guide.md`.
+- Replace the `TODO-RELEASES-URL` placeholder in both once releases exist.
+- Walk through the user guide on a clean machine, with a new and an existing
+  fortress.
+- Add a Help link in the app that opens the user guide in the browser.
+- Early 2027: recheck Google's Gemini API terms. If they have changed
+  significantly, reconsider the disabled preset and the user guide's note.
 
 ## Deployment
 
@@ -383,8 +384,8 @@ fortress-management questions.
 - Build a method of release and distribution.
   - The Lua side no longer needs separate packaging: DFCompanion embeds its
     DFHack scripts and installs or updates them in the connection target. See
-    [architecture.md](./architecture.md). Distribution only has to deliver the
-    executable and `WebView2Loader.dll`.
+    [architecture.md](./architecture.md). Official releases use the MSVC
+    toolchain, so distribution only has to deliver the executable.
   - Decide how to set release versions, including whether the Lua mod version in
     `lua/info.txt` follows the Rust version.
   - Add a packaging tool that produces a release archive, and release management
@@ -393,8 +394,6 @@ fortress-management questions.
   - ? Via winget -- easy to explain, should work on all current Windows systems.
   - Figure out an affordable method of providing a trusted image/installation.
     - Look up discussion of this topic by Steve Gibson on Security Now!.
-- Rewrite README to be entirely user oriented.
-  - Include screenshots.
 - Design procedure and/or tools to help with DFHack (and DF) updates.
 - ? Reword the install-check pause notices to say that automatic AI turns are
   paused, rather than all AI processing, if that is more accurate.
