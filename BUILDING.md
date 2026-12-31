@@ -390,6 +390,21 @@ The focused live dispatcher check is:
 cargo test --test live_game_tests should_list_deities_with_worshippers_matching_unit_relations -- --ignored --nocapture
 ```
 
+## Third-party notices
+
+`NOTICE.md` is generated from `about.hbs` and built into the executable
+(**Help → Third-party licenses**). After changing dependencies, regenerate it and
+check licenses:
+
+```powershell
+cargo install cargo-about --locked --features cli
+cargo about generate --fail about.hbs -o NOTICE.md
+cargo deny check licenses
+```
+
+A new license needs approval before it is added to both `deny.toml` and
+`about.toml`. Material that is not a Rust crate is listed by hand in `about.hbs`.
+
 ## Web UI libraries
 
 The web UI renders conversation text as Markdown with [marked](https://github.com/markedjs/marked) and sanitizes it with [DOMPurify](https://github.com/cure53/DOMPurify). Their minified builds are committed in `static/vendor/` and compiled into the binary, so building the service does not need Node or pnpm. To change versions, edit `package.json` and run `pnpm install`, then `scripts\update-vendor.ps1`, which installs from the lockfile and copies the builds into `static/vendor/`. Commit the lockfile and the vendored files.

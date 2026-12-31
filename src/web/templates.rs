@@ -1376,6 +1376,38 @@ pub fn render_notification_state(id: u64, state: InputState) -> Result<String, R
     .to_owned())
 }
 
+#[derive(Template)]
+#[template(path = "about.html")]
+struct AboutPageTemplate<'a> {
+    version: &'a str,
+    script_version: &'a str,
+    theme: &'static str,
+}
+
+pub fn render_about_page(script_version: &str, theme: Theme) -> Result<String, RenderError> {
+    Ok(AboutPageTemplate {
+        version: env!("CARGO_PKG_VERSION"),
+        script_version,
+        theme: theme.key(),
+    }
+    .render()?)
+}
+
+#[derive(Template)]
+#[template(path = "licenses.html")]
+struct LicensesPageTemplate {
+    notices_html: String,
+    theme: &'static str,
+}
+
+pub fn render_licenses_page(theme: Theme) -> Result<String, RenderError> {
+    Ok(LicensesPageTemplate {
+        notices_html: markdown_to_safe_html(include_str!("../../NOTICE.md")),
+        theme: theme.key(),
+    }
+    .render()?)
+}
+
 /// Companion and player text is untrusted Markdown (model output, game
 /// names), so it is always sanitized: links open safely, and images and
 /// styling are dropped.
@@ -1991,6 +2023,22 @@ mod test {
         }
     }
 
+    #[test]
+    fn should_show_both_versions_when_rendering_the_about_page() {
+        let rendered =
+            render_about_page(crate::lua_dist::displayed_version(), Theme::Light).unwrap();
+
+        assert!(rendered.contains(env!("CARGO_PKG_VERSION")));
+        assert!(!rendered.contains("unknown"));
+    }
+
+    #[test]
+    fn should_include_the_notices_when_rendering_the_licenses_page() {
+        let rendered = render_licenses_page(Theme::Light).unwrap();
+
+        assert!(rendered.contains("Third-party notices"));
+        assert!(rendered.contains("Microsoft WebView2 loader"));
+    }
     #[test]
     fn speech_is_rendered_as_markdown_with_a_label() {
         let rendered = render_notification(

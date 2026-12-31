@@ -396,22 +396,6 @@ fortress-management questions.
       (the test that hard-codes these values needs loosening);
     - the third-party notices are out of date; or
     - the executable imports a DLL that players might not have.
-  - Licenses and notices:
-    - Approved for dependencies: BSD-2-Clause, BSD-3-Clause, ISC, Zlib,
-      Unicode-3.0, MIT-0 and MPL-2.0 (the last on condition that we do not
-      modify files under it). Add them to `deny.toml`.
-    - Add `NOTICE.md`, generated with `cargo-about`, plus hand-written entries
-      for what it misses: htmx, the WebView2 loader, the Rust standard library
-      and any reused wiki text.
-    - Embed the notices in the executable. Add **Help → About** (both versions
-      and the license) and **Help → Third-party licenses**.
-    - Check whether the knowledge articles reuse wiki text closely enough to
-      need attribution. Icons and the logo are AI-generated.
-    - Remove the unwanted bzip2-1.0.6 license (build-only): give `zip`
-      `default-features = false, features = ["deflate-flate2-zlib-rs"]` in both
-      the `protoc-fetcher` and `dfhack-remote` (`dfhack-proto-srcs`) forks, then
-      `cargo update` them. Verified locally to build and to drop bzip2, LZMA and
-      PPMd.
   - Tell users that Windows will probably warn about an unrecognized app; do not
     hold 0.1.0 for code signing.
   - Keep the console window for 0.1.0.

@@ -135,6 +135,17 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
     hex
 }
 
+/// The mod's own version, as declared by the embedded `info.txt`.
+pub(crate) fn displayed_version() -> &'static str {
+    find("info.txt")
+        .and_then(|info| std::str::from_utf8(info.bytes()).ok())
+        .and_then(|text| {
+            text.lines()
+                .find_map(|line| line.strip_prefix("[DISPLAYED_VERSION:")?.strip_suffix(']'))
+        })
+        .unwrap_or("unknown")
+}
+
 /// Identifies the embedded distribution as a whole.
 ///
 /// Installation metadata records this value so a later run can tell whether the

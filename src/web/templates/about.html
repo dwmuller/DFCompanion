@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en" data-theme="{{ theme }}">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    {% include "htmx-config.html" %}
+    <title>Knowledge — DFCompanion</title>
+    <link rel="icon" type="image/x-icon" href="/assets/favicon.ico">
+    <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+    <script src="/assets/htmx.min.js" defer></script>
+    <script src="/assets/preferences.js" defer></script>
+    <link rel="stylesheet" href="/assets/style.css">
+  </head>
+  <body>
+    {% let chat_navigation = false %}
+    {% let chat_autofocus = false %}
+    {% include "navigation.html" %}
+    <h1>About DFCompanion</h1>
+    <p>An AI companion for Dwarf Fortress.</p>
+    <dl>
+      <dt>DFCompanion version</dt><dd>{{ version }}</dd>
+      <dt>DFHack script version</dt><dd>{{ script_version }}</dd>
+    </dl>
+    <p>Licensed under MIT or Apache 2.0, at your option. See the <a href="/licenses">third-party licenses</a>.</p>
+    <p><a href="https://github.com/dwmuller/dfcompanion" target="_blank" rel="noopener noreferrer">Project page<span class="visually-hidden"> (opens in a new tab)</span></a></p>
+  </body>
+</html>

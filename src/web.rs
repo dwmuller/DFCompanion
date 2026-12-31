@@ -245,6 +245,8 @@ pub fn router(app: Arc<CompanionApp>, port: u16) -> Router {
         .route("/ai-providers", get(providers_page))
         .route("/ai-personas", get(personas_page))
         .route("/knowledge", get(knowledge_page))
+        .route("/about", get(about_page))
+        .route("/licenses", get(licenses_page))
         .route(
             "/fragments/navigation/models",
             get(navigation_models).put(select_navigation_model),
@@ -1056,6 +1058,30 @@ async fn knowledge_page(State(app): State<Arc<CompanionApp>>) -> Response {
                 )
             }),
         "knowledge page",
+    )
+}
+
+async fn about_page(State(app): State<Arc<CompanionApp>>) -> Response {
+    fragment_response(
+        StatusCode::OK,
+        app.settings
+            .theme()
+            .map_err(|error| RenderError::new(&error))
+            .and_then(|theme| {
+                templates::render_about_page(crate::lua_dist::displayed_version(), theme)
+            }),
+        "about page",
+    )
+}
+
+async fn licenses_page(State(app): State<Arc<CompanionApp>>) -> Response {
+    fragment_response(
+        StatusCode::OK,
+        app.settings
+            .theme()
+            .map_err(|error| RenderError::new(&error))
+            .and_then(templates::render_licenses_page),
+        "licenses page",
     )
 }
 

@@ -1,0 +1,20 @@
+# Settings for generating NOTICE.md with cargo-about; see BUILDING.md.
+# Keep `accepted` in step with deny.toml.
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",
+    "MIT-0",
+    "MPL-2.0",
+]
+targets = ["x86_64-pc-windows-msvc"]
+# Only what ends up in the shipped executable needs a notice.
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# Our own crates are marked publish = false.
+private = { ignore = true }
