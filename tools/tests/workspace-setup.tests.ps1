@@ -22,12 +22,12 @@ function Assert($Condition, [string]$Message) {
 
 try {
     [void](New-Item -ItemType Directory -Path $tools -Force)
-    foreach ($name in @('WorktreeSettings.psm1', 'Set-DFInstallPaths.ps1', 'Update-DFHackScriptPaths.ps1')) {
+    foreach ($name in @('DFInstallPaths.psm1', 'Set-DFInstallPaths.ps1', 'Update-DFHackScriptPaths.ps1')) {
         Copy-Item -LiteralPath (Join-Path $sourceRoot "tools\$name") -Destination $tools
     }
     Remove-Item Env:DF_INSTALL_DIR -ErrorAction SilentlyContinue
     Remove-Item Env:DFHACK_INSTALL_DIR -ErrorAction SilentlyContinue
-    Import-Module (Join-Path $tools 'WorktreeSettings.psm1') -Force
+    Import-Module (Join-Path $tools 'DFInstallPaths.psm1') -Force
     Assert ((Resolve-DfHackExe) -eq 'dfhack-run.exe') 'Missing DFHACK_INSTALL_DIR should use PATH.'
 
     $update = Join-Path $tools 'Update-DFHackScriptPaths.ps1'

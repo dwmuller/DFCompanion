@@ -70,8 +70,10 @@ Items that are primarily about the mechanics of AI interactions.
 - Add deterministic synthetic/captured-tool replay with a small memory/correction
   rubric. Missing replay coverage is not a model failure; preserved fortress
   saves can supplement rather than block this work.
-- Add profile pricing and cost/budget visibility, then dynamic Companion model
-  selection for game-report processing.
+- Add dynamic Companion model selection for game-report processing, possibly as
+  per-job choices (chat, automatic turns, compaction) with friendly tiers.
+- Evaluate the `agentai` crate only as a narrow proof of concept; it must
+  preserve pending context, queue behavior, tool limits, compaction and rollback.
 - Compare Companion models before substantial limit tuning, retaining DeepSeek
   as a baseline and evaluating free-model suitability for onboarding. See the
   [trial matrix and evaluation criteria](./model-evaluation.md).
@@ -84,7 +86,7 @@ Items that are primarily about the mechanics of AI interactions.
 - Support for other media types in chat, both outgoing and incoming.
 - Add player chat commands to create append-only notes or mark existing notes
   append-only; currently only the predefined `fort-history` is created in this
-  mode. See [the implemented notebook design](./append-only-notes.md).
+  mode. See the notebook design in [architecture.md](./architecture.md).
 - Review note structure and maintenance to reduce stale or contradictory memory.
   Discourage omnibus notes in AI instructions; prefer focused topics so a
   correction can update the relevant note without rewriting unrelated facts.
@@ -109,8 +111,13 @@ Items that are primarily about the mechanics of AI interactions.
     detection; compare them against simpler focused-note guidance first.
 - Support for Ollama (local model execution)
 - ? Support for intermediate "reasoning" output.
-- Investigate the use of foreign Dwarf Fortress MCP services.
-  - See `notes/foreign_mcp_planning.md`
+- Investigate the use of foreign Dwarf Fortress MCP services such as
+  `dfhack-mcp`, with DFCompanion as an MCP client.
+  - Keep it optional and off by default (it needs Node.js), pin its version, and
+    expose only an allowlist of read-only tools that respect player knowledge.
+  - Keep DFCompanion's own lifecycle check authoritative. A foreign service
+    bypasses `rpc.dfcompanion`, so it needs its own fortress session check.
+  - `ai_tools` dispatch is synchronous; external tools need a separate async path.
 - Measure the hybrid `tool_help` design in play. Short descriptions and full
   schemas are sent in every request; detailed semantics remain available
   on demand. Compare tool-call retries, help invocations, provider rounds, and
@@ -348,7 +355,11 @@ fortress-management questions.
 
 - On the Knowledge page, render articles as Markdown so that (at least) text is
   wrapped correctly.
-- Do some styling to get away from the drear black and white.
+- Guided first-run setup: choose a provider, get and paste a key, test the
+  connection with a tiny real request, and pick a model.
+- Translate provider and network failures into plain-language explanations.
+- Export and import model profiles and Personas without API keys.
+- Show context use toward compaction, and what the next turn will send.
 - Elide repetitive headers in Conversation transcript.
   - Especially for game events, but possibly others as well.
 - Token count limit editing
@@ -363,7 +374,7 @@ fortress-management questions.
   - Description of the ordering of game events versus user requests to the AI is
     stale and incorrect.
   - Description of output cap is stale and probably doesn't need to be here.
-  - Discusses dropping of reports, which no longer happens.
+  - "Current limitations" is stale, for example about what is persisted.
 - Get a start on user-oriented documentation.
 
 ## Deployment
@@ -372,11 +383,27 @@ fortress-management questions.
 - Build a method of release and distribution.
   - The Lua side no longer needs separate packaging: DFCompanion embeds its
     DFHack scripts and installs or updates them in the connection target. See
-    [embedded-lua-installation.md](./embedded-lua-installation.md). Distribution
-    only has to deliver the executable and `WebView2Loader.dll`.
+    [architecture.md](./architecture.md). Distribution only has to deliver the
+    executable and `WebView2Loader.dll`.
+  - Decide how to set release versions, including whether the Lua mod version in
+    `lua/info.txt` follows the Rust version.
+  - Add a packaging tool that produces a release archive, and release management
+    based on tags.
+  - ? Steam Workshop integration.
   - ? Via winget -- easy to explain, should work on all current Windows systems.
   - Figure out an affordable method of providing a trusted image/installation.
     - Look up discussion of this topic by Steve Gibson on Security Now!.
 - Rewrite README to be entirely user oriented.
   - Include screenshots.
 - Design procedure and/or tools to help with DFHack (and DF) updates.
+- ? Reword the install-check pause notices to say that automatic AI turns are
+  paused, rather than all AI processing, if that is more accurate.
+
+## Verification
+
+Behavior that has not been confirmed in live use.
+
+- When compaction, output limits or provider retries fail for good, chat history
+  and pending reports and player messages are kept.
+- A fortress Persona override survives save/reload, and recovers when the
+  referenced Persona has been deleted.

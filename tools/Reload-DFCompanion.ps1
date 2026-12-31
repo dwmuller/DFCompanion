@@ -12,7 +12,7 @@ Reload-DFCompanion item in notes/TODO.md.
 #>
 $ErrorActionPreference = 'Stop'
 
-Import-Module (Join-Path $PSScriptRoot 'WorktreeSettings.psm1') -ErrorAction Stop
+Import-Module (Join-Path $PSScriptRoot 'DFInstallPaths.psm1') -ErrorAction Stop
 $DfHackExe = Resolve-DfHackExe
 
 function Invoke-DfHackCommand {

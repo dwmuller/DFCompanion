@@ -1,14 +1,18 @@
 # Development Notebook Directory
 
-This folder is for:
+| File | Contents |
+| --- | --- |
+| [architecture.md](./architecture.md) | How DFCompanion works now, and why |
+| [current-status.md](./current-status.md) | Only work that is started and unfinished |
+| [TODO.md](./TODO.md) | Future work, open ideas and pending verification |
+| [model-evaluation.md](./model-evaluation.md) | Companion model trials |
+| [ai_learnings.md](./ai_learnings.md) | Personal notes on developing with AI |
+| [transcripts/](./transcripts/) | An example companion AI conversation |
 
-- TODO/wish lists containing items for further consideration/design/planning.
-- Notable snippets of conversation with AIs.
-  - Observations from companion AIs are captured verbatim and have not necessarily been validated.
+Design plans are temporary: once implemented, record the lasting decisions in
+`architecture.md` and delete the plan. Git history keeps the old version.
 
-What this folder is not for:
+Observations from companion AIs in transcripts are captured verbatim and have not
+necessarily been validated.
 
-- Verified bugs. Use GitHub's Issues for these.
-
-Note that there are also ai-generated and maintained not files in the project root.
-As of this writing, they are somewhat out of date and too voluminous.
+Verified bugs belong in GitHub Issues, not here.

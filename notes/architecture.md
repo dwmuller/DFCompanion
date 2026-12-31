@@ -91,9 +91,28 @@ The larger chat state remains separate under `dfcompanion/chat`.
 
 Each DFCompanion instance runs as an asynchronous process with an embedded HTTP
 service, a companion worker, and a game-state poller. The service binds to
-`127.0.0.1` on the selected port (3000 by default), serves the HTMX-based UI and
-accepts user input. Host and Origin checks use that port. The passive DFHack
-bridge does not initiate connections.
+`127.0.0.1` on the port given with `--port`, or an OS-assigned port without it,
+serves the HTMX-based UI and accepts user input. Host and Origin checks use that
+port. The passive DFHack bridge does not initiate connections.
+
+DFCompanion is an independent application: DFHack does not launch, stop or
+restart it, the Lua plugin does no process management, and the two programs can
+start in either order. It keeps running when Dwarf Fortress exits.
+
+### Process structure and native window
+
+The UI opens in a native WebView2 window. All Wry/WinIT code is in the
+`crates/dfcompanion-window` library, a member of the root Cargo workspace.
+`main()` runs in three phases: asynchronous backend startup (HTTP bind and
+worker spawn) via `rt.block_on`, the synchronous window on the main thread (as
+winit requires), then asynchronous shutdown via another `rt.block_on`. Closing
+the window shuts down the whole process. `--no-window` skips window creation for
+headless or browser use. The dependency is unconditional on Windows.
+
+`build.rs` places `WebView2Loader.dll` (from `bin/x64/`) next to the executable,
+so the process can reach `main()` on GNU builds even without the WebView2
+runtime. A missing or broken runtime produces a native message box with the
+official download URL and a non-zero exit.
 
 An exclusive file lock in the local configuration directory limits cooperating
 versions to one writable process. Read-only instances do not take the lock:
@@ -241,6 +260,28 @@ explicit rather than produced by a build-time directory walk, a guard test walks
 `lua/` at test time and fails when a source file is not embedded. Bytes are
 embedded verbatim because `include_str!` preserves the file. `build.rs` performs
 no Lua discovery.
+
+Only the Lua distribution is installed, under `<df-root>/mods/dfcompanion/`,
+with its installation record in `data/dfcompanion-install.yaml`. The executable
+and `WebView2Loader.dll` are separate artifacts that can live anywhere and are
+never copied there. Every write requires user approval.
+
+DFHack behavior the design depends on, established from its source and live
+probing:
+
+- `RunLua` cannot run ad-hoc code. It resolves a module from `package.loaded` or
+  `require`, whose path covers only `hack/lua`, so `rpc.dfcompanion` exists only
+  once the mod's `dfcompanion.lua` has published it.
+- A mod's `scripts_modinstalled/dfhack.init` is never read.
+- Mod script paths are loaded only at core initialization and world load or
+  unload, so a mod installed mid-session is not discovered.
+- `dfhack.internal.scripts` (path-keyed, mtime-invalidated) and `package.loaded`
+  (module-keyed) are independent caches. DFC reloads neither at runtime.
+- Loaded modules keep working after the mod folder is deleted, but `reqscript`
+  fails. The facade therefore never loads `dfcompanion.lua` from a lifecycle
+  query.
+- DFHack is often installed separately from Dwarf Fortress: `dfhack-run.exe` is
+  under `<DFHack>/hack/`, while the mod directory is under the DF root.
 
 Installing those scripts is a runtime concern, not a packaging one. `lua_install`
 decides what to write, `lua_install::discovery` resolves the target directory,
@@ -1162,7 +1203,10 @@ on the next save. Decompression is bounded by the 2 MiB uncompressed snapshot
 limit.
 
 Player commands `/notes`, `/note <id>`, `/remember <text>`, and `/forget <id>`
-manage notes in the same snapshot as history. Notes have stable IDs of the
+manage notes in the same snapshot as history. Append-only history reuses the
+notebook's storage, tools, ownership, persistence and rollback rather than a
+separate store; corrections are appended, and Personas decide whether and how to
+contribute narrative. Notes have stable IDs of the
 form `n1`; the next ID is persisted and is not rewound by rollback. The reserved
 `fort-history` ID is an application-created, initially empty, append-only
 companion note, independent of numeric allocation. It is ensured after legacy

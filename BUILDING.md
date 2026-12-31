@@ -187,6 +187,19 @@ the Dwarf Fortress installation.
 - `-Remove` removes the entry, for example to test with an installed copy of
   the mod instead of the project scripts.
 
+DFHack can therefore get the Lua scripts from either of two places:
+
+| | Installed in `mods\dfcompanion` | Project tree on the script path |
+| --- | --- | --- |
+| Set up by | DFCompanion's installer | `Update-DFHackScriptPaths.ps1 -Add` |
+| DFHack loads | The bytes DFCompanion last wrote | `lua\scripts_modinstalled` directly |
+| Changing Lua requires | `cargo build`, install, restart DF | Restart or reload only |
+
+Scripts are embedded at build time, so editing a Lua file without rebuilding
+leaves the installer at the previously built revision. The project tree takes
+precedence over an installed copy; if the two differ, DFCompanion reports the
+running bridge as incompatible. Prefer one mode at a time.
+
 To save typing `dfhack-run.exe`, `.\tools\Set-DFHackAlias.ps1` defines a global
 `dfh` alias for it in the current PowerShell session. It uses the configured
 DFHack installation, or `PATH` when none is configured.

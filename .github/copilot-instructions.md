@@ -117,19 +117,18 @@ UI), and with the game through Lua RPC and plugin scripts.
 
 ### Other resources
 
-- Files in `notes/` are more recent and more up to date. You'll find more
-  architecture discussion there.
-  - `notes/current-status.md` contains notes about *current* work. Keep this up to date. This documents
-    tasks that are incomplete or about to be started. It should not contain
-    notes about completed work -- notes of this sort should be recorded in
-    architecture.md instead if it:
-    - Changes a previous design decision, or
-    - introduces a new module or external dependency, or
-    - alters a documented convention.
-  - `notes/TODO.md` contains a list of tasks and planned improvements for the
-    project. Remove items from here when they've been completed.
-  - `notes/architecture.md` contains notes on the overarching design
-    decisions and principles guiding the project.
+- `notes/` holds design notes and planning; see `notes/README.md`. Verify claims
+  against the code when they matter.
+  - `notes/current-status.md` lists only work that is started and unfinished.
+    Remove an entry in the commit that finishes it. Do not record completed work,
+    future ideas or untested features there.
+  - `notes/TODO.md` contains planned improvements and pending verification.
+    Remove items from here when they've been completed.
+  - `notes/architecture.md` contains the overarching design decisions and
+    principles. Update it when work changes a previous design decision,
+    introduces a module or external dependency, or alters a documented
+    convention.
+  - Delete implementation plans once their lasting decisions are recorded.
 - The Git project's origin is a public GitHub project at
   `https://github.com/dwmuller/dfcompanion`.
 

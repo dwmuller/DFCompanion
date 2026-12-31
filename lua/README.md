@@ -19,14 +19,14 @@ Prequisites:
 
 What DF Companion provides:
 
-- A running process that provides a user interface to your browser and acts as
-  intermediary between the AI and the game.
-- An in-game plugin command, `dfcompanion`, that you can use to start and stop
-  the process and launch the Web UI in your default browser.
-- A large set of DFHack Lua scripts for data retrieval in formats helpful to the
-  AI. These are used by the separately-running process.
+- An application that you run alongside the game. It has its own window and acts
+  as intermediary between the AI and the game.
+- A set of DFHack Lua scripts for data retrieval in formats helpful to the AI.
+  The application installs and updates these for you.
+- An in-game command, `dfcompanion`, to check the size of saved chat data
+  (`dfcompanion status`) or delete it (`dfcompanion clear-all`).
 
-The user interface runs entirely in your browser and provides:
+The user interface provides:
 - A chat interface to talk with your AI.
 - A flexible configuration system for
     - Defining/selecting an AI provider.
@@ -67,13 +67,8 @@ choice. They offer access to a wide variety of models. For models that run on
 another company's infrastructure, there's a small surcharge for the convenience
 of using a single provider account.
 
-Once you've chosen a provider and set up an account, start DF Companion from the DFHack console in Dwarf Fortress by running this command:
-```
-dfcompanion open
-```
-
-This will start the DFC background process, and open a browser window or tab. In
-the user interface, you'll see a menu at the top. Choose Settings, then
+Once you've chosen a provider and set up an account, start the DF Companion
+application. In the user interface, you'll see a menu at the top. Choose Settings, then
 "Providers...". Create a new provider. DFC has presets for some providers which
 will fill in many of the fields for you. Save your changes and close this dialog.
 
