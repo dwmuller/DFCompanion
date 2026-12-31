@@ -546,6 +546,37 @@ async fn should_share_saved_theme_across_all_pages() {
                 1,
                 "{page}"
             );
+            if page == "/knowledge" {
+                // Reference pages open in their own window: they keep the theme
+                // but have no menu, theme toggle or preferences script.
+                assert_eq!(
+                    document
+                        .select(&scraper::Selector::parse("#theme-form").unwrap())
+                        .count(),
+                    0,
+                    "{page}"
+                );
+                assert_eq!(
+                    document
+                        .select(
+                            &scraper::Selector::parse("script[src='/assets/preferences.js']")
+                                .unwrap()
+                        )
+                        .count(),
+                    0,
+                    "{page}"
+                );
+                assert_eq!(
+                    document
+                        .select(&scraper::Selector::parse(".reference-title").unwrap())
+                        .next()
+                        .map(|node| node.text().collect::<String>())
+                        .as_deref(),
+                    Some("Game knowledge"),
+                    "{page}"
+                );
+                continue;
+            }
             let selected: Vec<_> = document
                 .select(&scraper::Selector::parse("#theme-form input[checked]").unwrap())
                 .collect();
@@ -1019,7 +1050,7 @@ async fn should_open_help_topics_as_dialogs_and_game_knowledge_in_a_new_tab() {
     assert!(rel.split_whitespace().any(|value| value == "noreferrer"));
     let link_text = link.text().collect::<String>();
     assert!(link_text.starts_with("Game knowledge"));
-    assert!(link_text.contains("(opens in a new tab)"));
+    assert!(link_text.contains("(opens in a DFCompanion window)"));
     let serialized = link.html();
     let text_position = serialized.find("Game knowledge").unwrap();
     let icon_position = serialized.find("<svg").unwrap();
@@ -1060,6 +1091,21 @@ async fn should_expose_shared_navigation_and_chat_controls_on_their_pages() {
         if path.starts_with("/ai-") {
             assert!(html.contains("id=\"management-list\""), "{path}");
             assert!(!html.contains("<nav"), "{path}");
+            continue;
+        }
+        if path == "/knowledge" {
+            // Reference pages open in their own window without the main menu.
+            assert!(!html.contains("aria-label=\"Main navigation\""), "{path}");
+            assert!(html.contains("class=\"reference-header\""), "{path}");
+            assert!(
+                html.contains("<title>Game knowledge - DFCompanion</title>"),
+                "{path}"
+            );
+            assert!(
+                html.contains("src=\"/assets/dfcompanion-logo.svg\" alt=\"\""),
+                "{path}"
+            );
+            assert!(!html.contains("<summary>Help</summary>"), "{path}");
             continue;
         }
         assert!(html.contains("aria-label=\"Main navigation\""), "{path}");

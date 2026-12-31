@@ -1377,18 +1377,17 @@ pub fn render_notification_state(id: u64, state: InputState) -> Result<String, R
 }
 
 #[derive(Template)]
-#[template(path = "about.html")]
-struct AboutPageTemplate<'a> {
+#[template(path = "help-about-content.html")]
+struct HelpAboutContentTemplate<'a> {
     version: &'a str,
     script_version: &'a str,
-    theme: &'static str,
 }
 
-pub fn render_about_page(script_version: &str, theme: Theme) -> Result<String, RenderError> {
-    Ok(AboutPageTemplate {
+/// Renders the About dialog body, loaded from the Help menu.
+pub fn render_about_content(script_version: &str) -> Result<String, RenderError> {
+    Ok(HelpAboutContentTemplate {
         version: env!("CARGO_PKG_VERSION"),
         script_version,
-        theme: theme.key(),
     }
     .render()?)
 }
@@ -2024,12 +2023,12 @@ mod test {
     }
 
     #[test]
-    fn should_show_both_versions_when_rendering_the_about_page() {
-        let rendered =
-            render_about_page(crate::lua_dist::displayed_version(), Theme::Light).unwrap();
+    fn should_show_both_versions_when_rendering_the_about_dialog() {
+        let rendered = render_about_content(crate::lua_dist::displayed_version()).unwrap();
 
         assert!(rendered.contains(env!("CARGO_PKG_VERSION")));
         assert!(!rendered.contains("unknown"));
+        assert!(rendered.contains("/licenses"));
     }
 
     #[test]

@@ -353,8 +353,6 @@ fortress-management questions.
 
 ## UI improvements
 
-- On the Knowledge page, render articles as Markdown so that (at least) text is
-  wrapped correctly.
 - Guided first-run setup: choose a provider, get and paste a key, test the
   connection with a tiny real request, and pick a model.
 - Translate provider and network failures into plain-language explanations.

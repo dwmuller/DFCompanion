@@ -109,6 +109,15 @@ winit requires), then asynchronous shutdown via another `rt.block_on`. Closing
 the window shuts down the whole process. `--no-window` skips window creation for
 headless or browser use. The dependency is unconditional on Windows.
 
+A window shows only DFCompanion's own origin. The main chat window is the only
+one that closes the process; reference pages (Game knowledge, Third-party
+licenses) open in separate windows that close on their own. A link with
+`target="_blank"` opens a second DFCompanion window if it points at the app's
+own origin, and the user's default browser otherwise (as for links in AI
+answers) when it is an `http` or `https` address, so use that attribute for
+anything meant to be read alongside the chat. With `--no-window`, same-origin
+links open as browser tabs.
+
 `build.rs` places `WebView2Loader.dll` (from `bin/x64/`) next to the executable,
 so the process can reach `main()` on GNU builds even without the WebView2
 runtime. A missing or broken runtime produces a native message box with the

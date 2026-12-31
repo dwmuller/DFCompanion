@@ -14,6 +14,7 @@ wry = { version = "0.58", default-features = false, features = ["os-webview"] }
 winit = "0.30"
 windows-sys = { version = "0.60", features = [
     "Win32_Foundation",
+    "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
 

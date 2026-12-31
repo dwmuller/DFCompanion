@@ -4,22 +4,22 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     {% include "htmx-config.html" %}
-    <title>Knowledge — DFCompanion</title>
+    <title>Game knowledge - DFCompanion</title>
     <link rel="icon" type="image/x-icon" href="/assets/favicon.ico">
     <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
-    <script src="/assets/htmx.min.js" defer></script>
-    <script src="/assets/preferences.js" defer></script>
     <link rel="stylesheet" href="/assets/style.css">
   </head>
-  <body>
-    {% let chat_navigation = false %}
-    {% let chat_autofocus = false %}
-    {% include "navigation.html" %}
-    <h1>Game knowledge</h1>
-    <p>Articles are fallible reference material. Edit Markdown files outside DFCompanion.</p>
-    {% if !live_loading %}<p>Start with <code>--research &lt;base-directory&gt;</code> to load articles from disk.</p>{% endif %}
-    {% for article in articles %}
-      <details><summary>{{ article.title }}</summary><pre>{{ article.text }}</pre><ul>{% for source in article.sources %}<li>{{ source }}</li>{% endfor %}</ul></details>
-    {% endfor %}
+  <body class="reference-page">
+    <header class="reference-header">
+      <img class="site-logo" src="/assets/dfcompanion-logo.svg" alt="" width="512" height="512">
+      <span class="reference-title">Game knowledge</span>
+    </header>
+    <main class="reference-main">
+      <p>Articles are fallible reference material. Edit Markdown files outside DFCompanion.</p>
+      {% if !live_loading %}<p>Start with <code>--research &lt;base-directory&gt;</code> to load articles from disk.</p>{% endif %}
+      {% for article in articles %}
+        <details><summary>{{ article.title }}</summary><pre>{{ article.text }}</pre><ul>{% for source in article.sources %}<li>{{ source }}</li>{% endfor %}</ul></details>
+      {% endfor %}
+    </main>
   </body>
 </html>

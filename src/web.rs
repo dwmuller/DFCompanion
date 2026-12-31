@@ -245,7 +245,6 @@ pub fn router(app: Arc<CompanionApp>, port: u16) -> Router {
         .route("/ai-providers", get(providers_page))
         .route("/ai-personas", get(personas_page))
         .route("/knowledge", get(knowledge_page))
-        .route("/about", get(about_page))
         .route("/licenses", get(licenses_page))
         .route(
             "/fragments/navigation/models",
@@ -268,6 +267,7 @@ pub fn router(app: Arc<CompanionApp>, port: u16) -> Router {
         .route("/install/dismiss", post(install_dismiss))
         .route("/install/check", post(install_check))
         .route("/fragments/help/system-text", get(help_system_text))
+        .route("/fragments/help/about", get(help_about))
         .route(
             "/fragments/help/tool-descriptions",
             get(help_tool_descriptions),
@@ -593,6 +593,15 @@ async fn help_system_text(State(app): State<Arc<CompanionApp>>) -> Response {
         StatusCode::OK,
         templates::render_help_system_text(&crate::ai::system_text_for_persona(&persona_text)),
         "system text help",
+    )
+}
+
+/// Serves the About dialog body, with the application and script versions.
+async fn help_about() -> Response {
+    fragment_response(
+        StatusCode::OK,
+        templates::render_about_content(crate::lua_dist::displayed_version()),
+        "about help",
     )
 }
 
@@ -1058,19 +1067,6 @@ async fn knowledge_page(State(app): State<Arc<CompanionApp>>) -> Response {
                 )
             }),
         "knowledge page",
-    )
-}
-
-async fn about_page(State(app): State<Arc<CompanionApp>>) -> Response {
-    fragment_response(
-        StatusCode::OK,
-        app.settings
-            .theme()
-            .map_err(|error| RenderError::new(&error))
-            .and_then(|theme| {
-                templates::render_about_page(crate::lua_dist::displayed_version(), theme)
-            }),
-        "about page",
     )
 }
 

@@ -2294,3 +2294,44 @@ button {
   stroke-width: 2;
   width: 1rem;
 }
+
+
+/* Plain reference pages (Game knowledge, Third-party licenses) open in their
+   own DFCompanion window without the main menu. */
+.reference-page {
+  display: block;
+}
+
+.reference-header {
+  align-items: center;
+  border-bottom: 1px solid var(--df-border);
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+  padding-bottom: 0.5rem;
+}
+
+.reference-header .site-logo {
+  height: 2rem;
+  width: 2rem;
+}
+
+.reference-title {
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+
+.reference-main {
+  min-width: 0;
+}
+
+.about-versions {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.25rem 1rem;
+  margin: 0.5rem 0;
+}
+
+.about-versions dt {
+  color: var(--df-text-muted);
+}
