@@ -118,6 +118,9 @@ button:disabled {
   overflow-x: hidden;
   overscroll-behavior: contain;
   padding: 0.5rem 0.75rem;
+  /* Keeps absolutely positioned (visually hidden) message content inside this
+     scroller, so it cannot lengthen the page's own scroll area. */
+  position: relative;
   width: 100%;
 }
 
@@ -142,10 +145,14 @@ button:disabled {
   display: flex;
   flex: 1 1 0;
   flex-direction: column;
+  /* Sets the page scrollbar apart from the conversation's, using body padding
+     so that content stays aligned with the header. */
+  margin-right: -0.75rem;
   min-height: 0;
   min-width: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
+  padding-right: 0.75rem;
   position: relative;
 }
 
