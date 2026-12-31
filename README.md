@@ -1,13 +1,14 @@
 # DFCompanion: an AI companion for Dwarf Fortress
 
 Have you ever described your fortress to an AI, hoping for advice, and wished it
-could just *look*? DFCompanion lets it. It runs alongside the game, reads your
-fortress through [DFHack](https://docs.dfhack.org/), and gives you a chat window
-where you can ask what's going on, why, and what you might do about it.
+could just *look* at the state of your game itself? DFCompanion lets it do that.
+It runs alongside the game, reads your fortress through
+[DFHack](https://docs.dfhack.org/), and gives you a chat window where you can
+ask what's going on, why, and what you might do about it.
 
 You stay in charge: the only thing the companion can do to your game is pause it.
 
-<!-- TODO: screenshot -->
+![screenshot of DFCompanion's chat interface](docs/images/dfc_chat.png)
 
 > DFCompanion is an early-stage experiment. Expect rough edges, and expect the AI
 > to be wrong sometimes.
