@@ -381,15 +381,40 @@ fortress-management questions.
 ## Deployment
 
 - ? Automated builds on GitHub.
-- Build a method of release and distribution.
-  - The Lua side no longer needs separate packaging: DFCompanion embeds its
-    DFHack scripts and installs or updates them in the connection target. See
-    [architecture.md](./architecture.md). Official releases use the MSVC
-    toolchain, so distribution only has to deliver the executable.
-  - Decide how to set release versions, including whether the Lua mod version in
-    `lua/info.txt` follows the Rust version.
-  - Add a packaging tool that produces a release archive, and release management
-    based on tags.
+- Build a method of release and distribution for 0.1.0.
+  - A release is the bare MSVC-built executable, with no archive. It embeds the
+    DFHack scripts and installs them itself (see
+    [architecture.md](./architecture.md)).
+  - Link the C runtime statically (`-C target-feature=+crt-static` for
+    `x86_64-pc-windows-msvc` in `.cargo/config.toml`), so that
+    `VCRUNTIME140.dll` is not needed.
+  - Versions: `Cargo.toml` sets the release version and tags are `vX.Y.Z`. The
+    mod has its own version in `lua/info.txt`, independent of the executable's.
+  - Add a release script that fails if:
+    - any file installed into the mod folder changed since the previous release
+      tag without `NUMERIC_VERSION` increasing and `DISPLAYED_VERSION` changing
+      (the test that hard-codes these values needs loosening);
+    - the third-party notices are out of date; or
+    - the executable imports a DLL that players might not have.
+  - Licenses and notices:
+    - Approved for dependencies: BSD-2-Clause, BSD-3-Clause, ISC, Zlib,
+      Unicode-3.0, MIT-0 and MPL-2.0 (the last on condition that we do not
+      modify files under it). Add them to `deny.toml`.
+    - Add `NOTICE.md`, generated with `cargo-about`, plus hand-written entries
+      for what it misses: htmx, the WebView2 loader, the Rust standard library
+      and any reused wiki text.
+    - Embed the notices in the executable. Add **Help → About** (both versions
+      and the license) and **Help → Third-party licenses**.
+    - Check whether the knowledge articles reuse wiki text closely enough to
+      need attribution. Icons and the logo are AI-generated.
+    - Remove the unwanted bzip2-1.0.6 license (build-only): give `zip`
+      `default-features = false, features = ["deflate-flate2-zlib-rs"]` in both
+      the `protoc-fetcher` and `dfhack-remote` (`dfhack-proto-srcs`) forks, then
+      `cargo update` them. Verified locally to build and to drop bzip2, LZMA and
+      PPMd.
+  - Tell users that Windows will probably warn about an unrecognized app; do not
+    hold 0.1.0 for code signing.
+  - Keep the console window for 0.1.0.
   - ? Steam Workshop integration.
   - ? Via winget -- easy to explain, should work on all current Windows systems.
   - Figure out an affordable method of providing a trusted image/installation.
