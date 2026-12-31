@@ -1,79 +1,144 @@
 {
-  "$schema": "https://opencode.ai",
+  "$schema": "https://opencode.ai/config.json",
   "default_agent": "plan",
-  "model": "deepseek/deepseek-chat",
-  "small_model": "deepseek/deepseek-chat",
   "instructions": [
     ".github/copilot-instructions.md",
     ".github/instructions/*.instructions.md"
   ],
-  "agent": {
-    "plan": {
-      "model": "openrouter/anthropic/claude-sonnet-5.6"
-    },
+  "agents": {
     "build": {
-      "model": "deepseek/deepseek-chat",
-      "steps": 30
+      "steps": 80
     },
     "reviewer": {
       "description": "Read-only diff and invariant reviewer for Rust, Lua, and HTMX changes",
       "mode": "subagent",
-      "model": "openrouter/anthropic/claude-sonnet-5.6",
-      "permission": {
-        "edit": "deny",
-        "bash": "deny"
-      },
+      "permissions": [
+        { "action": "edit", "resource": "*", "effect": "deny" },
+        { "action": "shell", "resource": "*", "effect": "deny" },
+        { "action": "shell", "resource": "git status*", "effect": "allow" },
+        { "action": "shell", "resource": "git diff*", "effect": "allow" },
+        { "action": "shell", "resource": "git log*", "effect": "allow" },
+        { "action": "shell", "resource": "git show*", "effect": "allow" },
+        { "action": "shell", "resource": "git *--output*", "effect": "deny" }
+      ],
       "steps": 10
     }
   },
   "mcp": {
-    "dfcompanion-dev": {
-      "type": "local",
-      "command": [
-        "powershell",
-        "-NoProfile",
-        "-File",
-        "tools/dfcompanion-mcp.ps1"
-      ],
-      "enabled": true
+    "servers": {
+      "dfcompanion-dev": {
+        "type": "local",
+        "command": [
+          "pwsh",
+          "-NoProfile",
+          "-File",
+          "tools/dfcompanion-mcp.ps1"
+        ],
+        "disabled": false
+      }
     }
   },
-  "permission": {
-    "edit": "allow",
-    "bash": {
-     "*": "ask",
-      "cargo check*": "allow",
-      "cargo clippy*": "allow",
-      "cargo test*": "allow",
-      "cargo test --test live_game_tests*": "ask",
-      "cargo build*": "allow",
-      "cargo fmt*": "allow",
-      "rustc*": "allow",
-      "rustup show*": "allow",
-      "node --test*": "allow",
-      "*analyze-telemetry.tests.ps1*": "allow",
-      "*dfcompanion-mcp.tests.ps1*": "allow",
-      "*Set-DFInstallPaths.ps1*": "ask",
-      "*dfhack-run.exe*": "allow",
-      "*Start-LiveTests.ps1*": "ask",
-      "*Update-DFHackScriptPaths.ps1*": "ask",
-      "rg *": "allow",
-      "Get-ChildItem*": "allow",
-      "Get-Content*": "allow",
-      "Select-String*": "allow",
-      "Get-Process*": "allow",
-      "Test-Path*": "allow",
-      "git status*": "allow",
-      "git diff*": "allow",
-      "git log*": "allow",
-      "git show*": "allow",
-      "git branch*": "allow",
-      "git add*": "allow",
-      "git commit*": "allow",
-      "git push*": "deny",
-      "git reset --hard*": "ask",
-      "git checkout main*": "deny",
-      "git switch main*": "deny"
-    }
-  }
+  "permissions": [
+    { "action": "shell", "resource": "*", "effect": "ask" },
+
+    { "action": "shell", "resource": "cd *", "effect": "allow" },
+    { "action": "shell", "resource": "pwd", "effect": "allow" },
+    { "action": "shell", "resource": "ls *", "effect": "allow" },
+    { "action": "shell", "resource": "cat *", "effect": "allow" },
+    { "action": "shell", "resource": "head *", "effect": "allow" },
+    { "action": "shell", "resource": "tail *", "effect": "allow" },
+    { "action": "shell", "resource": "wc *", "effect": "allow" },
+    { "action": "shell", "resource": "find *", "effect": "allow" },
+    { "action": "shell", "resource": "grep *", "effect": "allow" },
+    { "action": "shell", "resource": "rg *", "effect": "allow" },
+    { "action": "shell", "resource": "sort *", "effect": "allow" },
+    { "action": "shell", "resource": "uniq *", "effect": "allow" },
+    { "action": "shell", "resource": "diff *", "effect": "allow" },
+    { "action": "shell", "resource": "echo *", "effect": "allow" },
+    { "action": "shell", "resource": "which *", "effect": "allow" },
+    { "action": "shell", "resource": "uname*", "effect": "allow" },
+
+    { "action": "shell", "resource": "find *-delete*", "effect": "ask" },
+    { "action": "shell", "resource": "find *-exec*", "effect": "ask" },
+    { "action": "shell", "resource": "find *-execdir*", "effect": "ask" },
+    { "action": "shell", "resource": "rg *--pre*", "effect": "ask" },
+
+    { "action": "shell", "resource": "cargo check*", "effect": "allow" },
+    { "action": "shell", "resource": "cargo clippy*", "effect": "allow" },
+    { "action": "shell", "resource": "cargo test*", "effect": "allow" },
+    { "action": "shell", "resource": "cargo build*", "effect": "allow" },
+    { "action": "shell", "resource": "cargo fmt*", "effect": "allow" },
+    { "action": "shell", "resource": "cargo metadata*", "effect": "allow" },
+    { "action": "shell", "resource": "cargo tree*", "effect": "allow" },
+    { "action": "shell", "resource": "cargo doc*", "effect": "allow" },
+    { "action": "shell", "resource": "rustc*", "effect": "allow" },
+    { "action": "shell", "resource": "rustup show*", "effect": "allow" },
+    { "action": "shell", "resource": "node --test*", "effect": "allow" },
+
+    { "action": "shell", "resource": "cargo test *live_game_tests*", "effect": "ask" },
+    { "action": "shell", "resource": "cargo *--ignored*", "effect": "ask" },
+
+    { "action": "shell", "resource": "*analyze-telemetry.tests.ps1*", "effect": "allow" },
+    { "action": "shell", "resource": "*dfcompanion-mcp.tests.ps1*", "effect": "allow" },
+    { "action": "shell", "resource": "Get-ChildItem*", "effect": "allow" },
+    { "action": "shell", "resource": "Get-Content*", "effect": "allow" },
+    { "action": "shell", "resource": "Select-String*", "effect": "allow" },
+    { "action": "shell", "resource": "Get-Process*", "effect": "allow" },
+    { "action": "shell", "resource": "Test-Path*", "effect": "allow" },
+
+    { "action": "shell", "resource": "*Set-DFInstallPaths.ps1*", "effect": "ask" },
+    { "action": "shell", "resource": "*Start-LiveTests.ps1*", "effect": "ask" },
+    { "action": "shell", "resource": "*Update-DFHackScriptPaths.ps1*", "effect": "ask" },
+    { "action": "shell", "resource": "*dfhack-run.exe*", "effect": "ask" },
+
+    { "action": "shell", "resource": "git status*", "effect": "allow" },
+    { "action": "shell", "resource": "git diff*", "effect": "allow" },
+    { "action": "shell", "resource": "git log*", "effect": "allow" },
+    { "action": "shell", "resource": "git show*", "effect": "allow" },
+    { "action": "shell", "resource": "git blame*", "effect": "allow" },
+    { "action": "shell", "resource": "git rev-parse*", "effect": "allow" },
+    { "action": "shell", "resource": "git ls-files*", "effect": "allow" },
+    { "action": "shell", "resource": "git stash list*", "effect": "allow" },
+    { "action": "shell", "resource": "git --no-pager diff*", "effect": "allow" },
+    { "action": "shell", "resource": "git --no-pager log*", "effect": "allow" },
+    { "action": "shell", "resource": "git --no-pager show*", "effect": "allow" },
+    { "action": "shell", "resource": "git --no-pager status*", "effect": "allow" },
+    { "action": "shell", "resource": "git branch", "effect": "allow" },
+    { "action": "shell", "resource": "git branch -a", "effect": "allow" },
+    { "action": "shell", "resource": "git branch -r", "effect": "allow" },
+    { "action": "shell", "resource": "git branch -v", "effect": "allow" },
+    { "action": "shell", "resource": "git branch -vv", "effect": "allow" },
+    { "action": "shell", "resource": "git branch -avv", "effect": "allow" },
+    { "action": "shell", "resource": "git branch --show-current", "effect": "allow" },
+    { "action": "shell", "resource": "git add*", "effect": "allow" },
+    { "action": "shell", "resource": "git commit*", "effect": "allow" },
+
+    { "action": "shell", "resource": "gh issue view*", "effect": "allow" },
+    { "action": "shell", "resource": "gh issue list*", "effect": "allow" },
+    { "action": "shell", "resource": "gh pr view*", "effect": "allow" },
+    { "action": "shell", "resource": "gh pr list*", "effect": "allow" },
+    { "action": "shell", "resource": "gh pr diff*", "effect": "allow" },
+
+    { "action": "shell", "resource": "git reset --hard*", "effect": "ask" },
+
+    { "action": "shell", "resource": "git push*", "effect": "deny" },
+    { "action": "shell", "resource": "git --no-pager push*", "effect": "deny" },
+    { "action": "shell", "resource": "git checkout main", "effect": "deny" },
+    { "action": "shell", "resource": "git checkout main *", "effect": "deny" },
+    { "action": "shell", "resource": "git checkout -f main", "effect": "deny" },
+    { "action": "shell", "resource": "git checkout -f main *", "effect": "deny" },
+    { "action": "shell", "resource": "git checkout --force main", "effect": "deny" },
+    { "action": "shell", "resource": "git checkout --force main *", "effect": "deny" },
+    { "action": "shell", "resource": "git checkout -B main*", "effect": "deny" },
+    { "action": "shell", "resource": "git checkout -b main", "effect": "deny" },
+    { "action": "shell", "resource": "git switch main", "effect": "deny" },
+    { "action": "shell", "resource": "git switch -f main", "effect": "deny" },
+    { "action": "shell", "resource": "git switch -f main *", "effect": "deny" },
+    { "action": "shell", "resource": "git switch --force main", "effect": "deny" },
+    { "action": "shell", "resource": "git switch --force main *", "effect": "deny" },
+    { "action": "shell", "resource": "git switch -C main*", "effect": "deny" },
+    { "action": "shell", "resource": "git switch -c main", "effect": "deny" },
+
+    { "action": "dfcompanion-dev_dfhack_run", "resource": "*", "effect": "ask" }
+  ]
 }

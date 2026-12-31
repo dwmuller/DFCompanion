@@ -11,6 +11,13 @@ cover.
 
 ## Commands
 
+Agent shell: OpenCode's shell tool runs Git Bash on Windows, not PowerShell. The
+`.\tools\...` and `&` spellings in this and other instruction files are for a
+PowerShell terminal. From the agent shell, use forward slashes, run project
+scripts as `pwsh -NoProfile -File tools/<name>.ps1 <args>`, and call DFHack
+as `"$DFHACK_INSTALL_DIR/hack/dfhack-run.exe"`. `$dfhack` and `$root` in the Lua
+fixture command are placeholders.
+
 - Build: `cargo build` (or `cargo build --release`). Windows locks a running
   `.exe`, so do not rebuild over a running instance's target directory.
 - `cargo test` is single-threaded via `.cargo/config.toml` (`RUST_TEST_THREADS=1`);
