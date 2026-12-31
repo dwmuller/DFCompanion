@@ -142,6 +142,21 @@ struct SplitChatState {
     newest_processed_mundane_announcement_id: Option<i64>,
 }
 
+/// Records the real-world UTC time of this save in the snapshot JSON so a later
+/// restore can report when the chat state was last written.
+fn stamp_chat_save_time(
+    state: &str,
+    saved_at: chrono::DateTime<chrono::Utc>,
+) -> Result<String, String> {
+    let mut snapshot: serde_json::Map<String, serde_json::Value> = serde_json::from_str(state)
+        .map_err(|error| format!("Chat history snapshot is not a JSON object: {error}"))?;
+    snapshot.insert(
+        "saved_at".to_owned(),
+        serde_json::Value::String(saved_at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
+    );
+    Ok(serde_json::Value::Object(snapshot).to_string())
+}
+
 /// Splits a snapshot into history, notebook, and knowledge versions.
 fn split_chat_state(state: &str) -> Result<SplitChatState, String> {
     let mut history: serde_json::Map<String, serde_json::Value> = serde_json::from_str(state)
@@ -1216,7 +1231,11 @@ impl GameState {
             return Err("Chat history snapshot exceeds the supported size limit.".to_owned());
         }
 
-        let split = split_chat_state(state)?;
+        let stamped = stamp_chat_save_time(state, chrono::Utc::now())?;
+        if stamped.len() > crate::ai::MAX_SNAPSHOT_BYTES {
+            return Err("Chat history snapshot exceeds the supported size limit.".to_owned());
+        }
+        let split = split_chat_state(&stamped)?;
         let history = encode_chat_state(&split.history)?;
         let notes = encode_chat_state(&split.notes)?;
         let result = self

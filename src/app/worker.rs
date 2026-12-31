@@ -46,6 +46,24 @@ fn take_receiver<T>(slot: &Mutex<Option<T>>, missing: &str) -> Option<T> {
 /// work, so it must not run on the conversation loop. The coordinator
 /// serializes the requests it receives, so overlapping operations cannot
 /// interleave.
+/// Formats a game date for a player-facing status message.
+///
+/// Accepts any date form [`crate::df_time::Timestamp`] parses, including the
+/// legacy `YYYY-MM-DD:T` text, and falls back to the original text if it cannot
+/// be parsed so the status message is still shown.
+fn friendly_game_date(value: &str) -> String {
+    value
+        .parse::<crate::df_time::Timestamp>()
+        .map(|timestamp| timestamp.friendly_date().to_string())
+        .unwrap_or_else(|_| value.to_owned())
+}
+
+/// Formats a real-world save time for a player-facing status message in local
+/// time, for example `December 30, 2026 at 21:14`.
+fn friendly_save_time(saved_at: &chrono::DateTime<chrono::Local>) -> String {
+    saved_at.format("%B %-d, %Y at %H:%M").to_string()
+}
+
 pub(super) fn spawn_install_request(app: Arc<CompanionApp>, request: InstallRequest) {
     tokio::task::spawn_blocking(move || {
         let host = AppInstallHost(Arc::clone(&app));
@@ -920,27 +938,43 @@ impl CompanionApp {
                                 Ok(())
                             })
                         };
-                        restored.map(|()| {
-                        self.next_note_id
-                            .lock()
-                            .unwrap()
-                            .store(state.next_note_id, Ordering::Relaxed);
-                        if !saved.newly_initialized {
-                            restored_saved_chat = true;
-                            for message in replay {
-                                self.notifier.notify(message);
-                            }
-                        }
-                        let message = if saved.newly_initialized {
-                            "No saved companion chat state was found for this fortress.".to_owned()
-                        } else {
-                            format!(
-                                "Restored companion chat state saved at game date {saved_game_date}; current game date is {}.",
-                                saved.current_game_date
-                            )
-                        };
-                        self.notifier.notify(DisplayMessage::new(DisplayMessageKind::Status, message));
-                    }).map_err(|error| format!("Saved companion chat state could not be restored: {error}"))
+                        restored
+                            .map(|()| {
+                                self.next_note_id
+                                    .lock()
+                                    .unwrap()
+                                    .store(state.next_note_id, Ordering::Relaxed);
+                                if !saved.newly_initialized {
+                                    restored_saved_chat = true;
+                                    for message in replay {
+                                        self.notifier.notify(message);
+                                    }
+                                }
+                                let message = if saved.newly_initialized {
+                                    "No saved companion chat state was found for this fortress."
+                                        .to_owned()
+                                } else {
+                                    let game_date = friendly_game_date(&saved_game_date);
+                                    let fallback = format!(
+                                        "Restored companion chat state saved at game date {game_date}."
+                                    );
+                                    match &saved.saved_at {
+                                        Some(saved_at) => format!(
+                                            "Restored companion chat state saved {}, game date {}.",
+                                            friendly_save_time(saved_at),
+                                            game_date
+                                        ),
+                                        None => fallback,
+                                    }
+                                };
+                                self.notifier.notify(DisplayMessage::new(
+                                    DisplayMessageKind::Status,
+                                    message,
+                                ));
+                            })
+                            .map_err(|error| {
+                                format!("Saved companion chat state could not be restored: {error}")
+                            })
                     }
                     Err(error) => Err(format!(
                         "Saved companion chat state could not be restored: {error}"

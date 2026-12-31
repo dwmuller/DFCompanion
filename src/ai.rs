@@ -300,6 +300,10 @@ pub struct ChatHistorySnapshot {
     /// snapshots; restoration falls back to the snapshot's save game date.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_prompt_game_tick: Option<u64>,
+    /// Real-world UTC time (RFC 3339) when the chat state was last saved into
+    /// the fortress. Omitted by snapshots saved before this was recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_at: Option<String>,
 }
 
 /// One recent conversation message in a persisted chat snapshot.
@@ -386,6 +390,15 @@ impl PersistedChatState {
     }
 
     pub fn from_snapshot_json(json: &str) -> Result<(Self, String), String> {
+        let (state, saved_game_date, _) = Self::from_snapshot_json_with_saved_at(json)?;
+        Ok((state, saved_game_date))
+    }
+
+    /// Like [`Self::from_snapshot_json`], also returning the real-world UTC time
+    /// when the snapshot was last saved into the fortress, if recorded.
+    pub(crate) fn from_snapshot_json_with_saved_at(
+        json: &str,
+    ) -> Result<(Self, String, Option<chrono::DateTime<chrono::Utc>>), String> {
         if json.len() > MAX_SNAPSHOT_BYTES {
             return Err(format!(
                 "Saved chat history exceeds the {MAX_SNAPSHOT_BYTES}-byte limit."
@@ -394,6 +407,11 @@ impl PersistedChatState {
         let snapshot: ChatHistorySnapshot = serde_json::from_str(json)
             .map_err(|error| format!("Could not parse saved chat history: {error}"))?;
         validate_snapshot(&snapshot)?;
+        let saved_at = snapshot
+            .saved_at
+            .as_deref()
+            .map(parse_saved_at)
+            .transpose()?;
         let saved_game_date = snapshot.game_date.clone();
         let messages = snapshot
             .messages
@@ -418,6 +436,7 @@ impl PersistedChatState {
                 last_prompt_game_tick: snapshot.last_prompt_game_tick,
             },
             saved_game_date,
+            saved_at,
         ))
     }
 
@@ -538,6 +557,7 @@ impl History {
             newest_processed_urgent_announcement_id: None,
             newest_processed_mundane_announcement_id: None,
             last_prompt_game_tick: None,
+            saved_at: None,
         }
     }
 
@@ -618,6 +638,13 @@ impl History {
     }
 }
 
+/// Parses the recorded real-world save time (RFC 3339, UTC).
+fn parse_saved_at(value: &str) -> Result<chrono::DateTime<chrono::Utc>, String> {
+    chrono::DateTime::parse_from_rfc3339(value)
+        .map(|time| time.with_timezone(&chrono::Utc))
+        .map_err(|_| "Saved chat history has an invalid save time.".to_owned())
+}
+
 fn validate_snapshot(snapshot: &ChatHistorySnapshot) -> Result<(), String> {
     if snapshot.version != 1 && snapshot.version != CHAT_HISTORY_SNAPSHOT_VERSION {
         return Err(format!(
@@ -659,6 +686,9 @@ fn validate_snapshot(snapshot: &ChatHistorySnapshot) -> Result<(), String> {
     }
     crate::game_state::validate_game_date(&snapshot.game_date)
         .map_err(|error| format!("Saved chat history has an invalid game date: {error}"))?;
+    if let Some(saved_at) = &snapshot.saved_at {
+        parse_saved_at(saved_at)?;
+    }
     if snapshot.summary.len() > MAX_SNAPSHOT_SUMMARY_BYTES {
         return Err(format!(
             "Saved chat history summary exceeds the {MAX_SNAPSHOT_SUMMARY_BYTES}-byte limit."

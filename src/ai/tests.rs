@@ -1345,6 +1345,43 @@ fn should_round_trip_notes_and_the_next_note_id_in_snapshot_version_two() {
 }
 
 #[test]
+fn should_read_the_recorded_save_time_from_a_snapshot() {
+    let json = r#"{
+        "version": 2,
+        "game_date": "00250-01-01F00:00:00",
+        "summary": "",
+        "messages": [],
+        "saved_at": "2026-12-30T21:14:00Z"
+    }"#;
+
+    let (_, _, saved_at) = PersistedChatState::from_snapshot_json_with_saved_at(json).unwrap();
+
+    assert_eq!(
+        saved_at,
+        Some(
+            chrono::DateTime::parse_from_rfc3339("2026-12-30T21:14:00Z")
+                .unwrap()
+                .with_timezone(&chrono::Utc)
+        )
+    );
+}
+
+#[test]
+fn should_reject_a_snapshot_with_an_invalid_save_time() {
+    let json = r#"{
+        "version": 2,
+        "game_date": "00250-01-01F00:00:00",
+        "summary": "",
+        "messages": [],
+        "saved_at": "yesterday"
+    }"#;
+
+    let error = History::from_snapshot_json(json).unwrap_err();
+
+    assert!(error.contains("invalid save time"), "{error}");
+}
+
+#[test]
 fn should_round_trip_the_last_prompt_game_tick_in_snapshots() {
     let state = PersistedChatState {
         last_prompt_game_tick: Some(100_801_234),

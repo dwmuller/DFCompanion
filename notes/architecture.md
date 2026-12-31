@@ -1193,7 +1193,10 @@ Commands remain available while AI processing is paused. `/call` accepts JSON
 objects or key-value arguments and displays tool results as YAML.
 The snapshot JSON itself is version 2, which contains the save-time game date, rolling
 summary, retained recent user/assistant messages, the player notebook, and its
-next note ID. Each saved message may carry `automatic_prefix_len` and
+next note ID. Each save also records an optional `saved_at` real-world UTC
+timestamp inside the compressed history; restoration reports it in local time
+and omits the time for snapshots written before it was recorded. Each saved
+message may carry `automatic_prefix_len` and
 `automatic_suffix_len`, the byte lengths within `content` that were added by
 DFCompanion rather than typed by the player or written for the player; both
 default to zero and are omitted when zero, so snapshots written before these

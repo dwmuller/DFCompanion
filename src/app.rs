@@ -97,7 +97,8 @@ enum LifecycleEvent {
 #[derive(Clone, Debug, PartialEq)]
 struct LoadedChatState {
     pub state: String,
-    pub current_game_date: String,
+    /// Real-world local time when the saved chat state was last written.
+    pub saved_at: Option<chrono::DateTime<chrono::Local>>,
     pub newly_initialized: bool,
     pub game: GameObservation,
 }
@@ -241,14 +242,21 @@ fn prepare_knowledge_baseline(
     knowledge: &crate::knowledge::KnowledgeBase,
 ) -> Result<(LoadedChatState, bool), String> {
     let newly_initialized = saved.is_none();
-    let (mut state, saved_game_date, original) = match saved {
+    let (mut state, saved_game_date, original, saved_at) = match saved {
         Some(json) => {
-            let (state, date) = ai::PersistedChatState::from_snapshot_json(&json)?;
-            (state, date, Some(json))
+            let (state, date, saved_at) =
+                ai::PersistedChatState::from_snapshot_json_with_saved_at(&json)?;
+            (
+                state,
+                date,
+                Some(json),
+                saved_at.map(|time| time.with_timezone(&chrono::Local)),
+            )
         }
         None => (
             ai::PersistedChatState::default(),
             current_game_date.to_owned(),
+            None,
             None,
         ),
     };
@@ -263,7 +271,7 @@ fn prepare_knowledge_baseline(
     Ok((
         LoadedChatState {
             state,
-            current_game_date: current_game_date.to_owned(),
+            saved_at,
             newly_initialized,
             game: GameObservation::default(),
         },

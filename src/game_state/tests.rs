@@ -147,6 +147,19 @@ fn should_round_trip_large_append_only_history_through_snapshot_codec() {
 }
 
 #[test]
+fn should_record_the_real_world_save_time_in_chat_snapshots() {
+    let state = r#"{"version":2,"game_date":"255-02-12:610","summary":"s","messages":[]}"#;
+    let saved_at = chrono::DateTime::parse_from_rfc3339("2026-12-30T21:14:05Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+
+    let stamped = stamp_chat_save_time(state, saved_at).unwrap();
+
+    let snapshot: serde_json::Value = serde_json::from_str(&stamped).unwrap();
+    assert_eq!(snapshot["saved_at"], "2026-12-30T21:14:05Z");
+}
+
+#[test]
 fn should_round_trip_chat_state_when_split_into_history_and_notes() {
     let state = r#"{"version":2,"game_date":"255-02-12:610","summary":"s","messages":[],"notes":[],"next_note_id":3}"#;
     let split = split_chat_state(state).unwrap();

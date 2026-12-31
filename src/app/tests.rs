@@ -250,6 +250,23 @@ fn should_initialize_a_legacy_knowledge_baseline_without_changing_saved_chat_dat
     );
 }
 
+#[test]
+fn should_read_the_recorded_save_time_when_preparing_a_knowledge_baseline() {
+    let knowledge = crate::knowledge::KnowledgeBase::load(None).unwrap();
+    let original = ai::History::with_test_summary("Preserved", &ai::History::default())
+        .to_snapshot_json("00250-01-01F00:00:00")
+        .unwrap()
+        .replacen('{', r#"{"saved_at":"2026-12-30T21:14:00Z","#, 1);
+
+    let (prepared, _) =
+        prepare_knowledge_baseline(Some(original), "00250-02-01F00:00:00", &knowledge).unwrap();
+
+    assert_eq!(
+        prepared.saved_at,
+        Some(local_time_from_utc("2026-12-30T21:14:00Z"))
+    );
+}
+
 #[tokio::test]
 async fn should_publish_cumulative_expenditure_updates_across_fortress_changes() {
     let path = std::env::temp_dir().join(format!(
@@ -933,7 +950,7 @@ async fn should_defer_live_knowledge_changes_until_a_fortress_is_loaded() {
             "a".into(),
             Ok(Some(LoadedChatState {
                 state,
-                current_game_date: "00250-01-01F00:00:00".into(),
+                saved_at: None,
                 newly_initialized: false,
                 game: GameObservation::default(),
             })),
@@ -1005,7 +1022,7 @@ async fn should_requeue_pending_knowledge_after_fortress_changes() {
             "b".into(),
             Ok(Some(LoadedChatState {
                 state,
-                current_game_date: "00250-01-01F00:00:00".into(),
+                saved_at: None,
                 newly_initialized: false,
                 game: GameObservation::default(),
             })),
@@ -1395,7 +1412,7 @@ fn a_chat_restore_installs_valid_history_for_the_current_session() {
         "a",
         Ok(Some(LoadedChatState {
             state: saved,
-            current_game_date: "00250-02-03F08:00:00".to_owned(),
+            saved_at: None,
             newly_initialized: false,
             game: GameObservation::default(),
         })),
@@ -1425,10 +1442,24 @@ fn restored_chat_state_from_messages(messages: serde_json::Value) -> LoadedChatS
     .unwrap();
     LoadedChatState {
         state,
-        current_game_date: "00250-02-03F08:00:00".to_owned(),
+        saved_at: None,
         newly_initialized: false,
         game: GameObservation::default(),
     }
+}
+
+/// Converts a UTC RFC 3339 instant to the local time the restore status reports.
+fn local_time_from_utc(value: &str) -> chrono::DateTime<chrono::Local> {
+    chrono::DateTime::parse_from_rfc3339(value)
+        .unwrap()
+        .with_timezone(&chrono::Local)
+}
+
+/// Expected friendly wording for a UTC RFC 3339 save time in local time.
+fn expected_saved_time(value: &str) -> String {
+    local_time_from_utc(value)
+        .format("%B %-d, %Y at %H:%M")
+        .to_string()
 }
 
 #[test]
@@ -1443,13 +1474,18 @@ fn should_replay_restored_player_messages_and_answers_before_the_status_message(
     app.lifecycle_generation.store(1, Ordering::Relaxed);
     let mixed_content = "Player messages:\n\nWhat happened?\n\nAutomatic context (not player messages):\nUrgent announcements are available.";
     let mixed_suffix = mixed_content.len() - "Player messages:\n\n".len() - "What happened?".len();
-    let saved = restored_chat_state_from_messages(serde_json::json!([
+    let mut saved = restored_chat_state_from_messages(serde_json::json!([
         {"role": "user", "content": "Player messages:\n\nWhere is the metalworks?", "automatic_prefix_len": 18},
         {"role": "assistant", "content": "North of the trade depot."},
         {"role": "user", "content": "Periodic prompt only", "automatic_prefix_len": "Periodic prompt only".len()},
         {"role": "user", "content": mixed_content, "automatic_prefix_len": 18, "automatic_suffix_len": mixed_suffix},
         {"role": "assistant", "content": "It was quiet."}
     ]));
+    saved.saved_at = Some(local_time_from_utc("2026-12-30T21:14:00Z"));
+    let expected_message = format!(
+        "Restored companion chat state saved {}, game date 1st Granite, Early Spring, Year 250.",
+        expected_saved_time("2026-12-30T21:14:00Z")
+    );
 
     assert!(app.finish_chat_restore(1, "a", Ok(Some(saved)), true));
 
@@ -1458,8 +1494,7 @@ fn should_replay_restored_player_messages_and_answers_before_the_status_message(
         .iter()
         .position(|(_, message)| {
             message.kind() == DisplayMessageKind::Status
-                && message.explicit_text()
-                    == "Restored companion chat state saved at game date 00250-01-01F12:00:00; current game date is 00250-02-03F08:00:00."
+                && message.explicit_text() == expected_message
         })
         .expect("restore status message");
     assert_eq!(restore_status + 1, backlog.len());
@@ -1489,14 +1524,24 @@ fn should_replay_restored_player_messages_and_answers_before_the_status_message(
     assert_eq!(
         summary,
         vec![
-            (DisplayMessageKind::User, "Where is the metalworks?", false, None),
-            (DisplayMessageKind::Companion, "North of the trade depot.", false, None),
+            (
+                DisplayMessageKind::User,
+                "Where is the metalworks?",
+                false,
+                None
+            ),
+            (
+                DisplayMessageKind::Companion,
+                "North of the trade depot.",
+                false,
+                None
+            ),
             (DisplayMessageKind::Automatic, "", false, None),
             (DisplayMessageKind::User, "What happened?", false, None),
             (DisplayMessageKind::Companion, "It was quiet.", false, None),
             (
                 DisplayMessageKind::Status,
-                "Restored companion chat state saved at game date 00250-01-01F12:00:00; current game date is 00250-02-03F08:00:00.",
+                expected_message.as_str(),
                 false,
                 None,
             ),
@@ -1532,6 +1577,35 @@ fn should_replay_nothing_when_a_restore_newly_initializes_the_fortress() {
 }
 
 #[test]
+fn should_show_restore_status_dates_in_friendly_form_when_saved_in_legacy_form() {
+    let app = crate::app::tests::new_for_test();
+    app.update_lifecycle(
+        true,
+        true,
+        Some("Bridgedmine".to_owned()),
+        Some("a".to_owned()),
+    );
+    app.lifecycle_generation.store(1, Ordering::Relaxed);
+    let mut saved = restored_chat_state_from_messages(serde_json::json!([
+        {"role": "user", "content": "Player messages:\n\nhello", "automatic_prefix_len": 18},
+        {"role": "assistant", "content": "Hi there."}
+    ]));
+    saved.state = saved.state.replace("00250-01-01F12:00:00", "250-03-15:100");
+
+    assert!(app.finish_chat_restore(1, "a", Ok(Some(saved)), true));
+
+    let backlog = app.history.subscribe_from(None).backlog;
+    let status = backlog
+        .last()
+        .map(|(_, message)| message.explicit_text())
+        .expect("restore status message");
+    assert_eq!(
+        status,
+        "Restored companion chat state saved at game date 15th Felsite, Late Spring, Year 250."
+    );
+}
+
+#[test]
 fn should_replay_old_shape_messages_using_the_whole_stored_text() {
     let app = crate::app::tests::new_for_test();
     app.update_lifecycle(
@@ -1554,7 +1628,7 @@ fn should_replay_old_shape_messages_using_the_whole_stored_text() {
         .position(|(_, message)| {
             message.kind() == DisplayMessageKind::Status
                 && message.explicit_text().starts_with(
-                    "Restored companion chat state saved at game date 00250-01-01F12:00:00",
+                    "Restored companion chat state saved at game date 1st Granite, Early Spring, Year 250.",
                 )
         })
         .expect("restore status message");
@@ -1599,7 +1673,7 @@ fn should_replay_at_most_fifty_restored_messages() {
         .position(|(_, message)| {
             message.kind() == DisplayMessageKind::Status
                 && message.explicit_text().starts_with(
-                    "Restored companion chat state saved at game date 00250-01-01F12:00:00",
+                    "Restored companion chat state saved at game date 1st Granite, Early Spring, Year 250.",
                 )
         })
         .expect("restore status message");
@@ -1675,7 +1749,7 @@ async fn should_continue_restored_chat_without_startup_orientation_or_restoratio
         "a",
         Ok(Some(LoadedChatState {
             state,
-            current_game_date: "00250-02-03F08:00:00".into(),
+            saved_at: None,
             newly_initialized: false,
             game: GameObservation {
                 game_tick: Some(100_802_000),
@@ -1748,7 +1822,7 @@ fn should_queue_startup_orientation_when_fortress_has_no_saved_chat() {
         "a",
         Ok(Some(LoadedChatState {
             state,
-            current_game_date: "00250-01-01F00:00:00".into(),
+            saved_at: None,
             newly_initialized: true,
             game: GameObservation::default(),
         })),
@@ -1801,7 +1875,7 @@ fn a_stale_chat_restore_cannot_replace_the_current_sessions_history() {
         "a",
         Ok(Some(LoadedChatState {
             state: saved,
-            current_game_date: "00250-02-03F08:00:00".to_owned(),
+            saved_at: None,
             newly_initialized: false,
             game: GameObservation::default(),
         })),
@@ -1880,7 +1954,7 @@ async fn should_keep_inputs_queued_when_chat_restore_fails_until_retry_succeeds(
             "a".to_owned(),
             Ok(Some(LoadedChatState {
                 state: saved,
-                current_game_date: "00250-02-03F08:00:00".to_owned(),
+                saved_at: None,
                 newly_initialized: false,
                 game: GameObservation::default(),
             })),
@@ -2051,7 +2125,7 @@ fn should_reject_invalid_saved_history_without_starting_a_fresh_session() {
         "a",
         Ok(Some(LoadedChatState {
             state: "invalid".to_owned(),
-            current_game_date: "00250-02-03F08:00:00".to_owned(),
+            saved_at: None,
             newly_initialized: false,
             game: GameObservation::default(),
         })),
