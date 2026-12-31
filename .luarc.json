@@ -14,8 +14,8 @@
     ".git"
   ],
   "workspace.library": [
-    "@DFHACK_INSTALL_DIR@/hack/lua",
-    "@DFHACK_INSTALL_DIR@/hack/scripts"
+    "${env:DFHACK_INSTALL_DIR}/hack/lua",
+    "${env:DFHACK_INSTALL_DIR}/hack/scripts"
   ],
   "workspace.checkThirdParty": false,
   "diagnostics.disable": [

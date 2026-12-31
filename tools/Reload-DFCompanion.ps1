@@ -4,10 +4,11 @@ Reloads the DFCompanion plugin and Lua modules in a running DFHack instance.
 
 .DESCRIPTION
 Clears the cached DFCompanion Lua modules and reloads the rpc.dfcompanion
-facade, reloads the dfcompanion plugin script, and enables the plugin.
+facade and the dfcompanion plugin script. This tool is experimental; see the
+Reload-DFCompanion item in notes/TODO.md.
 
 .EXAMPLE
-.\tools\reload-dfcompanion.ps1
+.\tools\Reload-DFCompanion.ps1
 #>
 $ErrorActionPreference = 'Stop'
 

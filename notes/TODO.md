@@ -34,6 +34,12 @@ prepare underlying infrastructure.
 - ? Provide a static reference fortress for live tests, so assertions about
   specific fortress content (for example named stockpiles) can be strict
   instead of being skipped when the loaded fortress lacks that content.
+- Make `tools/Reload-DFCompanion.ps1` reliable for reloading updated Lua scripts
+  in a running DFHack instance. It clears `package.loaded` entries, but the
+  modules are loaded with `reqscript` and cached in `dfhack.internal.scripts`, so
+  they may never be refreshed. The reload snippet in
+  `.github/instructions/lua-testing.instructions.md`, which clears the script
+  cache while preserving `lifecycle`, is a starting point.
 - ? Aggressively share prompt strings across `Prompt`, chat history messages,
   and display notifications (for example with `Arc<str>`) so automatic and
   explicit text is not duplicated in memory. This likely requires `Prompt` to

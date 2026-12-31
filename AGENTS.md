@@ -11,9 +11,8 @@ cover.
 
 ## Commands
 
-- Build: `cargo build` (or `cargo build --release`). For playtest builds use a
-  separate target dir such as `cargo build --target-dir target\playtest`; Windows locks
-  a running `.exe`, so do not rebuild over a running instance's target dir.
+- Build: `cargo build` (or `cargo build --release`). Windows locks a running
+  `.exe`, so do not rebuild over a running instance's target directory.
 - `cargo test` is single-threaded via `.cargo/config.toml` (`RUST_TEST_THREADS=1`);
   leave it set because tracing callsite interest is process-global. Focus a test with a
   filter argument, e.g. `cargo test --lib should_... -- --nocapture`.
@@ -27,15 +26,16 @@ cover.
 - PowerShell tests (no game or provider needed): `.\tools\tests\analyze-telemetry.tests.ps1`
   and `.\tools\tests\dfcompanion-mcp.tests.ps1`.
 - Run the server: `.\target\debug\dfcompanion.exe [--no-window] [--port N]`. Without
-  `--port`, it binds an OS-assigned port (not 3000, despite docs) and prints the URL.
+  `--port`, it binds an OS-assigned port and prints the URL.
   `--no-window` runs headless; `--research kb` live-loads `kb/articles`.
 
-## Worktrees and local setup
+## Local setup
 
-- `.dfcompanion.local.json` and `.luarc.json` are git-ignored and per-worktree. In a
-  fresh worktree, run
-  `.\tools\Update-WorkspaceSettings.ps1 -DfInstallDir <df-root> -DfhackInstallDir <dfhack-root>`
-  before using tools that resolve DF/DFHack paths.
+- `DF_INSTALL_DIR` and `DFHACK_INSTALL_DIR` are user environment variables shared
+  by every worktree. Set them once with
+  `.\tools\Set-DFInstallPaths.ps1 -DfInstallDir <df-root> -DfhackInstallDir <dfhack-root>`,
+  then restart terminals, VS Code and MCP servers. Tools that resolve DF/DFHack
+  paths and the committed `.luarc.json` read these variables.
 
 ## Architecture and gotchas
 

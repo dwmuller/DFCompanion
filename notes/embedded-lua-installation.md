@@ -79,17 +79,11 @@ pub(crate) struct EmbeddedFile {
 ```
 
 The table is explicit (per maintainer preference), so a guard test walks
-`lua/` at test time and fails when a source file is neither embedded nor on the
-documented exclusion list. This keeps the "new scripts need no manual list"
-property without a build-time file walker.
-
-The only exclusion is staged executables: `lua/bin/**` and
-`lua/scripts_modinstalled/internal/bin/**`. DFHack never loads those as Lua, and
-a developer build may still place one there to run from a mod folder, so the
-guard test must not demand that they be embedded. Bytes are preserved because
-`include_str!` embeds the file verbatim. A previously present
-`lua/scripts_modinstalled/dfhack.init` has been deleted; see the fact table
-above for why it never had an effect.
+`lua/` at test time and fails when a source file is not embedded. This keeps the
+"new scripts need no manual list" property without a build-time file walker.
+Bytes are preserved because `include_str!` embeds the file verbatim. A
+previously present `lua/scripts_modinstalled/dfhack.init` has been deleted; see
+the fact table above for why it never had an effect.
 
 Each file exposes its relative path and SHA-256. A `bundled_set_hash` (SHA-256
 over `path\0hash\n` in sorted order) identifies the embedded set as a whole.
@@ -333,8 +327,8 @@ embedded set or the metadata are considered.
 ## Development workflow
 
 No development-only executable path resolution was added to Lua, no executable
-is copied into the Dwarf Fortress installation, and the existing PowerShell
-development tools are unchanged and still supported.
+is copied into the Dwarf Fortress installation, and the remaining PowerShell
+development tools are still supported.
 
 **Embedded scripts are captured at build time.** `src/lua_dist.rs` embeds each
 script with an explicit `include_str!`. Cargo records those source files as
@@ -424,14 +418,10 @@ not being reported as resumed.
 Whether the pause/resume wording should be refined separately to "automatic AI
 turns paused" rather than all AI processing.
 
-## Cleanup recommendations
+## Cleanup
 
-- `tools/Install-DFCompanion.ps1` copies Lua files and binaries into the mods
-  directory. The Lua half is superseded by DFC's own installer and the binary
-  half by the decision that binaries stay outside the mods directory. Its
-  revision is deliberately deferred.
+- `tools/Install-DFCompanion.ps1` and `tools/Uninstall-DFCompanion.ps1` have been
+  removed: DFC's own installer supersedes the Lua half, and binaries stay
+  outside the mods directory.
 - `tools/Update-DFHackScriptPaths.ps1` remains useful for development because it
   lets DFHack load Lua directly from the source tree.
-
-These are recommendations only. Nothing listed here was deleted or modified by
-this work.

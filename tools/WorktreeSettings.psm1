@@ -1,32 +1,17 @@
 <#
 .SYNOPSIS
-Reads local development settings and resolves dfhack-run.exe.
+Reads the configured DF and DFHack installation paths and resolves dfhack-run.exe.
 #>
-function Get-LocalSettings {
-    param([switch]$Optional)
-
-    $settingsFile = Join-Path (Split-Path -Parent $PSScriptRoot) '.dfcompanion.local.json'
-    if (-not (Test-Path -LiteralPath $settingsFile -PathType Leaf)) {
-        if ($Optional) { return }
-        throw "Local settings not found at '$settingsFile'. Run tools\Update-WorkspaceSettings.ps1 to create it."
-    }
-    try {
-        return Get-Content -LiteralPath $settingsFile -Raw | ConvertFrom-Json -ErrorAction Stop
-    } catch {
-        throw "Could not read local settings from '$settingsFile': $_"
-    }
-}
-
 function Get-ConfiguredInstallDir {
     param([Parameter(Mandatory)][string]$Property, [switch]$Optional)
 
-    $settings = Get-LocalSettings -Optional:$Optional
-    if ($null -eq $settings) { return }
-    $settingsFile = Join-Path (Split-Path -Parent $PSScriptRoot) '.dfcompanion.local.json'
-    $installDir = $settings.$Property
-    if ($installDir -isnot [string] -or [string]::IsNullOrWhiteSpace($installDir) -or
-        -not [IO.Path]::IsPathFullyQualified($installDir)) {
-        throw "$Property in '$settingsFile' must be an absolute path. Run tools\Update-WorkspaceSettings.ps1."
+    $installDir = [Environment]::GetEnvironmentVariable($Property)
+    if ([string]::IsNullOrWhiteSpace($installDir)) {
+        if ($Optional) { return }
+        throw "$Property is not set. Run tools\Set-DFInstallPaths.ps1 to store the DF and DFHack installation paths."
+    }
+    if (-not [IO.Path]::IsPathFullyQualified($installDir)) {
+        throw "$Property must be an absolute path. Run tools\Set-DFInstallPaths.ps1."
     }
     return $installDir
 }
@@ -46,7 +31,7 @@ function Resolve-DfHackExe {
     if (-not $installDir) { return 'dfhack-run.exe' }
     $exePath = Join-Path $installDir 'hack\dfhack-run.exe'
     if (-not (Test-Path -LiteralPath $exePath -PathType Leaf)) {
-        throw "DFHack executable not found at '$exePath'. Check DFHACK_INSTALL_DIR in .dfcompanion.local.json."
+        throw "DFHack executable not found at '$exePath'. Check DFHACK_INSTALL_DIR."
     }
     return $exePath
 }

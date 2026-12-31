@@ -6,8 +6,9 @@ usage, AI-provider plans, and model suggestions are in [README.md](./README.md).
 ## Windows prerequisites
 
 The companion service is written in Rust and built with Cargo. PowerShell 7
-scripts configure the workspace and install the DFHack Lua files. Some native
-Cargo dependencies can require CMake in certain build configurations.
+scripts configure DF/DFHack paths for development, and DFCompanion installs its
+embedded DFHack Lua files itself. Some native Cargo dependencies can require
+CMake in certain build configurations.
 
 Install:
 
@@ -87,11 +88,11 @@ linker. Install a compatible toolchain from [MSYS2](https://www.msys2.org/):
    servers so they inherit the updated PATH. GCC's compiler subprocess also
    needs this directory on PATH to find its DLLs; setting only an absolute
    compiler path in Cargo is not enough.
-4. In a new PowerShell terminal, verify the tools and try the playtest build:
+4. In a new PowerShell terminal, verify the tools and try a build:
 
    ```powershell
    Get-Command gcc.exe, g++.exe, ar.exe, dlltool.exe, as.exe -CommandType Application
-   cargo build --target-dir target\playtest
+   cargo build
    ```
 
 All five commands should resolve to the MINGW64 directory. For a single
@@ -158,25 +159,27 @@ paths must also be accessible under the sandbox's normal Rust configuration.
 
 ## Configure and build
 
-Set up the workspace with the Dwarf Fortress installation root — the directory
-containing `dfhack-config` — and the DFHack installation root — the directory
-containing `hack\scripts`:
+Store the Dwarf Fortress installation root — the directory containing
+`dfhack-config` — and the DFHack installation root — the directory containing
+`hack\scripts` once per user:
 
 ```powershell
-.\tools\Update-WorkspaceSettings.ps1 -DfInstallDir 'E:\SteamLibrary\steamapps\common\Dwarf Fortress' -DfhackInstallDir 'E:\SteamLibrary\steamapps\common\DFHack'
+.\tools\Set-DFInstallPaths.ps1 -DfInstallDir 'E:\SteamLibrary\steamapps\common\Dwarf Fortress' -DfhackInstallDir 'E:\SteamLibrary\steamapps\common\DFHack'
 ```
 
-This stores `DF_INSTALL_DIR` and `DFHACK_INSTALL_DIR` in the git-ignored
-`.dfcompanion.local.json` and generates `.luarc.json`. To change installations,
-rerun the script with the new paths. The local settings file is for development
-paths, not credentials.
+This sets the user environment variables `DF_INSTALL_DIR` and
+`DFHACK_INSTALL_DIR`, which the development tools and the committed
+`.luarc.json` read from every worktree. To change installations, rerun the
+script. Restart VS Code, terminals and MCP servers after changing user
+variables. Pass `-Scope Process` to set them only for the current PowerShell
+session. These variables hold development paths, not credentials.
 
 Optionally, you can then register the project's `lua\scripts_modinstalled`
 directory in `dfhack-config\script-paths.txt` under the DF installation by
 running `.\tools\Update-DFHackScriptPaths.ps1`. DFHack reads `script-paths.txt`
 only at startup, so restart it to apply changes. This allows DFHack to use the
 copies of Lua scripts that are in your project worktree, without copying them to
-the Dwarf Forterss installation.
+the Dwarf Fortress installation.
 
 - Without options, reports the DFCompanion project script path currently
   registered in `script-paths.txt`, or that there is none.
@@ -184,18 +187,20 @@ the Dwarf Forterss installation.
 - `-Remove` removes the entry, for example to test with an installed copy of
   the mod instead of the project scripts.
 
+To save typing `dfhack-run.exe`, `.\tools\Set-DFHackAlias.ps1` defines a global
+`dfh` alias for it in the current PowerShell session. It uses the configured
+DFHack installation, or `PATH` when none is configured.
+
 ### Lua language server configuration
 
 The Lua scripts run inside DFHack and use its globals (`dfhack`, `df`,
-`mkmodule`, and so on) and its Lua libraries. Setup generates `.luarc.json` from
-`.luarc.json.in`. This configures [Lua Language
-Server](https://luals.github.io/) (for example the VS Code Lua extension) to use
-Lua 5.3, declare the DFHack globals, and resolve `require()` calls against
-`hack\lua` and `hack\scripts` in the installation.
+`mkmodule`, and so on) and its Lua libraries. The committed `.luarc.json`
+configures [Lua Language Server](https://luals.github.io/) (for example the VS
+Code Lua extension) to use Lua 5.3, declare the DFHack globals, and resolve
+`require()` calls against `hack\lua` and `hack\scripts` under
+`${env:DFHACK_INSTALL_DIR}` in the installation.
 
-`.luarc.json` contains a machine-specific path and is ignored by git. Edit
-`.luarc.json.in` to change the shared settings, then run
-`.\tools\generate-luarc.ps1` to regenerate the file from local settings.
+Edit `.luarc.json` to change the shared settings.
 
 The language server has no type information for `dfhack.*` or `df.*`, so it does not check those fields.
 
@@ -205,41 +210,22 @@ Build the service:
 cargo build
 ```
 
-For playtesting while other builds and tests use the default `target`
-directory, use the VS Code **Run DFCompanion Server (Playtest)** task or
-**Debug DFCompanion (Playtest)** configuration. Both build into
-`target\playtest`; stop the playtest process before rebuilding that copy.
-The debug configuration also installs the Lua files without reloading them.
-
 To run a second instance without interfering with the writable one, use a
 different port and read-only mode, for example
 `target\debug\dfcompanion.exe --read-only --port 3001`. Restart any older
 writable instance first so it participates in the writer lock. Read-only game
-access requires the updated Lua bridge to be installed and reloaded as below.
-Pass `-CompanionPort 3001` to `tools\dfcompanion-mcp.ps1` when connecting the
+access requires the Lua bridge to be installed as below. Pass
+`-CompanionPort 3001` to `tools\dfcompanion-mcp.ps1` when connecting the
 developer MCP server to that instance. See `dfcompanion --help` for all options.
 
-Install the mod tree into the Dwarf Fortress installation:
-
-```powershell
-.\tools\Install-DFCompanion.ps1
-```
-
-The install script copies the entire contents of `lua` (`info.txt`, `README.md`,
-and `scripts_modinstalled`) to `<df-root>\mods\dfcompanion`. It fails if the
-target directory already exists. Pass `-TargetDir` to install to another
-directory. DFHack loads mods at startup, so restart Dwarf Fortress afterwards.
-
-Remove an installed copy with:
-
-```powershell
-.\tools\unInstall-DFCompanion.ps1
-```
-
-The uninstall script deletes `<df-root>\mods\dfcompanion` only after confirming
-that it contains `info.txt`, and also accepts `-TargetDir`. To test an installed
-copy instead of the project scripts, remove the `script-paths.txt` entry first
-with `.\tools\Update-DFHackScriptPaths.ps1 -Remove`.
+DFCompanion installs and updates its embedded Lua scripts in the connected
+Dwarf Fortress installation itself. When DFHack is reachable, its install dialog
+offers **Install**, **Update** or **Repair** as needed; **Settings → Check mod
+health…** checks again at any time. The scripts are written under
+`<df-root>\mods\dfcompanion`, and DFHack loads mods at startup, so restart
+Dwarf Fortress afterwards. To test an installed copy instead of the project
+scripts, remove the `script-paths.txt` entry first with
+`.\tools\Update-DFHackScriptPaths.ps1 -Remove`.
 
 ### Game-state reporting
 
@@ -403,7 +389,8 @@ After a Debug build:
 .\target\debug\dfcompanion.exe
 ```
 
-The HTTP UI listens on `127.0.0.1:3000`.
+Without `--port`, the HTTP UI listens on an OS-assigned port on `127.0.0.1` and
+prints the URL. Pass `--port 3000` to listen on port 3000.
 The conversation window and Markdown copy retain the latest 500 notifications,
 including hidden categories. The copy reflects the selected visibility filters
 and groups consecutive visible messages of the same kind.
@@ -467,10 +454,10 @@ Trace output may contain sensitive diagnostic information; review it before shar
 
 ## VS Code
 
-The workspace includes a **Build and Install DFCompanion (Debug)** task. After
-running workspace setup, press **F5** with **Debug DFCompanion** selected. The
-pre-launch task builds the service and installs the Lua files without reloading
-them; the debugger then starts the service.
+After running setup once, press **F5** with **Debug DFCompanion** selected.
+Its pre-launch **Build DFCompanion (Debug)** task builds the service, and the
+debugger starts `target\debug\dfcompanion.exe` on port 3000 (the port the
+developer MCP server expects), with `--capture-tool-evidence` enabled.
 
 The launch configuration uses the CodeLLDB debugger. Rust Analyzer alone provides language support but does not provide native debugging.
 
@@ -480,7 +467,7 @@ debug and Run Without Debugging sessions. Standalone launches still require
 opting in explicitly.
 
 For the Lua scripts, install a Lua language server extension (such as the Lua
-extension by sumneko). It reads the generated `.luarc.json`; see [Lua language
+extension by sumneko). It reads `.luarc.json`; see [Lua language
 server configuration](#lua-language-server-configuration).
 
 ## Project development MCP server
@@ -491,7 +478,7 @@ the old project `dfhack` server; restart/reload the project MCP configuration in
 your client after updating. Existing client tool-approval controls still apply.
 
 - `dfhack_run` retains DFHack command execution and separate argument support.
-  The executable is resolved from local workspace settings or `PATH` on each game call.
+  The executable is resolved from `DFHACK_INSTALL_DIR` or `PATH` on each game call.
 - `list_telemetry_logs` returns filenames, byte sizes and UTC modification times,
   newest first, in pages from the application's local-data `telemetry` directory. A missing
   directory is reported explicitly with an empty list.

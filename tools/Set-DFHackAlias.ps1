@@ -7,7 +7,7 @@ Imports the DFHack helper module, resolves dfhack-run.exe, and defines dfh as a
 global alias so it remains available after this script finishes.
 
 .EXAMPLE
-.\tools\set-dfh-alias.ps1
+.\tools\Set-DFHackAlias.ps1
 #>
 $ErrorActionPreference = 'Stop'
 

@@ -101,8 +101,9 @@ DFHack can load them directly from the project by registering the directory in
 ```
 
 DFHack reads that file only at startup, so restart Dwarf Fortress/DFHack after
-adding or removing the path. Alternatively, install a copy of the mod tree
-under `<df-root>/mods/dfcompanion`.
+adding or removing the path. Alternatively, let DFCompanion install its embedded
+copy of the mod tree under `<df-root>/mods/dfcompanion` through its install
+dialog (**Settings → Check mod health…** re-checks).
 
 All modules are DFHack scripts loaded with `reqscript('internal/dfcompanion/<name>')`,
 not Lua modules loaded with `require()`. They export globals into the script

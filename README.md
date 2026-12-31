@@ -13,11 +13,12 @@ supports one of these APIs and for which you have an API key.
 ## Getting started
 
 The Lua bridge targets Dwarf Fortress 53.18 and DFHack 53.18-r1 on Windows. You
-need a local DFHack installation and a DFCompanion build. See
-[BUILDING.md](./BUILDING.md) for developer setup and instructions to build and
-install the Lua script.
+need a local DFHack installation and a DFCompanion build. DFCompanion installs
+its embedded Lua scripts itself when it connects to DFHack. See
+[BUILDING.md](./BUILDING.md) for developer setup and build instructions.
 
-1. Start DFCompanion. The local web app is at <http://127.0.0.1:3000/>.
+1. Start DFCompanion. The local web app URL is printed at startup (pass
+   `--port 3000` to use port 3000).
 2. Start Dwarf Fortress with DFHack and load a fortress. DFCompanion loads the
    plugin while polling DFHack; use **Help → DFHack connection** for status and
    troubleshooting.
@@ -46,10 +47,10 @@ DFCompanion and DFHack accept connections from localhost only; there is no share
 
 ### Running multiple instances
 
-Run `dfcompanion --help` for all command-line options. The default web port is
-3000; use `--port 3001` to choose another port on `127.0.0.1`. To run a second
-instance alongside your normal one, start it with `--read-only --port 3001` and
-open <http://127.0.0.1:3001/>.
+Run `dfcompanion --help` for all command-line options. Without `--port`, the web
+server picks an OS-assigned port on `127.0.0.1` and prints the URL; pass `--port
+3001` to choose one. To run a second instance alongside your normal one, start
+it with `--read-only --port 3001` and open <http://127.0.0.1:3001/>.
 
 Only one writable instance can run at a time. Restart any instance built before
 this safeguard before relying on it, since older versions do not take the
@@ -61,8 +62,8 @@ can still use provider quota. `--capture-ai-failures` and
 `--trace-to-file` cannot be combined with `--read-only`. Configuration is loaded
 when each instance starts, so restart an instance to see changes made elsewhere.
 If `--research` is also used, its `articles` directory must already exist.
-Read-only game access requires the matching updated Lua bridge to be installed
-and reloaded in DFHack.
+Read-only game access requires the matching Lua bridge to be installed in
+DFHack and Dwarf Fortress restarted.
 
 ## Using the DFHack script
 
@@ -275,8 +276,8 @@ provider's own model-list endpoint.
 
 ## Developer setup
 
-Build, configure the DFHack install directory, install the Lua script, run
-tests, and set up VS Code using [BUILDING.md](./BUILDING.md).
+Build, configure the DF/DFHack install directories, run tests, and set up VS
+Code using [BUILDING.md](./BUILDING.md).
 
 ### Companion telemetry and development limits
 

@@ -18,8 +18,8 @@ Adds or replaces the single managed DFCompanion entry.
 Removes the managed DFCompanion entry.
 
 .PARAMETER DfInstallDir
-Dwarf Fortress installation root containing dfhack-config. Defaults to
-DF_INSTALL_DIR in .dfcompanion.local.json, which tools/Update-WorkspaceSettings.ps1 creates.
+Dwarf Fortress installation root containing dfhack-config. Defaults to the
+DF_INSTALL_DIR environment variable set by tools/Set-DFInstallPaths.ps1.
 
 .EXAMPLE
 .\tools\Update-DFHackScriptPaths.ps1

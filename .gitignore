@@ -3,8 +3,4 @@
 /build
 /build-*
 /deps.svg
-# Local development configuration and generated Lua language-server settings.
-/.dfcompanion.local.json
-/.luarc.json
 *.log
-/lua/scripts_modinstalled/internal/bin

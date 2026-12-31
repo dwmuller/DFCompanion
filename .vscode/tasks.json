@@ -9,29 +9,11 @@
       "options": {
         "cwd": "${workspaceFolder}"
       },
-      "problemMatcher": ["$rustc"]
-    },
-    {
-      "label": "Build and Install DFCompanion (Debug)",
-      "dependsOn": ["Build DFCompanion (Debug)"],
-      "type": "shell",
-      "command": "pwsh",
-      "args": ["${workspaceFolder}/tools/Install-DFCompanion.ps1", "-CargoProfile", "dev"],
-      "group": {
-        "kind": "build",
-        "isDefault": false
-      }
-    },
-    {
-      "label": "Build and Stage DFCompanion (Debug)",
-      "dependsOn": ["Build DFCompanion (Debug)"],
-      "type": "shell",
-      "command": "pwsh",
-      "args": ["${workspaceFolder}/tools/Install-DFCompanion.ps1", "-Stage", "-CargoProfile", "dev"],
       "group": {
         "kind": "build",
         "isDefault": true
-      }
+      },
+      "problemMatcher": ["$rustc"]
     }
   ]
 }

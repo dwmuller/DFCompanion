@@ -27,8 +27,6 @@ UI), and with the game through Lua RPC and plugin scripts.
 - For parallel testing, launch an agent-owned instance with
   `--read-only --start-paused --port <unused-port>`. Verify readiness and stop
   only that instance when finished.
-- Keep the user's playtest executable in a separate build directory. Different
-  ports do not prevent executable-file locks.
 - Read-only mode protects saved state, not provider quota. Do not resume AI
   processing or submit provider requests without authorization.
 - Test persistence and settings mutations separately in a writable instance,

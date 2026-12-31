@@ -66,14 +66,10 @@ Add a packaging tool, distinct from builds, to:
 
 ## ~~Local deployment~~
 
-Replace `<proj-root>/tools/install-dfcompanion-lua.ps1` with:
-1. `<proj-root>/tools/install-dfcompanion.ps1` - replaces or creates the target dfcompanion
-   tree in `<df-root>` with the package tree built by the project.
-2. `<proj-root>/tools/uninstall-dfcompanion.ps1` - remove the the dfcompanion tree from
-   `<df-root>`
-
-These tools should check if DF is running and warn the user that a restart is
-needed.
+Superseded by embedded Lua installation: DFCompanion installs and updates its
+embedded scripts itself through the in-app install dialog. See
+[embedded-lua-installation.md](./embedded-lua-installation.md). The manual
+`install-dfcompanion.ps1` and `uninstall-dfcompanion.ps1` scripts were removed.
 
 ## Plugin process management
 

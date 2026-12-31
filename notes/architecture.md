@@ -46,10 +46,11 @@ records and missing souls remain distinguishable from recorded proficiency.
 
 ### Development workspace
 
-Cargo builds and tests the Rust service directly. PowerShell workspace setup
-stores the local DFHack installation path in the git-ignored
-`.dfcompanion.local.json` and generates the Lua language-server configuration.
-The Lua install and DFHack command helpers read that same setting.
+Cargo builds and tests the Rust service directly. `tools/Set-DFInstallPaths.ps1`
+stores the local Dwarf Fortress and DFHack installation paths in the user
+environment variables `DF_INSTALL_DIR` and `DFHACK_INSTALL_DIR`, shared by every
+worktree. Development helpers and the committed `.luarc.json` (which reads
+`${env:DFHACK_INSTALL_DIR}`) use those settings.
 
 ### Application preferences
 
@@ -237,8 +238,7 @@ single explicit `include_str!` table covering every file under `lua/` that
 belongs to the mod, plus functions for the embedded set hash, per-file SHA-256,
 and mod identity parsed from the embedded `info.txt`. Because the table is
 explicit rather than produced by a build-time directory walk, a guard test walks
-`lua/` at test time and fails when a source file is neither embedded nor on the
-documented exclusion list. Staged executables are the only exclusion; bytes are
+`lua/` at test time and fails when a source file is not embedded. Bytes are
 embedded verbatim because `include_str!` preserves the file. `build.rs` performs
 no Lua discovery.
 

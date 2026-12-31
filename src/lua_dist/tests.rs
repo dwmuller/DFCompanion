@@ -95,39 +95,21 @@ fn should_match_source_bytes_when_embedding_distribution_files() {
 }
 
 #[test]
-fn should_embed_every_source_file_that_is_not_explicitly_excluded() {
+fn should_embed_every_source_file() {
     for relative_path in walk_source_files(&lua_source_root()) {
-        if is_excluded_source(&relative_path) {
-            continue;
-        }
         assert!(
             find(&relative_path).is_some(),
-            "{relative_path} exists in lua/ but is not embedded; add it to lua_dist.rs \
-             or document it as an exclusion"
+            "{relative_path} exists in lua/ but is not embedded; add it to lua_dist.rs"
         );
     }
 }
 
 #[test]
-fn should_exclude_development_only_files_from_the_distribution() {
-    // Staged executables are development artifacts and are never installed as Lua.
-    assert!(is_excluded_source("bin/x64/dfcompanion.exe"));
-    assert!(is_excluded_source(
-        "scripts_modinstalled/internal/bin/x64/dfcompanion.exe"
-    ));
+fn should_not_embed_removed_dfhack_init_file() {
     // DFHack has no per-mod `dfhack.init` support and DFCompanion activates the
     // bridge itself, so a mod-local init file would be inert. It was removed
     // rather than shipped.
-    assert!(!is_excluded_source("scripts_modinstalled/dfhack.init"));
     assert!(find("scripts_modinstalled/dfhack.init").is_none());
-
-    for file in files() {
-        assert!(
-            !is_excluded_source(file.relative_path()),
-            "{} should not be part of the embedded distribution",
-            file.relative_path()
-        );
-    }
 }
 
 #[test]
