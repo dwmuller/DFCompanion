@@ -38,6 +38,32 @@
   color-scheme: dark;
 }
 
+/* "Match system" keeps `data-theme="system"`; the palette and native control
+   scheme follow the operating system's light/dark preference. */
+:root[data-theme="system"] {
+  color-scheme: light dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  /* Keep the values in sync with the :root[data-theme="dark"] block above. */
+  :root[data-theme="system"] {
+    --df-bg: #161b1f;
+    --df-surface: #1f262b;
+    --df-surface-2: #2a3238;
+    --df-surface-hover: #344149;
+    --df-border: #7a8d97;
+    --df-text: #e8edf0;
+    --df-text-muted: #9fb0b8;
+    --df-gem: #5fd0e0;
+    --df-accent: #f0a830;
+    --df-accent-hover: #ffbc4d;
+    --df-on-accent: #1b1405;
+    --df-danger: #ff938b;
+    --df-ok: #6fcf97;
+    --df-warn: #f2c94c;
+  }
+}
+
 body {
   background: var(--df-bg);
   color: var(--df-text);
@@ -806,6 +832,13 @@ body:has(#show-automatic:not(:checked)) #notifications [data-kind="automatic"] {
   min-width: 0;
 }
 
+/* The Fortress "?" explains why the item is disabled (no fortress or an
+   outdated plugin). Once the item is enabled the explanation is moot, and a
+   floating "?" next to an enabled menu item would be noise. */
+.navigation-fortress-settings:has(.navigation-menu-action:not(:disabled)) .model-help {
+  display: none;
+}
+
 .navigation-popover {
   background: var(--df-surface);
   border: 1px solid var(--df-border);
@@ -919,9 +952,11 @@ body:has(#show-automatic:not(:checked)) #notifications [data-kind="automatic"] {
   margin-top: 0.4rem;
 }
 
-.navigation-submenu-content hr {
+.navigation-submenu-content hr,
+.navigation-popup > hr {
   border: 0;
   border-top: 1px solid var(--df-border);
+  margin: 0.4rem 0;
 }
 
 .navigation-submenu-content a,

@@ -27,7 +27,7 @@ document.querySelectorAll(".navigation-preference-form").forEach((form) => {
     const confirmed = status.querySelector("[data-preference-value]")?.dataset.preferenceValue;
     const succeeded = response && response.status >= 200 && response.status < 300;
     const valid = succeeded && (kind === "theme-form"
-      ? confirmed === "light" || confirmed === "dark"
+      ? ["light", "dark", "system"].includes(confirmed)
       : confirmed === "true" || confirmed === "false");
     if (valid) {
       savedValue = confirmed;

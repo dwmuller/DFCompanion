@@ -34,6 +34,8 @@ pub(crate) enum Theme {
     #[default]
     Light,
     Dark,
+    /// Follow the operating system's light/dark preference.
+    System,
 }
 
 impl Theme {
@@ -41,6 +43,7 @@ impl Theme {
         match self {
             Self::Light => "light",
             Self::Dark => "dark",
+            Self::System => "system",
         }
     }
 }

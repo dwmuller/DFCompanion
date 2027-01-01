@@ -9,7 +9,7 @@ const script = fs.readFileSync(path.join(__dirname, "../../src/web/static/prefer
 function page(id = "theme-form", savedValue = "light") {
   const handlers = new Map();
   const inputs = id === "theme-form"
-    ? ["light", "dark"].map((value) => ({ type: "radio", value, checked: value === savedValue }))
+    ? ["system", "light", "dark"].map((value) => ({ type: "radio", value, checked: value === savedValue }))
     : [{ type: "checkbox", value: "true", checked: savedValue === "true" }];
   let text = "";
   let confirmation;
@@ -55,28 +55,38 @@ test("applies a confirmed theme immediately and preserves radio mutual exclusion
   current.finish({ status: 200 }, "dark");
   assert.equal(current.document.documentElement.dataset.theme, "dark");
   assert.equal(current.form.dataset.savedValue, "dark");
-  assert.deepEqual(current.inputs.map((input) => input.checked), [false, true]);
+  assert.deepEqual(current.inputs.map((input) => input.checked), [false, false, true]);
   current.change();
   current.finish({ status: 200 }, "light");
-  assert.deepEqual(current.inputs.map((input) => input.checked), [true, false]);
+  assert.deepEqual(current.inputs.map((input) => input.checked), [false, true, false]);
   assert.equal(current.document.documentElement.dataset.theme, "light");
+});
+
+test("applies the system theme from a confirmed save", () => {
+  const current = page();
+  current.inputs[0].checked = true;
+  current.change();
+  current.finish({ status: 200 }, "system");
+  assert.equal(current.document.documentElement.dataset.theme, "system");
+  assert.equal(current.form.dataset.savedValue, "system");
+  assert.deepEqual(current.inputs.map((input) => input.checked), [true, false, false]);
 });
 
 test("restores the saved theme and reports server or transport failures", () => {
   for (const response of [undefined, { status: 500 }, { status: 403 }]) {
     const current = page();
-    current.inputs[1].checked = true;
+    current.inputs[2].checked = true;
     current.change();
     current.finish(response, undefined, response ? "Could not save the theme." : undefined);
     assert.equal(current.document.documentElement.dataset.theme, "light");
-    assert.deepEqual(current.inputs.map((input) => input.checked), [true, false]);
+    assert.deepEqual(current.inputs.map((input) => input.checked), [false, true, false]);
     assert.match(current.status.textContent, /could not/i);
     assert.equal(current.status.attributes.role, "alert");
   }
 });
 
 test("does not accept missing, invalid, or stale save confirmation", () => {
-  for (const value of [undefined, "system", "true"]) {
+  for (const value of [undefined, "auto", "true"]) {
     const current = page();
     current.change();
     current.finish({ status: 200 }, value);
@@ -87,7 +97,7 @@ test("does not accept missing, invalid, or stale save confirmation", () => {
   current.finish({ status: 200 }, "dark");
   current.change();
   current.finish({ status: 200 });
-  assert.deepEqual(current.inputs.map((input) => input.checked), [false, true]);
+  assert.deepEqual(current.inputs.map((input) => input.checked), [false, false, true]);
   assert.match(current.status.textContent, /could not confirm/i);
 });
 

@@ -488,8 +488,8 @@ async fn should_save_all_global_settings_together_and_reject_unknown_choices() {
 #[tokio::test]
 async fn should_share_saved_theme_across_all_pages() {
     let app = crate::app::tests::new_for_test();
-    for theme in ["light", "dark", "light"] {
-        if theme == "dark" || app.settings.theme().unwrap() == crate::settings::Theme::Dark {
+    for theme in ["light", "dark", "system", "light"] {
+        if app.settings.theme().unwrap().key() != theme {
             let response = router(app.clone())
                 .oneshot(
                     Request::builder()
@@ -651,7 +651,7 @@ async fn should_reject_invalid_or_disallowed_theme_changes() {
         (
             false,
             HTTP_ORIGIN,
-            "theme=system",
+            "theme=auto",
             StatusCode::UNPROCESSABLE_ENTITY,
         ),
         (false, HTTP_ORIGIN, "", StatusCode::UNPROCESSABLE_ENTITY),
@@ -2063,7 +2063,7 @@ async fn should_link_settings_menu_directly_to_management_views_and_global_setti
         .select(&select(".navigation-menu > summary"))
         .map(|summary| summary.text().collect::<String>())
         .collect::<Vec<_>>();
-    assert_eq!(view, ["View", "Settings", "Help"]);
+    assert_eq!(view, ["View", "Settings", "Tools", "Help"]);
     let view_menu = document
         .select(&select(".navigation-menu .navigation-ai"))
         .next()
