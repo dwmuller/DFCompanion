@@ -24,11 +24,13 @@
 
       <section class="conversation-section" aria-labelledby="conversation-heading">
         <div class="conversation-heading">
-          <h2 id="conversation-heading">Conversation and notifications</h2>
+          <h2 id="conversation-heading" class="visually-hidden">Conversation and notifications</h2>
           <div class="conversation-heading-actions">
-            <button id="copy-conversation" type="button" aria-label="Copy visible conversation as Markdown">Copy visible session as Markdown</button>
+            <button id="copy-conversation" class="conversation-tool" type="button" aria-label="Copy visible conversation as Markdown" title="Copy visible conversation as Markdown">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 9h11v11H9zM5 15H4V4h11v1"></path></svg>
+            </button>
             <span id="copy-conversation-status" role="status" aria-live="polite"></span>
-            <button class="conversation-filter-trigger" type="button" popovertarget="notification-filters" aria-label="Filter conversation messages" title="Filter conversation messages">
+            <button class="conversation-tool conversation-filter-trigger" type="button" popovertarget="notification-filters" aria-label="Filter conversation messages" title="Filter conversation messages">
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8z"></path></svg>
             </button>
             <div id="notification-filters" class="conversation-filter-popover" popover aria-label="Conversation message filters">
@@ -54,21 +56,8 @@
           <div id="chat-state" role="status" aria-live="polite">
             {% include "chat-state-content.html" %}
           </div>
-          <div class="estimated-cost">
-            <div id="estimated-cost" class="estimated-cost-values" role="status" aria-live="polite" aria-describedby="estimated-cost-help">
-              {% include "estimated-cost-content.html" %}
-            </div>
-            <span class="model-help">
-              <button class="model-help-button" type="button" popovertarget="estimated-cost-help" aria-label="Help: estimated AI cost">?</button>
-              <span id="estimated-cost-help" class="model-help-popover" popover role="region" aria-label="Estimated AI cost help" tabindex="-1" autofocus>
-                {% include "estimated-cost-help-content.html" %}
-              </span>
-            </span>
-          </div>
-          <div class="chat-heading-status">
-            <div id="lifecycle-state" role="status" aria-live="polite">
-              {% include "lifecycle-state-content.html" %}
-            </div>
+          <div id="chat-actions">
+            {% include "chat-actions.html" %}
           </div>
         </div>
         <fieldset class="composer-frame">
@@ -86,9 +75,9 @@
               {% include "persona-selector.html" %}
             </div>
             {% include "active-configuration.html" %}
-            <div id="chat-actions">
-              {% include "chat-actions.html" %}
-            </div>
+            <button id="chat-send" class="chat-icon send-icon" type="submit" form="chat-form" aria-label="Send message" title="Send message">
+              <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="11"></circle><path d="M12 17V7m-4 4 4-4 4 4"></path></svg>
+            </button>
             <div id="persona-refresh-status" role="status" aria-live="polite"></div>
           </div>
         </fieldset>
@@ -97,6 +86,23 @@
       </section>
       <div id="command-output"></div>
     </main>
+    <footer class="status-bar">
+      <div id="lifecycle-state" role="status" aria-live="polite">
+        {% include "lifecycle-state-content.html" %}
+      </div>
+      <div class="estimated-cost">
+        <div id="estimated-cost" class="estimated-cost-values" role="status" aria-live="polite" aria-describedby="estimated-cost-help">
+          {% include "estimated-cost-content.html" %}
+        </div>
+        <span id="open-global-settings-hint" hidden>Opens Global settings</span>
+        <span class="model-help">
+          <button class="model-help-button" type="button" popovertarget="estimated-cost-help" aria-label="Help: estimated AI cost">?</button>
+          <span id="estimated-cost-help" class="model-help-popover" popover role="region" aria-label="Estimated AI cost help" tabindex="-1" autofocus>
+            {% include "estimated-cost-help-content.html" %}
+          </span>
+        </span>
+      </div>
+    </footer>
     <div id="management-popover" class="management-popover" popover="manual" role="dialog" aria-label="AI management" tabindex="-1" hx-sync="this:replace">
       <p id="management-status" role="status"></p>
       <div id="management-content"></div>

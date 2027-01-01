@@ -1,7 +1,7 @@
 {% if persona.fortress_loaded %}
-<button id="chat-persona-trigger" type="button" title="Choose fortress Persona" popovertarget="navigation-persona-popover"
-  hx-get="/fragments/navigation/fortress-personas" hx-target="#navigation-persona-content" hx-swap="innerHTML" hx-sync="#navigation-persona-popover:replace">Persona: {{ persona.label }}</button>
+<button id="chat-persona-trigger" type="button" title="Persona: {{ persona.label }} (choose fortress Persona)" popovertarget="navigation-persona-popover"
+  hx-get="/fragments/navigation/fortress-personas" hx-target="#navigation-persona-content" hx-swap="innerHTML" hx-sync="#navigation-persona-popover:replace"><span class="chip-label">Persona: {{ persona.label }}</span><span class="chip-caret" aria-hidden="true">▾</span></button>
 {% else %}
-<button type="button" disabled title="Load a fortress to select its Persona">Persona: {{ persona.label }}</button>
+<button type="button" disabled title="Persona: {{ persona.label }} (load a fortress to select its Persona)"><span class="chip-label">Persona: {{ persona.label }}</span></button>
 {% endif %}
 {% if persona.error != "" %}<p role="alert">{{ persona.error }}</p>{% endif %}

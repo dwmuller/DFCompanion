@@ -124,13 +124,15 @@ Your conversation and the companion's notes are saved with your fortress.
 
 ### Buttons and menus
 
-- **Pause** (next to Send) stops the companion, including automatic comments.
-  Choose it again to resume. It does not pause the game.
+- **Pause** (next to the **Chat** heading) stops the companion, including
+  automatic comments. Choose **Resume** to continue. It does not pause the game.
 - **Persona:** changes the companion's personality for this fortress. Write your
   own under **Settings → Personas…**.
 - **Roll back**, on your earlier messages, rewinds the conversation to before
   that message. It does not rewind the game.
-- **View** switches between light and dark themes.
+- **View** switches between light and dark themes, or follows your system's.
+- The two icons at the top right of the conversation copy it as Markdown and
+  filter which messages are shown.
 - **Help → Game knowledge** shows the reference articles the companion can read.
 
 ### Letting the companion speak up
@@ -151,8 +153,8 @@ companion, and `/notes` lists the saved notes.
 
 ## Keeping costs under control
 
-The **Est. cost** figure above the chat box is DFCompanion's running total,
-across all fortresses and models. It is an estimate based on the prices you
+The **Est. cost** figure at the bottom of the window is DFCompanion's running
+total, across all fortresses and models. Choose it to open Global settings. It is an estimate based on the prices you
 entered. Your provider's bill is what counts.
 
 Under **Settings → Global settings…** you can set the currency symbol and the

@@ -150,7 +150,8 @@ dialog :is(h1, h2, h3):focus {
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
-  padding: 0.5rem 0.75rem;
+  /* The top padding keeps the floating toolbar off the oldest message. */
+  padding: 2.75rem 0.75rem 0.5rem;
   /* Keeps absolutely positioned (visually hidden) message content inside this
      scroller, so it cannot lengthen the page's own scroll area. */
   position: relative;
@@ -168,6 +169,21 @@ dialog :is(h1, h2, h3):focus {
   height: 100vh;
   height: 100dvh;
   overflow: hidden;
+}
+
+.chat-page {
+  padding-bottom: 0.25rem;
+}
+
+.status-bar {
+  align-items: center;
+  border-top: 1px solid var(--df-border);
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  justify-content: space-between;
+  padding-top: 0.25rem;
 }
 
 .chat-page > .site-header {
@@ -199,11 +215,7 @@ dialog :is(h1, h2, h3):focus {
   flex-direction: column;
   flex: 1 1 0;
   min-height: 8rem;
-}
-
-.conversation-heading {
-  flex: 0 0 auto;
-  min-height: 0;
+  position: relative;
 }
 
 .chat-section {
@@ -322,14 +334,14 @@ dialog :is(h1, h2, h3):focus {
 .notification[data-kind="user"] {
   align-self: flex-end;
   background: color-mix(in srgb, var(--df-surface-2) 60%, var(--df-surface));
-  max-width: 80%;
+  max-width: min(85%, 52rem);
 }
 
 .notification[data-kind="companion"] {
   align-self: flex-start;
   background: color-mix(in srgb, var(--df-gem) 4%, var(--df-surface));
   border-left: 3px solid var(--df-gem);
-  max-width: 92%;
+  max-width: min(100%, 52rem);
 }
 
 .notification[data-kind="automatic"] {
@@ -337,7 +349,7 @@ dialog :is(h1, h2, h3):focus {
   border: 1px dashed var(--df-border);
   border-radius: var(--df-radius-panel);
   color: var(--df-text-muted);
-  max-width: 92%;
+  max-width: min(100%, 52rem);
   padding: 0.5rem 0.75rem;
 }
 
@@ -611,10 +623,14 @@ body:has(#show-automatic:not(:checked)) #notifications [data-kind="automatic"] {
 }
 
 .site-header {
-  align-items: flex-start;
+  align-items: center;
   display: flex;
-  gap: 0.75rem;
-  margin-bottom: 1.5rem;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.site-header .site-logo {
+  width: 2.5rem;
 }
 
 .site-logo {
@@ -1027,10 +1043,6 @@ body:has(#show-automatic:not(:checked)) #notifications [data-kind="automatic"] {
     justify-content: space-between;
   }
 
-  .site-logo {
-    width: 3.5rem;
-  }
-
   .navigation-toggle {
     position: absolute;
     opacity: 0;
@@ -1094,20 +1106,32 @@ textarea {
 
 .chat-controls #persona-selector,
 .chat-controls #active-configuration {
-  flex: 1 1 0;
+  flex: 0 1 auto;
   min-width: 0;
 }
 
 .chat-controls #persona-selector > button,
 .chat-controls #active-configuration > button {
+  align-items: center;
+  border-radius: 999px;
   box-sizing: border-box;
-  display: block;
+  display: flex;
+  gap: 0.3rem;
   margin: 0;
+  max-width: 100%;
   min-height: 24px;
+  padding: 0.15rem 0.7rem;
+}
+
+.chip-label {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  width: 100%;
+}
+
+#chat-send {
+  flex: none;
+  margin-left: auto;
 }
 
 #chat-actions {
@@ -1187,19 +1211,16 @@ textarea {
   margin: 0 0 0.25rem;
 }
 
+.companion-control {
+  margin: 0;
+  min-height: 24px;
+}
+
 #chat-state {
   align-items: baseline;
   display: flex;
   flex-wrap: wrap;
   gap: 0 0.75rem;
-}
-
-.chat-heading-status {
-  align-items: flex-end;
-  display: flex;
-  flex-direction: column;
-  gap: 0.1rem;
-  min-width: 0;
 }
 
 .estimated-cost {
@@ -1230,6 +1251,17 @@ textarea {
 
 .estimated-cost-label {
   font-weight: 600;
+}
+
+button.estimated-cost-value {
+  background: none;
+  border: 0;
+  border-radius: 0.2rem;
+  cursor: pointer;
+  font-size: inherit;
+  min-height: 24px;
+  padding: 0 0.2rem;
+  text-decoration: none;
 }
 
 .estimated-cost-value {
@@ -1313,37 +1345,14 @@ textarea {
   color: var(--df-text-muted);
 }
 
-#chat-state form,
-#chat-state button {
-  margin: 0;
+.chat-state-text {
+  color: var(--df-text-muted);
+  font-weight: 600;
 }
 
 @media (max-width: 40rem) {
-  .chat-heading-status {
-    align-items: flex-start;
-  }
-
-  #lifecycle-state {
-    margin-left: 0;
-    width: 100%;
-  }
-
-  .estimated-cost {
-    margin-left: 0;
-  }
-
   .chat-controls {
-    align-items: stretch;
     flex-wrap: wrap;
-  }
-
-  .chat-controls #persona-selector,
-  .chat-controls #active-configuration {
-    flex: 1 1 calc(50% - 0.25rem);
-  }
-
-  #chat-actions {
-    margin-left: auto;
   }
 }
 
@@ -1758,26 +1767,28 @@ button {
   gap: 0.5rem;
 }
 
+/* A compact toolbar floating over the top-right of the conversation, clear of
+   its scrollbar, so it never takes a row of its own. */
 .conversation-heading {
-  align-items: center;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem 1rem;
-  justify-content: space-between;
-}
-
-.conversation-heading h2 {
-  margin: 0 0 0.25rem;
+  position: absolute;
+  right: 1.25rem;
+  top: 0.25rem;
+  z-index: 2;
 }
 
 .conversation-heading-actions {
   align-items: center;
+  background: var(--df-surface);
+  border-radius: 0.25rem;
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
+  gap: 0.25rem;
 }
 
-.conversation-filter-trigger {
+#copy-conversation-status:not(:empty) {
+  max-width: 20rem;
+}
+
+.conversation-tool {
   align-items: center;
   cursor: pointer;
   display: inline-flex;
@@ -1785,6 +1796,19 @@ button {
   margin: 0;
   min-height: 2rem;
   min-width: 2rem;
+}
+
+.conversation-tool svg {
+  fill: none;
+  height: 1rem;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+  width: 1rem;
+}
+
+.conversation-filter-trigger {
   position: relative;
 }
 
@@ -1804,16 +1828,6 @@ body:has(.conversation-filter-popover :is(#show-diagnostic, #show-tracing, #show
   .conversation-filter-trigger::after {
   background: var(--df-accent);
   border-color: var(--df-bg);
-}
-
-.conversation-filter-trigger svg {
-  fill: none;
-  height: 1rem;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 2;
-  width: 1rem;
 }
 
 .conversation-filter-popover {

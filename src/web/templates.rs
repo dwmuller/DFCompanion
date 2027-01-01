@@ -1239,13 +1239,13 @@ struct PersonaSelectorTemplate<'a> {
 #[template(path = "chat-actions.html")]
 struct ChatActionsTemplate {
     chat_paused: bool,
+    chat_state_blocked: bool,
 }
 
 #[derive(Template)]
 #[template(path = "chat-state-content.html")]
 struct ChatStateContentTemplate {
     chat_state_message: &'static str,
-    chat_state_blocked: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1519,7 +1519,7 @@ pub fn render_index(
     budget_dialog: Option<BudgetDialogView>,
     install: Option<InstallViews>,
 ) -> Result<String, RenderError> {
-    let (chat_state_message, chat_state_blocked) = chat_state_content(chat_state);
+    let chat_state_message = chat_state_text(chat_state);
     let (install_dialog, mod_pill) = match install {
         Some(views) => (views.dialog, views.mod_pill_label),
         None => (None, None),
@@ -1530,7 +1530,7 @@ pub fn render_index(
         active_id,
         notification_history_limit: NOTIFICATION_HISTORY_LIMIT,
         chat_state_message,
-        chat_state_blocked,
+        chat_state_blocked: chat_state == ChatState::Blocked,
         chat_paused: chat_state == ChatState::Paused,
         persona: PersonaSelectorView::new(personas, global_persona_id, lifecycle, ""),
         lifecycle: LifecycleStateView::new(lifecycle, mod_pill),
@@ -1581,6 +1581,7 @@ pub fn render_persona_selector(
 pub fn render_chat_actions(state: ChatState) -> Result<String, RenderError> {
     Ok(ChatActionsTemplate {
         chat_paused: state == ChatState::Paused,
+        chat_state_blocked: state == ChatState::Blocked,
     }
     .render()?
     .replace('\r', ""))
@@ -1598,21 +1599,19 @@ pub fn render_lifecycle_state_content(
 }
 
 pub fn render_chat_state_content(chat_state: ChatState) -> Result<String, RenderError> {
-    let (chat_state_message, chat_state_blocked) = chat_state_content(chat_state);
     Ok(ChatStateContentTemplate {
-        chat_state_message,
-        chat_state_blocked,
+        chat_state_message: chat_state_text(chat_state),
     }
     .render()?
     .replace('\r', ""))
 }
 
-fn chat_state_content(chat_state: ChatState) -> (&'static str, bool) {
+fn chat_state_text(chat_state: ChatState) -> &'static str {
     match chat_state {
-        ChatState::Idle => ("", false),
-        ChatState::Processing => ("Waiting for AI response", false),
-        ChatState::Blocked => ("AI processing is blocked", true),
-        ChatState::Paused => ("Companion paused", false),
+        ChatState::Idle => "Running",
+        ChatState::Processing => "Waiting for AI response",
+        ChatState::Blocked => "Blocked",
+        ChatState::Paused => "Paused",
     }
 }
 
@@ -2268,7 +2267,7 @@ mod test {
         )
         .expect("index should render");
         assert!(index.contains("id=\"active-configuration\""));
-        assert!(index.contains("Model: First</button>"));
+        assert!(index.contains("<span class=\"chip-label\">Model: First</span>"));
         assert!(index.contains("htmx-config"));
         assert!(index.contains("name=\"message\""));
         assert!(index.contains("required autofocus"));
@@ -2297,28 +2296,23 @@ mod test {
         assert!(index.contains("aria-describedby=\"estimated-cost-help\""));
         assert!(index.contains("id=\"estimated-cost-help\""));
         let document = scraper::Html::parse_document(&index);
-        let heading = document
-            .select(&scraper::Selector::parse(".chat-heading").unwrap())
-            .next()
-            .unwrap();
-        let mut children = heading.children().filter_map(scraper::ElementRef::wrap);
-        let estimated_cost = children
-            .find(|element| {
-                element
-                    .value()
-                    .classes()
-                    .any(|class| class == "estimated-cost")
-            })
-            .unwrap();
-        let next_element =
-            std::iter::successors(estimated_cost.next_sibling(), |node| node.next_sibling())
-                .find_map(scraper::ElementRef::wrap);
-        assert!(next_element.is_some_and(|sibling| {
-            sibling
-                .value()
-                .classes()
-                .any(|class| class == "chat-heading-status")
-        }));
+        let count = |selector: &str| {
+            document
+                .select(&scraper::Selector::parse(selector).unwrap())
+                .count()
+        };
+        assert_eq!(count("footer.status-bar > #lifecycle-state"), 1);
+        assert_eq!(count("footer.status-bar #estimated-cost"), 1);
+        assert_eq!(
+            count(".chat-heading :is(#estimated-cost, #lifecycle-state)"),
+            0
+        );
+        assert_eq!(count(".chat-heading #companion-control"), 1);
+        assert_eq!(count(".chat-controls #chat-send"), 1);
+        assert_eq!(
+            count("#estimated-cost button[data-open-global-settings]"),
+            1
+        );
         let visible_cost = document
             .select(&scraper::Selector::parse("#estimated-cost").unwrap())
             .next()
@@ -2588,20 +2582,33 @@ mod test {
 
     #[test]
     fn chat_state_content_matches_each_state() {
-        let idle = render_chat_state_content(ChatState::Idle).expect("idle state should render");
-        assert!(idle.contains("<span hidden></span>"));
-        assert!(!idle.contains("Waiting for AI response"));
+        for (state, text) in [
+            (ChatState::Idle, "Running"),
+            (ChatState::Processing, "Waiting for AI response"),
+            (ChatState::Blocked, "Blocked"),
+            (ChatState::Paused, "Paused"),
+        ] {
+            let status = render_chat_state_content(state).expect("state should render");
+            assert!(status.contains(&format!(">{text}</span>")), "{status}");
+            assert!(!status.contains("<button"), "{status}");
+        }
+    }
 
-        let processing = render_chat_state_content(ChatState::Processing)
-            .expect("processing state should render");
-        assert!(processing.contains("Waiting for AI response"));
-        assert!(!processing.contains("Resume AI processing"));
+    #[test]
+    fn should_offer_the_action_matching_the_chat_state() {
+        for state in [ChatState::Idle, ChatState::Processing] {
+            let actions = render_chat_actions(state).expect("actions should render");
+            assert!(actions.contains("aria-label=\"Pause companion\""));
+            assert!(actions.contains(">Pause</button>"));
+        }
+        let paused = render_chat_actions(ChatState::Paused).expect("actions should render");
+        assert!(paused.contains("aria-label=\"Resume companion\""));
+        assert!(paused.contains(">Resume</button>"));
 
-        let blocked =
-            render_chat_state_content(ChatState::Blocked).expect("blocked state should render");
-        assert!(blocked.contains("AI processing is blocked"));
+        let blocked = render_chat_actions(ChatState::Blocked).expect("actions should render");
         assert!(blocked.contains("hx-post=\"/chat/resume\""));
         assert!(blocked.contains("Resume AI processing"));
+        assert!(!blocked.contains("/api/companion-pause"));
     }
 
     #[test]

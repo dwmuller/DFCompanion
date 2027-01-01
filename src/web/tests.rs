@@ -1214,7 +1214,8 @@ async fn should_expose_shared_navigation_and_chat_controls_on_their_pages() {
             let controls_start = composer.find("<div class=\"chat-controls\">").unwrap();
             assert!(editor_form_end < controls_start);
             assert!(composer[controls_start..].contains("form=\"chat-form\""));
-            assert!(composer[controls_start..].contains("hx-put=\"/api/companion-pause\""));
+            assert!(!composer.contains("/api/companion-pause"));
+            assert!(html.contains("hx-put=\"/api/companion-pause\""));
             assert!(html.contains("id=\"management-popover\""));
             assert!(html.contains("id=\"fortress-settings\""));
             assert!(html.contains("id=\"fortress-settings-content\""));
@@ -2831,8 +2832,8 @@ async fn should_require_local_origin_and_update_control_stream_when_toggling_pau
     );
     let html = next_event_containing(&mut events, "Resume companion").await;
     assert!(html.contains("Resume companion"));
-    assert!(html.contains("id=\"chat-send\""));
-    assert!(!html.contains("title=\"Send message\" disabled"));
+    assert!(html.contains("id=\"chat-actions\""));
+    assert!(html.contains(">Paused</span>"));
 }
 
 #[tokio::test]
@@ -3821,7 +3822,7 @@ async fn resume_chat_requires_local_origin_and_clears_blocked_state() {
         .starts_with("text/event-stream"));
     let mut status_events = status_response.into_body().into_data_stream();
     let initial_status = next_event_containing(&mut status_events, "id=\"chat-state\"").await;
-    assert!(!initial_status.contains("AI processing is blocked"));
+    assert!(!initial_status.contains(">Blocked</span>"));
 
     let mut state_changes = app.subscribe_chat_state();
     let worker = tokio::spawn(app.clone().run_companion_worker());
@@ -3839,9 +3840,9 @@ async fn resume_chat_requires_local_origin_and_clears_blocked_state() {
     .await
     .expect("chat should become blocked without an active configuration");
 
-    let blocked_status =
-        next_event_containing(&mut status_events, "AI processing is blocked").await;
+    let blocked_status = next_event_containing(&mut status_events, ">Blocked</span>").await;
     assert!(blocked_status.contains("id=\"chat-state\""));
+    assert!(blocked_status.contains("Resume AI processing"));
 
     let rejected = svc
         .clone()
@@ -3873,7 +3874,7 @@ async fn resume_chat_requires_local_origin_and_clears_blocked_state() {
     assert_eq!(resumed.status(), StatusCode::NO_CONTENT);
     assert_eq!(app.chat_state(), ChatState::Idle);
     let idle_status = next_event_containing(&mut status_events, "id=\"chat-state\"").await;
-    assert!(!idle_status.contains("AI processing is blocked"));
+    assert!(!idle_status.contains(">Blocked</span>"));
     worker.abort();
 }
 

@@ -183,6 +183,7 @@ if (globalSettings && globalSettingsTrigger) {
   const okButton = document.getElementById("global-settings-ok");
   let saving = false;
   let saveAction = "";
+  let openedFromStatusBar = false;
 
   const form = () => document.getElementById("global-settings-form");
   const hasChanges = () => {
@@ -215,12 +216,21 @@ if (globalSettings && globalSettingsTrigger) {
     htmx.trigger(globalSettingsTrigger, "htmx:abort");
     globalSettings.hidePopover();
     content.replaceChildren();
-    if (restoreFocus) focusSettingsMenu();
+    if (restoreFocus) {
+      if (openedFromStatusBar) document.querySelector("[data-open-global-settings]")?.focus();
+      else focusSettingsMenu();
+    }
     return true;
   };
   dismissGlobalSettings = closeGlobalSettings;
 
+  document.addEventListener("click", (event) => {
+    if (!event.target.closest?.("[data-open-global-settings]")) return;
+    globalSettingsTrigger.click();
+    openedFromStatusBar = true;
+  });
   globalSettingsTrigger.addEventListener("click", () => {
+    openedFromStatusBar = false;
     content.textContent = "Loading global settings...";
     applyButton.disabled = true;
     okButton.disabled = true;
