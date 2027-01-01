@@ -4,3 +4,4 @@
 /build-*
 /deps.svg
 *.log
+/.scratch
