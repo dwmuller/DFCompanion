@@ -46,6 +46,10 @@ prepare underlying infrastructure.
   store its automatic and explicit parts separately rather than as one assembled
   string plus lengths. Evaluate whether the allocation savings justify the
   added ownership complexity.
+- Decide whether to remove the Lua functions `set_checkin_interval` and
+  `set_checkin_event_turns` from `rpc.dfcompanion`. DFCompanion no longer calls
+  them; only `tests/lua/polling_settings.lua` uses the first. Fortress settings
+  are saved with `save_settings`.
 
 ## AI interaction
 
@@ -381,14 +385,20 @@ fortress-management questions.
 - Investigate replacing the modal spending-limit dialog with a pause plus an
   announcement instead of the dialog. The modal dialog may be what makes
   interaction with the DFCompanion plugin seize up: while it is open, the rest
-  of the page is inert, and a manual popover open alongside it (for example
-  Fortress settings) cannot be dismissed until the modal is closed. Consider:
+  of the page is inert. Consider:
   what exactly the announcement is (an in-game DFHack announcement vs. a
   conversation Status message), how the player still renews the budget and
   resumes processing (announcement wording, a DFHack command or keybinding, or
   referring to the companion), how the optional game-pause side effect interacts
   with the new flow, read-only instances, and dismissal semantics so a renewed
   budget does not silently resume.
+- Explore holding API key changes (new, replaced and deleted keys) as drafts that
+  Apply saves and Revert page discards, like the rest of Settings, instead of
+  saving each one immediately. Consider: how long a typed key stays in page
+  memory, how a staged deletion is shown and undone, and what happens when the
+  credential vault refuses one key after others have been saved.
+- Give the provider rows on the API keys page the same padding as the rows on the
+  other Settings pages (UI plan Phase 5).
 
 ## Documentation
 

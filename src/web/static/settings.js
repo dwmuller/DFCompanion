@@ -1,56 +1,89 @@
 // The Settings window. The server sends the whole current state; this page
-// merges it with the player's unsaved edits.
-const form = document.getElementById("settings-form");
+// merges it with the player's unsaved edits. Collection pages (Personas, Model
+// profiles, Providers, API keys) are handled in ai-configurations.js.
 const applyButton = document.getElementById("settings-apply");
-const revertButton = document.getElementById("settings-revert");
 const closeDialog = document.getElementById("settings-close-dialog");
 const statusLine = document.getElementById("settings-status");
 
-// A fortress-scoped field cannot be carried over to another fortress.
-const fields = ["model", "persona"].map((name) => {
+const pages = ["general", "fortress", "personas", "models", "providers", "keys", "spending"].map((name) => ({
+  name,
+  section: document.querySelector(`[data-page="${name}"]`),
+  revert: document.querySelector(`[data-page="${name}"] [data-revert]`),
+  link: document.querySelector(`[data-page-link="${name}"]`),
+}));
+const collections = ["personas", "models", "providers", "keys"];
+// Choices come before the lists they refer to. Model profiles come before
+// providers, because a provider can be deleted only once no profile uses it.
+const saveOrder = ["general", "fortress", "spending", "models", "providers", "personas", "keys"];
+
+const fields = Object.entries({
+  general: ["currency", "default_persona", "model"],
+  fortress: ["persona", "event_turns", "periodic_turns"],
+  spending: ["enforcement", "pause_game", "spending_limit"],
+}).flatMap(([page, names]) => names.map((name) => {
   const root = document.querySelector(`[data-setting="${name}"]`);
   return {
     name,
-    fortressScoped: name === "persona",
-    select: root.querySelector("select"),
-    unsaved: root.querySelector(".setting-unsaved"),
+    page,
+    control: document.getElementById(`setting-${name}`),
     conflict: root.querySelector(".setting-conflict"),
     keep: root.querySelector('[data-conflict="keep"]'),
     use: root.querySelector('[data-conflict="use"]'),
-    reason: root.querySelector(".setting-reason"),
     base: null,
     server: "",
-    // "elsewhere": another save changed the value; "lost": the fortress changed.
+    options: "",
+    // "elsewhere": another save changed the value; "lost": the fortress
+    // changed, and its edits cannot be carried over to another one.
     state: "",
   };
-});
+}));
 
 let session = "";
+let fortressUnavailable = "";
+let currentPage = "general";
 let saving = false;
 let reportedDirty;
 
-const isDirty = (field) => field.base !== null && field.select.value !== field.base;
-const hasDrafts = () => fields.some(isDirty);
+const isCheckbox = (field) => field.control.type === "checkbox";
+const valueOf = (field) => isCheckbox(field) ? String(field.control.checked) : field.control.value;
+function setValue(field, value) {
+  if (isCheckbox(field)) field.control.checked = value === "true";
+  // Setting the same value again would disturb a number that is being typed.
+  else if (field.control.value !== value) field.control.value = value;
+}
+// "2.50" is the same amount as "2.5".
+const sameValue = (field, a, b) =>
+  a === b || field.control.type === "number" && a !== "" && b !== "" && Number(a) === Number(b);
+const isDirty = (field) => field.base !== null && !sameValue(field, valueOf(field), field.base);
+const fieldsOn = (page) => fields.filter((field) => field.page === page);
+const pageHasDrafts = (page) =>
+  collections.includes(page) ? collectionHasDrafts(page) : fieldsOn(page).some(isDirty);
+const pagesWithDrafts = () => saveOrder.filter(pageHasDrafts);
 // Present only in the native window, which intercepts closing.
 const native = () => window.ipc;
 
 function labelOf(field, value) {
-  const option = Array.from(field.select.options).find((item) => item.value === value);
+  if (isCheckbox(field)) return value === "true" ? "On" : "Off";
+  const option = Array.from(field.control.options ?? []).find((item) => item.value === value);
   return option ? option.textContent : value;
 }
 
 function setOptions(field, options) {
-  const selected = field.select.value;
+  // Rebuilding an unchanged list would close it while the player is choosing.
+  const key = JSON.stringify(options);
+  if (!options.length || key === field.options) return;
+  field.options = key;
+  const selected = field.control.value;
   const keep = isDirty(field) && !options.some((option) => option.value === selected);
   const items = options.map(({ value, label }) => new Option(label, value));
   if (keep) items.push(new Option(`${labelOf(field, selected)} (no longer available)`, selected));
-  field.select.replaceChildren(...items);
-  field.select.value = selected;
+  field.control.replaceChildren(...items);
+  field.control.value = selected;
 }
 
 function adopt(field, value) {
   field.base = value;
-  field.select.value = value;
+  setValue(field, value);
   field.state = "";
 }
 
@@ -58,11 +91,13 @@ function merge(field, data, sessionChanged) {
   const dirty = isDirty(field);
   setOptions(field, data.options);
   field.server = data.value;
-  if (field.fortressScoped && sessionChanged && dirty) {
+  if (field.page === "fortress" && sessionChanged && dirty) {
     field.state = "lost";
   } else if (field.state === "lost") {
     return;
-  } else if (!dirty || field.select.value === data.value) {
+  } else if (!dirty && data.value === field.base) {
+    field.state = "";
+  } else if (!dirty || sameValue(field, valueOf(field), data.value)) {
     adopt(field, data.value);
   } else if (data.value !== field.base) {
     field.state = "elsewhere";
@@ -72,14 +107,12 @@ function merge(field, data, sessionChanged) {
 }
 
 function update() {
-  const drafts = hasDrafts();
-  const blocked = fields.some((field) => field.state !== "");
   for (const field of fields) {
-    field.unsaved.hidden = !isDirty(field);
+    field.control.disabled = field.base === null || field.page === "fortress" && fortressUnavailable !== "";
     field.conflict.hidden = field.state === "";
-    const message = field.conflict.querySelector("p");
     field.keep.hidden = field.state === "lost";
     field.use.textContent = field.state === "lost" ? "Discard my edit" : "Use the new value";
+    const message = field.conflict.querySelector("p");
     const text = field.state === "lost"
       ? "The fortress changed. This edit cannot be saved here."
       : field.state === "elsewhere"
@@ -87,75 +120,152 @@ function update() {
         : "";
     if (message.textContent !== text) message.textContent = text;
   }
-  applyButton.disabled = saving || !drafts || blocked;
-  revertButton.disabled = saving || !drafts;
-  if (native() && drafts !== reportedDirty) native().postMessage(drafts ? "dirty:1" : "dirty:0");
-  reportedDirty = drafts;
+  const busy = saving || collectionIsSaving();
+  for (const page of pages) {
+    page.section.hidden = page.name !== currentPage;
+    if (page.name === currentPage) page.link.setAttribute("aria-current", "page");
+    else page.link.removeAttribute("aria-current");
+    const drafts = pageHasDrafts(page.name);
+    page.link.querySelector(".settings-dot").hidden = !drafts;
+    page.revert.disabled = busy || !drafts;
+  }
+  const costNote = document.getElementById("setting-persona-cost");
+  const cost = isDirty(fields.find((field) => field.name === "persona"))
+    ? "Changing the Persona can make the next requests cost more, because cached prompt context may not be reused."
+    : "";
+  if (costNote.textContent !== cost) costNote.textContent = cost;
+  const dirty = pagesWithDrafts().length > 0;
+  applyButton.disabled = busy || !dirty;
+  if (native() && dirty !== reportedDirty) native().postMessage(dirty ? "dirty:1" : "dirty:0");
+  reportedDirty = dirty;
 }
 
 function show(snapshot) {
   const sessionChanged = snapshot.session !== session;
   session = snapshot.session;
+  fortressUnavailable = snapshot.fortress_unavailable;
   document.documentElement.dataset.theme = snapshot.theme;
   const info = {
-    default_persona: snapshot.default_persona,
+    fortress: snapshot.fortress,
+    fortress_unavailable: snapshot.fortress_unavailable,
     currency: snapshot.currency,
-    fortress: snapshot.fortress ? `· ${snapshot.fortress}` : "",
-    enforcement: snapshot.enforcement ? "On" : "Off",
-    spending_limit: `${snapshot.currency}${snapshot.spending_limit}`,
-    expenditure: `${snapshot.currency}${snapshot.expenditure.toFixed(4)}`,
+    expenditure: `${snapshot.currency}${snapshot.expenditure}`,
+    budget_error: snapshot.budget_error,
   };
   for (const [key, value] of Object.entries(info)) {
-    document.querySelector(`[data-info="${key}"]`).textContent = value;
+    const element = document.querySelector(`[data-info="${key}"]`);
+    if (element.textContent !== value) element.textContent = value;
   }
-  for (const field of fields) {
-    const data = snapshot[field.name];
-    merge(field, data, sessionChanged);
-    field.select.disabled = saving || (data.unavailable !== "" && field.state !== "lost");
-    if (field.reason) field.reason.textContent = data.unavailable;
-  }
+  for (const field of fields) merge(field, snapshot.fields[field.name], sessionChanged);
+  refreshCollections(snapshot.lists);
   update();
 }
 
-function revert() {
-  for (const field of fields) adopt(field, field.server);
-  statusLine.textContent = "";
+// Pages are addressed by the URL fragment, which the main window also sets.
+function showPage(name, focus = true) {
+  if (!pages.some((page) => page.name === name)) return;
+  if (name !== currentPage) statusLine.textContent = "";
+  currentPage = name;
   update();
+  if (focus) document.getElementById(`settings-${name}-heading`).focus();
 }
 
-// Returns whether every draft was saved.
-async function save() {
-  if (!hasDrafts()) return true;
-  if (saving || fields.some((field) => field.state !== "")) {
-    statusLine.textContent = "Resolve the changed values before saving.";
+function goToPage(name) {
+  if (location.hash === `#${name}`) showPage(name);
+  else location.hash = name;
+  // The hash change arrives later, but the page has to be visible now.
+  showPage(name);
+}
+
+function revertPage(page, closing = false) {
+  if (collections.includes(page)) return revertCollection(page, closing);
+  for (const field of fieldsOn(page)) adopt(field, field.server);
+}
+
+async function send(url, body) {
+  const response = await fetch(url, { method: "POST", body });
+  return { ok: response.ok, reply: await response.json() };
+}
+
+// Returns whether every draft on the page was saved.
+async function saveFields(page) {
+  const edited = fieldsOn(page).filter(isDirty);
+  const body = new URLSearchParams({ session });
+  const sent = edited.map((field) => [field, valueOf(field)]);
+  for (const [field, value] of sent) {
+    body.set(field.name, value);
+    body.set(`${field.name}_base`, field.base);
+  }
+  try {
+    const { ok, reply } = await send("/api/settings-window", body);
+    // Anything edited while saving stays an edit of the value just saved.
+    if (ok) for (const [field, value] of sent) field.base = value;
+    if (reply.snapshot) show(reply.snapshot);
+    statusLine.textContent = reply.error;
+    return ok;
+  } catch {
+    statusLine.textContent = "Could not confirm the save. Check the values and try again.";
     return false;
   }
-  const edited = fields.filter(isDirty);
-  const body = new URLSearchParams({ session });
-  for (const field of edited) {
-    body.set(field.name, field.select.value);
-    body.set(`${field.name}_base`, field.base);
+}
+
+function pageIsReady(page) {
+  if (collections.includes(page)) return collectionIsValid(page);
+  return fieldsOn(page).filter(isDirty)
+    .every((field) => field.state === "" && (field.control.checkValidity?.() ?? true));
+}
+
+// Shows a page and what has to be fixed there.
+function showProblem(page) {
+  goToPage(page);
+  if (collections.includes(page)) {
+    reportCollectionProblem(page);
+    return;
+  }
+  const edited = fieldsOn(page).filter(isDirty);
+  const conflict = edited.find((field) => field.state !== "");
+  if (conflict) {
+    statusLine.textContent = "Resolve the changed values before saving.";
+    conflict.use.focus();
+  } else {
+    edited.every((field) => field.control.reportValidity?.() ?? true);
+  }
+}
+
+// Saves every page. Nothing is sent while any page still has a problem that can
+// be found here; if the server refuses a page, the ones after it stay unsaved.
+async function saveAll() {
+  if (saving || collectionIsSaving()) return false;
+  const drafts = pagesWithDrafts();
+  const problem = drafts.find((page) => !pageIsReady(page));
+  if (problem) {
+    showProblem(problem);
+    return false;
   }
   saving = true;
   statusLine.textContent = "Saving...";
   update();
-  let saved = false;
+  let failed = "";
   try {
-    const response = await fetch("/api/settings-window", { method: "POST", body });
-    const reply = await response.json();
-    saving = false;
-    if (response.ok) {
-      for (const field of edited) field.base = field.select.value;
-      saved = true;
+    for (const page of drafts) {
+      // An earlier save can report that this page's values are already set.
+      if (!pageHasDrafts(page)) continue;
+      failed = page;
+      if (!(await (collections.includes(page) ? saveCollection(page) : saveFields(page)))) break;
+      failed = "";
     }
-    if (reply.snapshot) show(reply.snapshot);
-    statusLine.textContent = reply.error;
-  } catch {
+  } finally {
     saving = false;
-    statusLine.textContent = "Could not confirm the save. Check the values and try again.";
+    const message = statusLine.textContent === "Saving..." ? "" : statusLine.textContent;
+    if (failed) showProblem(failed);
+    statusLine.textContent = failed ? message || "Not saved." : "";
+    update();
   }
-  update();
-  return saved;
+  // The pressed button is disabled now, which would strand the keyboard.
+  if (!failed && document.activeElement === document.body) {
+    document.getElementById(`settings-${currentPage}-heading`).focus();
+  }
+  return !failed;
 }
 
 function finishClose() {
@@ -169,9 +279,15 @@ function finishClose() {
 
 // Also called by the native window when it is asked to close with drafts.
 function requestClose() {
-  if (!hasDrafts()) {
+  if (saving || collectionIsSaving()) {
+    statusLine.textContent = "Wait for the current save to finish before closing.";
+    if (native()) native().postMessage("cancel");
+  } else if (!pagesWithDrafts().length) {
     finishClose();
   } else if (!closeDialog.open) {
+    const names = pages.filter((page) => pageHasDrafts(page.name))
+      .map((page) => document.getElementById(`settings-${page.name}-heading`).textContent);
+    document.getElementById("settings-close-pages").textContent = `Unsaved changes: ${names.join(", ")}.`;
     closeDialog.showModal();
   }
 }
@@ -179,10 +295,11 @@ window.dfcRequestClose = requestClose;
 
 async function answerClose(answer) {
   closeDialog.close();
-  if (answer === "save" && (await save())) {
+  if (answer === "save" && (await saveAll())) {
     finishClose();
   } else if (answer === "discard") {
-    revert();
+    for (const page of pagesWithDrafts()) revertPage(page, true);
+    update();
     finishClose();
   } else if (native()) {
     native().postMessage("cancel");
@@ -195,24 +312,42 @@ for (const field of fields) {
     field.state = "";
     statusLine.textContent = "";
     update();
-    field.select.focus();
+    field.control.focus();
   });
   field.use.addEventListener("click", () => {
     adopt(field, field.server);
     statusLine.textContent = "";
     update();
-    field.select.focus();
+    field.control.focus();
+  });
+  const edited = () => {
+    statusLine.textContent = "";
+    update();
+  };
+  field.control.addEventListener("input", edited);
+  field.control.addEventListener("change", edited);
+}
+document.addEventListener("settings-drafts", update);
+applyButton.addEventListener("click", saveAll);
+for (const { name, revert } of pages) {
+  revert.addEventListener("click", () => {
+    if (collections.includes(name) && !window.confirm("Discard the unsaved changes on this page?")) return;
+    revertPage(name);
+    statusLine.textContent = "";
+    update();
+    document.getElementById(`settings-${name}-heading`).focus();
   });
 }
-form.addEventListener("change", () => {
-  statusLine.textContent = "";
-  update();
+document.getElementById("settings-reset-expenditure").addEventListener("click", async () => {
+  if (!window.confirm("Reset cumulative estimated expenditure to zero? This cannot be undone.")) return;
+  try {
+    const { reply } = await send("/api/settings-window/reset-expenditure");
+    if (reply.snapshot) show(reply.snapshot);
+    statusLine.textContent = reply.error || "Expenditure reset.";
+  } catch {
+    statusLine.textContent = "Could not confirm the reset. Check the amount and try again.";
+  }
 });
-form.addEventListener("submit", (event) => {
-  event.preventDefault();
-  save();
-});
-revertButton.addEventListener("click", revert);
 document.getElementById("settings-close").addEventListener("click", requestClose);
 for (const button of closeDialog.querySelectorAll("[data-close]")) {
   button.addEventListener("click", () => answerClose(button.dataset.close));
@@ -222,8 +357,12 @@ closeDialog.addEventListener("cancel", (event) => {
   event.preventDefault();
   answerClose("cancel");
 });
+window.addEventListener("hashchange", () => {
+  const name = location.hash.slice(1);
+  if (name !== currentPage) showPage(name);
+});
 window.addEventListener("beforeunload", (event) => {
-  if (!native() && hasDrafts()) {
+  if (!native() && pagesWithDrafts().length) {
     event.preventDefault();
     event.returnValue = "";
   }
@@ -237,4 +376,5 @@ source.addEventListener("error", () => {
 source.addEventListener("open", () => {
   if (statusLine.textContent.startsWith("Connection")) statusLine.textContent = "";
 });
+showPage(location.hash.slice(1) || "general", false);
 update();

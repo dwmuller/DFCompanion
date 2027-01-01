@@ -36,29 +36,7 @@
         {% endif %}
       </div>
     </details>
-    <details id="settings-menu" class="navigation-menu" name="main-navigation">
-      <summary>Settings</summary>
-      <div class="navigation-popup">
-        <button id="global-settings-trigger" class="navigation-menu-action" type="button" aria-haspopup="dialog"
-          hx-get="/fragments/global-settings" hx-target="#global-settings-content" hx-swap="innerHTML" hx-sync="#global-settings-content:replace">Global settings…</button>
-        {% if chat_navigation %}
-        <div class="navigation-fortress-settings">
-          <button id="fortress-settings-trigger" class="navigation-menu-action" type="button" disabled
-            hx-get="/fragments/fortress-settings" hx-target="#fortress-settings-content" hx-swap="innerHTML" hx-sync="#fortress-settings-content:replace">Fortress…</button>
-          <span class="model-help">
-            <button class="model-help-button" type="button" popovertarget="fortress-settings-help" aria-label="Help: fortress settings">?</button>
-            <span class="model-help-popover" id="fortress-settings-help" popover role="region" aria-label="Fortress settings help" tabindex="-1" autofocus>Fortress settings are available when a fortress and an updated plugin are loaded. They are saved with that fortress.</span>
-          </span>
-        </div>
-        {% endif %}
-        <button id="open-settings-window" class="navigation-menu-action" type="button" data-open-settings>Settings window (preview)…</button>
-        <hr>
-        <a href="/ai-personas">Personas…</a>
-        <a href="/ai-configurations">Model profiles…</a>
-        <a href="/ai-providers">Providers…</a>
-        <a href="/ai-keys">API keys…</a>
-      </div>
-    </details>
+    <button id="open-settings-window" class="navigation-menu-button" type="button" data-open-settings>Settings…</button>
     <details class="navigation-menu" name="main-navigation">
       <summary>Tools</summary>
       <div class="navigation-popup">
@@ -86,19 +64,10 @@
 </nav>
 </header>
 <div id="navigation-model-popover" class="navigation-popover" popover>
-  <div id="navigation-model-content" class="navigation-submenu-content" aria-live="polite"><a href="/ai-configurations">Model profile management…</a><p>Loading models...</p></div>
+  <div id="navigation-model-content" class="navigation-submenu-content" aria-live="polite"><p>Loading models...</p></div>
 </div>
 <div id="navigation-persona-popover" class="navigation-popover" popover>
-  <div id="navigation-persona-content" class="navigation-submenu-content" aria-live="polite"><a href="/ai-personas">Persona management…</a><p>Loading Personas...</p></div>
-</div>
-<div id="global-settings-popover" class="management-popover global-settings-popover" popover="manual" role="dialog" aria-labelledby="global-settings-heading" tabindex="-1">
-  <h2 id="global-settings-heading" tabindex="-1">Global settings</h2>
-  <div id="global-settings-content" aria-live="polite">Loading global settings...</div>
-  <div class="global-settings-actions">
-    <button id="global-settings-cancel" type="button">Cancel</button>
-    <button id="global-settings-apply" type="submit" form="global-settings-form" name="action" value="apply" disabled>Apply</button>
-    <button id="global-settings-ok" type="submit" form="global-settings-form" name="action" value="ok" disabled>OK</button>
-  </div>
+  <div id="navigation-persona-content" class="navigation-submenu-content" aria-live="polite"><p>Loading Personas...</p></div>
 </div>
 <div id="help-getting-started-popover" class="help-dialog help-dialog-compact" popover role="dialog" aria-labelledby="help-getting-started-title" tabindex="-1" autofocus>
   <div class="help-dialog-header">

@@ -13,6 +13,8 @@
 <form id="budget-dialog-form" class="budget-dialog-form" method="post" action="/api/budget" hx-post="/api/budget" hx-target="#budget-dialog-content" hx-swap="innerHTML" hx-sync="this:drop" hx-disable="find button, input"
   data-saved-expenditure="{{ view.saved_expenditure }}" data-saved-spending-limit="{{ view.saved_spending_limit }}">
   <input type="hidden" name="mode" value="{{ view.mode }}">
+  <input type="hidden" name="saved_expenditure" value="{{ view.saved_expenditure }}">
+  <input type="hidden" name="saved_spending_limit" value="{{ view.saved_spending_limit }}">
   {% include "budget-safeguard-card.html" %}
   <div class="budget-dialog-actions">
   {% if view.mode == "exhausted" %}
@@ -30,7 +32,7 @@
 </div>
 {% if view.show_open_models || view.show_disable_enforcement || view.mode != "exhausted" %}
 <div class="budget-dialog-actions">
-{% if view.show_open_models %}<a class="budget-dialog-link" href="/ai-configurations" data-budget-open-models>Open model profiles…</a>{% endif %}
+{% if view.show_open_models %}<button type="button" data-open-settings="models">Open model profiles…</button>{% endif %}
 {% if view.show_disable_enforcement %}
 <form method="post" action="/api/budget/disable-enforcement" hx-post="/api/budget/disable-enforcement" hx-target="#budget-dialog-content" hx-swap="innerHTML" hx-sync="this:drop" hx-disable="find button">
   <button type="submit">Disable budget enforcement</button>

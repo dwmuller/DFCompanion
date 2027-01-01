@@ -1,18 +1,13 @@
 let providerPresetsPromise = null;
-let dismissManagementPopover;
-let dismissFortressSettings;
 
 function managementRequestTarget(ctx) {
   return typeof ctx.target === "string" ? document.querySelector(ctx.target) : ctx.target;
 }
 
-function formHasChanges(form, includeConfirmations = false, includeDisabled = false) {
+function formHasChanges(form) {
   if (form.hasAttribute("data-unsaved")) return true;
   return Array.from(form.elements).some((control) => {
-    if (!control.name || (!includeDisabled && control.disabled) ||
-        (!includeConfirmations && control.hasAttribute("data-ignore-dirty"))) {
-      return false;
-    }
+    if (!control.name || control.hasAttribute("data-ignore-dirty")) return false;
     if (control instanceof HTMLInputElement) {
       if (["hidden", "submit", "button", "reset"].includes(control.type)) return false;
       if (["checkbox", "radio"].includes(control.type)) return control.checked !== control.defaultChecked;
@@ -27,26 +22,9 @@ function formHasChanges(form, includeConfirmations = false, includeDisabled = fa
   });
 }
 
-function markFormSaved(form) {
-  for (const control of form.elements) {
-    if (control instanceof HTMLInputElement) {
-      if (["checkbox", "radio"].includes(control.type)) control.defaultChecked = control.checked;
-      else control.defaultValue = control.value;
-    } else if (control instanceof HTMLTextAreaElement) {
-      control.defaultValue = control.value;
-    } else if (control instanceof HTMLSelectElement) {
-      const options = Array.from(control.options);
-      const selected = options.map((option) => option.selected);
-      options.forEach((option, index) => { option.defaultSelected = selected[index]; });
-      options.forEach((option, index) => { option.selected = selected[index]; });
-    }
-  }
-  form.removeAttribute("data-unsaved");
-}
-
 function managementHasChanges(list) {
   return Array.from(list.querySelectorAll("[data-draft-row]")).some((row) =>
-    row.dataset.deleted === "true" || formHasChanges(row.querySelector("form"), false, true));
+    row.dataset.deleted === "true" || formHasChanges(row.querySelector("form")));
 }
 
 /// The origin of a URL, or "" when it cannot be parsed (so nothing is treated
@@ -88,6 +66,12 @@ function updateProviderConfirmations(list) {
         (method.value !== row.dataset.connectionMethod ||
           url.value !== row.dataset.connectionUrl);
       toggleConfirmation(confirmConnection, connectionChanged);
+      const affected = form.querySelector("[data-affected-profiles]");
+      const count = Number(row.dataset.providerProfiles || 0);
+      if (affected) {
+        affected.textContent = count === 0 ? "" :
+          ` This also changes ${count === 1 ? "the model profile" : `all ${count} model profiles`} using this provider.`;
+      }
     }
     const discoveryUrl = form.elements.namedItem("discovery_url");
     const protocol = form.elements.namedItem("discovery_protocol");
@@ -109,20 +93,18 @@ function updateProviderConfirmations(list) {
 }
 
 function updateManagementDrafts() {
-  const list = document.getElementById("management-list");
-  if (!list) return;
-  for (const row of list.querySelectorAll("[data-draft-row]")) {
-    if (row.dataset.deleted !== "true") {
-      row.querySelector("[data-row-label]").textContent =
-        row.querySelector("form").elements.namedItem("name").value.trim() || "Unnamed item";
+  for (const list of document.querySelectorAll("[data-management-list]")) {
+    for (const row of list.querySelectorAll("[data-draft-row]")) {
+      if (row.dataset.deleted !== "true") {
+        row.querySelector("[data-row-label]").textContent =
+          row.querySelector("form").elements.namedItem("name").value.trim() || "Unnamed item";
+      }
+      row.querySelector("[data-dirty-marker]").hidden =
+        row.dataset.deleted !== "true" && !formHasChanges(row.querySelector("form"));
     }
-    row.querySelector("[data-dirty-marker]").hidden =
-      row.dataset.deleted !== "true" && !formHasChanges(row.querySelector("form"), false, true);
+    updateProviderConfirmations(list);
   }
-  const apply = list.querySelector("[data-management-apply]");
-  if (list.closest('[aria-busy="true"]')) return;
-  apply.disabled = !managementHasChanges(list);
-  updateProviderConfirmations(list);
+  document.dispatchEvent(new Event("settings-drafts"));
 }
 
 function updateUnassignedKeys(section) {
@@ -214,7 +196,7 @@ document.addEventListener("click", (event) => {
   const target = event.target;
   if (!(target instanceof Element)) return;
   if (target.closest("[data-management-add]")) {
-    addManagementRow(target.closest("#management-list"));
+    addManagementRow(target.closest("[data-management-list]"));
     return;
   }
   const row = target.closest("[data-draft-row]");
@@ -223,7 +205,7 @@ document.addEventListener("click", (event) => {
   const details = row.querySelector("details");
   if (target.closest("[data-stage-delete]")) {
     if (!row.dataset.id) {
-      const list = row.closest("#management-list");
+      const list = row.closest("[data-management-list]");
       row.remove();
       list.querySelector("[data-management-add]").focus();
       updateManagementDrafts();
@@ -244,7 +226,7 @@ document.addEventListener("click", (event) => {
     details.hidden = false;
     details.querySelector("summary").focus();
   } else if (target.closest("[data-duplicate-profile], [data-duplicate-persona]")) {
-    const destination = addManagementRow(row.closest("#management-list"));
+    const destination = addManagementRow(row.closest("[data-management-list]"));
     const newForm = destination.querySelector("form");
     for (const control of form.elements) {
       const copy = control.name && newForm.elements.namedItem(control.name);
@@ -257,64 +239,15 @@ document.addEventListener("click", (event) => {
   updateManagementDrafts();
 });
 
+// Only Apply saves the rows; Enter in a field must not, or it would save every
+// page while the player is still editing.
 document.addEventListener("submit", (event) => {
-  const form = event.target;
-  if (form.matches?.("[data-draft-form]")) {
-    event.preventDefault();
-    form.closest("#management-list").querySelector('[name="action"][value="apply"]').click();
-    return;
-  }
-  if (form.id !== "management-save") return;
-  const list = form.closest("#management-list");
-  if (!managementHasChanges(list)) {
-    event.preventDefault();
-    dismissManagementPopover?.();
-    return;
-  }
-  const draft = managementDraft(list);
-  if (!draft) {
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    return;
-  }
-  form.elements.namedItem("draft").value = JSON.stringify(draft);
+  if (!event.target.matches?.("[data-draft-form]")) return;
+  event.preventDefault();
 }, true);
 
-let focusBeforeOutsideClick = null;
-document.addEventListener("pointerdown", () => {
-  focusBeforeOutsideClick = document.activeElement;
-}, true);
-
-// Manual popovers are needed because native light-dismiss cannot be cancelled.
-document.addEventListener("click", (event) => {
-  const popover = document.querySelector("#management-popover:popover-open, #fortress-settings:popover-open");
-  if (!popover || popover.contains(event.target)) return;
-  const dismiss = popover.id === "management-popover" ? dismissManagementPopover : dismissFortressSettings;
-  if (dismiss && !dismiss(false)) {
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    if (popover.contains(focusBeforeOutsideClick)) focusBeforeOutsideClick.focus();
-  }
-}, true);
-
-window.addEventListener("beforeunload", (event) => {
-  const chatDraft = document.getElementById("message");
-  const openDialogs = document.querySelectorAll("#management-popover:popover-open, #fortress-settings:popover-open");
-  const dirtyDialog = Array.from(openDialogs).some((dialog) =>
-    dialog.getAttribute("aria-busy") === "true" ||
-    dialog.querySelector("#management-list") && managementHasChanges(dialog.querySelector("#management-list")) ||
-    Array.from(dialog.querySelectorAll("form")).some((form) => formHasChanges(form, true, true)));
-  if (dirtyDialog || chatDraft?.value) {
-    event.preventDefault();
-    event.returnValue = "";
-  }
-});
-
-document.addEventListener("DOMContentLoaded", updateManagementDrafts);
 document.addEventListener("input", updateManagementDrafts);
 document.addEventListener("change", updateManagementDrafts);
-document.addEventListener("htmx:after:swap", updateManagementDrafts);
-document.addEventListener("htmx:finally:request", updateManagementDrafts);
 
 document.addEventListener("change", (event) => {
   const target = event.target;
@@ -329,218 +262,310 @@ document.addEventListener("change", (event) => {
   }
 });
 
-const managementPopover = document.getElementById("management-popover");
-if (managementPopover) {
-  const content = document.getElementById("management-content");
-  const status = document.getElementById("management-status");
-  const personaSelector = document.getElementById("persona-selector");
-  const personaStatus = document.getElementById("persona-refresh-status");
-  let returnFocus = null;
-  const views = {
-    "/ai-configurations": "#management-list",
-    "/ai-providers": "#management-list",
-    "/ai-personas": "#management-list",
-    "/ai-keys": "#api-keys",
-  };
-  let savedView = null;
-  let pendingRequests = 0;
+// The collection pages of the Settings window (Personas, Model profiles,
+// Providers and API keys). Each element marked data-collection holds one
+// server-rendered list; settings.js decides which page shows and when to save.
+// What to call when each save ends, by form until its request starts, and then
+// by request: htmx replaces ctx.sourceElement when the saved list is swapped in.
+const savesInProgress = new Map();
+// Revisions that arrived during a save, to compare once it has finished.
+let postponedRevisions = null;
 
-  function canDiscardManagementEdits() {
-    const list = content.querySelector("#management-list");
-    if (list) return !managementHasChanges(list) || window.confirm("Discard changes since the last Apply and close?");
-    return !Array.from(content.querySelectorAll("form"))
-      .some((form) => formHasChanges(form, true, true)) ||
-      window.confirm("Discard unsaved edits and close?");
-  }
+function collectionElement(page) {
+  return document.getElementById(`settings-${page}`);
+}
 
-  function closeManagement(restoreFocus = true) {
-    if (pendingRequests) {
-      status.textContent = "Wait for the current request to finish before closing.";
-      return false;
-    }
-    if (!canDiscardManagementEdits()) return false;
-    htmx.trigger(managementPopover, "htmx:abort");
-    managementPopover.hidePopover();
-    content.replaceChildren();
-    savedView = null;
-    status.textContent = "";
-    if (restoreFocus) returnFocus?.focus();
-    return true;
-  }
-  dismissManagementPopover = closeManagement;
+function collectionHasDrafts(page) {
+  const element = collectionElement(page);
+  const list = element?.querySelector("[data-management-list]");
+  if (list) return managementHasChanges(list);
+  return typedKeyForms(element).length > 0;
+}
 
-  function openManagement(url, link) {
-    if (managementPopover.matches(":popover-open")) return;
-    const trigger = link?.closest(".navigation-popover")
-      ? document.getElementById(activePopoverTrigger) || link
-      : link || document.querySelector(".site-name");
-    const menu = trigger?.closest(".navigation-menu");
-    const toggle = document.getElementById("navigation-toggle");
-    returnFocus = menu
-      ? (getComputedStyle(toggle).display === "none" ? menu.querySelector(":scope > summary") : toggle)
-      : trigger;
-    managementPopover.showPopover();
-    closeNavigation();
-    content.replaceChildren();
-    status.textContent = "Loading...";
-    managementPopover.focus();
-    htmx.ajax("GET", url.pathname + url.search, {
-      source: managementPopover,
-      target: content,
-      select: views[url.pathname],
-      swap: "innerHTML ignoreTitle:true",
-    });
-  }
+// A key that was typed but not saved yet counts as an unsaved change.
+function typedKeyForms(element) {
+  return Array.from(element?.querySelectorAll("[data-key-form]") ?? [])
+    .filter((form) => form.elements.namedItem("api_key").value !== "");
+}
 
-  content.addEventListener("click", (event) => {
-    if (event.target.closest("[data-management-cancel]")) closeManagement();
-  });
-  document.addEventListener("htmx:before:request", (event) => {
-    const ctx = event.detail.ctx;
-    if (!content.contains(ctx.sourceElement)) return;
-    pendingRequests++;
-    ctx.managementRequest = true;
-    managementPopover.setAttribute("aria-busy", "true");
-  });
-  document.addEventListener("htmx:finally:request", (event) => {
-    const ctx = event.detail.ctx;
-    if (!ctx.managementRequest) return;
-    pendingRequests--;
-    if (!pendingRequests) {
-      managementPopover.removeAttribute("aria-busy");
-      updateManagementDrafts();
-      const list = content.querySelector("#management-list");
-      if (ctx.response?.status >= 200 && ctx.response.status < 300 && list?.dataset.close === "true") {
-        closeManagement();
-      }
-    }
-  });
-  document.addEventListener("htmx:before:swap", (event) => {
-    const target = managementRequestTarget(event.detail.ctx);
-    if (!["management-list", "api-keys"].includes(target?.id) && !target?.hasAttribute("data-credential-id")) return;
-    const rows = target.hasAttribute("data-credential-id") ? [target] :
-      Array.from(target.querySelectorAll("[data-draft-row], [data-credential-id]"));
-    savedView = {
-      target,
-      scroll: content.scrollTop,
-      sections: Array.from(target.querySelectorAll("details[id]")).map((details) => ({
-        id: details.id,
-        open: details.open,
-      })),
-      rows: rows.map((row) => ({
-        id: row.dataset.id ?? row.dataset.credentialId,
-        name: row.querySelector('[name="name"]')?.value.trim(),
-        open: Array.from(row.querySelectorAll("details")).map((details) => details.open),
-      })),
-    };
-  });
-  document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape" || !managementPopover.matches(":popover-open") ||
-        document.querySelector(":popover-open:not(#management-popover)")) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    closeManagement();
-  }, true);
+function collectionIsSaving() {
+  return savesInProgress.size > 0;
+}
 
-  document.addEventListener("click", (event) => {
-    const link = event.target.closest?.("a[href]");
-    if (!link || event.defaultPrevented || event.button !== 0 ||
-        event.metaKey || event.ctrlKey || event.shiftKey || event.altKey ||
-        link.target || link.hasAttribute("download")) return;
-    const url = new URL(link.href);
-    if (url.origin !== location.origin) return;
-    const select = views[url.pathname];
-    if (!select) return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    if (link.hasAttribute("data-budget-open-models")) {
-      document.getElementById("budget-dialog")?.close();
-    }
-    openManagement(url, link);
-  }, true);
-
-  document.addEventListener("DOMContentLoaded", () => {
-    const params = new URLSearchParams(location.search);
-    const initialView = params.get("manage");
-    if (initialView && Object.hasOwn(views, initialView)) {
-      const url = new URL(initialView, location.origin);
-      history.replaceState(null, "", location.pathname + location.hash);
-      openManagement(url, null);
-    }
-  });
-
-  document.addEventListener("htmx:after:swap", (event) => {
-    const target = managementRequestTarget(event.detail.ctx);
-    if (target === content) {
-      status.textContent = "";
-      content.querySelector("[data-key-error], h2")?.focus();
-      return;
-    }
-    if (["management-list", "api-keys"].includes(target?.id) || target?.id?.startsWith("credential-")) {
-      const current = document.getElementById(target.id);
-      if (current && savedView && current !== savedView.target) {
-        for (const section of savedView.sections || []) {
-          const details = document.getElementById(section.id);
-          if (details) details.open = section.open;
-        }
-        const rows = current.hasAttribute("data-credential-id") ? [current] :
-          Array.from(current.querySelectorAll("[data-draft-row], [data-credential-id]"));
-        for (const row of rows) {
-          const previous = savedView.rows.find((old) =>
-            old.id ? old.id === (row.dataset.id ?? row.dataset.credentialId) :
-              old.name && old.name === row.dataset.rowName);
-          Array.from(row.querySelectorAll("details")).forEach((details, index) => {
-            details.open = previous?.open[index] ?? false;
-          });
-        }
-        content.scrollTop = savedView.scroll;
-      }
-      savedView = null;
-      if (event.detail.ctx.response.status >= 400) {
-        current?.querySelector("#management-error, [data-key-error]")?.focus();
-      } else {
-        (current?.querySelector('button[name="action"][value="ok"]') ||
-          current?.querySelector("summary, h2") || current)?.focus();
-      }
-      updateManagementDrafts();
-      return;
-    }
-    if (["management-error", "api-keys-status"].includes(target?.id)) {
-      (target.querySelector("[data-key-error]") || target).focus();
-      return;
-    }
-    if (target === personaSelector) {
-      personaStatus.textContent = "";
-    }
-  });
-
-  document.addEventListener("htmx:before:swap", (event) => {
-    const target = managementRequestTarget(event.detail.ctx);
-    if (event.detail.ctx.response.status < 400) return;
-    if (event.detail.ctx.sourceElement === personaSelector && target === personaSelector) {
-      event.preventDefault();
-      personaStatus.textContent = "Could not refresh the chat Persona selector. Reload the page to try again.";
-      return;
-    }
-    if (event.detail.ctx.sourceElement !== managementPopover || target !== content) return;
-    const { select, text } = event.detail.ctx;
-    if (select && new DOMParser().parseFromString(text || "", "text/html").querySelector(select)) return;
-    event.preventDefault();
-    status.textContent = "Could not load AI management. Press Escape or click outside this dialog, then try again.";
-  });
-
-  document.addEventListener("htmx:error", (event) => {
-    if (event.detail.error?.name === "AbortError") return;
-    if (event.detail.ctx?.sourceElement?.hasAttribute("data-model-suggestions-toggle")) return;
-    if (event.detail.ctx?.sourceElement === personaSelector) {
-      personaStatus.textContent = "Could not refresh the chat Persona selector. Reload the page to try again.";
-    } else if (event.detail.ctx?.sourceElement === managementPopover) {
-      status.textContent = "Could not load AI management. Check the connection and try again.";
-    } else if (content.contains(event.detail.ctx?.sourceElement)) {
-      status.textContent = "Could not confirm the change. Your drafts are still here; check the connection, then reopen the dialog to check saved settings before retrying.";
-    }
+// Loads a list again. A quiet refresh gives way to edits made meanwhile.
+function loadCollection(page, quiet) {
+  const element = collectionElement(page);
+  const current = element.querySelector("[data-revision]");
+  element.dataset.refresh = quiet ? "quiet" : "forced";
+  return htmx.ajax("GET", element.dataset.url, {
+    source: element,
+    target: current || element,
+    swap: current ? "outerHTML" : "innerHTML",
   });
 }
+
+function setCollectionStatus(page, text) {
+  const status = collectionElement(page).closest("[data-page]")?.querySelector("[data-collection-status]");
+  if (status && status.textContent !== text) status.textContent = text;
+}
+
+// Brings each list up to date with the revisions the server reports.
+function refreshCollections(revisions) {
+  if (collectionIsSaving()) {
+    postponedRevisions = revisions;
+    return;
+  }
+  for (const [page, revision] of Object.entries(revisions)) {
+    const current = collectionElement(page).querySelector("[data-revision]");
+    if (current?.dataset.revision === revision) {
+      setCollectionStatus(page, "");
+    } else if (!current || !collectionHasDrafts(page)) {
+      loadCollection(page, true);
+    } else if (page !== "keys") {
+      adoptOutsideChanges(page, current, revisions);
+    }
+  }
+}
+
+// Edits stay valid when only something the list shows about another page
+// changed: the providers and currency for profiles, the number of profiles for
+// providers. Take that over instead of making the player start again.
+async function adoptOutsideChanges(page, list, revisions) {
+  let fresh;
+  try {
+    const response = await fetch(collectionElement(page).dataset.url, {
+      headers: { "HX-Request": "true" }, cache: "no-store",
+    });
+    if (!response.ok) throw new Error(response.statusText);
+    fresh = new DOMParser().parseFromString(await response.text(), "text/html")
+      .querySelector("[data-management-list]");
+  } catch {
+    setCollectionStatus(page, "Could not check for changes made elsewhere. Your edits are still here.");
+    return;
+  }
+  if (!fresh || !list.isConnected) return;
+  if (collectionIsSaving()) {
+    postponedRevisions ??= revisions;
+    return;
+  }
+  // The baseline of the profiles also holds the providers they refer to.
+  const edited = ({ dataset }) =>
+    page === "models" ? JSON.stringify(JSON.parse(dataset.baseline)[0]) : dataset.baseline;
+  if (edited(fresh) !== edited(list)) {
+    setCollectionStatus(page, "This list was changed elsewhere. Your edits cannot be saved; choose Revert page to load the saved list.");
+    return;
+  }
+  if (page === "models") adoptProviders(list, fresh);
+  if (page === "providers") adoptProfileCounts(list, fresh);
+  list.dataset.baseline = fresh.dataset.baseline;
+  list.dataset.revision = fresh.dataset.revision;
+  setCollectionStatus(page, "");
+  updateManagementDrafts();
+}
+
+function matchingRows(list, fresh) {
+  const rows = Array.from(list.querySelectorAll("[data-draft-row]"));
+  return Array.from(fresh.querySelectorAll("[data-draft-row]"))
+    .map((row) => [rows.find((own) => own.dataset.id === row.dataset.id), row])
+    .filter(([own]) => own);
+}
+
+function adoptProfileCounts(list, fresh) {
+  for (const [own, row] of matchingRows(list, fresh)) {
+    own.dataset.providerProfiles = row.dataset.providerProfiles;
+    own.querySelector(".model-secondary").textContent = row.querySelector(".model-secondary").textContent;
+  }
+}
+
+function adoptProviders(list, fresh) {
+  const freshTemplate = fresh.querySelector("[data-new-row]");
+  const providers = freshTemplate.content.querySelector('select[name="provider_id"]');
+  for (const select of list.querySelectorAll('select[name="provider_id"]')) {
+    const selected = select.value;
+    const options = Array.from(providers.options, (option) => document.importNode(option, true));
+    if (selected && !options.some((option) => option.value === selected)) {
+      const missing = new Option("Deleted provider (choose another)", selected);
+      options.push(missing);
+    }
+    select.replaceChildren(...options);
+    select.value = selected;
+  }
+  list.querySelector("[data-new-row]").replaceWith(document.importNode(freshTemplate, true));
+  for (const [own, row] of matchingRows(list, fresh)) {
+    for (const selector of [".model-secondary", "[data-provider-name]"]) {
+      own.querySelector(selector).textContent = row.querySelector(selector).textContent;
+    }
+    for (const name of ["interaction_method", "url"]) {
+      own.querySelector(`[name="${name}"]`).value = row.querySelector(`[name="${name}"]`).value;
+    }
+  }
+  const note = fresh.querySelector(".token-price-note") || freshTemplate.content.querySelector(".token-price-note");
+  for (const own of list.querySelectorAll(".token-price-note")) own.textContent = note.textContent;
+}
+
+// Drops all edits. Before the window closes, the lists are emptied at once so
+// that nothing counts as unsaved while they load again.
+function revertCollection(page, closing = false) {
+  setCollectionStatus(page, "");
+  if (closing) collectionElement(page).replaceChildren();
+  return loadCollection(page, false);
+}
+
+function submitAndWait(form) {
+  return new Promise((resolve) => {
+    savesInProgress.set(form, resolve);
+    form.requestSubmit();
+  });
+}
+
+// Saves a page's edits; resolves to whether all of them were saved.
+async function saveCollection(page) {
+  if (collectionIsSaving()) return false;
+  const list = collectionElement(page).querySelector("[data-management-list]");
+  if (!list) {
+    for (const form of typedKeyForms(collectionElement(page))) {
+      if (!(await submitAndWait(form))) return false;
+    }
+    return true;
+  }
+  const draft = managementDraft(list);
+  if (!draft) return false;
+  const form = list.querySelector("[data-management-save]");
+  form.elements.namedItem("draft").value = JSON.stringify(draft);
+  return submitAndWait(form);
+}
+
+function collectionIsValid(page) {
+  const element = collectionElement(page);
+  return typedKeyForms(element).every((form) => form.checkValidity()) &&
+    Array.from(element.querySelectorAll("[data-draft-row]")).every((row) =>
+      row.dataset.deleted === "true" || row.querySelector("form").checkValidity());
+}
+
+// Moves to the first invalid value, or else to the server's error message.
+function reportCollectionProblem(page) {
+  const element = collectionElement(page);
+  const list = element.querySelector("[data-management-list]");
+  if (!collectionIsValid(page)) {
+    if (list) managementDraft(list);
+    else typedKeyForms(element).every((form) => form.reportValidity());
+    return;
+  }
+  const error = Array.from(element.querySelectorAll("[data-management-error], [data-key-error]"))
+    .find((item) => item.textContent.trim());
+  error?.focus();
+}
+
+let savedView = null;
+document.addEventListener("htmx:before:request", (event) => {
+  const ctx = event.detail.ctx;
+  const source = ctx.sourceElement;
+  const resolve = savesInProgress.get(source);
+  // Every API key change counts: a save started meanwhile would be dropped.
+  if (resolve || source?.matches?.("#api-keys form")) {
+    savesInProgress.delete(source);
+    savesInProgress.set(ctx, resolve ?? (() => {}));
+    source.closest("[data-collection]")?.setAttribute("aria-busy", "true");
+    updateManagementDrafts();
+  }
+});
+document.addEventListener("htmx:before:swap", (event) => {
+  const ctx = event.detail.ctx;
+  const target = managementRequestTarget(ctx);
+  const collection = ctx.sourceElement?.matches?.("[data-collection]") ? ctx.sourceElement : null;
+  if (collection?.dataset.refresh === "quiet" && collectionHasDrafts(collection.dataset.collection)) {
+    event.preventDefault();
+    return;
+  }
+  if (collection && ctx.response.status >= 400 &&
+      !new DOMParser().parseFromString(ctx.text || "", "text/html").querySelector("[data-revision]")) {
+    event.preventDefault();
+    setCollectionStatus(collection.dataset.collection, "Could not load this page. Close and reopen Settings to try again.");
+    return;
+  }
+  if (!target?.matches?.("[data-revision], [data-credential-id]")) return;
+  const rows = target.hasAttribute("data-credential-id") ? [target] :
+    Array.from(target.querySelectorAll("[data-draft-row], [data-credential-id]"));
+  savedView = {
+    target,
+    focus: target.contains(document.activeElement) ? document.activeElement.id : "",
+    scroll: document.querySelector(".settings-main")?.scrollTop,
+    sections: Array.from(target.querySelectorAll("details[id]")).map((details) => ({
+      id: details.id,
+      open: details.open,
+    })),
+    rows: rows.map((row) => ({
+      id: row.dataset.id ?? row.dataset.credentialId,
+      name: row.querySelector('[name="name"]')?.value.trim(),
+      open: Array.from(row.querySelectorAll("details")).map((details) => details.open),
+    })),
+  };
+});
+
+document.addEventListener("htmx:after:swap", (event) => {
+  const ctx = event.detail.ctx;
+  const target = managementRequestTarget(ctx);
+  if (target?.matches?.("[data-management-error]") || target?.id === "api-keys-status") {
+    (target.querySelector("[data-key-error]") || target).focus();
+  }
+  if (!savedView || !target?.id || !target.matches("[data-revision], [data-credential-id]")) return;
+  const view = savedView;
+  const current = document.getElementById(target.id);
+  if (current && current !== view.target) {
+    for (const section of view.sections) {
+      const details = document.getElementById(section.id);
+      if (details) details.open = section.open;
+    }
+    const rows = current.hasAttribute("data-credential-id") ? [current] :
+      Array.from(current.querySelectorAll("[data-draft-row], [data-credential-id]"));
+    for (const row of rows) {
+      const previous = view.rows.find((old) =>
+        old.id ? old.id === (row.dataset.id ?? row.dataset.credentialId) :
+          old.name && old.name === row.dataset.rowName);
+      Array.from(row.querySelectorAll("details")).forEach((details, index) => {
+        details.open = previous?.open[index] ?? false;
+      });
+    }
+    const main = document.querySelector(".settings-main");
+    if (main) main.scrollTop = view.scroll;
+  }
+  savedView = null;
+  if (ctx.response.status >= 400) {
+    current?.querySelector("[data-management-error], [data-key-error]")?.focus();
+  } else if (ctx.sourceElement?.matches?.("[data-collection]")) {
+    // A refresh must not move the keyboard focus.
+    if (view.focus) document.getElementById(view.focus)?.focus();
+  } else if (current?.hasAttribute("data-credential-id")) {
+    (current.querySelector("summary") || current).focus();
+  } else if (current?.id === "api-keys") {
+    document.getElementById("api-keys-status")?.focus();
+  }
+});
+document.addEventListener("htmx:finally:request", (event) => {
+  const ctx = event.detail.ctx;
+  const resolve = savesInProgress.get(ctx);
+  if (!resolve) return;
+  savesInProgress.delete(ctx);
+  for (const element of document.querySelectorAll("[data-collection][aria-busy]")) element.removeAttribute("aria-busy");
+  updateManagementDrafts();
+  if (postponedRevisions && !collectionIsSaving()) {
+    const revisions = postponedRevisions;
+    postponedRevisions = null;
+    refreshCollections(revisions);
+  }
+  resolve(ctx.response?.status >= 200 && ctx.response.status < 300);
+});
+document.addEventListener("htmx:error", (event) => {
+  if (event.detail.error?.name === "AbortError") return;
+  const source = event.detail.ctx?.sourceElement;
+  if (source?.matches?.("[data-collection]")) {
+    setCollectionStatus(source.dataset.collection, "Could not load this page. Close and reopen Settings to try again.");
+  } else if (savesInProgress.has(event.detail.ctx)) {
+    const page = source.closest("[data-collection]")?.dataset.collection;
+    if (page) setCollectionStatus(page, "Could not confirm the change. Your edits are still here; check the saved values before trying again.");
+  }
+});
+document.addEventListener("htmx:after:swap", updateManagementDrafts);
 
 function loadProviderPresets() {
   providerPresetsPromise ??= fetch("/api/provider-presets", { cache: "no-store" }).then(

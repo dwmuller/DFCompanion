@@ -29,7 +29,7 @@ your own account.
    Accept, then restart Dwarf Fortress when it asks.
 
 After you update DFCompanion, it will offer to update the scripts in the same
-way. You can check them at any time with **Settings → Check mod health…**.
+way. You can check them at any time with **Tools → Check mod health…**.
 
 ## Choosing an AI provider
 
@@ -75,22 +75,23 @@ there if it offers one, and create an API key.
 
 ## Set up your AI
 
-Work through these in order. All are under the **Settings** menu.
+Work through these in order. Choose **Settings…** in the menu bar; each step is a
+page in the window that opens.
 
 ### 1. Add a provider
 
-Open **Providers…**, choose **+ Add provider**, and pick your provider under
+Open **Providers**, choose **+ Add provider**, and pick your provider under
 **Start from a preset**. The preset fills in the connection details. Choose
-**OK**.
+**Apply**.
 
 ### 2. Save your API key
 
-Open **API keys…**, find your provider, and save the key you created. Enter it
+Open **API keys**, find your provider, and save the key you created. Enter it
 only here. Never paste it into the chat.
 
 ### 3. Add a model
 
-Open **Models…** and add a model profile:
+Open **Model profiles** and add a model profile, then choose **Apply**:
 
 - **Provider:** the one you just added.
 - **Model ID:** open the drop-down to see the models your provider offers, or
@@ -102,7 +103,7 @@ Open **Models…** and add a model profile:
 
 > **Enter all three prices.** The spending safeguard is on by default, and it
 > pauses the companion if a price is missing. You can instead turn the safeguard
-> off in **Global settings…**, but then nothing limits your spending.
+> off on the **Spending** page, but then nothing limits your spending.
 
 ### 4. Select the model
 
@@ -127,7 +128,7 @@ Your conversation and the companion's notes are saved with your fortress.
 - **Pause** (next to the **Chat** heading) stops the companion, including
   automatic comments. Choose **Resume** to continue. It does not pause the game.
 - **Persona:** changes the companion's personality for this fortress. Write your
-  own under **Settings → Personas…**.
+  own on the **Personas** page in Settings.
 - **Roll back**, on your earlier messages, rewinds the conversation to before
   that message. It does not rewind the game.
 - **View** switches between light and dark themes, or follows your system's.
@@ -137,8 +138,8 @@ Your conversation and the companion's notes are saved with your fortress.
 
 ### Letting the companion speak up
 
-Normally the AI answers only when asked. Under **Settings → Fortress…** you can
-turn on:
+Normally the AI answers only when asked. On the **This fortress** page in Settings you
+can turn on:
 
 - **Respond to urgent announcements**
 - **Periodic check-ins**, once per game day
@@ -154,11 +155,10 @@ companion, and `/notes` lists the saved notes.
 ## Keeping costs under control
 
 The **Est. cost** figure at the bottom of the window is DFCompanion's running
-total, across all fortresses and models. Choose it to open Global settings. It is an estimate based on the prices you
+total, across all fortresses and models. Choose it to open the Spending page in Settings. It is an estimate based on the prices you
 entered. Your provider's bill is what counts.
 
-Under **Settings → Global settings…** you can set the currency symbol and the
-spending limit, and choose to pause the game when the limit is reached. The limit
+On the **Spending** page you can set the spending limit, and choose to pause the game when the limit is reached. The limit
 is checked between answers, so the last one can take you a little over. Set a
 limit with your provider as well.
 
@@ -186,7 +186,7 @@ which most Windows 10 and 11 computers already have. If it is missing, a message
 gives you the download link.
 
 **It doesn't connect to the game.** Make sure Dwarf Fortress is running with
-DFHack, then look at **Help → DFHack connection** and **Settings → Check mod
+DFHack, then look at **Help → DFHack connection** and **Tools → Check mod
 health…**.
 
 **The companion says AI processing is paused.** Read the message in the
@@ -198,7 +198,7 @@ Never include your API key.
 
 ## Uninstall
 
-1. Delete your keys under **Settings → API keys…**, then close DFCompanion.
+1. Delete your keys on the **API keys** page in Settings, then close DFCompanion.
 2. To remove saved chat data, load your fortress, type `dfcompanion clear-all` in
    the DFHack console, confirm, and save the game.
 3. Delete `dfcompanion.exe` and the `mods\dfcompanion` folder in your Dwarf

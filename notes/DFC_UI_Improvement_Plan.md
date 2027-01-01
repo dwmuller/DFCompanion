@@ -158,8 +158,8 @@ Move the existing dialog content into the Settings window **largely as-is** (col
 |---|---|
 | S5 | Left sidebar pages: **General · This fortress · Personas · Model profiles · Providers · API keys · Spending.** General = currency, default persona, model, other global options. Spending = the spending safeguard and cumulative expenditure (G1). |
 | S5 | "This fortress" page: when no fortress (or an outdated plugin) is loaded, show the page in a disabled state with the reason ("Fortress settings are available when a fortress and an updated plugin are loaded. They are saved with that fortress."). Update live via W2. |
-| S5 | Settings menu shrinks to one item, **Settings…**, plus optional shortcuts that open the window at a specific page. Quick-menu "Persona management…" / "Model profile management…" open the window on that page. The status-bar cost button (G7) opens Spending. |
-| D6 | **Save controls:** each page that holds drafts has **Apply** and **Revert** (not OK/Cancel). The window has one **Close** (with W4's prompt). API keys and the expenditure Reset save immediately, and their pages say so near the top. |
+| S5 | The Settings menu is replaced by a **Settings…** button in the menu bar that opens the window directly. Quick-menu "Persona management…" / "Model profile management…" open the window on that page. The status-bar cost button (G7) opens Spending. |
+| D6 | **Save controls** (revised after live testing): the footer is the same on every page and acts on the whole window: **Apply** saves all drafts, **Close** has W4's prompt. Each page has **Revert page** next to its title (no OK/Cancel). API keys and the expenditure Reset save immediately, and their pages say so near the top. |
 | XL4a | Unsaved-changes dot on each sidebar entry with pending edits. Drafts persist when switching pages. |
 
 Remove the old modal dialogs once their pages work. Update `notes/architecture.md`.
@@ -208,7 +208,7 @@ Connect related items without making users lose their place. Preference order: *
 | Topic | Decision |
 |---|---|
 | Settings window | Separate native window (keeps the chat live). Built in two phases: 4a infrastructure, 4b page migration. |
-| Page save model | Apply + Revert per page; one window-level Close with a Save all / Discard / Cancel prompt. No OK/Cancel. |
+| Page save model | Window-level Apply; Revert page on each page; one window-level Close with a Save all / Discard / Cancel prompt. No OK/Cancel. |
 | Concurrent edits | For values the main window can also change: silent refresh if untouched, "Changed elsewhere" with Keep mine / Use the new value if edited. Lists keep whole-list conflict rejection. Fortress changes never offer Keep mine. |
 | Main window closed with Settings drafts | Prompt once, then close both. |
 | Spending-limit dialog | Shown in main window; links to Spending page. |

@@ -4,32 +4,77 @@ use crate::ai_config::{ManagementDraft, ManagementKind};
 #[derive(Deserialize)]
 pub(super) struct ApplyForm {
     draft: String,
-    action: String,
 }
 
-pub(super) fn page(app: &CompanionApp, kind: ManagementKind, saved: bool, close: bool) -> Response {
-    let snapshot = match app.ai.configurations.management_snapshot(kind) {
-        Ok(snapshot) => snapshot,
-        Err(error) => return error_response(StatusCode::SERVICE_UNAVAILABLE, &error),
-    };
-    let presets = match built_in_provider_presets() {
-        Ok(presets) => presets,
-        Err(error) => return error_response(StatusCode::INTERNAL_SERVER_ERROR, &error),
-    };
-    let currency_symbol = match app.settings.currency_symbol() {
-        Ok(symbol) => symbol,
-        Err(error) => return error_response(StatusCode::SERVICE_UNAVAILABLE, &error),
-    };
-    fragment_response(
-        StatusCode::OK,
-        templates::render_management(snapshot, &presets, saved, close, &currency_symbol),
-        "management",
-    )
+fn page_name(kind: ManagementKind) -> &'static str {
+    match kind {
+        ManagementKind::Personas => "personas",
+        ManagementKind::Providers => "providers",
+        ManagementKind::Models => "models",
+    }
 }
 
-fn error_response(status: StatusCode, error: &str) -> Response {
+fn hash(parts: &[&str]) -> String {
+    use std::hash::{Hash as _, Hasher as _};
+    let mut hasher = std::hash::DefaultHasher::new();
+    parts.hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
+/// Identifies what each collection page shows, so an open page can tell
+/// whether it is out of date.
+pub(super) fn revisions(
+    app: &CompanionApp,
+) -> Result<std::collections::BTreeMap<&'static str, String>, String> {
+    let mut revisions = std::collections::BTreeMap::new();
+    for kind in [
+        ManagementKind::Personas,
+        ManagementKind::Providers,
+        ManagementKind::Models,
+    ] {
+        revisions.insert(page_name(kind), list_revision(app, kind)?);
+    }
+    // The API keys page lists the providers. Saved keys change only there.
+    revisions.insert("keys", revisions["providers"].clone());
+    Ok(revisions)
+}
+
+fn list_revision(app: &CompanionApp, kind: ManagementKind) -> Result<String, String> {
+    let snapshot = app.ai.configurations.management_snapshot(kind)?;
+    // What the list shows besides the values it edits.
+    let extra = match kind {
+        ManagementKind::Models => app.settings.currency_symbol()?,
+        ManagementKind::Providers => snapshot
+            .providers
+            .iter()
+            .map(|provider| format!("{}:{};", provider.id, provider.profile_count))
+            .collect(),
+        ManagementKind::Personas => String::new(),
+    };
+    Ok(hash(&[&snapshot.baseline, &extra]))
+}
+
+fn render_list(app: &CompanionApp, kind: ManagementKind) -> Result<String, RenderError> {
+    let error = |error: String| RenderError::new(&error);
+    let snapshot = app
+        .ai
+        .configurations
+        .management_snapshot(kind)
+        .map_err(error)?;
+    let presets = built_in_provider_presets().map_err(error)?;
+    let currency_symbol = app.settings.currency_symbol().map_err(error)?;
+    let revision = list_revision(app, kind).map_err(error)?;
+    templates::render_management(snapshot, &presets, &currency_symbol, revision)
+}
+
+pub(super) fn page(app: &CompanionApp, kind: ManagementKind) -> Response {
+    fragment_response(StatusCode::OK, render_list(app, kind), "management")
+}
+
+fn error_response(kind: ManagementKind, status: StatusCode, error: &str) -> Response {
+    let target = format!("#management-error-{}", page_name(kind));
     let rendered = templates::render_management_error(error)
-        .map(|html| as_partial(&html, "#management-error", "innerHTML"));
+        .map(|html| as_partial(&html, &target, "innerHTML"));
     fragment_response(status, rendered, "management error")
 }
 
@@ -40,15 +85,13 @@ pub(super) async fn apply(
     Form(form): Form<ApplyForm>,
 ) -> Response {
     if let Err(status) = validate_local_origin(&headers) {
-        return error_response(status, "Request origin not allowed.");
-    }
-    if !matches!(form.action.as_str(), "apply" | "ok") {
-        return error_response(StatusCode::BAD_REQUEST, "Choose Apply or OK.");
+        return error_response(kind, status, "Request origin not allowed.");
     }
     let draft: ManagementDraft = match serde_json::from_str(&form.draft) {
         Ok(draft) => draft,
         Err(_) => {
             return error_response(
+                kind,
                 StatusCode::BAD_REQUEST,
                 "The draft could not be read. Check the fields and try again.",
             )
@@ -62,65 +105,21 @@ pub(super) async fn apply(
     {
         Ok(Ok(())) => {
             app.enforce_budget_policy();
-            let rendered: Result<String, RenderError> = (|| {
-                let snapshot = app
-                    .ai
-                    .configurations
-                    .management_snapshot(kind)
-                    .map_err(|e| RenderError::new(&e))?;
-                let presets = built_in_provider_presets().map_err(|e| RenderError::new(&e))?;
-                let currency_symbol = app
-                    .settings
-                    .currency_symbol()
-                    .map_err(|e| RenderError::new(&e))?;
-                let list = templates::render_management(
-                    snapshot,
-                    &presets,
-                    true,
-                    form.action == "ok",
-                    &currency_symbol,
-                )?;
-                let (profiles, active_id) = app
-                    .ai
-                    .configurations
-                    .list()
-                    .map_err(|e| RenderError::new(&e))?;
-                let items: Vec<_> = profiles
-                    .iter()
-                    .map(|p| ConfigurationListItem::from_configuration(p, false))
-                    .collect();
-                let model_selector =
-                    templates::render_active_configuration(&items, active_id.as_deref(), true)?;
-                let (personas, global_id) = app
-                    .ai
-                    .configurations
-                    .list_personas()
-                    .map_err(|e| RenderError::new(&e))?;
-                let persona_selector = templates::render_persona_selector(
-                    &personas,
-                    global_id.as_deref(),
-                    &app.lifecycle(),
-                    "",
-                )?;
-                Ok(format!(
-                    "{model_selector}{}{list}",
-                    as_partial(&persona_selector, "#persona-selector", "innerHTML")
-                ))
-            })();
-            match rendered {
+            app.clear_resolved_budget_dialog();
+            match render_list(&app, kind) {
                 Ok(html) => {
                     fragment_response(StatusCode::OK, Ok(html), "saved management settings")
                 }
                 Err(error) => {
                     tracing::error!(%error, "Management settings saved but response rendering failed");
-                    error_response(StatusCode::INTERNAL_SERVER_ERROR, "Changes were saved, but the dialog could not refresh. Close and reopen it before making further changes.")
+                    error_response(kind, StatusCode::INTERNAL_SERVER_ERROR, "Changes were saved, but this page could not refresh. Close and reopen Settings before making further changes.")
                 }
             }
         }
-        Ok(Err(error)) => error_response(StatusCode::CONFLICT, &error),
+        Ok(Err(error)) => error_response(kind, StatusCode::CONFLICT, &error),
         Err(error) => {
             tracing::error!(%error, "Management save task failed");
-            error_response(StatusCode::INTERNAL_SERVER_ERROR, "Could not confirm the save. Your drafts are still here; reopen the dialog to check saved settings.")
+            error_response(kind, StatusCode::INTERNAL_SERVER_ERROR, "Could not confirm the save. Your drafts are still here; choose Revert page to load the saved settings.")
         }
     }
 }
@@ -130,12 +129,14 @@ pub(super) async fn keys_page(
     headers: HeaderMap,
 ) -> Response {
     if !is_htmx_request(&headers) {
-        return management_redirect("/ai-keys");
+        return management_redirect("keys");
     }
     vary_management_response(keys_response(app, "", "").await)
 }
 
 async fn keys_response(app: Arc<CompanionApp>, message: &str, error: &str) -> Response {
+    // Taken before listing, so a change in between causes one more refresh.
+    let revision = list_revision(&app, ManagementKind::Providers).unwrap_or_default();
     let result =
         tokio::task::spawn_blocking(move || app.ai.configurations.list_credentials()).await;
     match result {
@@ -145,12 +146,12 @@ async fn keys_response(app: Arc<CompanionApp>, message: &str, error: &str) -> Re
             } else {
                 StatusCode::BAD_REQUEST
             },
-            templates::render_api_keys(&credentials, message, error),
+            templates::render_api_keys(&credentials, message, error, &revision),
             "API keys",
         ),
         Ok(Err(error)) => fragment_response(
             StatusCode::SERVICE_UNAVAILABLE,
-            templates::render_api_keys(&[], "", &error),
+            templates::render_api_keys(&[], "", &error, &revision),
             "API keys",
         ),
         Err(error) => {
@@ -160,7 +161,8 @@ async fn keys_response(app: Arc<CompanionApp>, message: &str, error: &str) -> Re
                 templates::render_api_keys(
                     &[],
                     "",
-                    "Could not list keys. Close and reopen the dialog to try again.",
+                    "Could not list keys. Close and reopen Settings to try again.",
+                    &revision,
                 ),
                 "API keys",
             )
@@ -306,7 +308,7 @@ async fn key_result(
             tracing::error!(%error, "Credential listing task failed after an update");
             key_error_response(
                 StatusCode::SERVICE_UNAVAILABLE,
-                "Could not confirm the key change. Close and reopen API keys before retrying.",
+                "Could not confirm the key change. Close and reopen Settings before retrying.",
             )
         }
     }

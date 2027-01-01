@@ -13,7 +13,9 @@ function page() {
     body: { classList: { contains: () => false } },
     getElementById: (id) => ids.get(id) || null,
     querySelector: (selector) => ids.get(selector.slice(1)) || null,
-    querySelectorAll: () => [],
+    querySelectorAll: (selector) => selector === "[data-management-list]"
+      ? [...ids.values()].filter((element) => element.hasAttribute("data-management-list")) : [],
+    dispatchEvent() {},
     createElement: () => new Element(),
     addEventListener(name, handler, capture = false) {
       if (!handlers.has(name)) handlers.set(name, []);
@@ -97,10 +99,11 @@ function page() {
       this.value = this.defaultValue = value;
     }
   }
-  const popover = new Element("management-popover");
-  popover.scrollTop = 73;
-  const content = new Element("management-content", {}, popover);
-  new Element("management-status", {}, popover);
+  const panel = new Element("", { "data-page": "personas" });
+  const status = new Element();
+  panel.queries["[data-collection-status]"] = status;
+  const content = new Element("settings-personas", { "data-collection": "personas" }, panel);
+  content.dataset = { collection: "personas", url: "/ai-personas" };
   let confirms = 0;
   const context = {
     document, Element, HTMLInputElement: Input, HTMLTextAreaElement: class {}, HTMLSelectElement: class {},
@@ -113,7 +116,7 @@ function page() {
     DOMParser: class {
       parseFromString(text) {
         return {
-          querySelector: (selector) => text.includes(`id="${selector.slice(1)}"`) ? {} : null,
+          querySelector: (selector) => text.includes(selector.slice(1, -1)) ? {} : null,
           getElementById: (id) => text.includes(`id="${id}"`) ? {} : null,
         };
       }
@@ -136,7 +139,7 @@ function page() {
     const label = new Element("", { for: form.elements[0].id }, form);
     const help = new Element(`persona-help-${id || "new"}`, {}, form);
     const helpButton = new Element("", { popovertarget: help.id }, form);
-    form.elements[1].setAttribute("aria-describedby", `management-error ${help.id}`);
+    form.elements[1].setAttribute("aria-describedby", `management-error-personas ${help.id}`);
     const discovery = new Element("model-discovery-new", {}, form);
     const refresh = new Element("", { "hx-target": `#${discovery.id}` }, form);
     if (!id) {
@@ -167,8 +170,8 @@ function page() {
     return fixture;
   }
   function list(names = ["Chronicler", "Scholar"]) {
-    const root = new Element("management-list", {}, content);
-    root.dataset = { managementKind: "personas", baseline: "saved baseline" };
+    const root = new Element("management-personas", { "data-management-list": "", "data-revision": "1" }, content);
+    root.dataset = { managementKind: "personas", baseline: "saved baseline", revision: "1" };
     const rows = names.map((name, i) => row(root, `persona-${i}`, name));
     root.rows = rows.map((r) => r.item);
     const template = new Element();
@@ -176,22 +179,20 @@ function page() {
     const container = new Element();
     container.append = (item) => { root.rows.push(item); rows.push(item.fixture); };
     const add = new Element("", { "data-management-add": "" }, root);
-    const apply = new Element("", {}, root);
-    const ok = new Element("", {}, root);
-    const error = new Element("management-error", {}, root);
+    const error = new Element("management-error-personas", { "data-management-error": "" }, root);
     root.queries = {
-      "[data-management-apply]": apply,
-      'button[name="action"][value="ok"]': ok,
-      "#management-error, [data-key-error]": error,
+      "[data-management-error], [data-key-error]": error,
       "[data-new-row]": template,
       ".management-rows": container,
       "[data-management-add]": add,
     };
-    const save = new Element("management-save", {}, root);
+    const save = new Element("", { "data-management-save": "" }, root);
     const draft = { value: "" };
     save.elements = { namedItem: () => draft };
-    content.queries["#management-list"] = root;
-    return { root, rows, apply, ok, error, save, draft, add };
+    save.requestSubmit = () => { save.submitted = true; };
+    root.queries["[data-management-save]"] = save;
+    content.queries["[data-management-list]"] = content.queries["[data-revision]"] = root;
+    return { root, rows, error, save, draft, add };
   }
   function emit(name, target = document, ctx = {}, properties = {}) {
     const event = {
@@ -208,7 +209,8 @@ function page() {
     }
     return event;
   }
-  return { document, ids, context, content, popover, list, emit, get confirms() { return confirms; } };
+  const dirty = () => context.collectionHasDrafts("personas");
+  return { document, ids, context, content, status, list, emit, dirty, get confirms() { return confirms; } };
 }
 
 function modelPicker(current, id = "profile") {
@@ -348,53 +350,95 @@ test("an invalid model-discovery response becomes an explicit error with a retry
   assert.equal(picker.input.value, "manual-model");
 });
 
-test("management views load, receive focus and close with Escape without a top Close button", () => {
-  for (const route of ["ai-personas", "ai-providers", "ai-configurations", "ai-keys"]) {
-    const current = page();
-    const link = new current.context.Element("opener");
-    link.href = `http://127.0.0.1:3000/${route}`;
-    link.closest = (selector) => selector === "a[href]" ? link : null;
-    current.context.location = { origin: "http://127.0.0.1:3000" };
-    current.context.closeNavigation = () => {};
-    let request;
-    current.context.htmx.ajax = (method, url, options) => { request = { method, url, options }; };
-    current.emit("click", link, {}, { button: 0 });
-    assert.equal(request.method, "GET");
-    assert.equal(request.url, `/${route}`);
-    assert.equal(request.options.source, current.popover);
-    assert.equal(request.options.target, current.content);
-    assert.equal(current.document.activeElement, current.popover);
-    current.emit("keydown", current.document, {}, { key: "Escape" });
-    assert.equal(current.popover.closed, true);
-    assert.equal(current.document.activeElement, link);
-  }
+const personaSwap = (current, before, response = { status: 200 }) =>
+  ({ sourceElement: before.save, target: before.root, response });
+
+test("saving keeps the expanded rows open", () => {
+  const current = page();
+  const before = current.list();
+  before.rows[0].details.open = before.rows[1].details.open = true;
+  const ctx = personaSwap(current, before);
+  current.emit("htmx:before:swap", current.document, ctx);
+  const after = current.list(["Chronicler", "Scholar edited"]);
+  current.emit("htmx:after:swap", current.document, ctx);
+  assert.deepEqual(after.rows.map((r) => !!r.details.open), [true, true]);
+  assert.equal(current.dirty(), false);
 });
 
-for (const selectorTarget of [false, true]) {
-  test(`Apply preserves both expanded rows with ${selectorTarget ? "a selector" : "an element"} HTMX target`, () => {
+test("a changed list loads again only while it has no edits", async () => {
+  const current = page();
+  const requests = [];
+  current.context.htmx.ajax = (...request) => requests.push(request);
+  const { root, rows } = current.list();
+  root.isConnected = true;
+  current.context.refreshCollections({ personas: "1" });
+  assert.equal(requests.length, 0);
+  current.context.refreshCollections({ personas: "2" });
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0][1], "/ai-personas");
+
+  rows[0].name.value = "Edited";
+  const fresh = { dataset: { baseline: "newer baseline", revision: "2" } };
+  current.context.fetch = async () => ({ ok: true, text: async () => "" });
+  current.context.DOMParser = class {
+    parseFromString() { return { querySelector: () => fresh }; }
+  };
+  current.context.refreshCollections({ personas: "2" });
+  await new Promise(setImmediate);
+  assert.equal(requests.length, 1);
+  assert.match(current.status.textContent, /changed elsewhere/);
+});
+
+test("a refresh that arrives after an edit began is dropped", () => {
+  const current = page();
+  const { root, rows } = current.list();
+  current.content.dataset.refresh = "quiet";
+  const ctx = { sourceElement: current.content, target: root, response: { status: 200 } };
+  assert.equal(current.emit("htmx:before:swap", current.document, ctx).prevented, false);
+  rows[0].name.value = "Edited";
+  assert.equal(current.emit("htmx:before:swap", current.document, ctx).prevented, true);
+  current.content.dataset.refresh = "forced";
+  assert.equal(current.emit("htmx:before:swap", current.document, ctx).prevented, false);
+});
+
+for (const status of [200, 409]) {
+  test(`saving sends the whole draft and reports ${status === 200 ? "success" : "failure"}`, async () => {
     const current = page();
     const before = current.list();
-    before.rows[0].details.open = before.rows[1].details.open = true;
     before.rows[1].name.value = "Scholar edited";
-    const ctx = { target: selectorTarget ? "#management-list" : before.root, response: { status: 200 } };
-    current.emit("htmx:before:swap", current.document, ctx);
-    const after = current.list(["Chronicler", "Scholar edited"]);
-    current.emit("htmx:after:swap", current.document, ctx);
-    assert.deepEqual(after.rows.map((r) => !!r.details.open), [true, true]);
-    assert.equal(after.apply.disabled, true);
-    assert.equal(current.document.activeElement, after.ok);
-    assert.equal(current.popover.scrollTop, 73);
+    const saved = current.context.saveCollection("personas");
+    assert.equal(before.save.submitted, true);
+    assert.deepEqual(JSON.parse(before.draft.value).rows.map((r) => r.name), ["Chronicler", "Scholar edited"]);
+    assert.equal(current.context.collectionIsSaving(), true);
+    const ctx = personaSwap(current, before, { status });
+    before.save.setAttribute = () => {};
+    current.emit("htmx:before:request", current.document, ctx);
+    // htmx points the request at the new form once the saved list is shown.
+    if (status === 200) ctx.sourceElement = current.list().save;
+    current.emit("htmx:finally:request", current.document, ctx);
+    assert.equal(await saved, status === 200);
+    assert.equal(current.context.collectionIsSaving(), false);
   });
 }
 
+test("an invalid row is shown instead of being sent", async () => {
+  const current = page();
+  const { rows, save } = current.list();
+  rows[1].form.checkValidity = () => false;
+  assert.equal(await current.context.saveCollection("personas"), false);
+  assert.equal(rows[1].details.open, true);
+  assert.equal(rows[1].form.reported, true);
+  assert.equal(save.submitted, undefined);
+});
+
 test("collapsed drafts retain their fields, unsaved marker and batch values", () => {
   const current = page();
-  const { root, rows, apply } = current.list();
+  const { root, rows } = current.list();
   rows[1].name.value = "Retained edit";
   rows[1].details.open = false;
   current.emit("input", rows[1].name);
   assert.equal(rows[1].marker.hidden, false);
-  assert.equal(apply.disabled, false);
+  assert.equal(current.dirty(), true);
   current.context.list = root;
   const draft = JSON.parse(vm.runInContext("JSON.stringify(managementDraft(list))", current.context));
   assert.deepEqual(draft.rows.map((r) => r.name), ["Chronicler", "Retained edit"]);
@@ -403,7 +447,7 @@ test("collapsed drafts retain their fields, unsaved marker and batch values", ()
 
 test("delete and Undo restore the saved row rather than abandoned edits", () => {
   const current = page();
-  const { rows, apply } = current.list();
+  const { rows } = current.list();
   const row = rows[0];
   row.name.value = "Abandoned edit";
   row.details.open = true;
@@ -419,14 +463,14 @@ test("delete and Undo restore the saved row rather than abandoned edits", () => 
   assert.equal(row.details.open, false);
   assert.equal(row.deleted.hidden, true);
   assert.equal(row.item.dataset.deleted, undefined);
-  assert.equal(apply.disabled, true);
+  assert.equal(current.dirty(), false);
   assert.equal(current.document.activeElement, row.summary);
   assert.equal(current.confirms, 0);
 });
 
 test("discarding a new row removes it from the batch and returns focus to Add", () => {
   const current = page();
-  const { root, rows, add, apply } = current.list();
+  const { root, rows, add } = current.list();
   current.emit("click", add);
   current.emit("click", add);
   rows[2].name.value = "Abandoned new row";
@@ -435,7 +479,7 @@ test("discarding a new row removes it from the batch and returns focus to Add", 
   assert.equal(root.rows.length, 3);
   assert.equal(root.rows.includes(rows[2].item), false);
   assert.equal(current.document.activeElement, add);
-  assert.equal(apply.disabled, false);
+  assert.equal(current.dirty(), true);
   current.context.list = root;
   const draft = JSON.parse(vm.runInContext("JSON.stringify(managementDraft(list))", current.context));
   assert.deepEqual(draft.rows.map((r) => r.name), ["Chronicler", "Scholar", "Retained new row"]);
@@ -444,28 +488,28 @@ test("discarding a new row removes it from the batch and returns focus to Add", 
 
 test("discarding the only new row leaves a clean list without a deletion to apply", () => {
   const current = page();
-  const { root, rows, add, apply } = current.list([]);
+  const { root, rows, add } = current.list([]);
   current.emit("click", add);
   current.emit("click", rows[0].deleteButton);
   assert.equal(root.rows.length, 0);
-  assert.equal(apply.disabled, true);
+  assert.equal(current.dirty(), false);
   current.context.list = root;
   assert.equal(vm.runInContext("managementHasChanges(list)", current.context), false);
 });
 
 test("a failed Apply preserves edited fields and expansion and focuses the inline error", () => {
   const current = page();
-  const { root, rows, error, apply } = current.list();
+  const { root, rows, error } = current.list();
   rows[1].name.value = "Retained after failure";
   rows[0].details.open = rows[1].details.open = true;
-  const ctx = { target: "#management-list", response: { status: 409 } };
+  const ctx = { target: "#management-personas", response: { status: 409 } };
   current.emit("htmx:before:swap", current.document, ctx);
   current.emit("htmx:after:swap", current.document, ctx);
-  assert.equal(current.ids.get("management-list"), root);
+  assert.equal(current.ids.get("management-personas"), root);
   assert.equal(rows[1].name.value, "Retained after failure");
   assert.deepEqual(rows.slice(0, 2).map((r) => r.details.open), [true, true]);
   assert.equal(current.document.activeElement, error);
-  assert.equal(apply.disabled, false);
+  assert.equal(current.dirty(), true);
 });
 
 test("Apply retains nested disclosure state even when its row is collapsed", () => {
@@ -474,7 +518,7 @@ test("Apply retains nested disclosure state even when its row is collapsed", () 
   const nested = new current.context.Element();
   nested.open = true;
   before.rows[0].item.disclosures.push(nested);
-  const ctx = { target: "#management-list", response: { status: 200 } };
+  const ctx = { target: "#management-personas", response: { status: 200 } };
   current.emit("htmx:before:swap", current.document, ctx);
   const after = current.list();
   const replacement = new current.context.Element();
@@ -490,7 +534,7 @@ test("a newly created row retains expansion after receiving its saved ID", () =>
   current.emit("click", before.add);
   before.rows[2].name.value = "New Persona";
   before.rows[2].details.open = true;
-  const ctx = { target: "#management-list", response: { status: 200 } };
+  const ctx = { target: "#management-personas", response: { status: 200 } };
   current.emit("htmx:before:swap", current.document, ctx);
   const after = current.list(["Chronicler", "Scholar", "New Persona"]);
   current.emit("htmx:after:swap", current.document, ctx);
@@ -500,7 +544,7 @@ test("a newly created row retains expansion after receiving its saved ID", () =>
 test("choosing a provider preset marks the filled draft as unsaved, or displays its load error", async () => {
   for (const fail of [false, true]) {
     const current = page();
-    const { rows, apply, add } = current.list();
+    const { rows, add } = current.list();
     current.emit("click", add);
     const form = rows[2].form;
     form.setAttribute("data-configuration-form", "");
@@ -544,7 +588,7 @@ test("choosing a provider preset marks the filled draft as unsaved, or displays 
       assert.equal(discoveryUrl.value, "https://example.com/v1/models");
       assert.equal(discoveryProtocol.value, "Anthropic");
       assert.equal(notes.value, "Example notes");
-      assert.equal(apply.disabled, false);
+      assert.equal(current.dirty(), true);
       assert.equal(rows[2].marker.hidden, false);
       preset.value = "Example Default";
       await Promise.all(current.emit("change", preset).pending);
@@ -610,11 +654,12 @@ test("unassigned API key checkboxes control the toggle-all and Delete button", (
 
 test("a failed key listing displays its explicit error view instead of suppressing it", () => {
   const current = page();
-  const event = current.emit("htmx:before:swap", current.popover, {
-    sourceElement: current.popover, target: current.content, response: { status: 503 },
-    select: "#api-keys", text: '<section id="api-keys"><p role="alert">Vault unavailable</p></section>',
-  });
-  assert.equal(event.prevented, false);
+  const ctx = { sourceElement: current.content, target: current.content, response: { status: 503 } };
+  const shown = current.emit("htmx:before:swap", current.document, { ...ctx, text: "<section data-revision></section>" });
+  assert.equal(shown.prevented, false);
+  const unusable = current.emit("htmx:before:swap", current.document, { ...ctx, text: "Error" });
+  assert.equal(unusable.prevented, true);
+  assert.match(current.status.textContent, /could not load/i);
 });
 
 test("the add button creates multiple expanded, named drafts with independent accessible controls", () => {
@@ -630,7 +675,7 @@ test("the add button creates multiple expanded, named drafts with independent ac
   for (const row of rows) {
     assert.equal(row.label.getAttribute("for"), row.name.id);
     assert.equal(row.helpButton.getAttribute("popovertarget"), row.help.id);
-    assert.equal(row.form.elements[1].getAttribute("aria-describedby"), `management-error ${row.help.id}`);
+    assert.equal(row.form.elements[1].getAttribute("aria-describedby"), `management-error-personas ${row.help.id}`);
     assert.equal(row.item.processed, true);
     const number = row.form.elements.namedItem("draft_number").value;
     assert.equal(row.discovery.id, `model-discovery-new-${number}`);
@@ -681,36 +726,10 @@ test("a failed save does not mix up expansion of drafts with duplicate names", (
   current.emit("click", add);
   rows[0].name.value = rows[1].name.value = "Duplicate";
   rows[0].details.open = false;
-  const ctx = { target: "#management-list", response: { status: 409 } };
+  const ctx = { target: "#management-personas", response: { status: 409 } };
   current.emit("htmx:before:swap", current.document, ctx);
   current.emit("htmx:after:swap", current.document, ctx);
   assert.deepEqual(rows.map((r) => r.details.open), [false, true]);
-});
-
-test("clean OK closes without submitting a write", () => {
-  const current = page();
-  const { save } = current.list();
-  const event = current.emit("submit", save);
-  assert.equal(event.prevented, true);
-  assert.equal(current.popover.closed, true);
-});
-
-test("edited OK submits the whole draft and closes only after a confirmed save", () => {
-  const current = page();
-  const before = current.list();
-  before.rows[1].name.value = "Scholar edited";
-  const event = current.emit("submit", before.save);
-  assert.equal(event.prevented, false);
-  assert.deepEqual(JSON.parse(before.draft.value).rows.map((r) => r.name), ["Chronicler", "Scholar edited"]);
-  const ctx = { sourceElement: before.save, target: "#management-list", response: { status: 200 } };
-  current.emit("htmx:before:request", before.save, ctx);
-  current.emit("htmx:before:swap", current.document, ctx);
-  const after = current.list(["Chronicler", "Scholar edited"]);
-  after.root.dataset.close = "true";
-  current.emit("htmx:after:swap", current.document, ctx);
-  assert.equal(!!current.popover.closed, false);
-  current.emit("htmx:finally:request", current.document, ctx);
-  assert.equal(current.popover.closed, true);
 });
 
 test("provider confirmation checkboxes appear only when their guard changed", () => {
@@ -734,9 +753,11 @@ test("provider confirmation checkboxes appear only when their guard changed", ()
   const connection = new Element("", { name: "confirm_connection_change" }, form);
   const external = new Element("", { name: "confirm_external" }, form);
   const shared = new Element("", { name: "confirm_shared" }, form);
+  const affected = new Element("", {}, form);
   form.queries = {
     '[name="confirm_connection_change"]': connection,
     '[name="confirm_external"]': external,
+    "[data-affected-profiles]": affected,
     '[name="confirm_shared"]': shared,
   };
   item.queries = {
@@ -759,6 +780,12 @@ test("provider confirmation checkboxes appear only when their guard changed", ()
   assert.equal(connection.hidden, false);
   assert.equal(shared.hidden, false);
 
+  assert.match(affected.textContent, /all 2 model profiles/);
+  item.dataset.providerProfiles = "0";
+  current.emit("input", url);
+  assert.equal(shared.hidden, true);
+  assert.equal(affected.textContent, "");
+
   discoveryUrl.value = "";
   current.emit("input", url);
   assert.equal(external.hidden, true);
@@ -767,7 +794,7 @@ test("provider confirmation checkboxes appear only when their guard changed", ()
 test("popovers only set display while open, so closed ones stay hidden", () => {
   const css = fs.readFileSync(path.join(__dirname, "../../src/web/static/style.css"), "utf8")
     .replace(/\/\*[\s\S]*?\*\//g, "");
-  const popover = /\.(management|fortress-settings|global-settings)-popover(?![\w-])(?!:popover-open)[^\s>+~]*$/;
+  const popover = /\.(navigation|model-help|conversation-filter)-popover(?![\w-])(?!:popover-open)[^\s>+~]*$/;
   for (const [, selectors, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
     if (!/(^|;)\s*display\s*:/.test(body)) continue;
     for (const selector of selectors.split(",")) {

@@ -29,7 +29,7 @@ fixture command are placeholders.
   root as the first argument; no loaded fortress or installed mod is required:
   `& "$dfhack\hack\dfhack-run.exe" lua "local f=assert(loadfile([[$root\tests\lua\unit_relations.lua]])); f([[$root]])"`
 - Web script tests (Node.js; normal builds do not need Node or pnpm):
-  `node --test .\tools\tests\chat-draft.tests.js .\tools\tests\preferences.tests.js .\tools\tests\management.tests.js .\tools\tests\fortress-settings.tests.js`
+  `node --test .\tools\tests\chat-draft.tests.js .\tools\tests\preferences.tests.js .\tools\tests\management.tests.js`
 - PowerShell tests (no game or provider needed): `.\tools\tests\analyze-telemetry.tests.ps1`
   and `.\tools\tests\dfcompanion-mcp.tests.ps1`.
 - Run the server: `.\target\debug\dfcompanion.exe [--no-window] [--port N]`. Without

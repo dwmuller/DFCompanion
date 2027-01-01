@@ -215,6 +215,12 @@ document.addEventListener("input", (event) => {
   }
 });
 
+window.addEventListener("beforeunload", (event) => {
+  if (!chatMessage.value) return;
+  event.preventDefault();
+  event.returnValue = "";
+});
+
 document.addEventListener("htmx:after:swap", () => {
   const currentOutput = document.getElementById("command-output");
   if (currentOutput !== commandOutput) {
@@ -448,13 +454,10 @@ document.addEventListener("htmx:after:swap", (event) => {
     const dialogForm = document.getElementById("budget-dialog-form");
     if (dialogForm) {
       const expenditure = dialogForm.elements.namedItem("expenditure");
+      const saved = dialogForm.elements.namedItem("saved_expenditure");
       if (expenditure) dialogForm.dataset.savedExpenditure = expenditure.value;
+      if (expenditure && saved) saved.value = expenditure.value;
       dialogForm.dataset.budgetResetDone = "true";
-    }
-    const globalForm = document.getElementById("global-settings-form");
-    if (globalForm) {
-      const expenditure = globalForm.elements.namedItem("expenditure");
-      if (expenditure) globalForm.dataset.savedExpenditure = expenditure.value;
     }
     updateBudgetDialogActions();
   }

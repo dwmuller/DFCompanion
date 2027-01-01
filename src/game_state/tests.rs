@@ -10,8 +10,6 @@ fn should_reject_all_fortress_writes_before_connecting_in_read_only_mode() {
     assert!(game
         .save_fortress_settings("session", "", false, false)
         .is_err());
-    assert!(game.set_checkin_event_turns("session", true).is_err());
-    assert!(game.set_checkin_interval("session", Some(1200)).is_err());
     assert!(game
         .advance_checkin("session", 1, 1200, None, 2400)
         .is_err());

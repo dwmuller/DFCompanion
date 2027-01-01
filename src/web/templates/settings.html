@@ -3,68 +3,148 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    {% include "htmx-config.html" %}
     <title>DFCompanion Settings</title>
     <link rel="icon" type="image/x-icon" href="/assets/favicon.ico">
     <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
     <link rel="stylesheet" href="/assets/style.css">
+    <script src="/assets/htmx.min.js" defer></script>
+    <script src="/assets/ai-configurations.js" defer></script>
     <script src="/assets/settings.js" defer></script>
   </head>
   <body class="settings-page">
-    <main class="settings-main">
+    <nav class="settings-nav" aria-label="Settings pages">
       <h1>Settings</h1>
-      <p>Preview. The other settings are still in the main window's Settings menu.</p>
-      <form id="settings-form">
-        <section aria-labelledby="settings-general-heading">
-          <h2 id="settings-general-heading">General</h2>
-          <div class="setting-field" data-setting="model">
-            <label for="setting-model">Model</label>
-            <span class="setting-unsaved" hidden>Unsaved change</span>
-            <select id="setting-model" name="model" disabled></select>
-            <div class="setting-conflict" role="alert" hidden>
-              <p></p>
-              <button type="button" data-conflict="keep">Keep mine</button>
-              <button type="button" data-conflict="use">Use the new value</button>
-            </div>
-          </div>
-          <dl>
-            <dt>Default persona</dt><dd data-info="default_persona"></dd>
-            <dt>Currency</dt><dd data-info="currency"></dd>
-          </dl>
-        </section>
-        <section aria-labelledby="settings-fortress-heading">
-          <h2 id="settings-fortress-heading">This fortress <span data-info="fortress"></span></h2>
-          <div class="setting-field" data-setting="persona">
-            <label for="setting-persona">Fortress Persona</label>
-            <span class="setting-unsaved" hidden>Unsaved change</span>
-            <select id="setting-persona" name="persona" aria-describedby="setting-persona-reason" disabled></select>
-            <p id="setting-persona-reason" class="setting-reason"></p>
-            <div class="setting-conflict" role="alert" hidden>
-              <p></p>
-              <button type="button" data-conflict="keep">Keep mine</button>
-              <button type="button" data-conflict="use">Use the new value</button>
-            </div>
-          </div>
-        </section>
-        <section id="spending" aria-labelledby="settings-spending-heading">
-          <h2 id="settings-spending-heading">Spending</h2>
-          <dl>
-            <dt>Spending safeguard</dt><dd data-info="enforcement"></dd>
-            <dt>Spending limit</dt><dd data-info="spending_limit"></dd>
-            <dt>Estimated expenditure</dt><dd data-info="expenditure"></dd>
-          </dl>
-          <p>Change these in the main window under Settings &gt; Global settings.</p>
-        </section>
-        <div class="settings-actions">
-          <p id="settings-status" role="status"></p>
-          <button id="settings-apply" type="submit" disabled>Apply</button>
-          <button id="settings-revert" type="button" disabled>Revert</button>
-          <button id="settings-close" type="button">Close</button>
+      <ul>
+        {% for (id, title) in pages %}
+        <li><a href="#{{ id }}" data-page-link="{{ id }}">{{ title }}<span class="settings-dot" hidden><span class="visually-hidden"> (unsaved changes)</span></span></a></li>
+        {% endfor %}
+      </ul>
+    </nav>
+    <main class="settings-main">
+      <section data-page="general" aria-labelledby="settings-general-heading" hidden>
+        <div class="setting-heading">
+          <h2 id="settings-general-heading" tabindex="-1">General</h2>
+          <button class="setting-revert" type="button" data-revert disabled>Revert page</button>
         </div>
-      </form>
+        {% let name = "currency" %}{% let label = "Currency" %}
+        <div class="setting-field" data-setting="{{ name }}">
+          <label for="setting-{{ name }}">{{ label }}</label>
+          <select id="setting-{{ name }}" aria-describedby="setting-currency-help" disabled></select>
+          <span id="setting-currency-help" class="setting-note">Changes how amounts are displayed only.</span>
+          {% include "setting-state.html" %}
+        </div>
+        {% let name = "default_persona" %}{% let label = "Default persona" %}
+        <div class="setting-field" data-setting="{{ name }}">
+          <label for="setting-{{ name }}">{{ label }}</label>
+          <select id="setting-{{ name }}" disabled></select>
+          {% include "setting-state.html" %}
+        </div>
+        {% let name = "model" %}{% let label = "Model" %}
+        <div class="setting-field" data-setting="{{ name }}">
+          <label for="setting-{{ name }}">{{ label }}</label>
+          <select id="setting-{{ name }}" disabled></select>
+          {% include "setting-state.html" %}
+        </div>
+      </section>
+      <section data-page="fortress" aria-labelledby="settings-fortress-heading" hidden>
+        <div class="setting-heading">
+          <h2 id="settings-fortress-heading" tabindex="-1">This fortress</h2>
+          <button class="setting-revert" type="button" data-revert disabled>Revert page</button>
+        </div>
+        <p><strong data-info="fortress"></strong></p>
+        <p id="settings-fortress-reason" role="status" data-info="fortress_unavailable"></p>
+        {% let name = "persona" %}{% let label = "Fortress Persona" %}
+        <div class="setting-field" data-setting="{{ name }}">
+          <label for="setting-{{ name }}">{{ label }}</label>
+          <select id="setting-{{ name }}" disabled></select>
+          {% include "setting-state.html" %}
+          <p id="setting-persona-cost" class="setting-note" role="status"></p>
+        </div>
+        <h3>Companion check-ins</h3>
+        {% let name = "event_turns" %}{% let label = "Respond to urgent announcements" %}
+        <div class="setting-field" data-setting="{{ name }}">
+          <div class="setting-check">
+            <input id="setting-{{ name }}" type="checkbox" disabled>
+            <label for="setting-{{ name }}">{{ label }}</label>
+            <span class="model-help"><button class="model-help-button" type="button" popovertarget="setting-event-help" aria-label="Help: urgent announcements">?</button>
+              <span class="model-help-popover" id="setting-event-help" popover role="region" aria-label="Urgent announcements help" tabindex="-1" autofocus>The companion may respond to urgent announcements on its own. Responses use AI tokens. This setting is saved with the fortress.</span></span>
+          </div>
+          {% include "setting-state.html" %}
+        </div>
+        {% let name = "periodic_turns" %}{% let label = "Periodic check-ins" %}
+        <div class="setting-field" data-setting="{{ name }}">
+          <div class="setting-check">
+            <input id="setting-{{ name }}" type="checkbox" disabled>
+            <label for="setting-{{ name }}">{{ label }}</label>
+            <span class="model-help"><button class="model-help-button" type="button" popovertarget="setting-periodic-help" aria-label="Help: periodic check-ins">?</button>
+              <span class="model-help-popover" id="setting-periodic-help" popover role="region" aria-label="Periodic check-ins help" tabindex="-1" autofocus>Check in regularly in game time while the game runs. This setting is saved with the fortress and uses AI tokens. The companion beeps when it has something to say on its own.</span></span>
+          </div>
+          {% include "setting-state.html" %}
+        </div>
+      </section>
+      {% for (id, title, url) in collections %}
+      <section data-page="{{ id }}" aria-labelledby="settings-{{ id }}-heading" hidden>
+        <div class="setting-heading">
+          <h2 id="settings-{{ id }}-heading" tabindex="-1">{{ title }}</h2>
+          <button class="setting-revert" type="button" data-revert disabled>Revert page</button>
+        </div>
+        <p data-collection-status role="status"></p>
+        <div id="settings-{{ id }}" data-collection="{{ id }}" data-url="{{ url }}" hx-sync="this:replace"><p>Loading…</p></div>
+      </section>
+      {% endfor %}
+      <section data-page="spending" aria-labelledby="settings-spending-heading" hidden>
+        <div class="setting-heading">
+          <h2 id="settings-spending-heading" tabindex="-1">Spending</h2>
+          <span class="model-help">
+            <button class="model-help-button" type="button" popovertarget="setting-spending-help" aria-label="Help: global spending safeguard">?</button>
+            <span class="model-help-popover" id="setting-spending-help" popover role="region" aria-label="Global spending safeguard details" tabindex="-1" autofocus>{% include "budget-help-content.html" %} Pausing the game here applies only when the spending safeguard pauses AI processing and does not change other causes of pausing.</span>
+          </span>
+          <button class="setting-revert" type="button" data-revert disabled>Revert page</button>
+        </div>
+        <p>Reset takes effect immediately. The other changes wait for Apply.</p>
+        {% let name = "enforcement" %}{% let label = "Enable budget enforcement" %}
+        <div class="setting-field" data-setting="{{ name }}">
+          <div class="setting-check">
+            <input id="setting-{{ name }}" type="checkbox" disabled>
+            <label for="setting-{{ name }}">{{ label }}</label>
+          </div>
+          {% include "setting-state.html" %}
+        </div>
+        {% let name = "pause_game" %}{% let label = "Pause Dwarf Fortress when the spending safeguard triggers" %}
+        <div class="setting-field" data-setting="{{ name }}">
+          <div class="setting-check">
+            <input id="setting-{{ name }}" type="checkbox" disabled>
+            <label for="setting-{{ name }}">{{ label }}</label>
+          </div>
+          {% include "setting-state.html" %}
+        </div>
+        {% let name = "spending_limit" %}{% let label = "Spending limit" %}
+        <div class="setting-field" data-setting="{{ name }}">
+          <label for="setting-{{ name }}">{{ label }} (<span data-info="currency"></span>)</label>
+          <input id="setting-{{ name }}" class="budget-safeguard-number" type="number" inputmode="decimal" min="0" step="any" required aria-describedby="setting-limit-help" disabled>
+          <span id="setting-limit-help" class="setting-note">Checked between turns, so spending can slightly exceed the limit.</span>
+          {% include "setting-state.html" %}
+        </div>
+        <div class="setting-field">
+          <span id="settings-expenditure-label" class="setting-label">Cumulative estimated expenditure</span>
+          <div class="budget-expenditure-row">
+            <span class="budget-safeguard-amount" aria-labelledby="settings-expenditure-label" role="group" data-info="expenditure"></span>
+            <button id="settings-reset-expenditure" type="button" aria-label="Reset cumulative estimated expenditure">Reset</button>
+          </div>
+          <p role="alert" data-info="budget_error"></p>
+        </div>
+      </section>
     </main>
-    <dialog id="settings-close-dialog" aria-labelledby="settings-close-title">
+    <footer class="settings-actions">
+      <p id="settings-status" role="status"></p>
+      <button id="settings-apply" type="button" disabled>Apply</button>
+      <button id="settings-close" type="button">Close</button>
+    </footer>
+    <dialog id="settings-close-dialog" aria-labelledby="settings-close-title" aria-describedby="settings-close-pages">
       <h2 id="settings-close-title">Save your changes before closing?</h2>
-      <div class="settings-actions">
+      <p id="settings-close-pages"></p>
+      <div class="settings-dialog-actions">
         <button type="button" data-close="save">Save all</button>
         <button type="button" data-close="discard">Discard</button>
         <button type="button" data-close="cancel">Cancel</button>

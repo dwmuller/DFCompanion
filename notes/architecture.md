@@ -75,9 +75,9 @@ before committing the combined table with one site-data write. Nil arguments
 preserve saved sections; an empty Persona ID clears the selection, and a
 supplied check-in table replaces that section, including pending work.
 Session-guarded calls cannot access a different fortress activation. RPC
-check-in changes update the saved deadline along with the other settings. A
-fortress-settings form submission sends all selections in one RPC and commits
-them together.
+check-in changes update the saved deadline along with the other settings. Saving
+the fortress page in Settings sends all selections in one RPC and commits them
+together.
 
 On first load, legacy `dfcompanion/persona` and `dfcompanion/checkin` records
 are validated and committed together to the new key. A first save instead
@@ -120,19 +120,37 @@ links open as browser tabs.
 
 ### Settings window
 
-`/settings` is a separate page that keeps the chat usable while it is open. It is
-a preview: the settings dialogs in the main page remain until their pages move
-here.
+`/settings` is a separate page that keeps the chat usable while it is open, and
+the only place where settings are edited (the spending dialog repeats the limit
+and the expenditure). Its sidebar pages are General, This fortress, Personas,
+Model profiles, Providers, API keys and Spending; the URL fragment names the page
+(`/settings#models`), so any `data-open-settings` button can open one.
+
+- **Saving.** Pages hold drafts; switching pages keeps them, and a dot marks
+  each page that has some. The footer acts on the whole window and is the same
+  on every page: Apply saves all drafts, and Close offers to. Enter in a field
+  does not save. Revert page, next to the page title, discards one page's
+  drafts. The buttons for single API keys and the expenditure Reset act
+  immediately. Apply sends nothing while a page has an invalid or conflicting
+  value, and stops at the first page the server refuses. It saves model profiles
+  before providers, because a provider can be deleted only once no profile uses
+  it.
+- **Two kinds of page.** General, This fortress and Spending are plain fields
+  described by the Settings state (`web::settings_window`, `settings.js`). The
+  other four are server-rendered lists (`web::management`, `ai-configurations.js`).
+  The state includes a revision for each list: a list without drafts reloads when
+  its revision changes, and one with drafts says that it must be reverted first.
+  Profile drafts survive a change to providers or currency alone.
 
 - **One copy.** In the native window, any new-window request for `/settings`
   opens it once and focuses it afterwards. With `--no-window` it is a browser tab
   named `dfc-settings`, reused without reloading so that edits survive.
 - **Change events.** `CompanionApp` keeps a UI revision that the web layer bumps
   after every non-GET request outside chat and inspection. Streams wait on it,
-  the lifecycle and the budget status, and send only when what they render
+  the lifecycle, the check-in settings and the budget status, and send only when what they render
   differs: `/settings-events` sends the whole Settings state, and `/ui-events`
   updates the main page's Persona, model and cost.
-- **Conflicts.** Each saved field carries the value it was edited from. The
+- **Conflicts.** Each edited field carries the value it was edited from. The
   server writes nothing if that is no longer the saved value, and fortress fields
   also require the fortress session they were edited in. The page updates
   unedited fields silently, asks "Keep mine / Use the new value" for edited ones,
@@ -638,8 +656,9 @@ loads the spending file first, so a file not yet loaded after startup or a DF
 restart is not misreported as a storage violation. A violation pauses the
 existing session pause mechanism,
 leaves queued work and the composed prompt intact, and sends a modal budget
-dialog using the same "Global spending safeguard" card as Global settings.
-Editing budget values in Global settings never resumes processing. On the
+dialog. Editing budget values in Settings never resumes processing, but closes
+that dialog if it resolves the violation. The dialog writes only values the
+player changed in it, so it cannot undo a change made in Settings. On the
 spending-limit dialog, Cancel leaves processing paused; OK saves edits and
 leaves processing paused; Continue is available only after an edit and, after
 a successful save, closes the dialog and explicitly resumes processing when
@@ -802,7 +821,7 @@ provider per profile, retaining the existing ID for vault access. The split
 format stores `providers` and each profile's `provider_id`, and is written on
 the next configuration change. Profiles saved with the earlier `accounts` and
 `account_id` keys are not converted automatically. Connection and discovery
-management lives in the provider dialog; profile creation selects
+management lives on the Providers page; profile creation selects
 an existing provider and profile editing does not modify its connection.
 Providers also persist an optional free-text `notes` value (omitted from the
 file when empty, trimmed, up to 4 KiB) that presets can prefill; editing notes
@@ -816,15 +835,13 @@ requires the player to choose another; it never silently substitutes a
 different Persona. Runtime AI configuration combines the active model profile
 with the effective Persona instructions.
 
-Personas, providers and model profiles use one shared management-popover
-pattern. Native disclosure arrows alone control expansion; collapsing retains
+Personas, providers and model profiles use one shared list
+pattern in Settings. Native disclosure arrows alone control expansion; collapsing retains
 draft fields, and an asterisk plus accessible text marks unsaved rows. Deletions
 of saved rows are staged as non-expandable, struck-through rows with Undo.
 Never-saved rows instead offer Discard new and are removed immediately. Undo resets the row
-to its last saved values, not the edits abandoned on deletion. Dialog-wide
-Cancel discards changes since the last Apply, Apply saves without closing or
-changing expansion, and OK saves and closes. Closing a dirty dialog asks for
-confirmation; an in-flight save must finish before closing.
+to its last saved values, not the edits abandoned on deletion. Saving keeps the
+expanded rows expanded.
 
 Each list has an accessibly named add button below it, labeled `+ Add persona`,
 `+ Add model profile`, or `+ Add provider`. An inert HTML template
@@ -852,9 +869,10 @@ must be represented once. The repository validates a cloned configuration and
 persists once before publishing it, so validation or persistence failure leaves
 saved settings unchanged. The private `web::management` module handles the HTML
 boundary. Failed saves replace only the inline error, preserving browser drafts;
-successful saves refresh the list and chat selectors, restoring expanded rows.
+successful saves return the refreshed list, and the chat selectors follow
+through `/ui-events`.
 
-Settings > API keys opens a separate immediate-action dialog. It lists providers
+The API keys page acts immediately instead of holding drafts. It lists providers
 alphabetically, with or without saved keys, and shows each entry's vault
 identifier (keyring's `user.service` target name on Windows, displayed by
 Credential Manager as the "Internet or network address"). Orphaned keys are
@@ -884,7 +902,7 @@ with digits remain valid HTMX selectors. Failures expose an error and a sole
 Refresh option inside the listbox,
 never a separate refresh button or a synthetic model ID. Empty successful lists
 remain successful without a retry option. Keyboard arrows select suggestions,
-Enter accepts them, and Escape closes the list before the management dialog.
+Enter accepts them, and Escape closes the list.
 Discovery returns only the IDs reported by the provider's model-list endpoint
 (deduplicated and sorted) and uses only a saved credential-vault key. Presets
 carry no curated model list because providers' catalogs change too often.

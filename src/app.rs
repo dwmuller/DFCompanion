@@ -977,6 +977,14 @@ impl CompanionApp {
         }
     }
 
+    /// Closes the spending dialog once a change made elsewhere has fixed what it
+    /// was reporting. Processing stays paused until the player resumes it.
+    pub(crate) fn clear_resolved_budget_dialog(&self) {
+        if self.is_budget_paused() && self.current_budget_violation().is_none() {
+            let _ = self.budget_dialog_tx.send(BudgetDialogEvent::Cleared);
+        }
+    }
+
     pub(crate) fn is_paused(&self) -> bool {
         self.chat_state() == ChatState::Paused
     }
@@ -1781,63 +1789,6 @@ impl CompanionApp {
         &self,
     ) -> watch::Receiver<Option<ActiveCheckinSettings>> {
         self.checkin_settings.subscribe()
-    }
-
-    pub(crate) async fn set_checkin_interval(
-        self: &Arc<Self>,
-        expected_session: &str,
-        interval: Option<u32>,
-    ) -> Result<(), String> {
-        let lifecycle = self.lifecycle.borrow().clone();
-        let session_id = lifecycle
-            .session_id
-            .filter(|_| lifecycle.state == LifecycleState::MapLoaded)
-            .ok_or_else(|| "A fortress must be loaded to configure check-ins.".to_owned())?;
-        if session_id != expected_session {
-            return Err(
-                "The fortress changed; refresh the check-in setting and try again.".to_owned(),
-            );
-        }
-
-        let query_session = session_id.clone();
-        let settings = self
-            .game_state
-            .run(move |game| game.set_checkin_interval(&query_session, interval))
-            .await?;
-        if self.lifecycle.borrow().state != LifecycleState::MapLoaded
-            || self.lifecycle.borrow().session_id.as_deref() != Some(&session_id)
-        {
-            return Err("The fortress changed while saving check-in settings.".to_owned());
-        }
-        if self.apply_checkin_settings(&session_id, settings) {
-            Ok(())
-        } else {
-            Err("The fortress or check-in settings changed while saving. Try again.".to_owned())
-        }
-    }
-
-    pub(crate) async fn set_checkin_event_turns(
-        self: &Arc<Self>,
-        expected_session: &str,
-        enabled: bool,
-    ) -> Result<(), String> {
-        let lifecycle = self.lifecycle.borrow().clone();
-        if lifecycle.state != LifecycleState::MapLoaded
-            || lifecycle.session_id.as_deref() != Some(expected_session)
-        {
-            return Err("The fortress changed; refresh the check-in setting and try again.".into());
-        }
-        let session_id = expected_session.to_owned();
-        let query_session = session_id.clone();
-        let settings = self
-            .game_state
-            .run(move |game| game.set_checkin_event_turns(&query_session, enabled))
-            .await?;
-        if self.apply_checkin_settings(&session_id, settings) {
-            Ok(())
-        } else {
-            Err("The fortress or check-in settings changed while saving. Try again.".into())
-        }
     }
 
     pub(crate) async fn save_fortress_settings(

@@ -22,42 +22,17 @@ use crate::{
     settings::{Theme, CURRENCY_SYMBOL_CHOICES},
 };
 
-#[derive(Clone)]
-struct CurrencySymbolOption {
-    value: String,
-    label: String,
-    selected: bool,
-}
-
-/// Global currency dropdown shown in the Global settings dialog.
-#[derive(Clone)]
-struct CurrencySettingView {
-    symbol: String,
-    options: Vec<CurrencySymbolOption>,
-}
-
-impl CurrencySettingView {
-    fn new(symbol: &str) -> Self {
-        let mut options = CURRENCY_SYMBOL_CHOICES
-            .iter()
-            .map(|(value, label)| CurrencySymbolOption {
-                value: (*value).to_owned(),
-                label: (*label).to_owned(),
-                selected: *value == symbol,
-            })
-            .collect::<Vec<_>>();
-        if !options.iter().any(|option| option.selected) {
-            options.push(CurrencySymbolOption {
-                value: symbol.to_owned(),
-                label: format!("{symbol} (custom)"),
-                selected: true,
-            });
-        }
-        Self {
-            symbol: symbol.to_owned(),
-            options,
-        }
+/// The currencies offered in Settings, as values and labels. A saved symbol
+/// that is not a listed choice is offered too.
+pub(super) fn currency_choices(symbol: &str) -> Vec<(String, String)> {
+    let mut choices: Vec<_> = CURRENCY_SYMBOL_CHOICES
+        .iter()
+        .map(|(value, label)| ((*value).to_owned(), (*label).to_owned()))
+        .collect();
+    if !choices.iter().any(|(value, _)| value == symbol) {
+        choices.push((symbol.to_owned(), format!("{symbol} (custom)")));
     }
+    choices
 }
 
 struct ManagementModelView {
@@ -70,7 +45,6 @@ struct ManagementModelView {
 #[template(path = "management-list.html")]
 struct ManagementListTemplate {
     kind: &'static str,
-    title: &'static str,
     add_label: &'static str,
     baseline: String,
     personas: Vec<PersonaDraft>,
@@ -80,16 +54,14 @@ struct ManagementListTemplate {
     models: Vec<ManagementModelView>,
     new_model: FormFieldValues,
     presets: Vec<ProviderPresetOption>,
-    saved: bool,
-    close: bool,
+    revision: String,
 }
 
 pub(super) fn render_management(
     snapshot: ManagementSnapshot,
     presets: &[ProviderPreset],
-    saved: bool,
-    close: bool,
     currency_symbol: &str,
+    revision: String,
 ) -> Result<String, RenderError> {
     let providers = snapshot
         .providers
@@ -98,12 +70,12 @@ pub(super) fn render_management(
         .collect::<Result<Vec<_>, _>>()?;
     let mut personas = Vec::new();
     let mut models = Vec::new();
-    let (kind, title, add_label) = match snapshot.rows {
+    let (kind, add_label) = match snapshot.rows {
         ManagementRows::Personas(rows) => {
             personas = rows;
-            ("personas", "Personas", "Add persona")
+            ("personas", "Add persona")
         }
-        ManagementRows::Providers(_) => ("providers", "Providers", "Add provider"),
+        ManagementRows::Providers(_) => ("providers", "Add provider"),
         ManagementRows::Models(rows) => {
             for row in rows {
                 let provider = providers
@@ -135,12 +107,11 @@ pub(super) fn render_management(
                     provider_name: provider.name.clone(),
                 });
             }
-            ("models", "Model profiles", "Add model profile")
+            ("models", "Add model profile")
         }
     };
     Ok(ManagementListTemplate {
         kind,
-        title,
         add_label,
         baseline: snapshot.baseline,
         personas,
@@ -179,8 +150,7 @@ pub(super) fn render_management(
             currency_symbol,
         }),
         presets: provider_preset_options(presets),
-        saved,
-        close,
+        revision,
     }
     .render()?)
 }
@@ -192,12 +162,14 @@ struct ApiKeysTemplate<'a> {
     unassigned: Vec<&'a CredentialSummary>,
     message: &'a str,
     error: &'a str,
+    revision: &'a str,
 }
 
 pub(super) fn render_api_keys(
     credentials: &[CredentialSummary],
     message: &str,
     error: &str,
+    revision: &str,
 ) -> Result<String, RenderError> {
     let (unassigned, providers) = credentials
         .iter()
@@ -207,6 +179,7 @@ pub(super) fn render_api_keys(
         unassigned,
         message,
         error,
+        revision,
     }
     .render()?)
 }
@@ -303,8 +276,13 @@ pub struct ConfigurationListItem {
 }
 
 impl ConfigurationListItem {
-    pub(super) fn name(&self) -> &str {
-        &self.name
+    /// The name as offered in a list of choices.
+    pub(super) fn menu_label(&self) -> String {
+        if self.api_key_saved {
+            self.name.clone()
+        } else {
+            format!("{} (API key needed)", self.name)
+        }
     }
 
     pub fn from_configuration(configuration: &AiConfiguration, api_key_saved: bool) -> Self {
@@ -666,91 +644,23 @@ pub(super) fn render_estimated_cost_update(
     .render()?)
 }
 
+/// The editable amounts shown in the spending dialog.
 #[derive(Clone)]
 pub(super) struct BudgetSafeguardView {
-    pub show_enforcement: bool,
-    pub show_pause_game: bool,
-    pub enforcement_id: &'static str,
-    pub pause_game_id: &'static str,
-    pub spending_limit_id: &'static str,
-    pub expenditure_id: &'static str,
-    pub help_id: &'static str,
-    /// Which settings surface the card is shown on; the expenditure Reset
-    /// endpoint echoes this back so it can re-render the same variant.
-    pub context: &'static str,
-    pub enabled: bool,
-    pub pause_game: bool,
-    pub spending_limit: String,
-    pub expenditure: String,
-    pub currency_symbol: String,
-    pub error: String,
-    /// The longer explanation behind the "?" beside the section heading.
-    pub more_help: String,
+    spending_limit: String,
+    expenditure: String,
+    currency_symbol: String,
+    error: String,
 }
 
 impl BudgetSafeguardView {
-    pub(super) fn global(
-        enabled: bool,
-        pause_game: bool,
-        spending_limit: f64,
-        expenditure: f64,
-        currency_symbol: &str,
-        error: Option<String>,
-    ) -> Self {
+    pub(super) fn new(spending_limit: String, expenditure: String, currency_symbol: &str) -> Self {
         Self {
-            show_enforcement: true,
-            show_pause_game: true,
-            enforcement_id: "budget-enforcement-enabled",
-            pause_game_id: "budget-pause-game",
-            spending_limit_id: "budget-spending-limit",
-            expenditure_id: "budget-expenditure",
-            help_id: "budget-settings-help",
-            context: "global",
-            enabled,
-            pause_game,
-            spending_limit: format_amount(spending_limit),
-            expenditure: format_amount(expenditure),
-            currency_symbol: currency_symbol.to_owned(),
-            error: error.unwrap_or_default(),
-            more_help: Self::more_help_text(true),
-        }
-    }
-
-    pub(super) fn dialog(
-        enabled: bool,
-        spending_limit: String,
-        expenditure: String,
-        currency_symbol: &str,
-    ) -> Self {
-        Self {
-            show_enforcement: false,
-            show_pause_game: false,
-            enforcement_id: "budget-dialog-enforcement-enabled",
-            pause_game_id: "budget-dialog-pause-game",
-            spending_limit_id: "budget-dialog-limit",
-            expenditure_id: "budget-dialog-expenditure",
-            help_id: "budget-dialog-budget-help",
-            context: "dialog",
-            enabled,
-            pause_game: false,
             spending_limit,
             expenditure,
             currency_symbol: currency_symbol.to_owned(),
             error: String::new(),
-            more_help: Self::more_help_text(false),
         }
-    }
-
-    /// The details behind the "?" on the section heading.
-    fn more_help_text(show_pause_game: bool) -> String {
-        let mut text = "The spending limit is renewable by raising it or resetting the cumulative expenditure. Expenditure is estimated from configured model pricing and provider usage; actual provider charges may differ. This safeguard applies globally across models and fortresses."
-            .to_owned();
-        if show_pause_game {
-            text.push_str(
-                " Pausing the game here applies only when the spending safeguard pauses AI processing and does not change other causes of pausing.",
-            );
-        }
-        text
     }
 
     pub(super) fn with_error(mut self, error: String) -> Self {
@@ -821,8 +731,7 @@ impl BudgetDialogView {
         let saved_expenditure = format_amount(status.expenditure);
         let saved_spending_limit = format_amount(spending_limit);
         let safeguard = matches!(mode, "exhausted" | "storage").then(|| {
-            BudgetSafeguardView::dialog(
-                true,
+            BudgetSafeguardView::new(
                 saved_spending_limit.clone(),
                 saved_expenditure.clone(),
                 currency_symbol,
@@ -1084,18 +993,6 @@ struct IndexTemplate<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "global-settings.html")]
-struct GlobalSettingsTemplate<'a> {
-    configurations: &'a [ConfigurationListItem],
-    active_id: Option<&'a str>,
-    personas: &'a [PersonaSummary],
-    persona_id: &'a str,
-    currency: CurrencySettingView,
-    budget: BudgetSafeguardView,
-    error: &'a str,
-}
-
-#[derive(Template)]
 #[template(path = "budget-dialog-content.html")]
 struct BudgetDialogTemplate<'a> {
     view: &'a BudgetDialogView,
@@ -1121,70 +1018,6 @@ struct InstallDialogTemplate<'a> {
 
 pub(super) fn render_install_dialog(view: &InstallDialogView) -> Result<String, RenderError> {
     Ok(InstallDialogTemplate { view }.render()?)
-}
-
-#[derive(Template)]
-#[template(path = "checkin-control.html")]
-struct CheckinControlTemplate<'a> {
-    session_id: &'a str,
-    enabled: bool,
-    event_enabled: bool,
-    available: bool,
-}
-
-#[derive(Template)]
-#[template(path = "fortress-settings.html")]
-struct FortressSettingsTemplate<'a> {
-    session_id: &'a str,
-    personas: &'a [PersonaSummary],
-    selected_id: &'a str,
-    global_name: String,
-    missing: bool,
-    enabled: bool,
-    event_enabled: bool,
-}
-
-pub(super) fn render_fortress_settings(
-    personas: &[PersonaSummary],
-    global_id: Option<&str>,
-    lifecycle: &LifecycleStatus,
-    settings: &crate::app::ActiveCheckinSettings,
-) -> Result<String, RenderError> {
-    let persona = PersonaSelectorView::new(personas, global_id, lifecycle, "");
-    Ok(FortressSettingsTemplate {
-        session_id: &settings.session_id,
-        personas,
-        selected_id: persona.selected_id,
-        global_name: persona.global_name,
-        missing: !persona.selected_id.is_empty()
-            && !personas.iter().any(|item| item.id == persona.selected_id),
-        enabled: settings.settings.interval.is_some(),
-        event_enabled: settings.settings.event_turns,
-    }
-    .render()?)
-}
-
-#[derive(Template)]
-#[template(path = "fortress-settings-unavailable.html")]
-struct FortressSettingsUnavailableTemplate {}
-
-/// The Fortress settings panel rendered when it cannot currently be edited
-/// (no fortress or an outdated plugin), so the dialog never sits at
-/// "Loading..." with nothing to display.
-pub(super) fn render_fortress_settings_unavailable() -> Result<String, RenderError> {
-    Ok(FortressSettingsUnavailableTemplate {}.render()?)
-}
-
-pub(super) fn render_checkin_control(
-    settings: Option<&crate::app::ActiveCheckinSettings>,
-) -> Result<String, RenderError> {
-    Ok(CheckinControlTemplate {
-        session_id: settings.map_or("", |active| active.session_id.as_str()),
-        enabled: settings.is_some_and(|active| active.settings.interval.is_some()),
-        event_enabled: settings.is_some_and(|active| active.settings.event_turns),
-        available: settings.is_some(),
-    }
-    .render()?)
 }
 
 struct PersonaSelectorView<'a> {
@@ -1243,10 +1076,32 @@ struct PersonaSelectorTemplate<'a> {
 #[template(path = "settings.html")]
 struct SettingsPageTemplate {
     theme: &'static str,
+    /// Sidebar entries: page name (also the URL fragment) and title.
+    pages: [(&'static str, &'static str); 7],
+    /// Pages whose content is loaded from its own URL.
+    collections: [(&'static str, &'static str, &'static str); 4],
 }
 
 pub(super) fn render_settings_page(theme: Theme) -> Result<String, RenderError> {
-    Ok(SettingsPageTemplate { theme: theme.key() }.render()?)
+    Ok(SettingsPageTemplate {
+        theme: theme.key(),
+        pages: [
+            ("general", "General"),
+            ("fortress", "This fortress"),
+            ("personas", "Personas"),
+            ("models", "Model profiles"),
+            ("providers", "Providers"),
+            ("keys", "API keys"),
+            ("spending", "Spending"),
+        ],
+        collections: [
+            ("personas", "Personas", "/ai-personas"),
+            ("models", "Model profiles", "/ai-configurations"),
+            ("providers", "Providers", "/ai-providers"),
+            ("keys", "API keys", "/ai-keys"),
+        ],
+    }
+    .render()?)
 }
 
 #[derive(Template)]
@@ -1554,27 +1409,6 @@ pub fn render_index(
         oob: false,
         value: "",
         chat_autofocus,
-    }
-    .render()?)
-}
-
-pub(super) fn render_global_settings(
-    configurations: &[ConfigurationListItem],
-    active_id: Option<&str>,
-    personas: &[PersonaSummary],
-    persona_id: &str,
-    currency_symbol: &str,
-    budget: BudgetSafeguardView,
-    error: &str,
-) -> Result<String, RenderError> {
-    Ok(GlobalSettingsTemplate {
-        configurations,
-        active_id,
-        personas,
-        persona_id,
-        currency: CurrencySettingView::new(currency_symbol),
-        budget,
-        error,
     }
     .render()?)
 }
@@ -2017,39 +1851,6 @@ mod test {
     }
 
     #[test]
-    fn should_render_the_current_fortress_checkin_setting() {
-        let unavailable = render_checkin_control(None).unwrap();
-        assert!(unavailable.contains("id=\"periodic-turns\" name=\"periodic_turns\" disabled"));
-        let settings = crate::app::ActiveCheckinSettings {
-            session_id: "abc-123".into(),
-            settings: crate::game_state::CheckinSettings {
-                interval: Some(2400),
-                revision: 3,
-                event_turns: false,
-                event_revision: 0,
-            },
-        };
-        let enabled = render_checkin_control(Some(&settings)).unwrap();
-        assert!(enabled.contains("name=\"session_id\" value=\"abc-123\""));
-        assert!(enabled.contains("name=\"periodic_turns\" checked"));
-    }
-
-    #[test]
-    fn should_render_an_available_unchecked_control_when_checkins_are_disabled() {
-        let settings = crate::app::ActiveCheckinSettings {
-            session_id: "abc-123".into(),
-            settings: crate::game_state::CheckinSettings {
-                interval: None,
-                revision: 3,
-                event_turns: false,
-                event_revision: 0,
-            },
-        };
-        let html = render_checkin_control(Some(&settings)).unwrap();
-        assert!(html.contains("id=\"periodic-turns\" name=\"periodic_turns\">"));
-    }
-
-    #[test]
     fn help_system_text_uses_automatic_text_styling_and_escapes_instructions() {
         let rendered =
             render_help_system_text("\nBuilt-in rules.\n\nUse <em>care</em> & be brief.\n")
@@ -2324,7 +2125,7 @@ mod test {
         assert_eq!(count(".chat-heading #companion-control"), 1);
         assert_eq!(count(".chat-controls #chat-send"), 1);
         assert_eq!(
-            count("#estimated-cost button[data-open-global-settings]"),
+            count("#estimated-cost button[data-open-settings=spending]"),
             1
         );
         let visible_cost = document
@@ -2346,9 +2147,6 @@ mod test {
             .collect::<String>();
         assert!(help.contains("not provider billing"));
         assert!(!help.contains("Last completed turn"));
-        assert!(index.contains("id=\"global-settings-popover\""));
-        assert!(index.contains("aria-labelledby=\"global-settings-heading\""));
-        assert!(index.contains("id=\"global-settings-trigger\""));
         assert!(!index.contains("id=\"currency-form\""));
     }
 
@@ -2467,21 +2265,8 @@ mod test {
                 built_in: false,
             },
         ];
-        let menu = render_global_settings(
-            &[],
-            None,
-            &personas,
-            "custom",
-            "$",
-            BudgetSafeguardView::global(true, false, 2.0, 0.0, "$", None),
-            "",
-        )
-        .unwrap();
-        assert!(menu.contains(">None</option>"));
-        assert!(menu.contains(">None (custom)</option>"));
-        assert!(menu.contains("id=\"budget-expenditure\""));
-        assert!(menu.contains("data-budget-reset"));
-        assert!(menu.contains(">Reset</button>"));
+        assert_eq!(personas[0].display_name(), "None");
+        assert_eq!(personas[1].display_name(), "None (custom)");
         let selector = render_persona_selector(
             &personas,
             Some("custom"),
@@ -2662,7 +2447,7 @@ mod test {
         let rendered = model_management(&[]);
         assert!(rendered.contains("aria-label=\"Add model profile\""));
         assert!(rendered.contains("<template data-new-row>"));
-        assert!(rendered.contains("Add a provider using Settings"));
+        assert!(rendered.contains("Add a provider on the Providers page"));
     }
 
     fn model_management(configurations: &[ConfigurationListItem]) -> String {
@@ -2690,9 +2475,8 @@ mod test {
                 .management_snapshot(crate::ai_config::ManagementKind::Models)
                 .unwrap(),
             &[],
-            false,
-            false,
             "$",
+            String::new(),
         )
         .unwrap()
     }
@@ -2720,9 +2504,8 @@ mod test {
             let list = render_management(
                 repository.management_snapshot(kind).unwrap(),
                 &[],
-                false,
-                false,
                 "$",
+                String::new(),
             )
             .unwrap();
             let document = scraper::Html::parse_fragment(&list);
@@ -2791,7 +2574,7 @@ mod test {
         assert!(rendered.contains("test-model"));
         assert!(!rendered.contains(">Select</button>"));
         assert!(rendered.contains("data-draft-row"));
-        assert!(rendered.contains("data-management-apply"));
+        assert!(rendered.contains("data-management-save"));
     }
 
     #[test]
@@ -2875,9 +2658,8 @@ mod test {
                 .management_snapshot(crate::ai_config::ManagementKind::Models)
                 .unwrap(),
             &[],
-            false,
-            false,
             "€",
+            String::new(),
         )
         .unwrap();
         let document = scraper::Html::parse_fragment(&rendered);
@@ -2919,7 +2701,7 @@ mod test {
         assert!(help
             .text()
             .collect::<String>()
-            .contains("currency selected in Settings > Global settings"));
+            .contains("currency selected on the General page"));
         for (name, value) in [
             ("input_per_million", "3"),
             ("cached_input_per_million", "0.3"),

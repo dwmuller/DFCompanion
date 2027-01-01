@@ -3506,30 +3506,7 @@ async fn should_process_queued_lifecycle_changes_before_replaying_deferred_signa
 }
 
 #[tokio::test]
-async fn automatic_turn_form_rejects_stale_fortress_session() {
-    let app = crate::app::tests::new_for_test();
-    for body in ["session_id=stale&event_turns=on", "session_id=stale"] {
-        let response = crate::web::router(app.clone(), 3000)
-            .oneshot(
-                HttpRequest::builder()
-                    .method("PUT")
-                    .uri("/api/automatic-turns")
-                    .header(header::HOST, "127.0.0.1:3000")
-                    .header(header::ORIGIN, "http://127.0.0.1:3000")
-                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                    .body(Body::from(body))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(response.status(), StatusCode::CONFLICT, "{body}");
-        assert!(!app.event_turns_enabled(), "{body}");
-    }
-}
-
-#[tokio::test]
-async fn main_page_prevents_caching_and_offers_the_event_toggle() {
+async fn main_page_prevents_caching() {
     let app = crate::app::tests::new_for_test();
     let response = crate::web::router(app.clone(), 3000)
         .oneshot(

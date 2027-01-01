@@ -670,7 +670,8 @@ body:has(#show-automatic:not(:checked)) #notifications [data-kind="automatic"] {
   position: relative;
 }
 
-.navigation-menu > summary {
+.navigation-menu > summary,
+.navigation-menu-button {
   border-radius: 0.2rem;
   cursor: pointer;
   list-style: none;
@@ -681,8 +682,18 @@ body:has(#show-automatic:not(:checked)) #notifications [data-kind="automatic"] {
   display: none;
 }
 
+.navigation-menu-button {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  margin: 0;
+  text-align: left;
+}
+
 .navigation-menu[open] > summary,
-.navigation-menu > summary:hover {
+.navigation-menu > summary:hover,
+.navigation-menu-button:hover {
   background: var(--df-surface-hover);
 }
 
@@ -838,23 +849,6 @@ body:has(#show-automatic:not(:checked)) #notifications [data-kind="automatic"] {
   cursor: default;
 }
 
-.navigation-fortress-settings {
-  align-items: center;
-  display: flex;
-}
-
-.navigation-fortress-settings .navigation-menu-action {
-  flex: 1;
-  min-width: 0;
-}
-
-/* The Fortress "?" explains why the item is disabled (no fortress or an
-   outdated plugin). Once the item is enabled the explanation is moot, and a
-   floating "?" next to an enabled menu item would be noise. */
-.navigation-fortress-settings:has(.navigation-menu-action:not(:disabled)) .model-help {
-  display: none;
-}
-
 .navigation-popover {
   background: var(--df-surface);
   border: 1px solid var(--df-border);
@@ -1003,34 +997,13 @@ body:has(#show-automatic:not(:checked)) #notifications [data-kind="automatic"] {
   background: var(--df-bg);
 }
 
-.navigation-fortress {
-  border-bottom: 1px solid var(--df-border);
-  padding: 0.4rem;
-}
-
 .navigation-group-label {
   font-weight: 600;
   padding: 0.4rem;
 }
 
-.navigation-checkin {
-  align-items: center;
-  display: flex;
-  gap: 0.4rem;
-  padding: 0.4rem;
-}
-
-.navigation-checkin label {
-  flex: 1;
-  min-width: 0;
-}
-
 .navigation-popup input[type="checkbox"] {
   margin-right: 0.4rem;
-}
-
-.navigation-checkin input[type="checkbox"] {
-  margin: 0;
 }
 
 @media (max-width: 38rem) {
@@ -1362,11 +1335,6 @@ body > section {
   padding-top: 1rem;
 }
 
-.models-page-heading h2,
-.models-page-heading p {
-  margin: 0 0 0.6rem;
-}
-
 .model-secondary {
   display: block;
   font-size: 0.875rem;
@@ -1611,8 +1579,8 @@ details[open] > summary.row-disclosure::before {
 }
 
 .navigation-preference-row .model-help-button,
-.navigation-fortress-settings .model-help-button,
-.fortress-settings-popover .model-help-button {
+.settings-page .setting-check .model-help-button,
+.setting-heading .model-help-button {
   background: var(--df-surface);
   border: 1px solid var(--df-border);
   border-radius: 0.3rem;
@@ -1854,93 +1822,6 @@ body:has(.conversation-filter-popover :is(#show-diagnostic, #show-tracing, #show
   margin-right: 0.4rem;
 }
 
-.management-popover {
-  background: var(--df-bg);
-  border: 2px solid var(--df-border);
-  border-radius: var(--df-radius-panel);
-  box-shadow: 0 0.25rem 0.5rem color-mix(in srgb, var(--df-shadow) 18%, transparent),
-    0 1rem 2.5rem color-mix(in srgb, var(--df-shadow) 22%, transparent);
-  box-sizing: border-box;
-  color: var(--df-text);
-  height: fit-content;
-  max-height: calc(100vh - 1rem);
-  max-height: calc(100dvh - 1rem);
-  max-width: calc(100vw - 1rem);
-  overflow: hidden;
-  padding: 1rem;
-  width: min(60rem, calc(100vw - 1rem));
-}
-
-/* Never set `display` on a popover outside :popover-open: it would override
-   the browser rule that hides closed popovers. */
-.management-popover:popover-open {
-  display: flex;
-  flex-direction: column;
-}
-
-/* The list is the scroll area, so its scrollbar hugs the content and the
-   action bar sits flush below it instead of floating over the rows. */
-#management-content {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-}
-
-.fortress-settings-popover,
-.global-settings-popover {
-  height: fit-content;
-  overflow-y: auto;
-  width: min(32rem, calc(100vw - 1rem));
-}
-
-.fortress-settings-popover:popover-open,
-.global-settings-popover:popover-open {
-  display: block;
-}
-
-.fortress-settings-actions,
-.global-settings-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  justify-content: flex-end;
-  margin-top: 1rem;
-}
-
-.fortress-settings-actions button,
-.global-settings-actions button {
-  margin: 0;
-}
-
-.fortress-settings-popover p:empty,
-.global-settings-popover p:empty {
-  display: none;
-}
-
-.global-settings-popover h2 {
-  margin-top: 0;
-}
-
-.global-settings-field {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  margin-top: 0.75rem;
-}
-
-.global-settings-field:first-child {
-  margin-top: 0;
-}
-
-.global-settings-field label {
-  font-weight: 600;
-}
-
-.global-settings-field select {
-  max-width: 100%;
-  width: 100%;
-}
-
 .budget-safeguard-card {
   border: 1px solid var(--df-border);
   border-radius: var(--df-radius-panel);
@@ -1954,12 +1835,6 @@ body:has(.conversation-filter-popover :is(#show-diagnostic, #show-tracing, #show
 .budget-safeguard-card legend {
   font-weight: 600;
   padding: 0 0.25rem;
-}
-
-.budget-safeguard-enforcement {
-  align-items: center;
-  display: flex;
-  gap: 0.5rem;
 }
 
 .budget-safeguard-field {
@@ -2073,10 +1948,6 @@ body:has(.conversation-filter-popover :is(#show-diagnostic, #show-tracing, #show
 
 .budget-dialog-actions .budget-primary:not(:disabled):hover {
   background: var(--df-accent-hover);
-}
-
-.budget-dialog-link {
-  font-weight: 600;
 }
 
 .budget-dialog-status {
@@ -2277,8 +2148,7 @@ body:has(.conversation-filter-popover :is(#show-diagnostic, #show-tracing, #show
   margin: 0;
 }
 
-.management-deleted,
-.management-actions {
+.management-deleted {
   align-items: center;
   display: flex;
   flex-wrap: wrap;
@@ -2377,25 +2247,6 @@ body:has(.conversation-filter-popover :is(#show-diagnostic, #show-tracing, #show
   gap: 0.5rem;
 }
 
-.management-actions {
-  background: var(--df-bg);
-  border-top: 1px solid var(--df-border);
-  bottom: 0;
-  justify-content: flex-end;
-  margin-top: 0.75rem;
-  position: sticky;
-}
-
-/* The save form is not a box; the action bar's sticky constraint then spans
-   the whole list, so Cancel/Apply/OK stay visible like the API keys footer. */
-#management-save {
-  display: contents;
-}
-
-.management-actions button {
-  margin: 0;
-}
-
 .management-add {
   align-items: center;
   display: inline-flex;
@@ -2475,38 +2326,177 @@ body:has(.conversation-filter-popover :is(#show-diagnostic, #show-tracing, #show
   color: var(--df-text-muted);
 }
 
+/* Settings window: page list on the left, one scrolling page, and a footer
+   that stays visible. */
 .settings-page {
-  max-width: 48rem;
+  display: grid;
+  grid-template: "nav main" minmax(0, 1fr) "footer footer" auto / 12rem minmax(0, 1fr);
+  height: 100vh;
+  height: 100dvh;
+  max-width: 72rem;
+  padding: 0;
 }
 
-.setting-unsaved,
-.setting-reason {
+.settings-nav {
+  border-right: 1px solid var(--df-border);
+  grid-area: nav;
+  overflow-y: auto;
+  padding: 1rem 0.5rem;
+}
+
+.settings-nav h1 {
+  font-size: 1.125rem;
+  margin: 0 0.5rem 0.75rem;
+}
+
+.settings-nav ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.settings-nav a {
+  align-items: center;
+  border-left: 3px solid transparent;
+  border-radius: 0.2rem;
+  color: inherit;
+  display: flex;
+  gap: 0.5rem;
+  justify-content: space-between;
+  min-height: 1.5rem;
+  padding: 0.4rem 0.5rem;
+  text-decoration: none;
+}
+
+.settings-nav a:hover {
+  background: var(--df-surface-hover);
+}
+
+.settings-nav a[aria-current="page"] {
+  background: var(--df-surface-2);
+  border-left-color: var(--df-accent);
+  font-weight: 600;
+}
+
+.settings-dot {
+  background: var(--df-accent);
+  border-radius: 50%;
+  flex: none;
+  height: 0.55rem;
+  width: 0.55rem;
+}
+
+.settings-dot[hidden] {
+  display: none;
+}
+
+.settings-main {
+  grid-area: main;
+  overflow-y: auto;
+  padding: 0 1rem 1rem;
+  /* Keeps focused controls clear of the sticky page heading. */
+  scroll-padding-top: 4rem;
+}
+
+.settings-main h2:focus,
+#settings-close-title:focus {
+  outline: none;
+}
+
+.settings-main p:empty {
+  display: none;
+}
+
+.setting-heading,
+.setting-check {
+  align-items: center;
+  display: flex;
+  gap: 0.5rem;
+}
+
+/* Stays in view on long pages, so Revert page is always at hand. */
+.setting-heading {
+  background: var(--df-bg);
+  margin-bottom: 0.25rem;
+  padding-block: 0.75rem 0.5rem;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.setting-heading h2 {
+  margin: 0;
+}
+
+.setting-revert {
+  flex: none;
+  margin: 0 0 0 auto;
+}
+
+.setting-field {
+  margin-block: 1rem;
+  max-width: 32rem;
+}
+
+.setting-field > label,
+.setting-label {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 0.25rem;
+}
+
+.setting-field > select {
+  display: block;
+  max-width: 100%;
+  width: 100%;
+}
+
+.setting-field > .budget-safeguard-number {
+  display: block;
+}
+
+.setting-note {
   color: var(--df-text-muted);
-  font-size: 0.8rem;
+  display: block;
+  font-size: 0.8125rem;
+  margin-top: 0.25rem;
+}
+
+.setting-conflict[hidden] {
+  display: none;
 }
 
 .setting-conflict {
   border-left: 3px solid var(--df-warn);
-  margin-bottom: 0.75rem;
+  margin-top: 0.5rem;
   padding-left: 0.75rem;
 }
 
 .setting-conflict p {
-  color: var(--df-text);
   margin: 0 0 0.4rem;
 }
 
 .settings-actions {
   align-items: center;
+  border-top: 1px solid var(--df-border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  grid-area: footer;
+  justify-content: flex-end;
+  padding: 0.5rem 1rem;
+}
+
+.settings-actions p {
+  flex: 1 1 6rem;
+  margin: 0;
+}
+
+.settings-dialog-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
   justify-content: flex-end;
-}
-
-.settings-actions p {
-  flex: 1 1 12rem;
-  margin: 0;
 }
 
 #settings-close-dialog {
@@ -2515,4 +2505,45 @@ body:has(.conversation-filter-popover :is(#show-diagnostic, #show-tracing, #show
   border-radius: var(--df-radius-panel);
   color: var(--df-text);
   max-width: calc(100vw - 2rem);
+}
+
+#settings-close-dialog h2 {
+  font-size: 1.125rem;
+  margin-top: 0;
+}
+
+@media (max-width: 42rem) {
+  .settings-page {
+    grid-template: "nav" auto "main" minmax(0, 1fr) "footer" auto / minmax(0, 1fr);
+  }
+
+  .settings-nav {
+    border-bottom: 1px solid var(--df-border);
+    border-right: 0;
+    padding: 0.5rem;
+  }
+
+  .settings-nav h1 {
+    clip-path: inset(50%);
+    height: 1px;
+    overflow: hidden;
+    position: absolute;
+    white-space: nowrap;
+    width: 1px;
+  }
+
+  .settings-nav ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem;
+  }
+
+  .settings-nav a {
+    border-bottom: 3px solid transparent;
+    border-left: 0;
+  }
+
+  .settings-nav a[aria-current="page"] {
+    border-bottom-color: var(--df-accent);
+  }
 }

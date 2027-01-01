@@ -1374,7 +1374,7 @@ fn should_reject_a_stale_management_snapshot_without_overwriting_newer_settings(
     assert!(repository
         .apply_management(ManagementKind::Personas, draft)
         .unwrap_err()
-        .contains("changed while"));
+        .contains("changed elsewhere"));
     assert_eq!(
         repository.list_personas().unwrap().0[1].persona_text,
         "Newer saved instructions"

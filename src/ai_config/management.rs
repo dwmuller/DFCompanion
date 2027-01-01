@@ -109,11 +109,13 @@ fn validate_ids<'a>(
     let mut seen = HashSet::new();
     for id in submitted.filter(|id| !id.is_empty()) {
         if !existing.contains(id) || !seen.insert(id) {
-            return Err("The management list contains an unknown or duplicate row. Reopen it before saving.".to_owned());
+            return Err("The management list contains an unknown or duplicate row. Choose Revert page before saving.".to_owned());
         }
     }
     if seen != existing {
-        return Err("The management list is incomplete. Reopen it before saving.".to_owned());
+        return Err(
+            "The management list is incomplete. Choose Revert page before saving.".to_owned(),
+        );
     }
     Ok(())
 }
@@ -235,7 +237,7 @@ impl ConfigurationRepository {
     ) -> Result<(), String> {
         let mut current = self.write()?;
         if draft.rows.kind() != kind || baseline(&current, kind)? != draft.baseline {
-            return Err("These settings changed while the dialog was open. Your drafts are still here; reopen the dialog to load the saved settings before trying again.".to_owned());
+            return Err("These settings were changed elsewhere since you started editing, so nothing was saved. Your drafts are still here; choose Revert page to load the saved settings before trying again.".to_owned());
         }
         let mut next = current.clone();
         match draft.rows {

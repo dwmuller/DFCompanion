@@ -21,6 +21,6 @@
       <input id="provider-url-{{ provider.id }}" name="url" type="url" maxlength="512" value="{{ provider.url }}" aria-describedby="provider-error-{{ provider.id }}-settings" required>
     </div>
     <label class="provider-confirm"><input type="checkbox" name="confirm_connection_change" value="yes" data-ignore-dirty>
-      I understand that changing this connection affects all associated model profiles and may send API credentials to the new endpoint.
+      I approve sending this provider's API credentials to the changed connection.<span data-affected-profiles></span>
     </label>
 </section>

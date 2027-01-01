@@ -1,5 +1,5 @@
 <span class="estimated-cost-line">
   <span class="estimated-cost-label">Est. cost:</span>
-  <button class="estimated-cost-value" type="button" data-open-global-settings title="Open Global settings" aria-describedby="open-global-settings-hint">{{ estimated_cost.total_text }}</button>
+  <button class="estimated-cost-value" type="button" data-open-settings="spending" title="Open Spending settings" aria-describedby="open-spending-hint">{{ estimated_cost.total_text }}</button>
 </span>
 {% if estimated_cost.incomplete %}<span class="estimated-cost-incomplete" title="{{ estimated_cost.incomplete_note }}">*</span>{% endif %}

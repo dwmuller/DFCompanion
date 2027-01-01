@@ -1,12 +1,8 @@
-<section id="management-list" data-management-kind="{{ kind }}" data-baseline="{{ baseline }}" data-saved="{{ saved }}" data-close="{{ close }}" aria-labelledby="management-heading">
-  <header class="models-page-heading">
-    <h2 id="management-heading" tabindex="-1">{{ title }}</h2>
-    <p>Expand rows with the arrow. Collapsing keeps your edits; * marks unsaved changes. Apply saves without closing; OK saves and closes; Cancel discards changes since the last Apply.</p>
-    {% if kind == "personas" %}<p>The built-in None option adds no Persona instructions and cannot be edited or deleted.</p>{% endif %}
-    {% if kind == "providers" %}<p>Manage connections here. API keys are managed separately in Settings &gt; API keys. Deleting a provider keeps its key for separate cleanup.</p>{% endif %}
-  </header>
-  <div id="management-error" role="alert" tabindex="-1"></div>
-  <p role="status"></p>
+<section id="management-{{ kind }}" data-management-list data-management-kind="{{ kind }}" data-baseline="{{ baseline }}" data-revision="{{ revision }}">
+  <p>Expand rows with the arrow. Collapsing keeps your edits; * marks unsaved changes.</p>
+  {% if kind == "personas" %}<p>The built-in None option adds no Persona instructions and cannot be edited or deleted.</p>{% endif %}
+  {% if kind == "providers" %}<p>Manage connections here. API keys have their own page. Deleting a provider keeps its key for separate cleanup.</p>{% endif %}
+  <div id="management-error-{{ kind }}" data-management-error role="alert" tabindex="-1"></div>
   <div class="management-rows">
     {% if kind == "personas" %}
       {% for persona in personas %}
@@ -112,7 +108,7 @@
           {% include "management-row-name.html" %}
           <div class="model-form persona-editor">
             <input type="hidden" name="provider_id" value="{{ model.provider_id }}">
-            <p>Provider: {{ model.provider_name }}</p>
+            <p data-provider-name>Provider: {{ model.provider_name }}</p>
             {% include "configuration-form-fields.html" %}
             <div class="editor-actions"><button type="button" data-duplicate-profile>Duplicate profile</button><button type="button" data-stage-delete>Delete profile</button></div>
           </div>
@@ -138,7 +134,7 @@
               <option value="">Choose a provider</option>
               {% for provider in providers %}<option value="{{ provider.id }}" data-method="{{ provider.interaction_method }}" data-url="{{ provider.url }}">{{ provider.name }} — {{ provider.interaction_label }}</option>{% endfor %}
             </select>
-            {% if providers.is_empty() %}<p>Add a provider using Settings &gt; Providers…</p>{% endif %}
+            {% if providers.is_empty() %}<p>Add a provider on the Providers page first.</p>{% endif %}
             {% include "configuration-form-fields.html" %}
             <div class="management-danger"><button type="button" data-stage-delete>Discard new profile</button></div>
           </div>
@@ -149,14 +145,9 @@
     {% endif %}
   </div>
   <button type="button" class="management-add" data-management-add title="{{ add_label }}" aria-label="{{ add_label }}"><span aria-hidden="true">+</span> {{ add_label }}</button>
-  <form id="management-save" method="post" action="/management/{{ kind }}" hx-post="/management/{{ kind }}"
-    hx-target="#management-list" hx-swap="outerHTML swapEmpty:false" hx-sync="this:drop"
-    hx-disable="#management-list button, #management-list input, #management-list select, #management-list textarea">
+  <form data-management-save method="post" action="/management/{{ kind }}" hx-post="/management/{{ kind }}"
+    hx-target="#management-{{ kind }}" hx-swap="outerHTML swapEmpty:false" hx-sync="this:drop"
+    hx-disable="#management-{{ kind }} button, #management-{{ kind }} input, #management-{{ kind }} select, #management-{{ kind }} textarea">
     <input type="hidden" name="draft">
-    <div class="management-actions">
-      <button type="button" data-management-cancel>Cancel</button>
-      <button type="submit" name="action" value="apply" data-management-apply disabled>Apply</button>
-      <button type="submit" name="action" value="ok">OK</button>
-    </div>
   </form>
 </section>

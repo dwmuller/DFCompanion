@@ -985,65 +985,6 @@ impl GameState {
         Ok(settings)
     }
 
-    pub(crate) fn set_checkin_event_turns(
-        &self,
-        session_id: &str,
-        enabled: bool,
-    ) -> Result<CheckinSettings, String> {
-        self.require_writable()?;
-        let reply = self
-            .with_client("Could not save urgent announcement setting", |client| {
-                client.core().run_lua(CoreRunLuaRequest {
-                    module: LUA_MODULE.to_owned(),
-                    function: "set_checkin_event_turns".to_owned(),
-                    arguments: vec![session_id.to_owned(), enabled.to_string()],
-                })
-            })?
-            .reply
-            .value
-            .concat();
-        let settings: CheckinSettings = serde_json::from_str(&reply)
-            .map_err(|error| format!("Could not parse check-in settings: {error}"))?;
-        if settings.event_turns != enabled
-            || settings.revision > i32::MAX as u32
-            || settings.event_revision > i32::MAX as u32
-        {
-            return Err("The game returned invalid check-in settings.".to_owned());
-        }
-        Ok(settings)
-    }
-
-    pub(crate) fn set_checkin_interval(
-        &self,
-        session_id: &str,
-        interval: Option<u32>,
-    ) -> Result<CheckinSettings, String> {
-        self.require_writable()?;
-        let reply = self
-            .with_client("Could not save check-in settings", |client| {
-                client.core().run_lua(CoreRunLuaRequest {
-                    module: LUA_MODULE.to_owned(),
-                    function: "set_checkin_interval".to_owned(),
-                    arguments: vec![
-                        session_id.to_owned(),
-                        interval.map(|value| value.to_string()).unwrap_or_default(),
-                    ],
-                })
-            })?
-            .reply
-            .value
-            .concat();
-        let settings: CheckinSettings = serde_json::from_str(&reply)
-            .map_err(|error| format!("Could not parse check-in settings: {error}"))?;
-        if settings.interval != interval
-            || settings.revision > i32::MAX as u32
-            || settings.event_revision > i32::MAX as u32
-        {
-            return Err("The game returned invalid check-in settings.".to_owned());
-        }
-        Ok(settings)
-    }
-
     pub fn new(notifier: Notifier, lifecycle: watch::Receiver<LifecycleStatus>) -> Self {
         Self::new_with_mode(notifier, lifecycle, false)
     }

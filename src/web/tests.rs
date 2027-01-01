@@ -143,84 +143,6 @@ async fn should_share_chat_focus_preference_between_page_requests() {
     );
 }
 
-fn global_settings_body(
-    currency_symbol: &str,
-    persona_id: &str,
-    model_id: &str,
-    action: &str,
-) -> String {
-    url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("currency_symbol", currency_symbol)
-        .append_pair("persona_id", persona_id)
-        .append_pair("model_id", model_id)
-        .append_pair("action", action)
-        .finish()
-}
-
-#[tokio::test]
-async fn should_share_currency_symbol_across_cost_display_and_price_fields() {
-    let app = crate::app::tests::new_for_test();
-    let response = router(app.clone())
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/api/global-settings")
-                .header(header::HOST, HTTP_HOST)
-                .header(header::ORIGIN, HTTP_ORIGIN)
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .header("HX-Request", "true")
-                .header("HX-Current-URL", "http://127.0.0.1:3000/")
-                .body(Body::from(global_settings_body(
-                    "€",
-                    "builtin-default",
-                    "",
-                    "apply",
-                )))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    let body = std::str::from_utf8(&body).unwrap();
-    assert!(body.contains("data-saved-currency=\"€\""));
-    assert!(body.contains("€0.000"));
-    assert!(body.contains("id=\"estimated-cost\""));
-    assert_eq!(app.settings.currency_symbol().unwrap(), "€");
-
-    let response = router(app.clone())
-        .oneshot(
-            Request::builder()
-                .uri("/")
-                .header(header::HOST, HTTP_HOST)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    assert!(std::str::from_utf8(&body).unwrap().contains("€0.000"));
-
-    let response = router(app)
-        .oneshot(
-            Request::builder()
-                .uri("/fragments/global-settings")
-                .header(header::HOST, HTTP_HOST)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    let dialog = scraper::Html::parse_fragment(std::str::from_utf8(&body).unwrap());
-    let selected = dialog
-        .select(&scraper::Selector::parse("#currency-symbol option[selected]").unwrap())
-        .next()
-        .unwrap();
-    assert_eq!(selected.value().attr("value"), Some("€"));
-}
-
 #[tokio::test]
 async fn should_render_model_price_fields_with_the_saved_currency_symbol() {
     let app = crate::app::tests::new_for_test();
@@ -266,223 +188,6 @@ async fn should_render_model_price_fields_with_the_saved_currency_symbol() {
             .any(|note| note.contains("Prices in £ per 1M tokens.")),
         "{notes:?}"
     );
-}
-
-#[tokio::test]
-async fn should_reject_global_settings_changes_from_other_origins_and_read_only_mode() {
-    let response = router(crate::app::tests::new_for_test())
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/api/global-settings")
-                .header(header::HOST, HTTP_HOST)
-                .header(header::ORIGIN, "http://example.org")
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from(global_settings_body(
-                    "€",
-                    "builtin-default",
-                    "",
-                    "apply",
-                )))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
-
-    let app = crate::app::tests::new_for_test_with_mode(true);
-    let response = router(app.clone())
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/api/global-settings")
-                .header(header::HOST, HTTP_HOST)
-                .header(header::ORIGIN, HTTP_ORIGIN)
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .header("HX-Request", "true")
-                .body(Body::from(global_settings_body(
-                    "€",
-                    "builtin-default",
-                    "",
-                    "apply",
-                )))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::FORBIDDEN);
-    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    assert!(String::from_utf8_lossy(&body).contains("read-only"));
-    assert_eq!(app.settings.currency_symbol().unwrap(), "$");
-}
-
-#[tokio::test]
-async fn should_save_all_global_settings_together_and_reject_unknown_choices() {
-    let app = crate::app::tests::new_for_test();
-    let provider = app
-        .ai
-        .configurations
-        .create_provider(
-            "Example",
-            genai::adapter::AdapterKind::OpenAI,
-            "https://example.com/",
-        )
-        .unwrap();
-    let profile = crate::ai_config::tests::create_model_for_provider(
-        &app.ai.configurations,
-        &provider,
-        "My Profile",
-        "example-model",
-    )
-    .unwrap();
-    let persona = app
-        .ai
-        .configurations
-        .create_persona("Chronicler", "Record events.")
-        .unwrap();
-
-    for (currency_symbol, persona_id, model_id, expected) in [
-        (
-            "not a symbol",
-            persona.as_str(),
-            profile.id.as_str(),
-            StatusCode::BAD_REQUEST,
-        ),
-        (
-            "€",
-            "missing-persona",
-            profile.id.as_str(),
-            StatusCode::BAD_REQUEST,
-        ),
-        (
-            "€",
-            persona.as_str(),
-            "missing-model",
-            StatusCode::BAD_REQUEST,
-        ),
-        ("€", "", "", StatusCode::BAD_REQUEST),
-    ] {
-        let mut body = global_settings_body(currency_symbol, persona_id, model_id, "apply");
-        if currency_symbol == "€" && persona_id.is_empty() {
-            body = body.replace("action=apply", "action=close");
-        }
-        let response = router(app.clone())
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/api/global-settings")
-                    .header(header::HOST, HTTP_HOST)
-                    .header(header::ORIGIN, HTTP_ORIGIN)
-                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                    .header("HX-Request", "true")
-                    .body(Body::from(body))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(
-            response.status(),
-            expected,
-            "{currency_symbol} {persona_id} {model_id}"
-        );
-        assert_eq!(app.settings.currency_symbol().unwrap(), "$");
-        assert_eq!(
-            app.ai.configurations.list_personas().unwrap().1.as_deref(),
-            Some("builtin-default")
-        );
-        assert_eq!(app.ai.configurations.list().unwrap().1, None);
-    }
-
-    for action in ["apply", "ok"] {
-        let response = router(app.clone())
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/api/global-settings")
-                    .header(header::HOST, HTTP_HOST)
-                    .header(header::ORIGIN, HTTP_ORIGIN)
-                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                    .header("HX-Request", "true")
-                    .body(Body::from(global_settings_body(
-                        "€",
-                        &persona,
-                        &profile.id,
-                        action,
-                    )))
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-        let html = String::from_utf8(body.to_vec()).unwrap();
-        let document = scraper::Html::parse_fragment(&html);
-        assert_eq!(
-            document
-                .select(&scraper::Selector::parse("#global-persona option[selected]").unwrap())
-                .next()
-                .unwrap()
-                .value()
-                .attr("value"),
-            Some(persona.as_str())
-        );
-        assert_eq!(
-            document
-                .select(&scraper::Selector::parse("#global-model option[selected]").unwrap())
-                .next()
-                .unwrap()
-                .value()
-                .attr("value"),
-            Some(profile.id.as_str())
-        );
-        assert_eq!(
-            document
-                .select(&scraper::Selector::parse("#currency-symbol option[selected]").unwrap())
-                .next()
-                .unwrap()
-                .value()
-                .attr("value"),
-            Some("€")
-        );
-        assert!(!html.contains("Saved"));
-        assert!(!html.contains("global-settings-status"));
-        assert!(html.contains("id=\"global-settings-form\""));
-        assert_eq!(app.settings.currency_symbol().unwrap(), "€");
-        assert_eq!(
-            app.ai.configurations.list_personas().unwrap().1.as_deref(),
-            Some(persona.as_str())
-        );
-        assert_eq!(
-            app.ai.configurations.list().unwrap().1.as_deref(),
-            Some(profile.id.as_str())
-        );
-    }
-
-    let response = router(app.clone())
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/api/global-settings")
-                .header(header::HOST, HTTP_HOST)
-                .header(header::ORIGIN, HTTP_ORIGIN)
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .header("HX-Request", "true")
-                .header("HX-Current-URL", "http://127.0.0.1:3000/")
-                .body(Body::from(global_settings_body(
-                    "€",
-                    &persona,
-                    &profile.id,
-                    "apply",
-                )))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    let html = String::from_utf8(body.to_vec()).unwrap();
-    assert!(html.contains("hx-target=\"#active-configuration\""));
-    assert!(html.contains("hx-target=\"#persona-selector\""));
-    assert!(html.contains("id=\"estimated-cost\""));
 }
 
 #[tokio::test]
@@ -535,7 +240,7 @@ async fn should_share_saved_theme_across_all_pages() {
             if page.starts_with("/ai-") {
                 assert_eq!(
                     document
-                        .select(&scraper::Selector::parse("#management-list").unwrap())
+                        .select(&scraper::Selector::parse("[data-management-list]").unwrap())
                         .count(),
                     1
                 );
@@ -757,48 +462,6 @@ async fn should_render_provider_drafts_without_reading_credential_values() {
     assert!(!trace.contains("credential vault lookup"));
 }
 
-#[tokio::test]
-async fn should_render_fortress_settings_outside_the_management_popover() {
-    let response = router(crate::app::tests::new_for_test())
-        .oneshot(
-            Request::builder()
-                .uri("/")
-                .header(header::HOST, HTTP_HOST)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    let html = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    let document = scraper::Html::parse_document(std::str::from_utf8(&html).unwrap());
-    let selector = scraper::Selector::parse("body > #fortress-settings").unwrap();
-    assert_eq!(document.select(&selector).count(), 1);
-}
-
-#[tokio::test]
-async fn should_render_fortress_settings_unavailable_info_without_a_fortress() {
-    let response = router(crate::app::tests::new_for_test())
-        .oneshot(
-            Request::builder()
-                .uri("/fragments/fortress-settings")
-                .header(header::HOST, HTTP_HOST)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let html = String::from_utf8(
-        to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap()
-            .to_vec(),
-    )
-    .unwrap();
-    assert!(html.contains("are available when a fortress"));
-    assert!(!html.contains("id=\"fortress-settings-form\""));
-}
-
 fn fortress_settings_test_app() -> Arc<CompanionApp> {
     let app = crate::app::tests::new_for_test();
     crate::app::tests::load_fortress_for_test(
@@ -818,93 +481,6 @@ fn fortress_settings_test_app() -> Arc<CompanionApp> {
         },
     );
     app
-}
-
-#[tokio::test]
-async fn should_render_current_fortress_settings_as_editable_draft() {
-    let response = router(fortress_settings_test_app())
-        .oneshot(
-            Request::builder()
-                .uri("/fragments/fortress-settings")
-                .header(header::HOST, HTTP_HOST)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    let document = scraper::Html::parse_document(std::str::from_utf8(&body).unwrap());
-    for selector in [
-        "select[name=persona_id] option[value=builtin-default][selected]",
-        "input[name=event_turns][checked]",
-        "input[name=periodic_turns][checked]",
-    ] {
-        assert_eq!(
-            document
-                .select(&scraper::Selector::parse(selector).unwrap())
-                .count(),
-            1
-        );
-    }
-}
-
-#[tokio::test]
-async fn should_not_write_unchanged_fortress_settings() {
-    let response = router(fortress_settings_test_app())
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/api/fortress-settings")
-                .header(header::HOST, HTTP_HOST)
-                .header(header::ORIGIN, HTTP_ORIGIN)
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from(
-                    "session_id=a&persona_id=builtin-default&event_turns=on&periodic_turns=on",
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::NO_CONTENT);
-}
-
-#[tokio::test]
-async fn should_reject_fortress_settings_from_an_old_session() {
-    let response = router(fortress_settings_test_app())
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/api/fortress-settings")
-                .header(header::HOST, HTTP_HOST)
-                .header(header::ORIGIN, HTTP_ORIGIN)
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from("session_id=b&persona_id=&event_turns=on"))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::CONFLICT);
-}
-
-#[tokio::test]
-async fn should_validate_the_persona_before_saving_other_fortress_settings() {
-    let response = router(fortress_settings_test_app())
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/api/fortress-settings")
-                .header(header::HOST, HTTP_HOST)
-                .header(header::ORIGIN, HTTP_ORIGIN)
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from("session_id=a&persona_id=missing"))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::CONFLICT);
-    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    assert!(String::from_utf8_lossy(&body).contains("Choose an existing Persona."));
 }
 
 #[tokio::test]
@@ -1123,7 +699,7 @@ async fn should_expose_shared_navigation_and_chat_controls_on_their_pages() {
         )
         .unwrap();
         if path.starts_with("/ai-") {
-            assert!(html.contains("id=\"management-list\""), "{path}");
+            assert!(html.contains("data-management-list"), "{path}");
             assert!(!html.contains("<nav"), "{path}");
             continue;
         }
@@ -1163,9 +739,11 @@ async fn should_expose_shared_navigation_and_chat_controls_on_their_pages() {
             ),
             "{path}"
         );
-        assert!(html.contains("href=\"/ai-configurations\""), "{path}");
-        assert!(html.contains("href=\"/ai-providers\""), "{path}");
-        assert!(html.contains("href=\"/ai-personas\""), "{path}");
+        assert!(
+            html.contains("data-open-settings>Settings…</button>"),
+            "{path}"
+        );
+        assert!(!html.contains("href=\"/ai-"), "{path}");
         assert!(html.contains("href=\"/knowledge\""), "{path}");
         assert!(
             html.contains("hx-get=\"/fragments/help/system-text\""),
@@ -1182,17 +760,12 @@ async fn should_expose_shared_navigation_and_chat_controls_on_their_pages() {
         );
         assert!(
             html.find("<summary>View</summary>").unwrap()
-                < html.find("<summary>Settings</summary>").unwrap(),
+                < html.find("data-open-settings>Settings…</button>").unwrap(),
             "{path}"
         );
         assert!(
-            html.find("<summary>Settings</summary>").unwrap()
+            html.find("data-open-settings>Settings…</button>").unwrap()
                 < html.find("<summary>Help</summary>").unwrap(),
-            "{path}"
-        );
-        assert!(html.contains("id=\"global-settings-popover\""), "{path}");
-        assert!(
-            html.contains("hx-get=\"/fragments/global-settings\""),
             "{path}"
         );
         assert!(!html.contains("id=\"currency-form\""), "{path}");
@@ -1216,12 +789,14 @@ async fn should_expose_shared_navigation_and_chat_controls_on_their_pages() {
             assert!(composer[controls_start..].contains("form=\"chat-form\""));
             assert!(!composer.contains("/api/companion-pause"));
             assert!(html.contains("hx-put=\"/api/companion-pause\""));
-            assert!(html.contains("id=\"management-popover\""));
-            assert!(html.contains("id=\"fortress-settings\""));
-            assert!(html.contains("id=\"fortress-settings-content\""));
-            assert!(html.contains("id=\"fortress-settings-trigger\" class=\"navigation-menu-action\" type=\"button\" disabled"));
-            assert!(html.contains("id=\"management-content\""));
-            assert!(html.contains("/assets/ai-configurations.js"));
+            for removed in [
+                "management-popover",
+                "fortress-settings",
+                "global-settings-popover",
+            ] {
+                assert!(!html.contains(&format!("id=\"{removed}\"")), "{removed}");
+            }
+            assert!(!html.contains("/assets/ai-configurations.js"));
             assert_eq!(html.matches("hx-sse:connect=").count(), 1);
             assert!(html.contains("hx-sse:connect=\"/ui-events\""));
             let conversation = html
@@ -1236,7 +811,6 @@ async fn should_expose_shared_navigation_and_chat_controls_on_their_pages() {
             assert!(heading.contains("aria-label=\"Filter conversation messages\""));
             assert!(!html.contains("<summary>Companion check-ins</summary>"));
             for id in [
-                "checkin-control",
                 "show-diagnostic",
                 "show-tracing",
                 "persona-selector",
@@ -1389,47 +963,13 @@ async fn should_link_the_favicon_on_rendered_pages() {
 }
 
 #[tokio::test]
-async fn should_label_management_lists_without_redundant_saved_headings() {
-    let app = crate::app::tests::new_for_test();
-    for (path, title) in [
-        ("/ai-configurations", "Model profiles"),
-        ("/ai-providers", "Providers"),
-        ("/ai-personas", "Personas"),
-    ] {
-        let response = router(app.clone())
-            .oneshot(
-                Request::builder()
-                    .uri(path)
-                    .header(header::HOST, HTTP_HOST)
-                    .header("HX-Request", "true")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-        let html = String::from_utf8_lossy(&body);
-        assert!(html.contains(&format!(
-            "<h2 id=\"management-heading\" tabindex=\"-1\">{title}</h2>"
-        )));
-        assert!(html.contains("aria-labelledby=\"management-heading\""));
-        assert!(html.contains("data-management-apply"));
-        if path == "/ai-providers" {
-            assert!(html.contains("data-connection-method="));
-            assert!(html.contains("data-connection-url="));
-            assert!(html.contains("data-discovery-url="));
-        }
-    }
-}
-
-#[tokio::test]
-async fn should_redirect_direct_management_visits_to_chat() {
+async fn should_redirect_direct_management_visits_to_settings() {
     let app = crate::app::tests::new_for_test();
     for (path, expected) in [
-        ("/ai-configurations", "/?manage=%2Fai-configurations"),
-        ("/ai-personas", "/?manage=%2Fai-personas"),
-        ("/ai-keys", "/?manage=%2Fai-keys"),
-        ("/ai-providers", "/?manage=%2Fai-providers"),
+        ("/ai-configurations", "/settings#models"),
+        ("/ai-personas", "/settings#personas"),
+        ("/ai-keys", "/settings#keys"),
+        ("/ai-providers", "/settings#providers"),
     ] {
         let response = router(app.clone())
             .oneshot(
@@ -1471,6 +1011,12 @@ async fn should_not_expose_removed_management_fragments() {
         ("GET", "/fragments/navigation/personas"),
         ("POST", "/fragments/navigation/personas"),
         ("POST", "/settings/currency-symbol"),
+        ("GET", "/fragments/global-settings"),
+        ("POST", "/api/global-settings"),
+        ("PUT", "/api/automatic-turns"),
+        ("PUT", "/api/checkin"),
+        ("GET", "/fragments/fortress-settings"),
+        ("POST", "/api/fortress-settings"),
     ] {
         let response = router(app.clone())
             .oneshot(
@@ -1653,86 +1199,6 @@ async fn should_render_saved_provider_notes_in_the_provider_editor() {
 }
 
 #[tokio::test]
-async fn should_open_global_settings_dialog_with_current_global_selections() {
-    let app = crate::app::tests::new_for_test();
-    let persona = app
-        .ai
-        .configurations
-        .create_persona("Chronicler", "Record events.")
-        .unwrap();
-    app.ai
-        .configurations
-        .set_active_persona(Some(&persona))
-        .unwrap();
-    let provider = app
-        .ai
-        .configurations
-        .create_provider(
-            "Example",
-            genai::adapter::AdapterKind::OpenAI,
-            "https://example.com/",
-        )
-        .unwrap();
-    let profile = crate::ai_config::tests::create_model_for_provider(
-        &app.ai.configurations,
-        &provider,
-        "My Profile",
-        "example-model",
-    )
-    .unwrap();
-    app.ai.configurations.set_active(Some(&profile.id)).unwrap();
-    app.settings.set_currency_symbol("£").unwrap();
-
-    let response = router(app)
-        .oneshot(
-            Request::builder()
-                .uri("/fragments/global-settings")
-                .header(header::HOST, HTTP_HOST)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let html = String::from_utf8(
-        to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap()
-            .to_vec(),
-    )
-    .unwrap();
-    let document = scraper::Html::parse_fragment(&html);
-    let selected = |control: &str| {
-        document
-            .select(&scraper::Selector::parse(&format!("{control} option[selected]")).unwrap())
-            .next()
-            .unwrap()
-            .value()
-            .attr("value")
-            .map(str::to_owned)
-    };
-    assert_eq!(
-        selected("#global-persona").as_deref(),
-        Some(persona.as_str())
-    );
-    assert_eq!(
-        selected("#global-model").as_deref(),
-        Some(profile.id.as_str())
-    );
-    assert_eq!(selected("#currency-symbol").as_deref(), Some("£"));
-    assert!(document
-        .select(
-            &scraper::Selector::parse("#global-settings-form[action='/api/global-settings']")
-                .unwrap()
-        )
-        .next()
-        .is_some());
-    assert!(html.contains("<label for=\"global-model\">Model</label>"));
-    assert!(html.contains("<label for=\"global-persona\">Default persona</label>"));
-    assert!(html.contains("<label for=\"currency-symbol\">Currency</label>"));
-}
-
-#[tokio::test]
 async fn should_present_management_lists_and_dropdown_lists_alphabetically() {
     let app = crate::app::tests::new_for_test();
     let zeta = app
@@ -1866,10 +1332,17 @@ async fn should_present_management_lists_and_dropdown_lists_alphabetically() {
         ["alpha Persona", "Beta Persona", "Zeta Persona"]
     );
 
-    let global_html = fetch(&app, "/fragments/global-settings", false).await;
-    let global_personas = option_values(&global_html, "#global-persona option");
+    let settings = settings_snapshot(&app).await;
+    let choices = |name: &str| {
+        settings["fields"][name]["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|option| option["value"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
     assert_eq!(
-        global_personas,
+        choices("default_persona"),
         [
             "builtin-default",
             alpha_persona.as_str(),
@@ -1877,9 +1350,8 @@ async fn should_present_management_lists_and_dropdown_lists_alphabetically() {
             zeta_persona.as_str()
         ]
     );
-    let global_models = option_values(&global_html, "#global-model option");
     assert_eq!(
-        global_models,
+        choices("model"),
         [
             "",
             alpha_profile.id.as_str(),
@@ -2006,76 +1478,6 @@ fn should_reserve_none_for_the_builtin_persona() {
         .configurations
         .create_persona("Default", "Custom instructions")
         .is_ok());
-}
-
-#[tokio::test]
-async fn should_link_settings_menu_directly_to_management_views_and_global_settings() {
-    let response = router(crate::app::tests::new_for_test())
-        .oneshot(
-            Request::builder()
-                .uri("/")
-                .header(header::HOST, HTTP_HOST)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let html = String::from_utf8(
-        to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap()
-            .to_vec(),
-    )
-    .unwrap();
-    let document = scraper::Html::parse_document(&html);
-    let select = |selector: &str| scraper::Selector::parse(selector).unwrap();
-    let settings = document
-        .select(&select("#settings-menu .navigation-popup"))
-        .next()
-        .expect("settings menu should exist");
-    let settings_html = settings.html();
-    for link in [
-        "<a href=\"/ai-personas\">Personas…</a>",
-        "<a href=\"/ai-configurations\">Model profiles…</a>",
-        "<a href=\"/ai-providers\">Providers…</a>",
-        "<a href=\"/ai-keys\">API keys…</a>",
-    ] {
-        assert!(settings_html.contains(link), "{link}");
-    }
-    assert_eq!(
-        document
-            .select(&select(
-                "#global-settings-trigger[aria-haspopup=dialog][hx-get='/fragments/global-settings']"
-            ))
-            .count(),
-        1
-    );
-    for removed in [
-        "#navigation-persona-trigger",
-        "#navigation-model-trigger",
-        "#navigation-provider-trigger",
-        "#navigation-provider-popover",
-        "#currency-form",
-    ] {
-        assert_eq!(document.select(&select(removed)).count(), 0, "{removed}");
-    }
-    let view = document
-        .select(&select(".navigation-menu > summary"))
-        .map(|summary| summary.text().collect::<String>())
-        .collect::<Vec<_>>();
-    assert_eq!(view, ["View", "Settings", "Tools", "Help"]);
-    let view_menu = document
-        .select(&select(".navigation-menu .navigation-ai"))
-        .next()
-        .expect("view menu should exist");
-    let view_html = view_menu.html();
-    assert!(view_html.contains("id=\"theme-form\""));
-    assert!(view_html.contains("id=\"chat-focus-form\""));
-    assert!(!view_html.contains("fortress-settings-trigger"));
-    assert!(!html.contains("currency-form"));
-    assert!(html.contains("id=\"global-settings-popover\""));
-    assert!(html.contains("Loading global settings..."));
 }
 
 #[tokio::test]
@@ -2476,24 +1878,6 @@ async fn should_render_spending_limit_dialog_with_shared_card_and_compact_action
     assert!(!html.contains(">Save budget</button>"));
     assert!(!html.contains("id=\"budget-pause-game\""));
 
-    let global_response = router(app.clone())
-        .oneshot(
-            Request::builder()
-                .uri("/fragments/global-settings")
-                .header(header::HOST, HTTP_HOST)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    let global_html = to_bytes(global_response.into_body(), usize::MAX)
-        .await
-        .unwrap();
-    let global_html = String::from_utf8(global_html.to_vec()).unwrap();
-    assert!(global_html.contains("class=\"budget-safeguard-card\""));
-    assert!(global_html.contains("Global spending safeguard"));
-    assert!(global_html.contains("id=\"budget-enforcement-enabled\""));
-    assert!(global_html.contains("id=\"budget-pause-game\""));
     std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
 
@@ -2512,7 +1896,7 @@ async fn should_reset_cumulative_expenditure_immediately_without_resuming() {
                 .header(header::HOST, HTTP_HOST)
                 .header(header::ORIGIN, HTTP_ORIGIN)
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from("budget_context=dialog"))
+                .body(Body::empty())
                 .unwrap(),
         )
         .await
@@ -2546,7 +1930,7 @@ async fn should_reject_budget_reset_without_a_local_origin() {
                 .uri("/api/budget/reset")
                 .header(header::HOST, HTTP_HOST)
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from("budget_context=dialog"))
+                .body(Body::empty())
                 .unwrap(),
         )
         .await
@@ -2588,199 +1972,6 @@ async fn should_keep_processing_paused_when_enforcement_is_disabled_from_the_pri
     assert!(html.contains("disabled"));
     assert!(!app.settings.budget_enforcement_enabled().unwrap());
     assert!(app.is_paused() && app.is_budget_paused());
-}
-
-#[tokio::test]
-async fn should_edit_budget_fields_in_global_settings_and_reject_invalid_limits() {
-    let app = crate::app::tests::new_for_test();
-    let body = |enabled: bool, limit: &str, action: &str| {
-        let mut serializer = url::form_urlencoded::Serializer::new(String::new());
-        serializer
-            .append_pair("currency_symbol", "$")
-            .append_pair("persona_id", "builtin-default")
-            .append_pair("model_id", "")
-            .append_pair("action", action)
-            .append_pair("budget_settings_present", "1")
-            .append_pair("budget_original_expenditure", "0");
-        if enabled {
-            serializer.append_pair("budget_enforcement_enabled", "true");
-        }
-        serializer
-            .append_pair("spending_limit", limit)
-            .append_pair("expenditure", "0")
-            .finish()
-    };
-    let response = router(app.clone())
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/api/global-settings")
-                .header(header::HOST, HTTP_HOST)
-                .header(header::ORIGIN, HTTP_ORIGIN)
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from(body(true, "0", "apply")))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
-    assert!(!app.settings.budget_enforcement_enabled().unwrap());
-
-    let response = router(app.clone())
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/api/global-settings")
-                .header(header::HOST, HTTP_HOST)
-                .header(header::ORIGIN, HTTP_ORIGIN)
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from(body(true, "7.5", "apply")))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let response_body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    let html = String::from_utf8(response_body.to_vec()).unwrap();
-    assert!(html.contains("$0.000 / $7.50"));
-    assert!(app.settings.budget_enforcement_enabled().unwrap());
-    assert_eq!(app.settings.spending_limit().unwrap(), 7.5);
-
-    let response = router(app.clone())
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/api/global-settings")
-                .header(header::HOST, HTTP_HOST)
-                .header(header::ORIGIN, HTTP_ORIGIN)
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from(body(false, "2", "apply")))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    let html = String::from_utf8(body.to_vec()).unwrap();
-    assert!(html.contains("$0.000"));
-    assert!(!html.contains("/ $2.00"));
-    assert!(!app.settings.budget_enforcement_enabled().unwrap());
-    assert_eq!(app.settings.spending_limit().unwrap(), 2.0);
-}
-
-#[tokio::test]
-async fn should_save_the_optional_game_pause_for_spending_safeguard() {
-    let app = crate::app::tests::new_for_test();
-    let request = |pause_game: bool| {
-        let mut serializer = url::form_urlencoded::Serializer::new(String::new());
-        serializer
-            .append_pair("currency_symbol", "$")
-            .append_pair("persona_id", "builtin-default")
-            .append_pair("model_id", "")
-            .append_pair("action", "apply")
-            .append_pair("budget_settings_present", "1")
-            .append_pair("budget_enforcement_enabled", "true")
-            .append_pair("budget_original_expenditure", "0")
-            .append_pair("spending_limit", "2")
-            .append_pair("expenditure", "0");
-        if pause_game {
-            serializer.append_pair("pause_game_on_budget_violation", "true");
-        }
-        Request::builder()
-            .method("POST")
-            .uri("/api/global-settings")
-            .header(header::HOST, HTTP_HOST)
-            .header(header::ORIGIN, HTTP_ORIGIN)
-            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-            .body(Body::from(serializer.finish()))
-            .unwrap()
-    };
-
-    let response = router(app.clone()).oneshot(request(true)).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let html = String::from_utf8(
-        to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap()
-            .to_vec(),
-    )
-    .unwrap();
-    assert!(html.contains("data-saved-pause-game=\"true\""));
-    assert!(html.contains("id=\"budget-pause-game\""));
-    assert!(html.contains("name=\"pause_game_on_budget_violation\""));
-    assert!(app.settings.pause_game_on_budget_violation().unwrap());
-
-    let response = router(app.clone()).oneshot(request(false)).await.unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    assert!(!app.settings.pause_game_on_budget_violation().unwrap());
-}
-
-#[tokio::test]
-async fn should_warn_when_global_settings_disable_enforcement_with_automatic_prompting() {
-    let app = crate::app::tests::new_for_test();
-    app.settings.set_budget_enforcement_enabled(true).unwrap();
-    app.update_lifecycle(true, true, Some("Fortress".into()), Some("a".into()));
-    app.apply_checkin_settings_for_test(
-        "a",
-        crate::game_state::CheckinSettings {
-            interval: Some(1200),
-            revision: 1,
-            event_turns: true,
-            event_revision: 1,
-        },
-    );
-    let mut warnings = app.subscribe_budget_warning();
-    assert!(warnings.try_recv().is_err());
-
-    let response = router(app.clone())
-        .oneshot(
-            Request::builder()
-                .method("POST")
-                .uri("/api/global-settings")
-                .header(header::HOST, HTTP_HOST)
-                .header(header::ORIGIN, HTTP_ORIGIN)
-                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-                .body(Body::from(
-                    "currency_symbol=%24&persona_id=builtin-default&model_id=&action=apply&budget_settings_present=1&budget_original_expenditure=0&spending_limit=2&expenditure=0",
-                ))
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(response.status(), StatusCode::OK);
-    assert!(!app.settings.budget_enforcement_enabled().unwrap());
-    assert!(warnings.try_recv().is_ok());
-    assert!(!app.is_paused());
-}
-
-#[tokio::test]
-async fn should_show_budget_fields_in_global_settings() {
-    let app = crate::app::tests::new_for_test();
-    app.settings.set_spending_limit(9.25).unwrap();
-    let response = router(app.clone())
-        .oneshot(
-            Request::builder()
-                .uri("/fragments/global-settings")
-                .header(header::HOST, HTTP_HOST)
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    let html = String::from_utf8(body.to_vec()).unwrap();
-    assert!(html.contains("id=\"budget-enforcement-enabled\""));
-    assert!(html.contains(
-        "<input id=\"budget-pause-game\" type=\"checkbox\" name=\"pause_game_on_budget_violation\" value=\"true\">"
-    ));
-    assert!(html.contains("Pause Dwarf Fortress when the spending safeguard triggers"));
-    assert!(html.contains("id=\"budget-spending-limit\""));
-    assert!(html.contains("id=\"budget-expenditure\""));
-    assert!(html.contains("value=\"9.25\""));
-    assert!(html.contains("renewable"));
-    assert!(html.contains("actual provider charges may differ"));
 }
 
 #[tokio::test]
@@ -3127,7 +2318,7 @@ async fn should_scope_model_discovery_errors_to_the_requested_new_draft() {
 }
 
 #[tokio::test]
-async fn should_apply_a_whole_persona_list_and_return_updated_selectors() {
+async fn should_apply_a_whole_persona_list_and_return_the_saved_list() {
     let app = crate::app::tests::new_for_test();
     app.ai
         .configurations
@@ -3170,11 +2361,9 @@ async fn should_apply_a_whole_persona_list_and_return_updated_selectors() {
             .to_vec(),
     )
     .unwrap();
-    assert!(html.contains("data-saved=\"true\" data-close=\"false\""));
+    assert!(html.contains("id=\"management-personas\""));
     assert!(!html.contains("Saved"));
     assert!(html.contains("Edited second"));
-    assert!(html.contains("hx-target=\"#persona-selector\""));
-    assert!(html.contains("hx-target=\"#active-configuration\""));
     assert_eq!(
         app.ai.configurations.list_personas().unwrap().0[2].persona_text,
         "Edited second"
@@ -3221,8 +2410,8 @@ async fn should_return_only_an_error_fragment_when_management_validation_fails()
             .to_vec(),
     )
     .unwrap();
-    assert!(html.contains("hx-target=\"#management-error\""));
-    assert!(!html.contains("id=\"management-list\""));
+    assert!(html.contains("hx-target=\"#management-error-personas\""));
+    assert!(!html.contains("data-management-list"));
     assert!(html.contains("Persona instructions must contain"));
 }
 
@@ -4054,7 +3243,6 @@ async fn should_stream_initial_and_updated_ui_state_with_notifications_on_one_co
             "id=\"chat-actions\" hx-swap-oob=\"innerHTML\"",
             "id=\"lifecycle-state\" hx-swap-oob=\"innerHTML\"",
             "id=\"persona-selector\" hx-swap-oob=\"innerHTML\"",
-            "id=\"checkin-control\" hx-swap-oob=\"innerHTML\"",
             "event: rollback-floor",
         ]
         .iter()
@@ -4076,13 +3264,11 @@ async fn should_stream_initial_and_updated_ui_state_with_notifications_on_one_co
 
     app.set_paused(true);
     app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
-    app.refresh_checkin_settings();
     app.notifier()
         .notify(DisplayMessage::new(DisplayMessageKind::Companion, "live message").with_beep(true));
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
         while !(body.contains("Resume companion")
             && body.contains("Test fortress")
-            && body.matches("id=\"checkin-control\" hx-swap-oob=").count() == 2
             && body.contains("live message")
             && body.contains("event: beep"))
         {
@@ -4116,10 +3302,7 @@ async fn should_resume_notifications_and_refresh_ui_state_on_one_connection() {
     let mut stream = response.into_body().into_data_stream();
     let mut body = String::new();
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
-        while !body.contains("id: 0:2")
-            || !body.contains("id=\"checkin-control\" hx-swap-oob=")
-            || !body.contains("event: rollback-floor")
-        {
+        while !body.contains("id: 0:2") || !body.contains("event: rollback-floor") {
             body.push_str(&String::from_utf8_lossy(
                 &stream.next().await.unwrap().unwrap(),
             ));
@@ -4270,7 +3453,6 @@ async fn should_replay_retained_notifications_once_when_the_live_stream_lags() {
     let mut body = String::new();
     tokio::time::timeout(std::time::Duration::from_secs(2), async {
         while !body.contains("id: 0:150\n")
-            || !body.contains("id=\"checkin-control\" hx-swap-oob=")
             || !body.contains("id=\"chat-state\" hx-swap-oob=")
             || !body.contains("id=\"lifecycle-state\" hx-swap-oob=")
             || !body.contains("event: rollback-floor")
@@ -4435,8 +3617,11 @@ async fn should_not_overwrite_a_setting_changed_elsewhere() {
 async fn should_not_save_a_fortress_persona_for_another_fortress() {
     let app = fortress_settings_test_app();
 
-    let (status, body) =
-        post_settings_window(&app, "persona=x&persona_base=&session=old".to_owned()).await;
+    let (status, body) = post_settings_window(
+        &app,
+        "event_turns=false&event_turns_base=true&session=old".to_owned(),
+    )
+    .await;
 
     assert_eq!(status, StatusCode::CONFLICT);
     assert!(body.contains("fortress changed"), "{body}");
@@ -4490,27 +3675,411 @@ async fn should_update_the_main_page_model_after_a_save_elsewhere() {
     assert!(update.contains("id=\"active-configuration\" hx-swap-oob=\"outerHTML\""));
 }
 
+/// The state the Settings page receives when it connects.
+async fn settings_snapshot(app: &Arc<CompanionApp>) -> serde_json::Value {
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .uri("/settings-events")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let mut events = response.into_body().into_data_stream();
+    let event = next_event_containing(&mut events, "event: snapshot").await;
+    let data = event
+        .lines()
+        .find_map(|line| line.strip_prefix("data: "))
+        .unwrap();
+    serde_json::from_str(data).unwrap()
+}
+
 #[tokio::test]
-async fn should_serve_the_settings_page_and_its_script() {
+async fn should_save_general_settings_and_show_the_currency_everywhere() {
+    let (app, first, second) = two_model_test_app();
+    let persona = app
+        .ai
+        .configurations
+        .create_persona("Chronicler", "Record events.")
+        .unwrap();
+
+    let (status, body) = post_settings_window(
+        &app,
+        format!(
+            "currency=%E2%82%AC&currency_base=%24&default_persona={persona}&default_persona_base=builtin-default&model={second}&model_base={first}"
+        ),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(app.settings.currency_symbol().unwrap(), "€");
+    assert_eq!(
+        app.ai.configurations.list_personas().unwrap().1,
+        Some(persona)
+    );
+    assert_eq!(app.ai.configurations.list().unwrap().1, Some(second));
+    assert_eq!(settings_snapshot(&app).await["currency"], "€");
+}
+
+#[tokio::test]
+async fn should_keep_the_other_selection_when_only_one_is_edited() {
+    let (app, first, _) = two_model_test_app();
+    let persona = app
+        .ai
+        .configurations
+        .create_persona("Chronicler", "Record events.")
+        .unwrap();
+
+    let (status, body) = post_settings_window(
+        &app,
+        format!("default_persona={persona}&default_persona_base=builtin-default"),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(app.ai.configurations.list().unwrap().1, Some(first));
+}
+
+#[tokio::test]
+async fn should_change_nothing_when_a_general_choice_is_invalid() {
+    let (app, first, _) = two_model_test_app();
+    for body in [
+        "currency=not+a+symbol&currency_base=%24".to_owned(),
+        "currency=%E2%82%AC&currency_base=%24&default_persona=missing&default_persona_base=builtin-default".to_owned(),
+        format!("currency=%E2%82%AC&currency_base=%24&model=missing&model_base={first}"),
+    ] {
+        let (status, _) = post_settings_window(&app, body.clone()).await;
+
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(app.settings.currency_symbol().unwrap(), "$");
+        assert_eq!(
+            app.ai.configurations.list().unwrap().1.as_deref(),
+            Some(first.as_str())
+        );
+    }
+}
+
+#[tokio::test]
+async fn should_reject_settings_changes_in_read_only_mode() {
+    let app = crate::app::tests::new_for_test_with_mode(true);
+
+    let (status, body) =
+        post_settings_window(&app, "currency=%E2%82%AC&currency_base=%24".to_owned()).await;
+
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(body.contains("read-only"), "{body}");
+    assert_eq!(app.settings.currency_symbol().unwrap(), "$");
+}
+
+#[tokio::test]
+async fn should_reject_settings_changes_from_other_origins() {
     let app = crate::app::tests::new_for_test();
-    for (uri, expected) in [
-        ("/settings", "id=\"settings-form\""),
-        ("/assets/settings.js", "settings-events"),
+    for uri in [
+        "/api/settings-window",
+        "/api/settings-window/reset-expenditure",
     ] {
         let response = router(app.clone())
             .oneshot(
                 Request::builder()
+                    .method("POST")
                     .uri(uri)
                     .header(header::HOST, HTTP_HOST)
-                    .body(Body::empty())
+                    .header(header::ORIGIN, "http://example.org")
+                    .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                    .body(Body::from("currency=%E2%82%AC&currency_base=%24"))
                     .unwrap(),
             )
             .await
             .unwrap();
-        assert_eq!(response.status(), StatusCode::OK, "{uri}");
-        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-        assert!(String::from_utf8(bytes.to_vec())
-            .unwrap()
-            .contains(expected));
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{uri}");
     }
+    assert_eq!(app.settings.currency_symbol().unwrap(), "$");
+}
+
+#[tokio::test]
+async fn should_save_spending_settings() {
+    let app = crate::app::tests::new_for_test();
+    let limit = crate::budget::format_amount(app.settings.spending_limit().unwrap());
+
+    let (status, body) = post_settings_window(
+        &app,
+        format!("enforcement=true&enforcement_base=false&pause_game=true&pause_game_base=false&spending_limit=7.5&spending_limit_base={limit}"),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(app.settings.budget_enforcement_enabled().unwrap());
+    assert!(app.settings.pause_game_on_budget_violation().unwrap());
+    assert_eq!(app.settings.spending_limit().unwrap(), 7.5);
+}
+
+#[tokio::test]
+async fn should_save_no_spending_setting_when_the_limit_is_invalid() {
+    let app = crate::app::tests::new_for_test();
+    let limit = crate::budget::format_amount(app.settings.spending_limit().unwrap());
+
+    let (status, _) = post_settings_window(
+        &app,
+        format!(
+            "enforcement=true&enforcement_base=false&spending_limit=0&spending_limit_base={limit}"
+        ),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(!app.settings.budget_enforcement_enabled().unwrap());
+}
+
+#[tokio::test]
+async fn should_warn_when_enforcement_is_disabled_with_automatic_prompting() {
+    let app = fortress_settings_test_app();
+    app.settings.set_budget_enforcement_enabled(true).unwrap();
+    app.evaluate_disabled_budget_warning();
+    let mut warnings = app.subscribe_budget_warning();
+    app.apply_checkin_settings_for_test(
+        "a",
+        crate::game_state::CheckinSettings {
+            interval: Some(1200),
+            revision: 2,
+            event_turns: true,
+            event_revision: 2,
+        },
+    );
+
+    let (status, body) =
+        post_settings_window(&app, "enforcement=false&enforcement_base=true".to_owned()).await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(warnings.try_recv().is_ok());
+    assert!(!app.is_paused());
+}
+
+#[tokio::test]
+async fn should_close_the_spending_dialog_when_settings_fix_the_limit() {
+    let (app, path) = exhausted_budget_app();
+    app.record_budget_spend(2.0).await.unwrap();
+    app.enforce_budget_policy();
+    let mut dialog = app.subscribe_budget_dialog();
+
+    let (status, body) =
+        post_settings_window(&app, "spending_limit=5&spending_limit_base=2".to_owned()).await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(matches!(
+        dialog.try_recv(),
+        Ok(crate::app::BudgetDialogEvent::Cleared)
+    ));
+    assert!(
+        app.is_paused(),
+        "fixing the limit must not resume processing"
+    );
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+#[tokio::test]
+async fn should_not_undo_a_reset_from_settings_when_an_older_spending_dialog_is_saved() {
+    let (app, path) = exhausted_budget_app();
+    app.record_budget_spend(2.0).await.unwrap();
+    app.enforce_budget_policy();
+    app.set_budget_expenditure(0.0).await.unwrap();
+
+    let response = router(app.clone())
+        .oneshot(budget_dialog_request(
+            "mode=exhausted&action=ok&expenditure=2&saved_expenditure=2&spending_limit=7.5&saved_spending_limit=2",
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(app.budget_status().expenditure, 0.0);
+    assert_eq!(app.settings.spending_limit().unwrap(), 7.5);
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+#[tokio::test]
+async fn should_report_fortress_settings_as_unavailable_without_a_fortress() {
+    let settings = settings_snapshot(&crate::app::tests::new_for_test()).await;
+
+    assert_eq!(settings["session"], "");
+    assert!(settings["fortress_unavailable"]
+        .as_str()
+        .unwrap()
+        .contains("an updated plugin"));
+}
+
+#[tokio::test]
+async fn should_report_current_fortress_settings() {
+    let settings = settings_snapshot(&fortress_settings_test_app()).await;
+
+    assert_eq!(settings["fortress"], "Test fortress");
+    assert_eq!(settings["fortress_unavailable"], "");
+    assert_eq!(settings["fields"]["persona"]["value"], "builtin-default");
+    assert_eq!(settings["fields"]["event_turns"]["value"], "true");
+    assert_eq!(settings["fields"]["periodic_turns"]["value"], "true");
+}
+
+#[tokio::test]
+async fn should_validate_the_persona_before_saving_other_fortress_settings() {
+    let (status, body) = post_settings_window(
+        &fortress_settings_test_app(),
+        "session=a&persona=missing&persona_base=builtin-default&event_turns=false&event_turns_base=true".to_owned(),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(body.contains("Choose an existing Persona."), "{body}");
+}
+
+#[tokio::test]
+async fn should_offer_the_saved_persona_when_it_no_longer_exists() {
+    let app = fortress_settings_test_app();
+    app.update_lifecycle(true, true, Some("Test fortress".into()), Some("a".into()));
+    crate::app::tests::load_fortress_for_test(
+        &app,
+        crate::game_state::LifecycleSnapshot {
+            world_loaded: true,
+            map_loaded: true,
+            fortress_name: "Test fortress".into(),
+            session_id: Some("a".into()),
+            fortress_persona_id: Some("gone".into()),
+            checkin: None,
+        },
+    );
+
+    let settings = settings_snapshot(&app).await;
+
+    assert!(settings["fields"]["persona"]["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|option| option["value"] == "gone"
+            && option["label"].as_str().unwrap().contains("Unavailable")));
+}
+
+#[tokio::test]
+async fn should_give_lists_the_revision_reported_to_the_settings_page() {
+    let (app, _, _) = two_model_test_app();
+    let settings = settings_snapshot(&app).await;
+    for (page, uri) in [
+        ("personas", "/ai-personas"),
+        ("models", "/ai-configurations"),
+        ("providers", "/ai-providers"),
+        ("keys", "/ai-keys"),
+    ] {
+        let html = get_settings_page(&app, uri).await;
+        let revision = settings["lists"][page].as_str().unwrap();
+        assert!(
+            html.contains(&format!("data-revision=\"{revision}\"")),
+            "{page}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn should_change_the_models_revision_when_a_provider_changes() {
+    let (app, _, _) = two_model_test_app();
+    let before = settings_snapshot(&app).await;
+    app.ai
+        .configurations
+        .create_provider(
+            "Another",
+            genai::adapter::AdapterKind::OpenAI,
+            "https://another.example/",
+        )
+        .unwrap();
+    let after = settings_snapshot(&app).await;
+
+    assert_ne!(before["lists"]["models"], after["lists"]["models"]);
+    assert_eq!(before["lists"]["personas"], after["lists"]["personas"]);
+}
+
+#[tokio::test]
+async fn should_change_the_providers_revision_when_a_profile_is_deleted() {
+    let (app, _, second) = two_model_test_app();
+    let before = settings_snapshot(&app).await;
+    app.ai.configurations.delete(&second).unwrap();
+    let after = settings_snapshot(&app).await;
+
+    assert_ne!(before["lists"]["providers"], after["lists"]["providers"]);
+}
+
+async fn get_settings_page(app: &Arc<CompanionApp>, uri: &str) -> String {
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .uri(uri)
+                .header(header::HOST, HTTP_HOST)
+                .header("HX-Request", "true")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK, "{uri}");
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    String::from_utf8(bytes.to_vec()).unwrap()
+}
+
+#[tokio::test]
+async fn should_list_every_settings_page_in_the_sidebar() {
+    let html = get_settings_page(&crate::app::tests::new_for_test(), "/settings").await;
+    let document = scraper::Html::parse_document(&html);
+    let select = |selector: &str| scraper::Selector::parse(selector).unwrap();
+    let pages: Vec<_> = document
+        .select(&select(".settings-nav a"))
+        .map(|link| link.value().attr("data-page-link").unwrap())
+        .collect();
+    assert_eq!(
+        pages,
+        [
+            "general",
+            "fortress",
+            "personas",
+            "models",
+            "providers",
+            "keys",
+            "spending"
+        ]
+    );
+    for page in pages {
+        let section = select(&format!("section[data-page={page}]"));
+        assert_eq!(document.select(&section).count(), 1, "{page}");
+    }
+}
+
+#[tokio::test]
+async fn should_give_every_settings_control_a_unique_labelled_id() {
+    let html = get_settings_page(&crate::app::tests::new_for_test(), "/settings").await;
+    let document = scraper::Html::parse_document(&html);
+    let select = |selector: &str| scraper::Selector::parse(selector).unwrap();
+    let mut ids = std::collections::HashSet::new();
+    for element in document.select(&select("[id]")) {
+        let id = element.value().attr("id").unwrap();
+        assert!(ids.insert(id), "{id}");
+    }
+    for control in document.select(&select(".setting-field select, .setting-field input")) {
+        let id = control.value().attr("id").unwrap();
+        let label = select(&format!("label[for='{id}']"));
+        assert_eq!(document.select(&label).count(), 1, "{id}");
+    }
+}
+
+#[tokio::test]
+async fn should_open_settings_directly_from_the_menu_bar() {
+    let html = get_settings_page(&crate::app::tests::new_for_test(), "/").await;
+    let document = scraper::Html::parse_document(&html);
+    let select = |selector: &str| scraper::Selector::parse(selector).unwrap();
+    let button = document
+        .select(&select(".navigation-menus > button[data-open-settings]"))
+        .next()
+        .unwrap();
+    assert_eq!(button.text().collect::<String>(), "Settings…");
+    let menus: Vec<_> = document
+        .select(&select(".navigation-menu > summary"))
+        .map(|summary| summary.text().collect::<String>())
+        .collect();
+    assert_eq!(menus, ["View", "Tools", "Help"]);
+    assert!(html.contains("data-open-settings=\"spending\""));
 }

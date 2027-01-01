@@ -65,26 +65,6 @@ struct ThemeForm {
 }
 
 #[derive(Deserialize)]
-struct GlobalSettingsForm {
-    currency_symbol: String,
-    persona_id: String,
-    model_id: String,
-    action: String,
-    #[serde(default)]
-    budget_settings_present: Option<String>,
-    #[serde(default)]
-    budget_enforcement_enabled: Option<String>,
-    #[serde(default)]
-    pause_game_on_budget_violation: Option<String>,
-    #[serde(default)]
-    spending_limit: Option<String>,
-    #[serde(default)]
-    expenditure: Option<String>,
-    #[serde(default)]
-    budget_original_expenditure: Option<String>,
-}
-
-#[derive(Deserialize)]
 struct BudgetDialogForm {
     #[serde(default)]
     mode: String,
@@ -92,13 +72,12 @@ struct BudgetDialogForm {
     action: Option<String>,
     expenditure: String,
     spending_limit: String,
-}
-
-#[derive(Deserialize)]
-struct BudgetResetForm {
-    /// Which settings surface the request came from, so the refreshed card keeps
-    /// its variant (Global settings shows the enforcement options).
-    budget_context: String,
+    /// The values the dialog was showing. A field still equal to its saved
+    /// value was not edited, so it must not undo a change made in Settings.
+    #[serde(default)]
+    saved_expenditure: Option<String>,
+    #[serde(default)]
+    saved_spending_limit: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -258,6 +237,10 @@ pub fn router(app: Arc<CompanionApp>, port: u16) -> Router {
         .route("/settings-events", get(settings_window::events))
         .route("/api/settings-window", post(settings_window::save))
         .route(
+            "/api/settings-window/reset-expenditure",
+            post(settings_window::reset_expenditure),
+        )
+        .route(
             "/fragments/navigation/models",
             get(navigation_models).put(select_navigation_model),
         )
@@ -265,10 +248,6 @@ pub fn router(app: Arc<CompanionApp>, port: u16) -> Router {
             "/fragments/navigation/fortress-personas",
             get(navigation_fortress_personas),
         )
-        .route("/fragments/fortress-settings", get(fortress_settings))
-        .route("/api/fortress-settings", post(save_fortress_settings))
-        .route("/fragments/global-settings", get(global_settings))
-        .route("/api/global-settings", post(save_global_settings))
         .route("/api/budget", post(save_budget_dialog))
         .route("/api/budget/reset", post(reset_budget_expenditure))
         .route(
@@ -301,8 +280,6 @@ pub fn router(app: Arc<CompanionApp>, port: u16) -> Router {
             post(discover_configuration_models),
         )
         .route("/ui-events", get(ui_events))
-        .route("/api/automatic-turns", put(set_automatic_turns))
-        .route("/api/checkin", put(set_checkin))
         .route("/assets/app.js", get(app_script))
         .route("/assets/navigation.js", get(navigation_script))
         .route("/assets/hx-sse.min.js", get(htmx_sse_script))
@@ -496,17 +473,13 @@ fn is_htmx_request(headers: &HeaderMap) -> bool {
         .is_some_and(|value| value == "true")
 }
 
-fn management_redirect(view: &str) -> Response {
-    let mut query = url::form_urlencoded::Serializer::new(String::new());
-    query.append_pair("manage", view);
-    let mut response = Redirect::to(&format!("/?{}", query.finish())).into_response();
+/// Sends a directly visited collection page to its place in Settings.
+fn management_redirect(page: &str) -> Response {
+    let mut response = Redirect::to(&format!("/settings#{page}")).into_response();
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
-        .headers_mut()
-        .insert(header::VARY, HeaderValue::from_static("HX-Request"));
-    response
+    vary_management_response(response)
 }
 
 fn vary_management_response(mut response: Response) -> Response {
@@ -519,25 +492,21 @@ fn vary_management_response(mut response: Response) -> Response {
 /// Handles GET requests for the AI configurations page.
 async fn configurations_page(State(app): State<Arc<CompanionApp>>, headers: HeaderMap) -> Response {
     if !is_htmx_request(&headers) {
-        return management_redirect("/ai-configurations");
+        return management_redirect("models");
     }
     vary_management_response(management::page(
         &app,
         crate::ai_config::ManagementKind::Models,
-        false,
-        false,
     ))
 }
 
 async fn providers_page(State(app): State<Arc<CompanionApp>>, headers: HeaderMap) -> Response {
     if !is_htmx_request(&headers) {
-        return management_redirect("/ai-providers");
+        return management_redirect("providers");
     }
     vary_management_response(management::page(
         &app,
         crate::ai_config::ManagementKind::Providers,
-        false,
-        false,
     ))
 }
 
@@ -638,54 +607,6 @@ async fn help_tool_descriptions() -> Response {
     )
 }
 
-fn render_global_settings(app: &CompanionApp, error: &str) -> Result<String, RenderError> {
-    let (configurations, active_id) = configuration_items(&app.ai.configurations)?;
-    let (personas, global_id) = app
-        .ai
-        .configurations
-        .list_personas()
-        .map_err(|error| RenderError::new(&error))?;
-    let currency_symbol = app
-        .settings
-        .currency_symbol()
-        .map_err(|error| RenderError::new(&error))?;
-    let budget_status = app.budget_status();
-    let budget = templates::BudgetSafeguardView::global(
-        app.settings
-            .budget_enforcement_enabled()
-            .map_err(|error| RenderError::new(&error))?,
-        app.settings
-            .pause_game_on_budget_violation()
-            .map_err(|error| RenderError::new(&error))?,
-        app.settings
-            .spending_limit()
-            .map_err(|error| RenderError::new(&error))?,
-        budget_status.expenditure,
-        &currency_symbol,
-        budget_status.error,
-    );
-    templates::render_global_settings(
-        &configurations,
-        active_id.as_deref(),
-        &personas,
-        global_id
-            .as_deref()
-            .unwrap_or(crate::ai_config::DEFAULT_PERSONA_ID),
-        &currency_symbol,
-        budget,
-        error,
-    )
-}
-
-async fn global_settings(State(app): State<Arc<CompanionApp>>) -> Response {
-    let _ = app.ensure_budget_loaded().await;
-    fragment_response(
-        StatusCode::OK,
-        render_global_settings(&app, ""),
-        "global settings",
-    )
-}
-
 fn budget_dialog_view(app: &CompanionApp) -> Option<templates::BudgetDialogView> {
     let violation = app.current_budget_violation()?;
     let status = app.budget_status();
@@ -712,221 +633,11 @@ fn render_budget_dialog_response(
     }
 }
 
-fn global_settings_error_response(app: &CompanionApp, status: StatusCode, error: &str) -> Response {
-    fragment_response(
-        status,
-        render_global_settings(app, error),
-        "global settings",
-    )
-}
-
-fn update_chat_after_global_settings(app: &CompanionApp) -> Result<String, RenderError> {
-    let (configurations, active_id) = configuration_items(&app.ai.configurations)?;
-    let mut html =
-        templates::render_active_configuration(&configurations, active_id.as_deref(), true)?;
-    let (personas, global_id) = app
-        .ai
-        .configurations
-        .list_personas()
-        .map_err(|error| RenderError::new(&error))?;
-    let persona_selector =
-        templates::render_persona_selector(&personas, global_id.as_deref(), &app.lifecycle(), "")?;
-    html.push_str(&as_partial(
-        &persona_selector,
-        "#persona-selector",
-        "innerHTML",
-    ));
-    html.push_str(&templates::render_estimated_cost_update(
-        &estimated_cost_view(app),
-    )?);
-    Ok(html)
-}
-
 /// Asks the worker to re-orient after a model change; a full queue is reported but does not
 /// undo or block the saved selection.
 fn orient_after_model_change(app: &CompanionApp) {
     if let Err(error) = app.orient() {
         tracing::warn!(%error, "Could not orient after changing the active model");
-    }
-}
-
-enum GlobalSettingsSaveError {
-    Selections(String),
-    Currency(String),
-    Budget(String),
-}
-
-#[derive(Clone)]
-struct BudgetSettingsUpdate {
-    enforcement_enabled: bool,
-    pause_game: bool,
-    spending_limit: f64,
-    expenditure: Option<f64>,
-}
-
-async fn save_global_settings(
-    State(app): State<Arc<CompanionApp>>,
-    headers: HeaderMap,
-    Form(form): Form<GlobalSettingsForm>,
-) -> Response {
-    if let Err(status) = validate_local_origin(&headers) {
-        return (status, "Request origin not allowed.").into_response();
-    }
-    if !matches!(form.action.as_str(), "apply" | "ok") {
-        return global_settings_error_response(
-            &app,
-            StatusCode::BAD_REQUEST,
-            "Choose Apply or OK.",
-        );
-    }
-    if app.is_read_only() {
-        return global_settings_error_response(
-            &app,
-            StatusCode::FORBIDDEN,
-            "Global settings cannot be changed in read-only mode.",
-        );
-    }
-    let currency_symbol = match crate::settings::normalize_currency_symbol(&form.currency_symbol) {
-        Ok(symbol) => symbol,
-        Err(_) => {
-            return global_settings_error_response(
-                &app,
-                StatusCode::BAD_REQUEST,
-                "Choose one of the listed currency symbols.",
-            )
-        }
-    };
-    let budget_update = if form.budget_settings_present.is_some() {
-        let spending_limit = match form
-            .spending_limit
-            .as_deref()
-            .ok_or_else(|| "Enter a spending limit.".to_owned())
-            .and_then(crate::budget::parse_spending_limit)
-        {
-            Ok(limit) => limit,
-            Err(error) => {
-                return global_settings_error_response(&app, StatusCode::BAD_REQUEST, &error);
-            }
-        };
-        let expenditure_text = form.expenditure.as_deref().unwrap_or("");
-        let expenditure = match crate::budget::parse_expenditure(expenditure_text) {
-            Ok(value) => value,
-            Err(error) => {
-                return global_settings_error_response(&app, StatusCode::BAD_REQUEST, &error);
-            }
-        };
-        let changed = form
-            .budget_original_expenditure
-            .as_deref()
-            .is_none_or(|original| original.trim() != expenditure_text.trim());
-        Some(BudgetSettingsUpdate {
-            enforcement_enabled: form.budget_enforcement_enabled.is_some(),
-            pause_game: form.pause_game_on_budget_violation.is_some(),
-            spending_limit,
-            expenditure: changed.then_some(expenditure),
-        })
-    } else {
-        None
-    };
-    let model_selected = !form.model_id.is_empty();
-    let worker = app.clone();
-    let budget_for_save = budget_update.clone();
-    let result = tokio::task::spawn_blocking(move || -> Result<(), GlobalSettingsSaveError> {
-        let model_id = model_selected.then_some(form.model_id.as_str());
-        worker
-            .ai
-            .configurations
-            .set_global_selections(crate::ai_config::GlobalSelections {
-                active_model: model_id,
-                default_persona: Some(&form.persona_id),
-            })
-            .map_err(GlobalSettingsSaveError::Selections)?;
-        worker
-            .settings
-            .set_currency_symbol(&currency_symbol)
-            .map_err(GlobalSettingsSaveError::Currency)?;
-        if let Some(budget) = &budget_for_save {
-            worker
-                .settings
-                .set_budget_enforcement_enabled(budget.enforcement_enabled)
-                .and_then(|_| worker.settings.set_spending_limit(budget.spending_limit))
-                .and_then(|_| {
-                    worker
-                        .settings
-                        .set_pause_game_on_budget_violation(budget.pause_game)
-                })
-                .map_err(GlobalSettingsSaveError::Budget)?;
-        }
-        Ok(())
-    })
-    .await;
-    match result {
-        Ok(Ok(())) => {}
-        Ok(Err(GlobalSettingsSaveError::Selections(error))) => {
-            return global_settings_error_response(&app, StatusCode::BAD_REQUEST, &error);
-        }
-        Ok(Err(GlobalSettingsSaveError::Currency(error))) => {
-            tracing::error!(%error, "Could not save currency symbol");
-            return global_settings_error_response(
-                &app,
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "The currency symbol could not be saved. Other global settings may have been saved; reopen the dialog to check.",
-            );
-        }
-        Ok(Err(GlobalSettingsSaveError::Budget(error))) => {
-            tracing::error!(%error, "Could not save budget settings");
-            return global_settings_error_response(&app, StatusCode::INTERNAL_SERVER_ERROR, &error);
-        }
-        Err(error) => {
-            tracing::error!(%error, "Global settings save task failed");
-            return global_settings_error_response(
-                &app,
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Could not confirm the save. Reopen Global settings to check saved settings before retrying.",
-            );
-        }
-    }
-    if let Some(expenditure) = budget_update.as_ref().and_then(|budget| budget.expenditure) {
-        if let Err(error) = app.set_budget_expenditure(expenditure).await {
-            tracing::error!(%error, "Could not save estimated expenditure");
-            return global_settings_error_response(
-                &app,
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Budget enforcement settings were saved, but estimated expenditure could not be saved. Other global settings may also have been saved; reopen the dialog to check.",
-            );
-        }
-    }
-    app.evaluate_disabled_budget_warning();
-    let _ = app.ensure_budget_loaded().await;
-    app.refresh_budget_status();
-    app.enforce_budget_policy();
-    if model_selected {
-        orient_after_model_change(&app);
-    }
-    let include_chat_updates = headers
-        .get("hx-current-url")
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| url::Url::parse(value).ok())
-        .is_none_or(|url| url.path() == "/");
-    match render_global_settings(&app, "").and_then(|form_html| {
-        if include_chat_updates {
-            Ok(format!(
-                "{form_html}{}",
-                update_chat_after_global_settings(&app)?
-            ))
-        } else {
-            Ok(form_html)
-        }
-    }) {
-        Ok(html) => (StatusCode::OK, Html(html)).into_response(),
-        Err(error) => {
-            eprintln!("Could not render global settings: {error}");
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Changes were saved, but the dialog could not refresh. Close and reopen it before making further changes.",
-            )
-                .into_response()
-        }
     }
 }
 
@@ -1007,7 +718,12 @@ async fn save_budget_dialog(
         .spending_limit()
         .unwrap_or(crate::budget::DEFAULT_SPENDING_LIMIT);
     let current_expenditure = app.budget_status().expenditure;
-    if spending_limit != current_limit {
+    let edited = |value: &str, saved: &Option<String>| {
+        saved
+            .as_deref()
+            .is_none_or(|saved| saved.trim() != value.trim())
+    };
+    if spending_limit != current_limit && edited(&form.spending_limit, &form.saved_spending_limit) {
         if let Err(error) = app.settings.set_spending_limit(spending_limit) {
             tracing::error!(%error, "Could not save spending limit from budget dialog");
             return render_budget_dialog_response(
@@ -1018,7 +734,7 @@ async fn save_budget_dialog(
             );
         }
     }
-    if expenditure != current_expenditure {
+    if expenditure != current_expenditure && edited(&form.expenditure, &form.saved_expenditure) {
         if let Err(error) = app.set_budget_expenditure(expenditure).await {
             tracing::error!(%error, "Could not save estimated expenditure from budget dialog");
             return render_budget_dialog_response(
@@ -1040,14 +756,16 @@ async fn save_budget_dialog(
         return close_budget_dialog_response();
     }
     render_budget_dialog_response(
-        &base.with_saved(expenditure, spending_limit),
+        &base.with_saved(
+            app.budget_status().expenditure,
+            app.settings.spending_limit().unwrap_or(spending_limit),
+        ),
         StatusCode::OK,
     )
 }
 
-/// The spending-safeguard card for a settings surface, from current state.
-fn budget_safeguard_view(app: &CompanionApp, context: &str) -> templates::BudgetSafeguardView {
-    let status = app.budget_status();
+/// The spending dialog's safeguard card, from current state.
+fn budget_safeguard_view(app: &CompanionApp) -> templates::BudgetSafeguardView {
     let currency_symbol = app
         .settings
         .currency_symbol()
@@ -1056,57 +774,52 @@ fn budget_safeguard_view(app: &CompanionApp, context: &str) -> templates::Budget
         .settings
         .spending_limit()
         .unwrap_or(crate::budget::DEFAULT_SPENDING_LIMIT);
-    if context == "global" {
-        templates::BudgetSafeguardView::global(
-            app.settings.budget_enforcement_enabled().unwrap_or(false),
-            app.settings
-                .pause_game_on_budget_violation()
-                .unwrap_or(false),
-            spending_limit,
-            status.expenditure,
-            &currency_symbol,
-            status.error.clone(),
-        )
-    } else {
-        templates::BudgetSafeguardView::dialog(
-            true,
-            crate::budget::format_amount(spending_limit),
-            crate::budget::format_amount(status.expenditure),
-            &currency_symbol,
-        )
-    }
+    templates::BudgetSafeguardView::new(
+        crate::budget::format_amount(spending_limit),
+        crate::budget::format_amount(app.budget_status().expenditure),
+        &currency_symbol,
+    )
 }
 
 /// Resets the cumulative estimated expenditure to zero immediately (after the
-/// browser's confirmation) and returns the refreshed spending-safeguard card.
-/// It persists `dfcompanion-budget.json` but never resumes AI processing; the
-/// spending-limit dialog still requires an explicit resume or a new prompt.
+/// browser's confirmation). It persists `dfcompanion-budget.json` but never
+/// resumes AI processing; that needs an explicit resume or a new prompt.
+async fn reset_expenditure(app: &Arc<CompanionApp>) -> Result<(), (StatusCode, String)> {
+    if app.is_read_only() {
+        return Err((
+            StatusCode::FORBIDDEN,
+            "Budget settings cannot be changed in read-only mode.".to_owned(),
+        ));
+    }
+    let _ = app.ensure_budget_loaded().await;
+    app.set_budget_expenditure(0.0).await.map_err(|error| {
+        tracing::error!(%error, "Could not reset estimated expenditure");
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("Cumulative estimated expenditure could not be reset: {error}"),
+        )
+    })?;
+    app.refresh_budget_status();
+    Ok(())
+}
+
+/// Resets expenditure from the spending dialog and returns its refreshed card.
 async fn reset_budget_expenditure(
     State(app): State<Arc<CompanionApp>>,
     headers: HeaderMap,
-    Form(form): Form<BudgetResetForm>,
 ) -> Response {
     if let Err(status) = validate_local_origin(&headers) {
         return (status, "Request origin not allowed.").into_response();
     }
-    if app.is_read_only() {
-        let view = budget_safeguard_view(&app, &form.budget_context)
-            .with_error("Budget settings cannot be changed in read-only mode.".to_owned());
-        return render_budget_safeguard_card_response(view, StatusCode::FORBIDDEN);
+    match reset_expenditure(&app).await {
+        Ok(()) => {
+            render_budget_safeguard_card_response(budget_safeguard_view(&app), StatusCode::OK)
+        }
+        Err((status, error)) => render_budget_safeguard_card_response(
+            budget_safeguard_view(&app).with_error(error),
+            status,
+        ),
     }
-    let _ = app.ensure_budget_loaded().await;
-    if let Err(error) = app.set_budget_expenditure(0.0).await {
-        tracing::error!(%error, "Could not reset estimated expenditure");
-        let view = budget_safeguard_view(&app, &form.budget_context).with_error(format!(
-            "Cumulative estimated expenditure could not be reset: {error}"
-        ));
-        return render_budget_safeguard_card_response(view, StatusCode::INTERNAL_SERVER_ERROR);
-    }
-    app.refresh_budget_status();
-    render_budget_safeguard_card_response(
-        budget_safeguard_view(&app, &form.budget_context),
-        StatusCode::OK,
-    )
 }
 
 fn render_budget_safeguard_card_response(
@@ -1187,13 +900,11 @@ async fn licenses_page(State(app): State<Arc<CompanionApp>>) -> Response {
 
 async fn personas_page(State(app): State<Arc<CompanionApp>>, headers: HeaderMap) -> Response {
     if !is_htmx_request(&headers) {
-        return management_redirect("/ai-personas");
+        return management_redirect("personas");
     }
     vary_management_response(management::page(
         &app,
         crate::ai_config::ManagementKind::Personas,
-        false,
-        false,
     ))
 }
 
@@ -1223,74 +934,6 @@ async fn apply_fortress_persona(
 
 async fn navigation_fortress_personas(State(app): State<Arc<CompanionApp>>) -> Response {
     fortress_persona_menu_response(&app, StatusCode::OK, "", false)
-}
-
-async fn fortress_settings(State(app): State<Arc<CompanionApp>>) -> Response {
-    let lifecycle = app.lifecycle();
-    let settings = app.subscribe_checkin_settings().borrow().clone();
-    let Some(settings) = settings.filter(|settings| {
-        lifecycle.state == crate::game_state::LifecycleState::MapLoaded
-            && lifecycle.session_id.as_deref() == Some(settings.session_id.as_str())
-    }) else {
-        // Render the disabled state instead of a non-2xx body, so the dialog
-        // always gets content and never stays on its "Loading..." text.
-        return fragment_response(
-            StatusCode::OK,
-            templates::render_fortress_settings_unavailable(),
-            "fortress settings",
-        );
-    };
-    match app.ai.configurations.list_personas() {
-        Ok((personas, global_id)) => fragment_response(
-            StatusCode::OK,
-            templates::render_fortress_settings(
-                &personas,
-                global_id.as_deref(),
-                &lifecycle,
-                &settings,
-            ),
-            "fortress settings",
-        ),
-        Err(error) => render_error_response("fortress settings", RenderError::new(&error)),
-    }
-}
-
-#[derive(Deserialize)]
-struct FortressSettingsForm {
-    session_id: String,
-    persona_id: String,
-    event_turns: Option<String>,
-    periodic_turns: Option<String>,
-}
-
-async fn save_fortress_settings(
-    State(app): State<Arc<CompanionApp>>,
-    headers: HeaderMap,
-    Form(form): Form<FortressSettingsForm>,
-) -> Response {
-    if let Err(status) = validate_local_origin(&headers) {
-        return (status, "Request origin not allowed.").into_response();
-    }
-    match app
-        .save_fortress_settings(
-            &form.session_id,
-            &form.persona_id,
-            form.event_turns.is_some(),
-            form.periodic_turns.is_some(),
-        )
-        .await
-    {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(error) => {
-            app.refresh_checkin_settings();
-            tracing::warn!(%error, "Could not save all fortress settings");
-            (
-                StatusCode::CONFLICT,
-                format!("Settings may have been saved; reopen them to check. {error}"),
-            )
-                .into_response()
-        }
-    }
 }
 
 fn fortress_persona_menu_response(
@@ -1614,90 +1257,6 @@ fn parse_cursor(value: &str) -> Option<(u64, u64)> {
     Some((epoch.parse().ok()?, id.parse().ok()?))
 }
 
-/// Checkboxes are only submitted when checked, so presence means enabled.
-#[derive(Deserialize)]
-struct AutomaticTurnsForm {
-    event_turns: Option<String>,
-    session_id: String,
-}
-
-/// Handles POST requests to configure automatic turns.
-async fn set_automatic_turns(
-    State(app): State<Arc<CompanionApp>>,
-    headers: HeaderMap,
-    Form(form): Form<AutomaticTurnsForm>,
-) -> Response {
-    if let Err(status) = validate_local_origin(&headers) {
-        return (status, "Request origin not allowed.").into_response();
-    }
-    match app
-        .set_checkin_event_turns(&form.session_id, form.event_turns.is_some())
-        .await
-    {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(error) => {
-            app.refresh_checkin_settings();
-            app.notifier().notify(DisplayMessage::new(
-                DisplayMessageKind::Warning,
-                format!("Could not update urgent announcement responses: {error}"),
-            ));
-            (StatusCode::CONFLICT, error).into_response()
-        }
-    }
-}
-
-#[derive(Deserialize)]
-struct CheckinForm {
-    session_id: String,
-    periodic_turns: Option<String>,
-}
-
-async fn set_checkin(
-    State(app): State<Arc<CompanionApp>>,
-    headers: HeaderMap,
-    Form(form): Form<CheckinForm>,
-) -> Response {
-    if let Err(status) = validate_local_origin(&headers) {
-        return (status, "Request origin not allowed.").into_response();
-    }
-    let interval = form.periodic_turns.is_some().then_some(1200);
-    match app.set_checkin_interval(&form.session_id, interval).await {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
-        Err(error) => {
-            app.refresh_checkin_settings();
-            app.notifier().notify(DisplayMessage::new(
-                DisplayMessageKind::Warning,
-                format!("Could not update check-ins: {error}"),
-            ));
-            (StatusCode::CONFLICT, error).into_response()
-        }
-    }
-}
-
-fn checkin_state_stream(
-    app: Arc<CompanionApp>,
-) -> impl tokio_stream::Stream<Item = Result<Event, Infallible>> {
-    futures_util::stream::unfold(
-        (app.subscribe_checkin_settings(), true),
-        |(mut receiver, initial)| async move {
-            if !initial && receiver.changed().await.is_err() {
-                return None;
-            }
-            let settings = receiver.borrow_and_update().clone();
-            let html = match templates::render_checkin_control(settings.as_ref()) {
-                Ok(html) => html,
-                Err(error) => {
-                    tracing::error!(%error, "Could not render check-in settings");
-                    "Check-in settings are unavailable. Refresh the page.".to_owned()
-                }
-            };
-            let html =
-                format!("<div id=\"checkin-control\" hx-swap-oob=\"innerHTML\">{html}</div>");
-            Some((Ok(Event::default().data(html)), (receiver, false)))
-        },
-    )
-}
-
 async fn ui_events(
     State(app): State<Arc<CompanionApp>>,
     headers: HeaderMap,
@@ -1707,7 +1266,6 @@ async fn ui_events(
         notification_stream(app.clone(), headers).boxed(),
         chat_state_stream(app.clone()).boxed(),
         lifecycle_state_stream(app.clone()).boxed(),
-        checkin_state_stream(app.clone()).boxed(),
         budget_status_stream(app.clone()).boxed(),
         budget_dialog_stream(app.clone()).boxed(),
         budget_warning_stream(app.clone()).boxed(),
@@ -2090,7 +1648,7 @@ fn budget_dialog_stream(
                     );
                     let html = templates::render_budget_dialog(&view).unwrap_or_else(|error| {
                             eprintln!("Could not render budget dialog: {error}");
-                            "<div class=\"budget-dialog-body\"><h2 id=\"budget-dialog-title\">Spending safeguard paused AI processing</h2><p role=\"alert\">The budget dialog could not be displayed. Open Settings &gt; Global settings to edit the budget.</p><div class=\"budget-dialog-actions\"><button type=\"button\" data-budget-dialog-close>Close</button></div></div>".to_owned()
+                            "<div class=\"budget-dialog-body\"><h2 id=\"budget-dialog-title\">Spending safeguard paused AI processing</h2><p role=\"alert\">The budget dialog could not be displayed. Open Settings &gt; Spending to edit the budget.</p><div class=\"budget-dialog-actions\"><button type=\"button\" data-budget-dialog-close>Close</button></div></div>".to_owned()
                         });
                     return Some((
                         Ok(Event::default().event("budget-dialog").data(html)),

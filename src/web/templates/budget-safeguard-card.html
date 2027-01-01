@@ -2,39 +2,24 @@
   <legend>
     Global spending safeguard
     <span class="model-help">
-      <button class="model-help-button" type="button" popovertarget="{{ budget.help_id }}-more" aria-label="Help: global spending safeguard">?</button>
-      <span class="model-help-popover" id="{{ budget.help_id }}-more" popover role="region" aria-label="Global spending safeguard details" tabindex="-1" autofocus>{{ budget.more_help }}</span>
+      <button class="model-help-button" type="button" popovertarget="budget-dialog-budget-help-more" aria-label="Help: global spending safeguard">?</button>
+      <span class="model-help-popover" id="budget-dialog-budget-help-more" popover role="region" aria-label="Global spending safeguard details" tabindex="-1" autofocus>{% include "budget-help-content.html" %}</span>
     </span>
   </legend>
-  {% if budget.show_enforcement %}
-  <input type="hidden" name="budget_settings_present" value="1">
-  <input type="hidden" name="budget_original_expenditure" value="{{ budget.expenditure }}">
-  <div class="budget-safeguard-enforcement">
-    <input id="{{ budget.enforcement_id }}" type="checkbox" name="budget_enforcement_enabled" value="true"{% if budget.enabled %} checked{% endif %}>
-    <label for="{{ budget.enforcement_id }}">Enable budget enforcement</label>
-  </div>
-  {% if budget.show_pause_game %}
-  <div class="budget-safeguard-enforcement">
-    <input id="{{ budget.pause_game_id }}" type="checkbox" name="pause_game_on_budget_violation" value="true"{% if budget.pause_game %} checked{% endif %}>
-    <label for="{{ budget.pause_game_id }}">Pause Dwarf Fortress when the spending safeguard triggers</label>
-  </div>
-  {% endif %}
-  {% endif %}
   <div class="budget-safeguard-field">
-    <label for="{{ budget.spending_limit_id }}">Spending limit ({{ budget.currency_symbol }})</label>
-    <input id="{{ budget.spending_limit_id }}" class="budget-safeguard-number" name="spending_limit" type="number" inputmode="decimal" min="0" step="any" value="{{ budget.spending_limit }}" required aria-describedby="{{ budget.help_id }}">
+    <label for="budget-dialog-limit">Spending limit ({{ budget.currency_symbol }})</label>
+    <input id="budget-dialog-limit" class="budget-safeguard-number" name="spending_limit" type="number" inputmode="decimal" min="0" step="any" value="{{ budget.spending_limit }}" required aria-describedby="budget-dialog-budget-help">
   </div>
   <div class="budget-safeguard-field">
-    <label for="{{ budget.expenditure_id }}">Cumulative estimated expenditure ({{ budget.currency_symbol }})</label>
+    <label for="budget-dialog-expenditure">Cumulative estimated expenditure ({{ budget.currency_symbol }})</label>
     <div class="budget-expenditure-row">
-      <span id="{{ budget.expenditure_id }}" class="budget-safeguard-amount">{{ budget.currency_symbol }}{{ budget.expenditure }}</span>
+      <span id="budget-dialog-expenditure" class="budget-safeguard-amount">{{ budget.currency_symbol }}{{ budget.expenditure }}</span>
       <button type="button" class="budget-reset" data-budget-reset
         hx-post="/api/budget/reset" hx-target="closest .budget-safeguard-card" hx-swap="outerHTML"
-        hx-vals='{"budget_context":"{{ budget.context }}"}'
         hx-confirm="Reset cumulative estimated expenditure to zero? This cannot be undone.">Reset</button>
     </div>
     <input type="hidden" name="expenditure" value="{{ budget.expenditure }}">
   </div>
   {% if !budget.error.is_empty() %}<p class="budget-safeguard-error" role="alert" tabindex="-1">{{ budget.error }}</p>{% endif %}
-  <p id="{{ budget.help_id }}" class="budget-safeguard-help">Checked between turns, so spending can slightly exceed the limit.</p>
+  <p id="budget-dialog-budget-help" class="budget-safeguard-help">Checked between turns, so spending can slightly exceed the limit.</p>
 </fieldset>
