@@ -835,9 +835,112 @@ test("choosing a provider preset marks the filled draft as unsaved, or displays 
   }
 });
 
+// The API keys page: one editor and one list button for each key.
+function keyPage() {
+  const current = page();
+  const { Element, HTMLInputElement: Input } = current.context;
+  const root = new Element("api-keys", { "data-revision": "1" }, current.content);
+  root.dataset.revision = "1";
+  const options = new Map();
+  const panels = [];
+  function panel(id, status, { typed = "", error = "" } = {}) {
+    const element = new Element(`keys-item-${id}`, { "data-key-panel": "", "data-credential-id": id }, root);
+    element.dataset = { credentialId: id, keyStatus: status };
+    const form = new Element("", { "data-key-form": "" }, element);
+    const key = new Input("api_key", typed, form);
+    const keyField = '[name="api_key"]';
+    form.elements = { namedItem: () => key };
+    const message = new Element("", { "data-key-message": "" }, element);
+    const failure = new Element("", { "data-key-error": "" }, element);
+    failure.textContent = error;
+    element.queries = {
+      "[data-key-message]": message, [keyField]: key,
+      "[data-management-error], [data-key-error]": error ? failure : null,
+    };
+    element.querySelectorAll = (selector) => selector === "[data-key-form]" ? [form] : [];
+    return { element, key, message, failure };
+  }
+  function add(id, status, settings) {
+    const entry = panel(id, status, settings);
+    entry.element.hidden = panels.length > 0;
+    panels.push(entry);
+    const option = new Element(`keys-option-${id}`, { "aria-controls": entry.element.id }, root);
+    option.queries = { "[data-item-summary]": new Element(), "[data-dirty-marker]": new Element() };
+    options.set(entry.element.id, option);
+    return entry;
+  }
+  root.querySelectorAll = (selector) =>
+    selector.includes("[data-key-panel]") || selector === "[data-credential-id]" ? panels.map((entry) => entry.element) : [];
+  root.querySelector = (selector) => options.get(selector.match(/aria-controls="(.*)"/)?.[1]) ?? null;
+  // What the server sends back after a save, in place of the key's editor.
+  function replace(index, status, response, settings) {
+    const before = panels[index].element;
+    const ctx = { target: `#${before.id}`, sourceElement: before, response: { status: response } };
+    current.emit("htmx:before:swap", current.document, ctx);
+    ctx.target = before;
+    panels[index] = panel(before.dataset.credentialId, status, settings);
+    current.emit("htmx:after:swap", current.document, ctx);
+    return panels[index];
+  }
+  // The whole page, as after deleting unassigned keys.
+  function replaceAll(source) {
+    const ctx = { target: root, sourceElement: source, response: { status: 200 } };
+    current.emit("htmx:before:swap", current.document, ctx);
+    const fresh = new Element("api-keys", { "data-revision": "1" }, current.content);
+    Object.assign(fresh, { querySelectorAll: root.querySelectorAll, querySelector: root.querySelector });
+    panels.forEach((entry, index) => {
+      const { credentialId, keyStatus } = entry.element.dataset;
+      panels[index] = panel(credentialId, keyStatus);
+      panels[index].element.parentElement = fresh;
+    });
+    current.emit("htmx:after:swap", current.document, ctx);
+    return panels;
+  }
+  return {
+    ...current, add, replace, replaceAll,
+    summary: (index) => options.get(panels[index].element.id).querySelector("[data-item-summary]").textContent,
+    dirty: (index) => !options.get(panels[index].element.id).querySelector("[data-dirty-marker]").hidden,
+    hidden: () => panels.map((entry) => entry.element.hidden),
+  };
+}
+
+test("a typed key is marked in the list until it is saved", () => {
+  const current = keyPage();
+  const first = current.add("a", "No key saved");
+  current.add("b", "Key saved");
+  first.key.value = "secret";
+  current.emit("input", first.key);
+  assert.deepEqual([current.dirty(0), current.dirty(1)], [true, false]);
+  const saved = current.replace(0, "Key saved", 200);
+  assert.equal(current.summary(0), "Key saved");
+  assert.equal(current.dirty(0), false);
+  assert.equal(current.document.activeElement, saved.message);
+});
+
+test("deleting unassigned keys keeps a key typed for a provider, but a revert drops it", () => {
+  const current = keyPage();
+  current.add("a", "Key saved");
+  current.add("b", "No key saved", { typed: "secret" });
+  assert.deepEqual(current.replaceAll(new current.context.Element()).map((entry) => entry.key.value), ["", "secret"]);
+  assert.deepEqual([current.dirty(0), current.dirty(1)], [false, true]);
+  assert.deepEqual(current.replaceAll(current.content).map((entry) => entry.key.value), ["", ""]);
+});
+
+test("saving a key that is not selected keeps the selection, unless it fails", () => {
+  const current = keyPage();
+  current.add("a", "Key saved", { error: "An older error" });
+  current.add("b", "No key saved", { typed: "secret" });
+  current.replace(1, "Key saved", 200);
+  assert.deepEqual(current.hidden(), [false, true]);
+  const failed = current.replace(1, "No key saved", 400, { error: "Refused" });
+  assert.deepEqual(current.hidden(), [true, false]);
+  assert.equal(current.document.activeElement.textContent, "Refused");
+  assert.equal(failed.element.hidden, false);
+});
+
 test("unassigned API key checkboxes control the toggle-all and Delete button", () => {
   const current = page();
-  const section = new current.context.Element("unassigned-api-keys", { "data-unassigned-keys": "" });
+  const section = new current.context.Element("keys-item-unassigned", { "data-unassigned-keys": "" });
   const deleteButton = new current.context.Element("", { "data-unassigned-delete": "" }, section);
   deleteButton.disabled = true;
   const toggleAll = new current.context.HTMLInputElement("", "", section);
@@ -999,10 +1102,10 @@ test("provider confirmation checkboxes appear only when their guard changed", ()
   list.root.rows = [item];
 
   current.context.updateManagementDrafts();
-  // Saved connection unchanged: connection confirmation hidden; different-origin
-  // discovery is visible; discovery unchanged on a shared provider: hidden.
+  // Nothing changed, so nothing needs approval again, not even the saved
+  // model-list URL on a different server.
   assert.equal(connection.hidden, true);
-  assert.equal(external.hidden, false);
+  assert.equal(external.hidden, true);
   assert.equal(shared.hidden, true);
   assert.equal(option.queries["[data-item-summary]"].textContent, "Chat Completions · 2 profiles");
 
@@ -1010,6 +1113,7 @@ test("provider confirmation checkboxes appear only when their guard changed", ()
   discoveryUrl.value = "https://disc.example.com/models?extra=1";
   current.emit("input", url);
   assert.equal(connection.hidden, false);
+  assert.equal(external.hidden, false);
   assert.equal(shared.hidden, false);
 
   assert.match(affected.textContent, /all 2 model profiles/);

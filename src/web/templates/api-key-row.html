@@ -1,31 +1,27 @@
-<article id="credential-{{ credential.id }}" class="management-row" data-credential-id="{{ credential.id }}">
-  <details>
-    <summary class="row-disclosure">
-      {% match credential.provider_name %}{% when Some with (name) %}{{ name }}{% when None %}Unassigned API key{% endmatch %}
-      <span class="model-secondary">{% if credential.saved %}Key saved{% else %}No key saved{% endif %}</span>
-    </summary>
-    <div class="persona-editor">
-      <p class="credential-id">Credential ID: <code>{{ credential.vault_identifier }}</code></p>
-      {% if !message.is_empty() %}<p role="status">{{ message }}</p>{% endif %}
-      {% if !error.is_empty() %}<p role="alert" tabindex="-1" data-key-error>{{ error }}</p>{% endif %}
-      {% if credential.provider_name.is_some() %}
-      <form class="model-form" data-key-form method="post" action="/ai-keys/{{ credential.id }}"
-        hx-post="/ai-keys/{{ credential.id }}" hx-target="#credential-{{ credential.id }}" hx-swap="outerHTML swapEmpty:false"
-        hx-sync="#api-keys:drop" hx-disable="#api-keys button, #api-keys input">
-        <label for="api-key-{{ credential.id }}">New API key</label>
-        <input id="api-key-{{ credential.id }}" name="api_key" type="password" maxlength="4096" autocomplete="off" required aria-describedby="api-key-hint-{{ credential.id }}">
-        <p id="api-key-hint-{{ credential.id }}">{% if credential.saved %}A key is saved. Leave blank to keep it.{% else %}No key is saved.{% endif %} The key is shared by every model profile using this provider.</p>
-        <button type="submit">{% if credential.saved %}Replace API key{% else %}Save API key{% endif %}</button>
-      </form>
-      {% endif %}
-      {% if credential.saved %}
-      <form method="post" action="/ai-keys/{{ credential.id }}/delete"
-        hx-post="/ai-keys/{{ credential.id }}/delete" hx-target="#credential-{{ credential.id }}" hx-swap="outerHTML swapEmpty:false"
-        hx-sync="#api-keys:drop" hx-disable="#api-keys button, #api-keys input"
-        hx-confirm="Delete the saved API key for {% match credential.provider_name %}{% when Some with (name) %}{{ name }}{% when None %}unassigned credential {{ credential.id }}{% endmatch %}? Profiles using it will no longer be able to authenticate.">
-        <button type="submit" class="danger-button">Delete API key</button>
-      </form>
-      {% endif %}
-    </div>
-  </details>
-</article>
+{% let provider_name = credential.provider_name.as_deref().unwrap_or("Unassigned API key") %}
+<section class="item-editor" role="tabpanel" id="keys-item-{{ credential.id }}" data-key-panel data-credential-id="{{ credential.id }}" data-key-status="{{ credential.status() }}" aria-labelledby="keys-option-{{ credential.id }}"{% if hidden %} hidden{% endif %}>
+  <div class="item-heading">
+    <h3>{{ provider_name }}</h3>
+    {% if credential.saved %}
+    <form class="editor-actions" method="post" action="/ai-keys/{{ credential.id }}/delete"
+      hx-post="/ai-keys/{{ credential.id }}/delete" hx-target="#keys-item-{{ credential.id }}" hx-swap="outerHTML swapEmpty:false"
+      hx-sync="#api-keys:drop" hx-disable="#api-keys button:not([data-unassigned-delete]), #api-keys input"
+      hx-confirm="Delete the saved API key for {{ provider_name }}? Profiles using it will no longer be able to authenticate.">
+      <button type="submit" class="danger-button">Delete<span class="visually-hidden"> API key</span></button>
+    </form>
+    {% endif %}
+  </div>
+  {% if !message.is_empty() %}<p role="status" tabindex="-1" data-key-message>{{ message }}</p>{% endif %}
+  {% if !error.is_empty() %}<p role="alert" tabindex="-1" data-key-error>{{ error }}</p>{% endif %}
+  {% if credential.provider_name.is_some() %}
+  <form class="model-form" data-key-form method="post" action="/ai-keys/{{ credential.id }}"
+    hx-post="/ai-keys/{{ credential.id }}" hx-target="#keys-item-{{ credential.id }}" hx-swap="outerHTML swapEmpty:false"
+    hx-sync="#api-keys:drop" hx-disable="#api-keys button:not([data-unassigned-delete]), #api-keys input">
+    <label for="api-key-{{ credential.id }}">New API key</label>
+    <input id="api-key-{{ credential.id }}" name="api_key" type="password" maxlength="4096" autocomplete="off" required aria-describedby="api-key-hint-{{ credential.id }}">
+    <p id="api-key-hint-{{ credential.id }}">{% if credential.saved %}A key is saved. Leave blank to keep it.{% else %}No key is saved.{% endif %} The key is shared by every model profile using this provider.</p>
+    <button type="submit">{% if credential.saved %}Replace API key{% else %}Save API key{% endif %}</button>
+  </form>
+  {% endif %}
+  <p class="credential-id">Credential ID: <code>{{ credential.vault_identifier }}</code></p>
+</section>

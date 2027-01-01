@@ -2476,8 +2476,29 @@ async fn should_list_orphaned_keys_without_exposing_their_values() {
             .to_vec(),
     )
     .unwrap();
-    assert!(html.contains("Unassigned API keys (1)"));
-    assert!(html.contains("id=\"unassigned-api-keys\""));
+    let document = scraper::Html::parse_fragment(&html);
+    let select = |selector: &str| scraper::Selector::parse(selector).unwrap();
+    let option = document
+        .select(&select("#keys-option-unassigned[aria-selected=true]"))
+        .next()
+        .unwrap();
+    assert_eq!(
+        option
+            .select(&select("[data-item-summary]"))
+            .next()
+            .unwrap()
+            .text()
+            .collect::<String>(),
+        "1 key"
+    );
+    assert_eq!(
+        document
+            .select(&select(
+                "#keys-item-unassigned[role=tabpanel]:not([hidden])"
+            ))
+            .count(),
+        1
+    );
     assert!(html.contains(&format!("ai-configuration-{id}")));
     assert!(html.contains(&format!("id=\"unassigned-key-{id}\"")));
     assert!(html.contains(&format!("name=\"id\" value=\"{id}\"")));
@@ -2488,10 +2509,10 @@ async fn should_list_orphaned_keys_without_exposing_their_values() {
         .find("data-unassigned-delete disabled>Delete selected</button>")
         .unwrap();
     let list = html.find("class=\"unassigned-keys-list\"").unwrap();
-    assert!(toggle < delete && delete < list);
+    assert!(delete < toggle && toggle < list);
     assert!(html.contains("data-unassigned-delete disabled>Delete selected</button>"));
-    assert!(!html.contains("Delete API key"));
-    assert!(!html.contains(&format!("id=\"credential-{id}\"")));
+    assert!(!html.contains("/delete\" hx-target=\"#keys-item-"));
+    assert!(!html.contains(&format!("id=\"keys-item-{id}\"")));
     assert!(!html.contains("sentinel-must-not-render"));
     assert!(!html.contains("name=\"api_key\""));
 }
@@ -2545,9 +2566,9 @@ async fn should_list_providers_alphabetically_with_vault_credential_ids() {
             .to_vec(),
     )
     .unwrap();
-    let alpha_pos = html.find(&format!("id=\"credential-{alpha}\"")).unwrap();
-    let beta_pos = html.find(&format!("id=\"credential-{beta}\"")).unwrap();
-    let zeta_pos = html.find(&format!("id=\"credential-{zeta}\"")).unwrap();
+    let alpha_pos = html.find(&format!("id=\"keys-item-{alpha}\"")).unwrap();
+    let beta_pos = html.find(&format!("id=\"keys-item-{beta}\"")).unwrap();
+    let zeta_pos = html.find(&format!("id=\"keys-item-{zeta}\"")).unwrap();
     assert!(alpha_pos < beta_pos && beta_pos < zeta_pos);
     for id in [&alpha, &beta, &zeta] {
         assert!(
@@ -2555,8 +2576,9 @@ async fn should_list_providers_alphabetically_with_vault_credential_ids() {
             "{id}"
         );
     }
-    assert!(html.contains("Unassigned API keys (0)"));
-    assert!(html.contains("class=\"unassigned-keys-empty\">None</p>"));
+    assert!(!html.contains("keys-option-unassigned"));
+    assert_eq!(html.matches("data-item-summary>No key saved<").count(), 3);
+    assert_eq!(html.matches("aria-selected=\"true\"").count(), 1);
 }
 
 #[tokio::test]
@@ -2627,8 +2649,13 @@ async fn should_delete_only_the_selected_unassigned_api_keys() {
     )
     .unwrap();
     assert!(html.contains("Deleted 1 unassigned API key."));
-    assert!(html.contains(&format!("id=\"credential-{kept}\"")));
-    assert!(html.contains("Unassigned API keys (1)"));
+    assert!(html.contains(&format!("id=\"keys-item-{kept}\"")));
+    assert_eq!(
+        html.matches("Deleted 1 unassigned API key.").count(),
+        1,
+        "the result belongs to the page, not to each key"
+    );
+    assert!(html.contains("data-item-summary>1 key<"));
     assert!(!html.contains(&format!("unassigned-key-{selected}")));
     assert!(html.contains(&format!("unassigned-key-{remaining}")));
     assert!(!html.contains("selected-key"));
@@ -2696,7 +2723,7 @@ async fn should_update_only_the_selected_credential_row_after_saving_a_key() {
             .to_vec(),
     )
     .unwrap();
-    assert!(html.contains(&format!("id=\"credential-{id}\"")));
+    assert!(html.contains(&format!("id=\"keys-item-{id}\"")));
     assert!(html.contains("API key saved."));
     assert!(!html.contains("id=\"api-keys\""));
     assert!(!html.contains("sentinel-must-not-render"));

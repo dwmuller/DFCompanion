@@ -485,6 +485,16 @@ pub(crate) struct CredentialSummary {
     pub saved: bool,
 }
 
+impl CredentialSummary {
+    pub fn status(&self) -> &'static str {
+        if self.saved {
+            "Key saved"
+        } else {
+            "No key saved"
+        }
+    }
+}
+
 trait CredentialVault: Send + Sync {
     fn list(&self) -> Result<Vec<String>, String>;
     fn get(&self, id: &str) -> Result<Option<String>, String>;

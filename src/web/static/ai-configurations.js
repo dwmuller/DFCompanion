@@ -27,15 +27,18 @@ function managementHasChanges(list) {
     row.dataset.deleted === "true" || formHasChanges(row.querySelector("form")));
 }
 
+// The editors beside a list: of items, or of API keys.
+const editorSelector = "[data-draft-row], [data-key-panel]";
+
 // The list button that shows a row's editor.
 function optionFor(row) {
-  return row.closest("[data-management-list]")
+  return row.closest("[data-revision]")
     .querySelector(`[data-item-option][aria-controls="${row.id}"]`);
 }
 
 // Selects a row in its list, which shows its editor.
 function showRow(row) {
-  for (const other of row.closest("[data-management-list]").querySelectorAll("[data-draft-row]")) {
+  for (const other of row.closest("[data-revision]").querySelectorAll(editorSelector)) {
     other.hidden = other !== row;
     optionFor(other).setAttribute("aria-selected", String(other === row));
     optionFor(other).setAttribute("tabindex", other === row ? "0" : "-1");
@@ -88,8 +91,9 @@ function toggleConfirmation(control, visible) {
 /// Shows each provider confirmation checkbox only when the server would
 /// require it: the connection change confirmation when the interaction method
 /// or base URL differs from the saved value, the different-origin approval when
-/// the model-list URL has a different origin from the chat connection, and the
-/// shared-provider confirmation when discovery changed for a shared provider.
+/// discovery changed and the model-list URL has a different origin from the chat
+/// connection, and the shared-provider confirmation when discovery changed for a
+/// shared provider.
 function updateProviderConfirmations(list) {
   for (const row of list.querySelectorAll("[data-draft-row]")) {
     const form = row.querySelector("form");
@@ -120,17 +124,17 @@ function updateProviderConfirmations(list) {
       discoveryUrl.required = protocol.value !== "";
       protocol.required = discoveryUrl.value.trim() !== "";
     }
+    const discoveryChanged =
+      (discoveryUrl?.value ?? "") !== (row.dataset.discoveryUrl ?? "") ||
+      (protocol?.value ?? "") !== (row.dataset.discoveryProtocol ?? "");
     const confirmExternal = form.querySelector('[name="confirm_external"]');
     if (confirmExternal && discoveryUrl && url) {
-      const external = discoveryUrl.value.trim() !== "" &&
+      const external = discoveryChanged && discoveryUrl.value.trim() !== "" &&
         providerOrigin(discoveryUrl.value) !== providerOrigin(url.value);
       toggleConfirmation(confirmExternal, external);
     }
     const confirmShared = form.querySelector('[name="confirm_shared"]');
     if (confirmShared && discoveryUrl && protocol) {
-      const discoveryChanged =
-        (discoveryUrl.value ?? "") !== (row.dataset.discoveryUrl ?? "") ||
-        (protocol.value ?? "") !== (row.dataset.discoveryProtocol ?? "");
       const shared = Number(row.dataset.providerProfiles || 0) > 1;
       toggleConfirmation(confirmShared, discoveryChanged && shared);
     }
@@ -177,6 +181,15 @@ function updateManagementDrafts() {
     }
     updateProviderConfirmations(list);
   }
+  // Saving or deleting a key replaces only its editor, not its list entry.
+  for (const panel of document.getElementById("api-keys")?.querySelectorAll("[data-credential-id]") ?? []) {
+    const option = optionFor(panel);
+    option.querySelector("[data-item-summary]").textContent = panel.dataset.keyStatus;
+    option.querySelector("[data-dirty-marker]").hidden = typedKeyForms(panel).length === 0;
+  }
+  const unassigned = document.getElementById("keys-item-unassigned");
+  // Not its checkboxes: this also runs before a click on Toggle all is handled.
+  if (unassigned) updateUnassignedDelete(unassigned);
   document.dispatchEvent(new Event("settings-drafts"));
 }
 
@@ -188,8 +201,14 @@ function updateUnassignedKeys(section) {
     toggleAll.checked = keys.length > 0 && selected === keys.length;
     toggleAll.indeterminate = selected > 0 && selected < keys.length;
   }
+  updateUnassignedDelete(section);
+}
+
+function updateUnassignedDelete(section) {
   const remove = section.querySelector("[data-unassigned-delete]");
-  if (remove) remove.disabled = selected === 0;
+  if (!remove) return;
+  remove.disabled = Boolean(section.closest('[aria-busy="true"]')) ||
+    !Array.from(section.querySelectorAll("[data-unassigned-key]")).some((key) => key.checked);
 }
 
 function addManagementRow(list) {
@@ -543,9 +562,10 @@ function reportCollectionProblem(page) {
     else typedKeyForms(element).every((form) => form.reportValidity());
     return;
   }
-  const error = Array.from(element.querySelectorAll("[data-management-error], [data-key-error]"))
-    .find((item) => item.textContent.trim());
-  error?.focus();
+  // Another key can still show an older error; the one that failed is selected.
+  const errors = Array.from(element.querySelectorAll("[data-management-error], [data-key-error]"))
+    .filter((item) => item.textContent.trim());
+  (errors.find((item) => !item.closest("[data-key-panel]")?.hidden) ?? errors[0])?.focus();
 }
 
 let savedView = null;
@@ -577,19 +597,17 @@ document.addEventListener("htmx:before:swap", (event) => {
   }
   if (!target?.matches?.("[data-revision], [data-credential-id]")) return;
   const rows = target.hasAttribute("data-credential-id") ? [target] :
-    Array.from(target.querySelectorAll("[data-draft-row], [data-credential-id]"));
+    Array.from(target.querySelectorAll(editorSelector));
   savedView = {
     target,
-    selected: rows.findIndex((row) => !row.hidden && row.matches("[data-draft-row]")),
+    selected: rows.findIndex((row) => !row.hidden),
     focus: target.contains(document.activeElement) ? document.activeElement.id : "",
     scroll: document.querySelector(".settings-main")?.scrollTop,
-    sections: Array.from(target.querySelectorAll("details[id]")).map((details) => ({
-      id: details.id,
-      open: details.open,
-    })),
     rows: rows.map((row) => ({
-      id: row.dataset.id ?? row.dataset.credentialId,
+      id: row.dataset.id ?? row.id,
       name: row.querySelector('[name="name"]')?.value.trim(),
+      // Deleting unassigned keys replaces the page; keep keys typed for others.
+      typedKey: target.id === "api-keys" && !collection ? row.querySelector('[name="api_key"]')?.value : "",
       open: Array.from(row.querySelectorAll("details")).map((details) => details.open),
     })),
   };
@@ -605,26 +623,24 @@ document.addEventListener("htmx:after:swap", (event) => {
   const view = savedView;
   const current = document.getElementById(target.id);
   if (current && current !== view.target) {
-    for (const section of view.sections) {
-      const details = document.getElementById(section.id);
-      if (details) details.open = section.open;
-    }
     const rows = current.hasAttribute("data-credential-id") ? [current] :
-      Array.from(current.querySelectorAll("[data-draft-row], [data-credential-id]"));
+      Array.from(current.querySelectorAll(editorSelector));
+    if (current.hasAttribute("data-credential-id")) current.hidden = view.target.hidden;
     for (const row of rows) {
       const previous = view.rows.find((old) =>
-        old.id ? old.id === (row.dataset.id ?? row.dataset.credentialId) :
+        old.id ? old.id === (row.dataset.id ?? row.id) :
           old.name && old.name === row.dataset.rowName);
       Array.from(row.querySelectorAll("details")).forEach((details, index) => {
         details.open = previous?.open[index] ?? false;
       });
+      if (previous?.typedKey) row.querySelector('[name="api_key"]').value = previous.typedKey;
     }
     // Stay on the same item. If it is gone, use the next one that remains, or
     // else the nearest one before it.
     if (view.selected >= 0 && rows.length) {
       const candidates = [...view.rows.slice(view.selected), ...view.rows.slice(0, view.selected).reverse()];
       const find = (old) => rows.find((row) =>
-        old.id ? row.dataset.id === old.id : row.dataset.rowName === old.name);
+        old.id ? (row.dataset.id ?? row.id) === old.id : row.dataset.rowName === old.name);
       showRow(candidates.map(find).find(Boolean) ?? rows[0]);
     }
     const main = document.querySelector(".settings-main");
@@ -632,12 +648,15 @@ document.addEventListener("htmx:after:swap", (event) => {
   }
   savedView = null;
   if (ctx.response.status >= 400) {
-    current?.querySelector("[data-management-error], [data-key-error]")?.focus();
+    if (current?.hasAttribute("data-credential-id")) showRow(current);
+    // An error about a key that is no longer listed is shown above the list.
+    (current?.querySelector("[data-management-error], [data-key-error]") ??
+      (target.hasAttribute("data-credential-id") ? document.getElementById("api-keys-status") : null))?.focus();
   } else if (ctx.sourceElement?.matches?.("[data-collection]")) {
     // A refresh must not move the keyboard focus.
     if (view.focus) document.getElementById(view.focus)?.focus();
   } else if (current?.hasAttribute("data-credential-id")) {
-    (current.querySelector("summary") || current).focus();
+    current.querySelector("[data-key-message]")?.focus();
   } else if (current?.id === "api-keys") {
     document.getElementById("api-keys-status")?.focus();
   }

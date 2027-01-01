@@ -163,6 +163,7 @@ pub(super) fn render_management(
 struct ApiKeysTemplate<'a> {
     providers: Vec<&'a CredentialSummary>,
     unassigned: Vec<&'a CredentialSummary>,
+    unassigned_summary: String,
     message: &'a str,
     error: &'a str,
     revision: &'a str,
@@ -174,10 +175,12 @@ pub(super) fn render_api_keys(
     error: &str,
     revision: &str,
 ) -> Result<String, RenderError> {
-    let (unassigned, providers) = credentials
+    let (unassigned, providers): (Vec<_>, Vec<_>) = credentials
         .iter()
         .partition(|credential| credential.provider_name.is_none());
+    let noun = if unassigned.len() == 1 { "key" } else { "keys" };
     Ok(ApiKeysTemplate {
+        unassigned_summary: format!("{} {noun}", unassigned.len()),
         providers,
         unassigned,
         message,
@@ -190,6 +193,7 @@ pub(super) fn render_api_keys(
 #[derive(Template)]
 #[template(path = "api-key-row.html")]
 struct ApiKeyRowTemplate<'a> {
+    hidden: bool,
     credential: &'a CredentialSummary,
     message: &'a str,
     error: &'a str,
@@ -201,6 +205,8 @@ pub(super) fn render_api_key(
     error: &str,
 ) -> Result<String, RenderError> {
     Ok(ApiKeyRowTemplate {
+        // The page shows whichever key is selected, also while Apply saves.
+        hidden: false,
         credential,
         message,
         error,

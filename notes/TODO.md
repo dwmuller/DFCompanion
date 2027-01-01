@@ -397,8 +397,6 @@ fortress-management questions.
   saving each one immediately. Consider: how long a typed key stays in page
   memory, how a staged deletion is shown and undone, and what happens when the
   credential vault refuses one key after others have been saved.
-- Give the provider rows on the API keys page the same padding as the rows on the
-  other Settings pages (UI plan Phase 5).
 
 ## Documentation
 

@@ -885,12 +885,14 @@ through `/ui-events`.
 The API keys page acts immediately instead of holding drafts. It lists providers
 alphabetically, with or without saved keys, and shows each entry's vault
 identifier (keyring's `user.service` target name on Windows, displayed by
-Credential Manager as the "Internet or network address"). Orphaned keys are
-grouped in a collapsible Unassigned API keys section. Above its checkbox list, a
-Toggle all checkbox sits to the left of a Delete selected button that is enabled
-only with a selection; submitting the form posts repeated `id` fields to a
-bulk-delete endpoint that ignores provider-owned and unknown IDs. Updating one provider key refreshes only that row, retaining any
-other typed inputs. Neither discovery nor HTML rendering reads saved secret
+Credential Manager as the "Internet or network address"). It uses the same list
+beside an editor as the other collections. Orphaned keys share one Unassigned
+keys entry at the end of the list, shown only when there are any. Its editor has
+checkboxes and a Delete selected button that is enabled only with a selection;
+submitting the form posts repeated `id` fields to a bulk-delete endpoint that
+ignores provider-owned and unknown IDs. Updating one provider key refreshes only
+its editor, retaining any other typed inputs; the script then updates its list
+entry from `data-key-status`. A key that could not be saved is selected. Neither discovery nor HTML rendering reads saved secret
 values. The vault interface adds metadata-only listing; the private
 `ai_config::credentials` module implements Windows discovery with checked
 `windows-sys` Credential Manager calls and Linux discovery with `secret-service`.
