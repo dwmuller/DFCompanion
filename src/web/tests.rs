@@ -4364,3 +4364,153 @@ async fn should_end_the_event_stream_when_shutdown_is_requested() {
     .expect("the stream should end")
     .unwrap();
 }
+
+async fn post_settings_window(app: &Arc<CompanionApp>, body: String) -> (StatusCode, String) {
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/settings-window")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(body))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    (status, String::from_utf8(bytes.to_vec()).unwrap())
+}
+
+/// Two model profiles, the first of them active.
+fn two_model_test_app() -> (Arc<CompanionApp>, String, String) {
+    let app = crate::app::tests::new_for_test();
+    let repository = &app.ai.configurations;
+    let provider = repository
+        .create_provider(
+            "Example",
+            genai::adapter::AdapterKind::OpenAI,
+            "https://example.com/",
+        )
+        .unwrap();
+    let [first, second] = ["First", "Second"].map(|name| {
+        crate::ai_config::tests::create_model_for_provider(repository, &provider, name, "model")
+            .unwrap()
+            .id
+    });
+    repository.set_active(Some(&first)).unwrap();
+    (app, first, second)
+}
+
+#[tokio::test]
+async fn should_save_a_setting_edited_from_its_current_value() {
+    let (app, first, second) = two_model_test_app();
+    let mut changes = app.subscribe_ui_changes();
+
+    let (status, body) =
+        post_settings_window(&app, format!("model={second}&model_base={first}")).await;
+
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(app.ai.configurations.list().unwrap().1, Some(second));
+    assert!(changes.has_changed().unwrap());
+    let _ = changes.borrow_and_update();
+}
+
+#[tokio::test]
+async fn should_not_overwrite_a_setting_changed_elsewhere() {
+    let (app, first, second) = two_model_test_app();
+
+    // Edited from "none", but the saved value is now the first profile.
+    let (status, body) = post_settings_window(&app, format!("model={second}&model_base=")).await;
+
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(body.contains("changed elsewhere"), "{body}");
+    assert!(body.contains(&format!("\"value\":\"{first}\"")), "{body}");
+    assert_eq!(app.ai.configurations.list().unwrap().1, Some(first));
+}
+
+#[tokio::test]
+async fn should_not_save_a_fortress_persona_for_another_fortress() {
+    let app = fortress_settings_test_app();
+
+    let (status, body) =
+        post_settings_window(&app, "persona=x&persona_base=&session=old".to_owned()).await;
+
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(body.contains("fortress changed"), "{body}");
+}
+
+#[tokio::test]
+async fn should_stream_settings_snapshots_when_a_saved_value_changes() {
+    let (app, _, second) = two_model_test_app();
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .uri("/settings-events")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let mut events = response.into_body().into_data_stream();
+    let initial = next_event_containing(&mut events, "event: snapshot").await;
+    assert!(
+        initial.contains("are available when a fortress"),
+        "{initial}"
+    );
+
+    app.ai.configurations.set_active(Some(&second)).unwrap();
+    app.mark_ui_changed();
+
+    next_event_containing(&mut events, &format!("\"model\":{{\"value\":\"{second}\"")).await;
+}
+
+#[tokio::test]
+async fn should_update_the_main_page_model_after_a_save_elsewhere() {
+    let (app, _, second) = two_model_test_app();
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .uri("/ui-events")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let mut events = response.into_body().into_data_stream();
+
+    app.ai.configurations.set_active(Some(&second)).unwrap();
+    app.mark_ui_changed();
+
+    let update = next_event_containing(&mut events, "Model: Second").await;
+    assert!(update.contains("id=\"active-configuration\" hx-swap-oob=\"outerHTML\""));
+}
+
+#[tokio::test]
+async fn should_serve_the_settings_page_and_its_script() {
+    let app = crate::app::tests::new_for_test();
+    for (uri, expected) in [
+        ("/settings", "id=\"settings-form\""),
+        ("/assets/settings.js", "settings-events"),
+    ] {
+        let response = router(app.clone())
+            .oneshot(
+                Request::builder()
+                    .uri(uri)
+                    .header(header::HOST, HTTP_HOST)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{uri}");
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert!(String::from_utf8(bytes.to_vec())
+            .unwrap()
+            .contains(expected));
+    }
+}

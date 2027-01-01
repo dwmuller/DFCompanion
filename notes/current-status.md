@@ -6,5 +6,6 @@ commit that finishes it. Future work and untested items belong in
 [architecture.md](./architecture.md).
 
 - UI overhaul, following [DFC_UI_Improvement_Plan.md](./DFC_UI_Improvement_Plan.md):
-  next is Phase 4a (second-window infrastructure); Phases 4b, 5 and 6 follow.
+  next is Phase 4b (move the settings pages into the Settings window); Phases 5
+  and 6 follow.
   Remove this entry when Phase 6 is finished.

@@ -48,6 +48,15 @@ impl Theme {
     }
 }
 
+/// Where the Settings window was last left, in physical pixels.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct WindowPlacement {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 struct Settings {
     #[serde(default = "default_chat_autofocus")]
@@ -64,6 +73,8 @@ struct Settings {
     spending_limit: f64,
     #[serde(default)]
     pause_game_on_budget_violation: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    settings_window: Option<WindowPlacement>,
     #[serde(flatten)]
     other: BTreeMap<String, serde_json::Value>,
 }
@@ -89,6 +100,7 @@ impl Default for Settings {
             budget_enforcement_enabled: true,
             spending_limit: default_spending_limit(),
             pause_game_on_budget_violation: false,
+            settings_window: None,
             other: BTreeMap::new(),
         }
     }
@@ -147,6 +159,17 @@ impl SettingsRepository {
 
     pub(crate) fn set_chat_autofocus(&self, enabled: bool) -> Result<(), String> {
         self.update(|settings| settings.chat_autofocus = enabled)
+    }
+
+    pub(crate) fn settings_window(&self) -> Option<WindowPlacement> {
+        self.settings
+            .lock()
+            .ok()
+            .and_then(|settings| settings.settings_window)
+    }
+
+    pub(crate) fn set_settings_window(&self, placement: WindowPlacement) -> Result<(), String> {
+        self.update(|settings| settings.settings_window = Some(placement))
     }
 
     pub(crate) fn theme(&self) -> Result<Theme, String> {

@@ -7,4 +7,4 @@
 mod windows;
 
 #[cfg(windows)]
-pub use windows::{run_window, show_native_error, WindowConfig, WindowError};
+pub use windows::{run_window, show_native_error, Placement, WindowConfig, WindowError};

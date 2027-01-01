@@ -106,7 +106,7 @@ The UI opens in a native WebView2 window. All Wry/WinIT code is in the
 `main()` runs in three phases: asynchronous backend startup (HTTP bind and
 worker spawn) via `rt.block_on`, the synchronous window on the main thread (as
 winit requires), then asynchronous shutdown via another `rt.block_on`. Closing
-the window shuts down the whole process. `--no-window` skips window creation for
+the main window shuts down the whole process. `--no-window` skips window creation for
 headless or browser use. The dependency is unconditional on Windows.
 
 A window shows only DFCompanion's own origin. The main chat window is the only
@@ -117,6 +117,32 @@ own origin, and the user's default browser otherwise (as for links in AI
 answers) when it is an `http` or `https` address, so use that attribute for
 anything meant to be read alongside the chat. With `--no-window`, same-origin
 links open as browser tabs.
+
+### Settings window
+
+`/settings` is a separate page that keeps the chat usable while it is open. It is
+a preview: the settings dialogs in the main page remain until their pages move
+here.
+
+- **One copy.** In the native window, any new-window request for `/settings`
+  opens it once and focuses it afterwards. With `--no-window` it is a browser tab
+  named `dfc-settings`, reused without reloading so that edits survive.
+- **Change events.** `CompanionApp` keeps a UI revision that the web layer bumps
+  after every non-GET request outside chat and inspection. Streams wait on it,
+  the lifecycle and the budget status, and send only when what they render
+  differs: `/settings-events` sends the whole Settings state, and `/ui-events`
+  updates the main page's Persona, model and cost.
+- **Conflicts.** Each saved field carries the value it was edited from. The
+  server writes nothing if that is no longer the saved value, and fortress fields
+  also require the fortress session they were edited in. The page updates
+  unedited fields silently, asks "Keep mine / Use the new value" for edited ones,
+  and only offers to discard a fortress edit after the fortress changes.
+- **Closing.** The page reports unsaved edits to the native window over the
+  WebView message channel (`dirty:1`, `dirty:0`, `close`, `cancel`). The window
+  then asks the page to offer Save all / Discard / Cancel, once even when the
+  main window is closing, which closes both. In a browser the page's Close button
+  offers the same, while closing the tab gets only the browser's own warning.
+- The window's position and size are kept in `settings.json`.
 
 `build.rs` places `WebView2Loader.dll` (from `bin/x64/`) next to the executable,
 so the process can reach `main()` on GNU builds even without the WebView2

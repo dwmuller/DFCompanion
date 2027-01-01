@@ -1641,13 +1641,21 @@ details[open] > summary.row-disclosure::before {
 }
 
 @supports (anchor-scope: --model-help) and (position-try-fallbacks: flip-inline) {
+  /* Below and right of the "?" if it fits, otherwise the first corner that
+     does, and the middle of the window when none does. */
   .model-help-popover {
     inset: auto;
     left: anchor(left);
     margin: 0.25rem 0 0;
     position-anchor: --model-help;
-    position-try-fallbacks: flip-inline, flip-block;
+    position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline,
+      --help-centered;
     top: anchor(bottom);
+  }
+
+  @position-try --help-centered {
+    inset: 0;
+    margin: auto;
   }
 }
 
@@ -2465,4 +2473,46 @@ body:has(.conversation-filter-popover :is(#show-diagnostic, #show-tracing, #show
 
 .about-versions dt {
   color: var(--df-text-muted);
+}
+
+.settings-page {
+  max-width: 48rem;
+}
+
+.setting-unsaved,
+.setting-reason {
+  color: var(--df-text-muted);
+  font-size: 0.8rem;
+}
+
+.setting-conflict {
+  border-left: 3px solid var(--df-warn);
+  margin-bottom: 0.75rem;
+  padding-left: 0.75rem;
+}
+
+.setting-conflict p {
+  color: var(--df-text);
+  margin: 0 0 0.4rem;
+}
+
+.settings-actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  justify-content: flex-end;
+}
+
+.settings-actions p {
+  flex: 1 1 12rem;
+  margin: 0;
+}
+
+#settings-close-dialog {
+  background: var(--df-surface);
+  border: 1px solid var(--df-border);
+  border-radius: var(--df-radius-panel);
+  color: var(--df-text);
+  max-width: calc(100vw - 2rem);
 }

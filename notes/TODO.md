@@ -357,6 +357,19 @@ fortress-management questions.
   connection with a tiny real request, and pick a model.
 - Translate provider and network failures into plain-language explanations.
 - Export and import model profiles and Personas without API keys.
+- Add a Notes field to model profiles, for the player's own remarks (as
+  providers already have). It is never sent to the AI.
+- Speculative: keep statistics per model profile on the costs the provider
+  actually reports, and compare them with the estimates from the configured
+  prices. The idea came from OpenRouter, where a model has no single quotable
+  price because the serving provider is not known until each interaction. This
+  means keeping quite a bit of data over time, so settle what is stored, for how
+  long and whether it is worth it first.
+  - Gateways such as OpenRouter often report the cost, though `genai` does not
+    surface it in its Rust types. It may be recoverable from
+    `ChatResponse::captured_raw_body`, which (in `genai` 0.7.6) needs the
+    `capture_raw_body` chat option and is filled for non-streaming requests only.
+    Keep just the cost figure: the raw body also holds the reply text.
 - Show context use toward compaction, and what the next turn will send.
 - Elide repetitive headers in Conversation transcript.
   - Especially for game events, but possibly others as well.

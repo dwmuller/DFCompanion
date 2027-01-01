@@ -1,5 +1,6 @@
 mod inspection;
 mod management;
+mod settings_window;
 mod templates;
 
 use std::{
@@ -253,6 +254,9 @@ pub fn router(app: Arc<CompanionApp>, port: u16) -> Router {
         .route("/ai-personas", get(personas_page))
         .route("/knowledge", get(knowledge_page))
         .route("/licenses", get(licenses_page))
+        .route("/settings", get(settings_window::page))
+        .route("/settings-events", get(settings_window::events))
+        .route("/api/settings-window", post(settings_window::save))
         .route(
             "/fragments/navigation/models",
             get(navigation_models).put(select_navigation_model),
@@ -306,9 +310,14 @@ pub fn router(app: Arc<CompanionApp>, port: u16) -> Router {
         .route("/assets/ai-configurations.js", get(configuration_script))
         .route("/assets/style.css", get(stylesheet))
         .route("/assets/preferences.js", get(preferences_script))
+        .route("/assets/settings.js", get(settings_script))
         .route("/assets/dfcompanion-logo.svg", get(logo))
         .route("/assets/favicon.svg", get(favicon_svg))
         .route("/assets/favicon.ico", get(favicon_ico))
+        .layer(middleware::from_fn_with_state(
+            app.clone(),
+            settings_window::announce_changes,
+        ))
         .layer(middleware::from_fn_with_state(
             format!("127.0.0.1:{port}"),
             validate_local_request,
@@ -570,16 +579,22 @@ async fn select_navigation_model(
     if let Err(status) = validate_local_origin(&headers) {
         return navigation_models_response(&app, status, "Request origin not allowed.", false);
     }
-    let id = (!form.id.is_empty()).then_some(form.id.as_str());
-    if let Err(error) = app.ai.configurations.set_active(id) {
+    if let Err(error) = apply_active_model(&app, &form.id).await {
         return navigation_models_response(&app, StatusCode::BAD_REQUEST, &error, false);
     }
+    navigation_models_response(&app, StatusCode::OK, "", true)
+}
+
+/// Saves the active model (empty for none) and applies what follows from it.
+async fn apply_active_model(app: &Arc<CompanionApp>, id: &str) -> Result<(), String> {
+    let id = (!id.is_empty()).then_some(id);
+    app.ai.configurations.set_active(id)?;
     if id.is_some() {
         let _ = app.ensure_budget_loaded().await;
         app.enforce_budget_policy();
-        orient_after_model_change(&app);
+        orient_after_model_change(app);
     }
-    navigation_models_response(&app, StatusCode::OK, "", true)
+    Ok(())
 }
 
 /// Serves the Help dialog showing the system text sent with conversation
@@ -1475,6 +1490,13 @@ async fn preferences_script() -> impl IntoResponse {
     )
 }
 
+async fn settings_script() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("web/static/settings.js"),
+    )
+}
+
 /// Handles GET requests for the htmx JavaScript library.
 async fn htmx_script() -> impl IntoResponse {
     (
@@ -1690,6 +1712,7 @@ async fn ui_events(
         budget_dialog_stream(app.clone()).boxed(),
         budget_warning_stream(app.clone()).boxed(),
         install_dialog_stream(app.clone()).boxed(),
+        saved_selection_stream(app.clone()).boxed(),
         rollback_floor_stream(app).boxed(),
     ];
     // Graceful shutdown waits for open responses, so end the stream on shutdown
@@ -1936,6 +1959,56 @@ async fn set_companion_pause(
         let _ = app.resume_processing().await;
     }
     StatusCode::NO_CONTENT.into_response()
+}
+
+/// Keeps the main page's Persona, model and cost current after a save made
+/// anywhere, including the Settings window.
+fn saved_selection_stream(
+    app: Arc<CompanionApp>,
+) -> impl tokio_stream::Stream<Item = Result<Event, Infallible>> {
+    // The page was just rendered, so only later differences are sent.
+    let sent = render_saved_selections(&app).unwrap_or_default();
+    let changes = settings_window::Changes::subscribe(&app);
+    futures_util::stream::unfold(
+        (app, changes, sent),
+        |(app, mut changes, sent)| async move {
+            loop {
+                if !changes.next().await {
+                    return None;
+                }
+                match render_saved_selections(&app) {
+                    Ok(html) if html != sent => {
+                        let event = Event::default().data(html.clone());
+                        return Some((Ok(event), (app, changes, html)));
+                    }
+                    Ok(_) => {}
+                    Err(error) => eprintln!("Could not render saved selections: {error}"),
+                }
+            }
+        },
+    )
+}
+
+fn render_saved_selections(app: &CompanionApp) -> Result<String, RenderError> {
+    let (configurations, active_id) = configuration_items(&app.ai.configurations)?;
+    let model =
+        templates::render_active_configuration(&configurations, active_id.as_deref(), false)?
+            .replacen(
+                "id=\"active-configuration\"",
+                "id=\"active-configuration\" hx-swap-oob=\"outerHTML\"",
+                1,
+            );
+    let (personas, global_id) = app
+        .ai
+        .configurations
+        .list_personas()
+        .map_err(|error| RenderError::new(&error))?;
+    let persona =
+        templates::render_persona_selector(&personas, global_id.as_deref(), &app.lifecycle(), "")?;
+    let cost = templates::render_estimated_cost_update(&estimated_cost_view(app))?;
+    Ok(format!(
+        "{model}<div id=\"persona-selector\" hx-swap-oob=\"innerHTML\">{persona}</div>{cost}"
+    ))
 }
 
 /// Streams the current chat state and subsequent changes as server-rendered HTML.

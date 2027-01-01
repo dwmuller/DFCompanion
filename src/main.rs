@@ -361,12 +361,30 @@ fn run_ui(
 /// when the window is closed. Reports WebView2 failures via a native dialog.
 #[cfg(windows)]
 fn run_window_on_main(app: std::sync::Arc<CompanionApp>, url: String) -> anyhow::Result<()> {
-    use dfcompanion_window::{run_window, show_native_error, WindowConfig, WindowError};
+    use dfcompanion::app::WindowPlacement;
+    use dfcompanion_window::{run_window, show_native_error, Placement, WindowConfig, WindowError};
 
     let shutdown_rx = app.shutdown_requested();
     let config = WindowConfig {
         url,
         title: "DFCompanion".to_owned(),
+        settings_placement: app.settings_window_placement().map(|placement| Placement {
+            x: placement.x,
+            y: placement.y,
+            width: placement.width,
+            height: placement.height,
+        }),
+        on_settings_placement: Box::new({
+            let app = app.clone();
+            move |placement: Placement| {
+                app.remember_settings_window(WindowPlacement {
+                    x: placement.x,
+                    y: placement.y,
+                    width: placement.width,
+                    height: placement.height,
+                });
+            }
+        }),
     };
     let mut proxy_out = None;
     let result = run_window(config, shutdown_rx, &mut proxy_out);

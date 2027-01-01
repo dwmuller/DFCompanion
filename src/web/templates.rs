@@ -303,6 +303,10 @@ pub struct ConfigurationListItem {
 }
 
 impl ConfigurationListItem {
+    pub(super) fn name(&self) -> &str {
+        &self.name
+    }
+
     pub fn from_configuration(configuration: &AiConfiguration, api_key_saved: bool) -> Self {
         Self {
             id: configuration.id.clone(),
@@ -1233,6 +1237,16 @@ impl<'a> PersonaSelectorView<'a> {
 #[template(path = "persona-selector.html")]
 struct PersonaSelectorTemplate<'a> {
     persona: PersonaSelectorView<'a>,
+}
+
+#[derive(Template)]
+#[template(path = "settings.html")]
+struct SettingsPageTemplate {
+    theme: &'static str,
+}
+
+pub(super) fn render_settings_page(theme: Theme) -> Result<String, RenderError> {
+    Ok(SettingsPageTemplate { theme: theme.key() }.render()?)
 }
 
 #[derive(Template)]

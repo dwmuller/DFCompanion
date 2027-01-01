@@ -335,6 +335,28 @@ if (globalSettings && globalSettingsTrigger) {
   });
 }
 
+// Opens the Settings window, or brings the one already open to the front.
+function openSettingsWindow(section) {
+  const url = section ? `/settings#${section}` : "/settings";
+  // The native window handles every new-window request and keeps one copy.
+  if (window.ipc) {
+    window.open(url, "_blank");
+    return;
+  }
+  // In a browser, a named tab is reused without reloading it and losing edits.
+  const target = window.open("", "dfc-settings");
+  if (!target) return;
+  if (target.location.pathname !== "/settings") target.location.href = url;
+  else if (section) target.location.hash = section;
+  target.focus();
+}
+document.addEventListener("click", (event) => {
+  const opener = event.target.closest?.("[data-open-settings]");
+  if (!opener) return;
+  closeNavigation();
+  openSettingsWindow(opener.dataset.openSettings);
+});
+
 function closeNavigation() {
   document.querySelectorAll(".navigation-popover:popover-open").forEach((popover) => {
     popover.hidePopover();

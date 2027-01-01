@@ -1,3 +1,4 @@
+pub use crate::settings::WindowPlacement;
 use std::sync::{
     atomic::{AtomicU64, Ordering},
     Arc, Mutex,
@@ -328,6 +329,8 @@ pub struct CompanionApp {
     lifecycle: watch::Sender<LifecycleStatus>,
     /// Set to `true` to begin graceful shutdown. Background loops observe this.
     shutdown: watch::Sender<bool>,
+    /// Bumped after anything an open page shows may have been saved.
+    ui_revision: watch::Sender<u64>,
 }
 
 impl CompanionApp {
@@ -418,6 +421,7 @@ impl CompanionApp {
             knowledge_changed: watch::channel(()).0,
             lifecycle,
             shutdown: watch::channel(false).0,
+            ui_revision: watch::channel(0).0,
         });
         app.evaluate_disabled_budget_warning();
         app
@@ -438,6 +442,27 @@ impl CompanionApp {
     /// Signal graceful shutdown. Background loops will observe this and exit.
     pub fn initiate_shutdown(&self) {
         let _ = self.shutdown.send(true);
+    }
+
+    /// Where the Settings window was last left, if known.
+    pub fn settings_window_placement(&self) -> Option<WindowPlacement> {
+        self.settings.settings_window()
+    }
+
+    /// Remembers the Settings window's place. Read-only instances cannot save
+    /// it, which is not worth telling the player about.
+    pub fn remember_settings_window(&self, placement: WindowPlacement) {
+        if let Err(error) = self.settings.set_settings_window(placement) {
+            tracing::debug!(%error, "Did not save the Settings window position");
+        }
+    }
+
+    pub(crate) fn mark_ui_changed(&self) {
+        self.ui_revision.send_modify(|revision| *revision += 1);
+    }
+
+    pub(crate) fn subscribe_ui_changes(&self) -> watch::Receiver<u64> {
+        self.ui_revision.subscribe()
     }
 
     /// Returns a receiver that becomes `true` when shutdown has been initiated.

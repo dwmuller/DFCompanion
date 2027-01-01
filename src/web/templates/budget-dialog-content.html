@@ -25,6 +25,9 @@
   </div>
 </form>
 {% endif %}
+<div class="budget-dialog-actions">
+<button type="button" data-open-settings="spending">Show Spending in Settings…</button>
+</div>
 {% if view.show_open_models || view.show_disable_enforcement || view.mode != "exhausted" %}
 <div class="budget-dialog-actions">
 {% if view.show_open_models %}<a class="budget-dialog-link" href="/ai-configurations" data-budget-open-models>Open model profiles…</a>{% endif %}

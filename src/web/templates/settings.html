@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en" data-theme="{{ theme }}">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>DFCompanion Settings</title>
+    <link rel="icon" type="image/x-icon" href="/assets/favicon.ico">
+    <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
+    <link rel="stylesheet" href="/assets/style.css">
+    <script src="/assets/settings.js" defer></script>
+  </head>
+  <body class="settings-page">
+    <main class="settings-main">
+      <h1>Settings</h1>
+      <p>Preview. The other settings are still in the main window's Settings menu.</p>
+      <form id="settings-form">
+        <section aria-labelledby="settings-general-heading">
+          <h2 id="settings-general-heading">General</h2>
+          <div class="setting-field" data-setting="model">
+            <label for="setting-model">Model</label>
+            <span class="setting-unsaved" hidden>Unsaved change</span>
+            <select id="setting-model" name="model" disabled></select>
+            <div class="setting-conflict" role="alert" hidden>
+              <p></p>
+              <button type="button" data-conflict="keep">Keep mine</button>
+              <button type="button" data-conflict="use">Use the new value</button>
+            </div>
+          </div>
+          <dl>
+            <dt>Default persona</dt><dd data-info="default_persona"></dd>
+            <dt>Currency</dt><dd data-info="currency"></dd>
+          </dl>
+        </section>
+        <section aria-labelledby="settings-fortress-heading">
+          <h2 id="settings-fortress-heading">This fortress <span data-info="fortress"></span></h2>
+          <div class="setting-field" data-setting="persona">
+            <label for="setting-persona">Fortress Persona</label>
+            <span class="setting-unsaved" hidden>Unsaved change</span>
+            <select id="setting-persona" name="persona" aria-describedby="setting-persona-reason" disabled></select>
+            <p id="setting-persona-reason" class="setting-reason"></p>
+            <div class="setting-conflict" role="alert" hidden>
+              <p></p>
+              <button type="button" data-conflict="keep">Keep mine</button>
+              <button type="button" data-conflict="use">Use the new value</button>
+            </div>
+          </div>
+        </section>
+        <section id="spending" aria-labelledby="settings-spending-heading">
+          <h2 id="settings-spending-heading">Spending</h2>
+          <dl>
+            <dt>Spending safeguard</dt><dd data-info="enforcement"></dd>
+            <dt>Spending limit</dt><dd data-info="spending_limit"></dd>
+            <dt>Estimated expenditure</dt><dd data-info="expenditure"></dd>
+          </dl>
+          <p>Change these in the main window under Settings &gt; Global settings.</p>
+        </section>
+        <div class="settings-actions">
+          <p id="settings-status" role="status"></p>
+          <button id="settings-apply" type="submit" disabled>Apply</button>
+          <button id="settings-revert" type="button" disabled>Revert</button>
+          <button id="settings-close" type="button">Close</button>
+        </div>
+      </form>
+    </main>
+    <dialog id="settings-close-dialog" aria-labelledby="settings-close-title">
+      <h2 id="settings-close-title">Save your changes before closing?</h2>
+      <div class="settings-actions">
+        <button type="button" data-close="save">Save all</button>
+        <button type="button" data-close="discard">Discard</button>
+        <button type="button" data-close="cancel">Cancel</button>
+      </div>
+    </dialog>
+  </body>
+</html>
