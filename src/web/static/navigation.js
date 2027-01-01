@@ -131,6 +131,7 @@ if (lifecycle && fortressSettings && fortressTrigger) {
     fortressSettings.removeAttribute("aria-busy");
     updateFortressStatus();
     event.target.querySelectorAll("button, select, input:not([type=hidden])").forEach((control) => { control.disabled = false; });
+    document.getElementById("fortress-settings-cancel").disabled = false;
     updateFortressButtons();
     const response = event.detail.ctx.response;
     const error = event.target.querySelector("#fortress-settings-error");

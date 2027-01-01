@@ -130,7 +130,7 @@ test("OK completes a successful 204 save and closes without a discard warning", 
   current.eventTurns.checked = false;
   current.periodicTurns.checked = true;
   current.save("ok", { status: 204 });
-  assert.equal(current.status.textContent, "Saved.");
+  assert.equal(current.status.textContent, "");
   assert.equal(current.fortress.open, false);
   assert.equal(current.fortress.attributes["aria-busy"], undefined);
   assert.equal(current.changed(), false);
@@ -142,11 +142,12 @@ test("Apply makes the saved Persona and check-in choices the new clean baseline"
   current.persona.value = "scholar";
   current.eventTurns.checked = false;
   current.save("apply", { status: 204 });
-  assert.equal(current.status.textContent, "Saved.");
+  assert.equal(current.status.textContent, "");
   assert.equal(current.fortress.open, true);
   assert.equal(current.persona.dataset.original, "scholar");
   assert.equal(current.changed(), false);
   assert.equal(current.confirms, 1);
+  assert.equal(current.actions[0].disabled, false);
   current.periodicTurns.checked = true;
   assert.equal(current.changed(), true);
   current.cancel();

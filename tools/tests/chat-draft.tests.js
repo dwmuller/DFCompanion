@@ -38,7 +38,7 @@ function page(sessionStorage, autofocus = true) {
   };
   const elements = Object.fromEntries([
     "notifications", "show-game-events", "show-status", "show-diagnostic",
-    "show-tracing", "event-turns", "periodic-turns", "message",
+    "show-tracing", "show-automatic", "event-turns", "periodic-turns", "message",
     "chat-draft-status", "chat-divider", "command-output", "chat-form", "chat-send",
     "copy-dfhack-command", "copy-conversation", "chat-focus-preference",
     "chat-focus-setting-status",
