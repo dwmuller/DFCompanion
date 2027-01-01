@@ -273,7 +273,7 @@ impl ApplicationHandler<WindowCommand> for App {
                 if let Some(id) = self.reference_windows.get(&url) {
                     if let Some(entry) = self.entries.get(id) {
                         tracing::debug!("Focusing existing reference window for {url}");
-                        entry.window.focus_window();
+                        bring_to_front(entry);
                         return;
                     }
                 }
@@ -358,8 +358,7 @@ impl App {
 
     fn focus_settings(&self) -> Option<&WebViewEntry> {
         let entry = self.entries.get(&self.settings_window?)?;
-        entry.window.set_minimized(false);
-        entry.window.focus_window();
+        bring_to_front(entry);
         Some(entry)
     }
 
@@ -691,6 +690,31 @@ impl WindowProxy {
         let _ = self.inner.send_event(WindowCommand::FatalBackendError {
             message: message.into(),
         });
+    }
+}
+
+/// Activates a window and gives its page the keyboard.
+///
+/// `Window::focus_window` fakes an Alt key press, which leaves the window in
+/// its menu mode: the next Space opens the system menu instead of reaching the
+/// page. It is only the fallback for when Windows refuses the plain request.
+fn bring_to_front(entry: &WebViewEntry) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::SetForegroundWindow;
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    entry.window.set_minimized(false);
+    let activated = match entry.window.window_handle().map(|handle| handle.as_raw()) {
+        // SAFETY: The handle belongs to `entry.window`, which outlives the call.
+        Ok(RawWindowHandle::Win32(handle)) => unsafe {
+            SetForegroundWindow(handle.hwnd.get() as _) != 0
+        },
+        _ => false,
+    };
+    if !activated {
+        entry.window.focus_window();
+    }
+    if let Err(error) = entry.webview.focus() {
+        tracing::warn!("Could not focus the page: {error}");
     }
 }
 

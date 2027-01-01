@@ -27,6 +27,52 @@ function managementHasChanges(list) {
     row.dataset.deleted === "true" || formHasChanges(row.querySelector("form")));
 }
 
+// On a page with a list and an editor side by side, the button that shows a
+// row's editor. Pages whose rows expand in place have none.
+function optionFor(row) {
+  if (!row.id) return null;
+  return row.closest("[data-management-list]")
+    .querySelector(`[data-item-option][aria-controls="${row.id}"]`);
+}
+
+// Brings a row's editor into view: selects it in the list, or expands it.
+function showRow(row) {
+  if (!optionFor(row)) {
+    row.querySelector("details").open = true;
+    return;
+  }
+  for (const other of row.closest("[data-management-list]").querySelectorAll("[data-draft-row]")) {
+    other.hidden = other !== row;
+    optionFor(other).setAttribute("aria-selected", String(other === row));
+    optionFor(other).setAttribute("tabindex", other === row ? "0" : "-1");
+  }
+  optionFor(row).scrollIntoView({ block: "nearest" });
+}
+
+// The Settings sidebar and each list of items are one Tab stop, so Tab leaves
+// them; these keys choose a tab. Left and Right are for the sidebar when it is
+// across the top of a narrow window.
+document.addEventListener("keydown", (event) => {
+  const tab = event.target.closest?.('[role="tab"]');
+  if (!tab || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const tabs = Array.from(tab.closest('[role="tablist"]').querySelectorAll('[role="tab"]'));
+  const index = tabs.indexOf(tab);
+  const previous = tabs[index - 1] ?? tab;
+  const following = tabs[index + 1] ?? tab;
+  const next = {
+    ArrowUp: previous,
+    ArrowLeft: previous,
+    ArrowDown: following,
+    ArrowRight: following,
+    Home: tabs[0],
+    End: tabs[tabs.length - 1],
+  }[event.key];
+  if (!next) return;
+  event.preventDefault();
+  next.click();
+  next.focus();
+});
+
 /// The origin of a URL, or "" when it cannot be parsed (so nothing is treated
 /// as cross-origin when values are malformed).
 function providerOrigin(value) {
@@ -95,11 +141,12 @@ function updateProviderConfirmations(list) {
 function updateManagementDrafts() {
   for (const list of document.querySelectorAll("[data-management-list]")) {
     for (const row of list.querySelectorAll("[data-draft-row]")) {
-      if (row.dataset.deleted !== "true") {
-        row.querySelector("[data-row-label]").textContent =
-          row.querySelector("form").elements.namedItem("name").value.trim() || "Unnamed item";
-      }
-      row.querySelector("[data-dirty-marker]").hidden =
+      const option = optionFor(row);
+      const labels = option ?? row;
+      labels.querySelector("[data-row-label]").textContent = row.dataset.deleted === "true" ?
+        row.dataset.rowName : row.querySelector("form").elements.namedItem("name").value.trim() || "Unnamed item";
+      if (option) option.querySelector("[data-option-deleted]").hidden = row.dataset.deleted !== "true";
+      labels.querySelector("[data-dirty-marker]").hidden =
         row.dataset.deleted !== "true" && !formHasChanges(row.querySelector("form"));
     }
     updateProviderConfirmations(list);
@@ -127,14 +174,17 @@ function addManagementRow(list) {
   while (names.has(`new ${number}`)) number++;
   list.dataset.nextDraft = String(number + 1);
   const row = list.querySelector("[data-new-row]").content.firstElementChild.cloneNode(true);
+  const item = list.querySelector("[data-new-option]")?.content.firstElementChild.cloneNode(true);
+  const elements = [row, item].filter(Boolean).flatMap((root) => [root, ...root.querySelectorAll("*")]);
   const ids = new Map();
-  for (const element of row.querySelectorAll("[id]")) {
+  for (const element of elements) {
     const id = element.id;
+    if (!id) continue;
     element.id = id.startsWith("new-") ? id.replace("new-", `new-${number}-`) : `${id}-${number}`;
     ids.set(id, element.id);
   }
   // Keep labels, help popovers and HTMX targets scoped to this draft's controls.
-  for (const element of row.querySelectorAll("*")) {
+  for (const element of elements) {
     for (const attribute of ["for", "popovertarget", "aria-describedby", "aria-labelledby", "aria-controls", "hx-target"]) {
       const value = element.getAttribute(attribute);
       if (value) element.setAttribute(attribute, value.split(" ").map((reference) =>
@@ -149,8 +199,9 @@ function addManagementRow(list) {
   form.dataset.previousPresetName = name.value;
   const draftNumber = form.elements.namedItem("draft_number");
   if (draftNumber) draftNumber.value = String(number);
-  row.querySelector("details").open = true;
   list.querySelector(".management-rows").append(row);
+  if (item) list.querySelector("[data-item-list]").append(item);
+  showRow(row);
   htmx.process(row);
   updateManagementDrafts();
   name.focus();
@@ -172,7 +223,7 @@ function managementDraft(list) {
     const form = row.querySelector("form");
     const deleted = row.dataset.deleted === "true";
     if (!deleted && !form.checkValidity()) {
-      row.querySelector("details").open = true;
+      showRow(row);
       form.reportValidity();
       return null;
     }
@@ -199,21 +250,32 @@ document.addEventListener("click", (event) => {
     addManagementRow(target.closest("[data-management-list]"));
     return;
   }
+  const chosen = target.closest("[data-item-option]");
+  if (chosen) {
+    showRow(document.getElementById(chosen.getAttribute("aria-controls")));
+    return;
+  }
   const row = target.closest("[data-draft-row]");
   if (!row) return;
   const form = row.querySelector("form");
-  const details = row.querySelector("details");
+  const split = optionFor(row) !== null;
+  const editor = split ? form : row.querySelector("details");
   if (target.closest("[data-stage-delete]")) {
     if (!row.dataset.id) {
       const list = row.closest("[data-management-list]");
+      const index = Array.from(list.querySelectorAll("[data-draft-row]")).indexOf(row);
+      optionFor(row)?.remove();
       row.remove();
+      const rows = list.querySelectorAll("[data-draft-row]");
+      const neighbor = rows[index] ?? rows[index - 1];
+      if (split && neighbor) showRow(neighbor);
       list.querySelector("[data-management-add]").focus();
       updateManagementDrafts();
       return;
     }
     form.reset();
-    details.open = false;
-    details.hidden = true;
+    if (!split) editor.open = false;
+    editor.hidden = true;
     row.dataset.deleted = "true";
     const deleted = row.querySelector("[data-deleted-row]");
     deleted.querySelector("[data-deleted-label]").textContent = row.dataset.rowName;
@@ -223,8 +285,8 @@ document.addEventListener("click", (event) => {
     delete row.dataset.deleted;
     form.reset();
     row.querySelector("[data-deleted-row]").hidden = true;
-    details.hidden = false;
-    details.querySelector("summary").focus();
+    editor.hidden = false;
+    (split ? form.elements.namedItem("name") : editor.querySelector("summary")).focus();
   } else if (target.closest("[data-duplicate-profile], [data-duplicate-persona]")) {
     const destination = addManagementRow(row.closest("[data-management-list]"));
     const newForm = destination.querySelector("form");
@@ -233,7 +295,6 @@ document.addEventListener("click", (event) => {
       if (copy && !["interaction_method", "url"].includes(control.name)) copy.value = control.value;
     }
     newForm.elements.namedItem("name").value += " (copy)";
-    destination.querySelector("details").open = true;
     newForm.elements.namedItem("name").focus();
   }
   updateManagementDrafts();
@@ -488,6 +549,7 @@ document.addEventListener("htmx:before:swap", (event) => {
     Array.from(target.querySelectorAll("[data-draft-row], [data-credential-id]"));
   savedView = {
     target,
+    selected: rows.findIndex((row) => !row.hidden && row.matches("[data-draft-row]") && optionFor(row)),
     focus: target.contains(document.activeElement) ? document.activeElement.id : "",
     scroll: document.querySelector(".settings-main")?.scrollTop,
     sections: Array.from(target.querySelectorAll("details[id]")).map((details) => ({
@@ -525,6 +587,14 @@ document.addEventListener("htmx:after:swap", (event) => {
       Array.from(row.querySelectorAll("details")).forEach((details, index) => {
         details.open = previous?.open[index] ?? false;
       });
+    }
+    // Stay on the same item. If it is gone, use the next one that remains, or
+    // else the nearest one before it.
+    if (view.selected >= 0 && rows.length) {
+      const candidates = [...view.rows.slice(view.selected), ...view.rows.slice(0, view.selected).reverse()];
+      const find = (old) => rows.find((row) =>
+        old.id ? row.dataset.id === old.id : row.dataset.rowName === old.name);
+      showRow(candidates.map(find).find(Boolean) ?? rows[0]);
     }
     const main = document.querySelector(".settings-main");
     if (main) main.scrollTop = view.scroll;

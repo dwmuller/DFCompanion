@@ -2488,7 +2488,7 @@ mod test {
             (
                 crate::ai_config::ManagementKind::Personas,
                 "Add persona",
-                "Discard new Persona",
+                "Discard new persona",
             ),
             (
                 crate::ai_config::ManagementKind::Providers,
@@ -2537,15 +2537,16 @@ mod test {
             let prototype = scraper::Html::parse_fragment(&template.inner_html());
             let name = prototype
                 .select(
-                    &scraper::Selector::parse(
-                        "form[data-draft-form] > details > label.management-row-name > input[name=name]",
-                    )
-                    .unwrap(),
+                    &scraper::Selector::parse("form[data-draft-form] input[name=name]").unwrap(),
                 )
                 .next()
                 .unwrap();
-            let name_label = name.parent().and_then(scraper::ElementRef::wrap).unwrap();
-            assert_eq!(name_label.value().attr("for"), name.value().attr("id"));
+            let name_label = scraper::Selector::parse(&format!(
+                "label[for={}]",
+                name.value().attr("id").unwrap()
+            ))
+            .unwrap();
+            assert_eq!(prototype.select(&name_label).count(), 1);
             assert_eq!(
                 prototype
                     .select(&scraper::Selector::parse("[name=name]").unwrap())

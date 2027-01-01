@@ -123,8 +123,8 @@ function update() {
   const busy = saving || collectionIsSaving();
   for (const page of pages) {
     page.section.hidden = page.name !== currentPage;
-    if (page.name === currentPage) page.link.setAttribute("aria-current", "page");
-    else page.link.removeAttribute("aria-current");
+    page.link.setAttribute("aria-selected", String(page.name === currentPage));
+    page.link.setAttribute("tabindex", page.name === currentPage ? "0" : "-1");
     const drafts = pageHasDrafts(page.name);
     page.link.querySelector(".settings-dot").hidden = !drafts;
     page.revert.disabled = busy || !drafts;
@@ -167,7 +167,7 @@ function showPage(name, focus = true) {
   if (name !== currentPage) statusLine.textContent = "";
   currentPage = name;
   update();
-  if (focus) document.getElementById(`settings-${name}-heading`).focus();
+  if (focus) pages.find((page) => page.name === name).link.focus();
 }
 
 function goToPage(name) {
@@ -329,7 +329,8 @@ for (const field of fields) {
 }
 document.addEventListener("settings-drafts", update);
 applyButton.addEventListener("click", saveAll);
-for (const { name, revert } of pages) {
+for (const { name, link, revert } of pages) {
+  link.addEventListener("click", () => showPage(name));
   revert.addEventListener("click", () => {
     if (collections.includes(name) && !window.confirm("Discard the unsaved changes on this page?")) return;
     revertPage(name);

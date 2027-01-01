@@ -194,6 +194,48 @@ function page() {
     content.queries["[data-management-list]"] = content.queries["[data-revision]"] = root;
     return { root, rows, error, save, draft, add };
   }
+  // The same list with a separate button for each row, as on the Personas page.
+  function splitList(names) {
+    const current = list(names);
+    const { root, rows } = current;
+    const options = [];
+    const itemList = new Element("", { role: "tablist", "data-item-list": "" }, root);
+    itemList.querySelectorAll = () => options;
+    itemList.append = (button) => options.push(button);
+    function option(id) {
+      const button = new Element(`personas-option-${id}`, { role: "tab", "data-item-option": "", "aria-controls": `personas-item-${id}` }, itemList);
+      button.click = () => emit("click", button);
+      button.queries = {
+        "[data-row-label]": new Element("", {}, button),
+        "[data-dirty-marker]": new Element("", {}, button),
+        "[data-option-deleted]": new Element("", {}, button),
+      };
+      button.remove = () => { options.splice(options.indexOf(button), 1); };
+      return button;
+    }
+    rows.forEach(({ item }, i) => {
+      item.id = `personas-item-persona-${i}`;
+      ids.set(item.id, item);
+      item.hidden = i > 0;
+      options.push(option(`persona-${i}`));
+    });
+    const newRow = root.queries["[data-new-row]"].content.firstElementChild;
+    const cloneRow = newRow.cloneNode;
+    newRow.cloneNode = () => Object.assign(cloneRow(), { id: "personas-item-new" });
+    root.queries["[data-new-option]"] = { content: { firstElementChild: { cloneNode: () => option("new") } } };
+    root.queries["[data-item-list]"] = itemList;
+    const querySelector = root.querySelector;
+    root.querySelector = function (selector) {
+      const id = selector.match(/^\[data-item-option\]\[aria-controls="(.*)"\]$/)?.[1];
+      return id ? options.find((button) => button.getAttribute("aria-controls") === id) || null : querySelector.call(this, selector);
+    };
+    for (const row of rows) delete row.item.queries.details;
+    return Object.assign(current, {
+      options,
+      shown: () => rows.filter((row) => root.rows.includes(row.item) && !row.item.hidden).map((row) => row.name.value),
+      current: () => options.filter((button) => button.getAttribute("aria-selected") === "true").length,
+    });
+  }
   function emit(name, target = document, ctx = {}, properties = {}) {
     const event = {
       target, detail: { ctx }, prevented: false, pending: [],
@@ -210,7 +252,7 @@ function page() {
     return event;
   }
   const dirty = () => context.collectionHasDrafts("personas");
-  return { document, ids, context, content, status, list, emit, dirty, get confirms() { return confirms; } };
+  return { document, ids, context, content, status, list, splitList, emit, dirty, get confirms() { return confirms; } };
 }
 
 function modelPicker(current, id = "profile") {
@@ -427,6 +469,128 @@ test("an invalid row is shown instead of being sent", async () => {
   rows[1].form.checkValidity = () => false;
   assert.equal(await current.context.saveCollection("personas"), false);
   assert.equal(rows[1].details.open, true);
+  assert.equal(rows[1].form.reported, true);
+  assert.equal(save.submitted, undefined);
+});
+
+test("choosing another item shows its editor and keeps the edits of the first", () => {
+  const current = page();
+  const { rows, options, shown, current: marked } = current.splitList();
+  rows[0].name.value = "Edited";
+  current.emit("input", rows[0].name);
+  current.emit("click", options[1]);
+  assert.deepEqual(shown(), ["Scholar"]);
+  assert.equal(marked(), 1);
+  assert.equal(rows[0].name.value, "Edited");
+  assert.equal(options[0].querySelector("[data-row-label]").textContent, "Edited");
+  assert.equal(options[0].querySelector("[data-dirty-marker]").hidden, false);
+  assert.equal(options[1].querySelector("[data-dirty-marker]").hidden, true);
+});
+
+test("the list is one Tab stop and its arrow keys choose an item", () => {
+  const current = page();
+  const { options, shown } = current.splitList(["A", "B", "C"]);
+  const press = (key, modifiers = {}) =>
+    current.emit("keydown", current.document.activeElement, {}, { key, ...modifiers });
+  options[0].focus();
+  for (const [key, expected] of [["ArrowDown", 1], ["End", 2], ["ArrowDown", 2], ["ArrowUp", 1], ["Home", 0], ["ArrowUp", 0]]) {
+    assert.equal(press(key).prevented, true);
+    assert.deepEqual(shown(), [["A", "B", "C"][expected]], key);
+    assert.equal(current.document.activeElement, options[expected]);
+    assert.deepEqual(options.map((option) => option.getAttribute("tabindex")),
+      options.map((_, index) => index === expected ? "0" : "-1"));
+  }
+  assert.equal(press("Tab").prevented, false);
+  assert.equal(press("ArrowDown", { altKey: true }).prevented, false);
+  assert.deepEqual(shown(), ["A"]);
+});
+
+test("adding an item selects it, and discarding it returns to a neighbor", () => {
+  const current = page();
+  const { rows, options, shown, add } = current.splitList();
+  current.emit("click", add);
+  assert.deepEqual(shown(), ["new 1"]);
+  assert.equal(options[2].getAttribute("aria-controls"), "personas-item-new-1");
+  assert.equal(options[2].id, "personas-option-new-1");
+  assert.equal(current.document.activeElement, rows[2].name);
+  current.emit("click", rows[2].deleteButton);
+  assert.equal(options.length, 2);
+  assert.deepEqual(shown(), ["Scholar"]);
+  assert.equal(current.dirty(), false);
+});
+
+test("a deleted item stays in the list, marked, until Undo", () => {
+  const current = page();
+  const { rows, options } = current.splitList();
+  rows[0].name.value = "Scholar";
+  current.emit("input", rows[0].name);
+  current.emit("click", rows[0].deleteButton);
+  assert.equal(options[0].querySelector("[data-row-label]").textContent, "Chronicler");
+  assert.equal(rows[0].form.hidden, true);
+  assert.equal(rows[0].deleted.hidden, false);
+  assert.equal(options[0].querySelector("[data-option-deleted]").hidden, false);
+  assert.equal(current.dirty(), true);
+  current.emit("click", rows[0].undo);
+  assert.equal(rows[0].form.hidden, false);
+  assert.equal(options[0].querySelector("[data-option-deleted]").hidden, true);
+  assert.equal(current.document.activeElement, rows[0].name);
+  assert.equal(current.dirty(), false);
+});
+
+test("saving keeps the same item selected, or its neighbor if it was deleted", () => {
+  for (const [choose, after, expected] of [
+    [(list) => list.options[1], ["Chronicler", "Scholar"], "Scholar"],
+    [(list) => list.rows[1].deleteButton, ["Chronicler"], "Chronicler"],
+  ]) {
+    const current = page();
+    const before = current.splitList();
+    current.emit("click", before.options[1]);
+    current.emit("click", choose(before));
+    const ctx = personaSwap(current, before);
+    current.emit("htmx:before:swap", current.document, ctx);
+    const saved = current.splitList(after);
+    current.emit("htmx:after:swap", current.document, ctx);
+    assert.deepEqual(saved.shown(), [expected]);
+  }
+});
+
+test("deleting several items selects the next one that remains", () => {
+  const current = page();
+  const before = current.splitList(["A", "B", "C", "D", "E"]);
+  for (const index of [0, 1, 2]) {
+    current.emit("click", before.options[index]);
+    current.emit("click", before.rows[index].deleteButton);
+  }
+  const ctx = personaSwap(current, before);
+  current.emit("htmx:before:swap", current.document, ctx);
+  const saved = current.splitList(["D", "E"]);
+  saved.rows[0].item.dataset.id = "persona-3";
+  saved.rows[1].item.dataset.id = "persona-4";
+  let scrolled = false;
+  saved.options[0].scrollIntoView = () => { scrolled = true; };
+  current.emit("htmx:after:swap", current.document, ctx);
+  assert.deepEqual(saved.shown(), ["D"]);
+  assert.equal(scrolled, true);
+});
+
+test("a saved new item stays selected under its saved ID", () => {
+  const current = page();
+  const before = current.splitList();
+  current.emit("click", before.add);
+  before.rows[2].name.value = "Annalist";
+  const ctx = personaSwap(current, before);
+  current.emit("htmx:before:swap", current.document, ctx);
+  const saved = current.splitList(["Annalist", "Chronicler", "Scholar"]);
+  current.emit("htmx:after:swap", current.document, ctx);
+  assert.deepEqual(saved.shown(), ["Annalist"]);
+});
+
+test("an invalid item that is not shown is selected instead of being sent", async () => {
+  const current = page();
+  const { rows, save, shown } = current.splitList();
+  rows[1].form.checkValidity = () => false;
+  assert.equal(await current.context.saveCollection("personas"), false);
+  assert.deepEqual(shown(), ["Scholar"]);
   assert.equal(rows[1].form.reported, true);
   assert.equal(save.submitted, undefined);
 });

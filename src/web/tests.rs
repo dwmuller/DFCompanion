@@ -1327,10 +1327,56 @@ async fn should_present_management_lists_and_dropdown_lists_alphabetically() {
     );
 
     let personas_html = fetch(&app, "/ai-personas", true).await;
+    let personas = scraper::Html::parse_fragment(&personas_html);
+    let select = |selector: &str| scraper::Selector::parse(selector).unwrap();
+    let options: Vec<_> = personas
+        .select(&select("[data-item-list] [data-item-option]"))
+        .collect();
     assert_eq!(
-        row_names(&personas_html),
+        options
+            .iter()
+            .map(|option| option
+                .select(&select("[data-row-label]"))
+                .next()
+                .unwrap()
+                .text()
+                .collect::<String>())
+            .collect::<Vec<_>>(),
         ["alpha Persona", "Beta Persona", "Zeta Persona"]
     );
+    let editors: Vec<_> = personas
+        .select(&select(".item-editors > [data-draft-row]"))
+        .collect();
+    assert_eq!(
+        options
+            .iter()
+            .map(|option| option.value().attr("aria-controls"))
+            .collect::<Vec<_>>(),
+        editors
+            .iter()
+            .map(|editor| editor.value().attr("id"))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        editors
+            .iter()
+            .map(|editor| editor.value().attr("hidden").is_none())
+            .collect::<Vec<_>>(),
+        [true, false, false],
+        "only the first editor is shown"
+    );
+    for (attribute, expected) in [
+        ("aria-selected", ["true", "false", "false"]),
+        ("tabindex", ["0", "-1", "-1"]),
+    ] {
+        assert_eq!(
+            options
+                .iter()
+                .map(|option| option.value().attr(attribute).unwrap())
+                .collect::<Vec<_>>(),
+            expected
+        );
+    }
 
     let settings = settings_snapshot(&app).await;
     let choices = |name: &str| {
@@ -4028,7 +4074,7 @@ async fn should_list_every_settings_page_in_the_sidebar() {
     let document = scraper::Html::parse_document(&html);
     let select = |selector: &str| scraper::Selector::parse(selector).unwrap();
     let pages: Vec<_> = document
-        .select(&select(".settings-nav a"))
+        .select(&select(".settings-nav [role=tablist] > a[role=tab]"))
         .map(|link| link.value().attr("data-page-link").unwrap())
         .collect();
     assert_eq!(
@@ -4044,8 +4090,14 @@ async fn should_list_every_settings_page_in_the_sidebar() {
         ]
     );
     for page in pages {
-        let section = select(&format!("section[data-page={page}]"));
+        let section = select(&format!(
+            "section#settings-page-{page}[role=tabpanel][data-page={page}]"
+        ));
         assert_eq!(document.select(&section).count(), 1, "{page}");
+        let link = select(&format!(
+            "a[data-page-link={page}][aria-controls=settings-page-{page}]"
+        ));
+        assert_eq!(document.select(&link).count(), 1, "{page}");
     }
 }
 

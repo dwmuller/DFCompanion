@@ -26,7 +26,7 @@ class Element {
     return this.children.get(selector);
   }
   querySelectorAll() { return []; }
-  focus() {}
+  focus() { Element.focused = this; }
   showModal() { this.open = true; }
   close() { this.open = false; }
 }
@@ -142,6 +142,8 @@ function page({ native = true, response, hash = "", confirm = true } = {}) {
     message: (name) => field(name).querySelector(".setting-conflict").querySelector("p").textContent,
     dot: (name) => get(`[data-page-link="${name}"]`).querySelector(".settings-dot"),
     revert: (name) => get(`[data-page="${name}"] [data-revert]`),
+    link: (name) => get(`[data-page-link="${name}"]`),
+    focused: () => Element.focused,
     section: (name) => get(`[data-page="${name}"]`),
     apply: byId("settings-apply"),
     collections,
@@ -154,6 +156,19 @@ function page({ native = true, response, hash = "", confirm = true } = {}) {
 
 const settle = () => new Promise(setImmediate);
 const ok = (changes) => ({ ok: true, json: async () => ({ error: "", snapshot: snapshot(changes) }) });
+
+test("choosing a page selects its tab and keeps the focus there", () => {
+  const current = page();
+  const names = ["general", "fortress", "personas", "models", "providers", "keys", "spending"];
+  const tabStops = () => names.filter((name) => current.link(name).attributes.tabindex === "0");
+  assert.deepEqual(tabStops(), ["general"]);
+  current.link("models").click();
+  assert.equal(current.section("models").hidden, false);
+  assert.equal(current.section("general").hidden, true);
+  assert.deepEqual(tabStops(), ["models"]);
+  assert.deepEqual(names.filter((name) => current.link(name).attributes["aria-selected"] === "true"), ["models"]);
+  assert.equal(current.focused(), current.link("models"));
+});
 
 test("updates an unedited value silently", () => {
   const current = page();

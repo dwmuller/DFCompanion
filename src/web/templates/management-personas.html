@@ -1,0 +1,42 @@
+<p>The built-in None persona adds no instructions. It can't be edited or deleted.</p>
+<div class="item-split">
+  <div class="item-nav">
+    <div class="item-list" role="tablist" aria-orientation="vertical" data-item-list aria-label="Personas">
+      {% for persona in personas %}
+      {% let row_id = persona.id %}{% let row_name = persona.name %}{% let selected = loop.first %}
+      {% include "item-option.html" %}
+      {% endfor %}
+    </div>
+    {% let persona = new_persona %}
+    {% let row_id = persona.id %}{% let row_name = persona.name %}{% let selected = false %}
+    <template data-new-option>{% include "item-option.html" %}</template>
+    {% include "management-add.html" %}
+  </div>
+  <div class="management-rows item-editors">
+    {% for persona in personas %}
+    <section class="item-editor" role="tabpanel" id="personas-item-{{ persona.id }}" data-draft-row data-id="{{ persona.id }}" data-row-name="{{ persona.name }}" aria-labelledby="personas-option-{{ persona.id }}"{% if !loop.first %} hidden{% endif %}>
+      <form data-draft-form>
+        {% include "management-persona-fields.html" %}
+        <div class="editor-actions">
+          <button type="button" data-duplicate-persona>Duplicate persona</button>
+          <button type="button" data-stage-delete>Delete persona</button>
+        </div>
+      </form>
+      {% include "management-deleted.html" %}
+    </section>
+    {% endfor %}
+    <p class="item-empty">No personas yet. Add one to give the companion its own style and priorities.</p>
+    {% let persona = new_persona %}
+    <template data-new-row>
+    <section class="item-editor" role="tabpanel" id="personas-item-{{ persona.id }}" data-draft-row data-id="" data-row-name="" aria-labelledby="personas-option-{{ persona.id }}">
+      <form data-draft-form>
+        {% include "management-persona-fields.html" %}
+        <div class="editor-actions">
+          <button type="button" data-duplicate-persona>Duplicate persona</button>
+          <button type="button" data-stage-delete>Discard new persona</button>
+        </div>
+      </form>
+    </section>
+    </template>
+  </div>
+</div>

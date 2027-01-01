@@ -1,5 +1,7 @@
+<label for="personas-name-{{ persona.id }}">Name</label>
+<input id="personas-name-{{ persona.id }}" name="name" type="text" value="{{ persona.name }}" maxlength="128" aria-describedby="management-error-personas" required>
 <div class="model-field-heading">
-  <label for="persona-text-{{ persona.id }}">Persona instructions</label>
+  <label for="persona-text-{{ persona.id }}">Instructions</label>
   <span class="model-help">
     <button class="model-help-button" type="button" popovertarget="persona-instructions-help-{{ persona.id }}" aria-label="Help: Persona instructions">?</button>
     <span class="model-help-popover" id="persona-instructions-help-{{ persona.id }}" popover role="region" aria-label="Persona instructions help" tabindex="-1" autofocus>{% include "persona-instructions-help.html" %}</span>

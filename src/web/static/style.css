@@ -2250,6 +2250,7 @@ body:has(.conversation-filter-popover :is(#show-diagnostic, #show-tracing, #show
 .management-add {
   align-items: center;
   display: inline-flex;
+  gap: 0.35rem;
   font-size: 1rem;
   height: 2.5rem;
   margin-block: 0.5rem;
@@ -2349,12 +2350,6 @@ body:has(.conversation-filter-popover :is(#show-diagnostic, #show-tracing, #show
   margin: 0 0.5rem 0.75rem;
 }
 
-.settings-nav ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
 .settings-nav a {
   align-items: center;
   border-left: 3px solid transparent;
@@ -2372,7 +2367,7 @@ body:has(.conversation-filter-popover :is(#show-diagnostic, #show-tracing, #show
   background: var(--df-surface-hover);
 }
 
-.settings-nav a[aria-current="page"] {
+.settings-nav a[aria-selected="true"] {
   background: var(--df-surface-2);
   border-left-color: var(--df-accent);
   font-weight: 600;
@@ -2512,6 +2507,164 @@ body:has(.conversation-filter-popover :is(#show-diagnostic, #show-tracing, #show
   margin-top: 0;
 }
 
+/* A collection page: its items on the left, the selected one's editor on the
+   right, or below when the page is too narrow. */
+[data-collection] {
+  container-type: inline-size;
+}
+
+.item-split {
+  align-items: start;
+  display: grid;
+  gap: 1rem 1.25rem;
+  grid-template-columns: minmax(10rem, 15rem) minmax(0, 1fr);
+}
+
+.item-nav {
+  max-height: calc(100vh - 9rem);
+  max-height: calc(100dvh - 9rem);
+  overflow-y: auto;
+  position: sticky;
+  top: 3.75rem;
+}
+
+.item-list {
+  border: 1px solid var(--df-border);
+  border-radius: var(--df-radius-panel);
+  list-style: none;
+  margin: 0;
+  overflow: hidden;
+  padding: 0;
+}
+
+.item-list:empty,
+.item-list:not(:has(.item-option)) {
+  display: none;
+}
+
+.item-option {
+  align-items: center;
+  background: transparent;
+  border: 0;
+  border-left: 3px solid transparent;
+  border-radius: 0;
+  color: inherit;
+  cursor: pointer;
+  display: flex;
+  font: inherit;
+  gap: 0.5rem;
+  justify-content: space-between;
+  margin: 0;
+  min-height: 2rem;
+  padding: 0.35rem 0.6rem;
+  text-align: left;
+  width: 100%;
+}
+
+.item-option + .item-option {
+  border-top: 1px solid var(--df-border);
+}
+
+.item-option:not(:disabled):hover {
+  background: var(--df-surface-hover);
+}
+
+.item-option[aria-selected="true"] {
+  background: var(--df-surface-2);
+  border-left-color: var(--df-accent);
+}
+
+/* The list clips anything drawn outside its rounded corners. */
+.item-option:focus-visible {
+  outline-offset: -2px;
+}
+
+.item-option-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.item-option[aria-selected="true"] .item-option-name {
+  font-weight: 600;
+}
+
+.item-option-summary {
+  color: var(--df-text-muted);
+  display: block;
+  font-size: 0.8125rem;
+}
+
+.item-option-summary[hidden] {
+  display: none;
+}
+
+.item-option:has([data-option-deleted]:not([hidden])) .item-option-name {
+  text-decoration: line-through;
+}
+
+.item-editors:has(> [data-draft-row]) > .item-empty {
+  display: none;
+}
+
+.item-empty {
+  margin: 0.35rem 0;
+}
+
+.item-editor label {
+  font-weight: 600;
+}
+
+.item-editor > form > label {
+  display: block;
+  margin-bottom: 0.25rem;
+}
+
+.item-editor > form > input,
+.item-editor > form > textarea {
+  box-sizing: border-box;
+  display: block;
+  max-width: none;
+  width: 100%;
+}
+
+.item-editor > form > input {
+  margin-bottom: 0.75rem;
+}
+
+.item-editor > form > textarea {
+  resize: vertical;
+}
+
+.item-editor > .management-deleted {
+  border: 1px solid var(--df-border);
+  border-radius: var(--df-radius-panel);
+}
+
+.item-editor > .management-deleted[hidden] {
+  display: none;
+}
+
+.item-editor [data-stage-delete] {
+  border-color: var(--df-danger);
+  color: var(--df-danger);
+}
+
+@container (max-width: 34rem) {
+  .item-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .item-nav {
+    max-height: none;
+    position: static;
+  }
+
+  .item-list {
+    max-height: 13rem;
+    overflow-y: auto;
+  }
+}
+
 @media (max-width: 42rem) {
   .settings-page {
     grid-template: "nav" auto "main" minmax(0, 1fr) "footer" auto / minmax(0, 1fr);
@@ -2532,7 +2685,7 @@ body:has(.conversation-filter-popover :is(#show-diagnostic, #show-tracing, #show
     width: 1px;
   }
 
-  .settings-nav ul {
+  .settings-nav [role="tablist"] {
     display: flex;
     flex-wrap: wrap;
     gap: 0.25rem;
@@ -2543,7 +2696,7 @@ body:has(.conversation-filter-popover :is(#show-diagnostic, #show-tracing, #show
     border-left: 0;
   }
 
-  .settings-nav a[aria-current="page"] {
+  .settings-nav a[aria-selected="true"] {
     border-bottom-color: var(--df-accent);
   }
 }

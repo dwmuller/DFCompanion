@@ -124,7 +124,9 @@ links open as browser tabs.
 the only place where settings are edited (the spending dialog repeats the limit
 and the expenditure). Its sidebar pages are General, This fortress, Personas,
 Model profiles, Providers, API keys and Spending; the URL fragment names the page
-(`/settings#models`), so any `data-open-settings` button can open one.
+(`/settings#models`), so any `data-open-settings` button can open one. The
+sidebar uses the same tabs pattern as the lists of items: one Tab stop, and arrow
+keys that switch pages at once. Focus stays on the chosen entry.
 
 - **Saving.** Pages hold drafts; switching pages keeps them, and a dot marks
   each page that has some. The footer acts on the whole window and is the same
@@ -835,9 +837,21 @@ requires the player to choose another; it never silently substitutes a
 different Persona. Runtime AI configuration combines the active model profile
 with the effective Persona instructions.
 
-Personas, providers and model profiles use one shared list
-pattern in Settings. Native disclosure arrows alone control expansion; collapsing retains
-draft fields, and an asterisk plus accessible text marks unsaved rows. Deletions
+Personas, providers and model profiles share one way of editing a collection in
+Settings. Personas show their items in a list beside an editor for the selected
+one (`item-split`; below it in a narrow page); the other pages still expand rows
+in place, and move to this layout in Phase 5 of the UI plan. In the side-by-side
+layout, every item's editor stays in the page and all but the selected one are
+hidden, so drafts, validation and saving cover the whole list. A list button
+refers to its editor with `aria-controls`; the script uses this link to recognize
+the layout (`optionFor`, `showRow`). The list shows unsaved changes with the same
+dot as the sidebar, and keeps deleted items, marked, until Apply. After saving or
+reverting, the same item stays selected, or its neighbor if it is gone.
+The list uses the vertical tabs pattern: it is a single Tab stop, and the arrow,
+Home and End keys choose an item. One handler serves every `role="tab"`.
+
+On the pages with expanding rows, native disclosure arrows alone control
+expansion; collapsing retains draft fields, and an asterisk plus accessible text marks unsaved rows. Deletions
 of saved rows are staged as non-expandable, struck-through rows with Undo.
 Never-saved rows instead offer Discard new and are removed immediately. Undo resets the row
 to its last saved values, not the edits abandoned on deletion. Saving keeps the

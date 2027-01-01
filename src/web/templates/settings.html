@@ -13,16 +13,16 @@
     <script src="/assets/settings.js" defer></script>
   </head>
   <body class="settings-page">
-    <nav class="settings-nav" aria-label="Settings pages">
+    <nav class="settings-nav">
       <h1>Settings</h1>
-      <ul>
+      <div role="tablist" aria-orientation="vertical" aria-label="Settings pages">
         {% for (id, title) in pages %}
-        <li><a href="#{{ id }}" data-page-link="{{ id }}">{{ title }}<span class="settings-dot" hidden><span class="visually-hidden"> (unsaved changes)</span></span></a></li>
+        <a href="#{{ id }}" role="tab" aria-controls="settings-page-{{ id }}" data-page-link="{{ id }}">{{ title }}<span class="settings-dot" hidden><span class="visually-hidden"> (unsaved changes)</span></span></a>
         {% endfor %}
-      </ul>
+      </div>
     </nav>
     <main class="settings-main">
-      <section data-page="general" aria-labelledby="settings-general-heading" hidden>
+      <section id="settings-page-general" role="tabpanel" data-page="general" aria-labelledby="settings-general-heading" hidden>
         <div class="setting-heading">
           <h2 id="settings-general-heading" tabindex="-1">General</h2>
           <button class="setting-revert" type="button" data-revert disabled>Revert page</button>
@@ -47,7 +47,7 @@
           {% include "setting-state.html" %}
         </div>
       </section>
-      <section data-page="fortress" aria-labelledby="settings-fortress-heading" hidden>
+      <section id="settings-page-fortress" role="tabpanel" data-page="fortress" aria-labelledby="settings-fortress-heading" hidden>
         <div class="setting-heading">
           <h2 id="settings-fortress-heading" tabindex="-1">This fortress</h2>
           <button class="setting-revert" type="button" data-revert disabled>Revert page</button>
@@ -84,7 +84,7 @@
         </div>
       </section>
       {% for (id, title, url) in collections %}
-      <section data-page="{{ id }}" aria-labelledby="settings-{{ id }}-heading" hidden>
+      <section id="settings-page-{{ id }}" role="tabpanel" data-page="{{ id }}" aria-labelledby="settings-{{ id }}-heading" hidden>
         <div class="setting-heading">
           <h2 id="settings-{{ id }}-heading" tabindex="-1">{{ title }}</h2>
           <button class="setting-revert" type="button" data-revert disabled>Revert page</button>
@@ -93,7 +93,7 @@
         <div id="settings-{{ id }}" data-collection="{{ id }}" data-url="{{ url }}" hx-sync="this:replace"><p>Loading…</p></div>
       </section>
       {% endfor %}
-      <section data-page="spending" aria-labelledby="settings-spending-heading" hidden>
+      <section id="settings-page-spending" role="tabpanel" data-page="spending" aria-labelledby="settings-spending-heading" hidden>
         <div class="setting-heading">
           <h2 id="settings-spending-heading" tabindex="-1">Spending</h2>
           <span class="model-help">
