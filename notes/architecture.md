@@ -838,10 +838,14 @@ different Persona. Runtime AI configuration combines the active model profile
 with the effective Persona instructions.
 
 Personas, providers and model profiles share one way of editing a collection in
-Settings. Personas show their items in a list beside an editor for the selected
-one (`item-split`; below it in a narrow page); the other pages still expand rows
-in place, and move to this layout in Phase 5 of the UI plan. In the side-by-side
-layout, every item's editor stays in the page and all but the selected one are
+Settings. Personas and Model profiles show their items in a list beside an editor
+for the selected one (`item-split`; below it in a narrow page); Providers still
+expand rows in place, and move to this layout in Phase 5 of the UI plan. A model
+profile's list entry also names its provider and model ID, following unsaved
+edits (`profileSummary`). Each editor's Revert, Duplicate and Delete buttons
+share the line with its Name label; Revert resets that item alone, and stays out
+of the form's `hx-disable` so the script alone decides when it is enabled. In
+the side-by-side layout, every item's editor stays in the page and all but the selected one are
 hidden, so drafts, validation and saving cover the whole list. A list button
 refers to its editor with `aria-controls`; the script uses this link to recognize
 the layout (`optionFor`, `showRow`). The list shows unsaved changes with the same

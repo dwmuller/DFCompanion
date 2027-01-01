@@ -138,6 +138,18 @@ function updateProviderConfirmations(list) {
   }
 }
 
+// The line under a model profile's name in the list.
+function profileSummary(row) {
+  const elements = row.querySelector("form").elements;
+  // A saved profile keeps its provider; a new one has a choice of them.
+  let provider = row.dataset.providerLabel;
+  if (provider === undefined) {
+    const chosen = elements.namedItem("provider_id").selectedOptions[0];
+    provider = chosen?.value ? chosen.dataset.name ?? chosen.textContent : "";
+  }
+  return [provider, elements.namedItem("model_id").value.trim()].filter(Boolean).join(" · ");
+}
+
 function updateManagementDrafts() {
   for (const list of document.querySelectorAll("[data-management-list]")) {
     for (const row of list.querySelectorAll("[data-draft-row]")) {
@@ -146,6 +158,15 @@ function updateManagementDrafts() {
       labels.querySelector("[data-row-label]").textContent = row.dataset.deleted === "true" ?
         row.dataset.rowName : row.querySelector("form").elements.namedItem("name").value.trim() || "Unnamed item";
       if (option) option.querySelector("[data-option-deleted]").hidden = row.dataset.deleted !== "true";
+      const revert = row.querySelector("[data-revert-item]");
+      if (revert) {
+        revert.disabled = Boolean(list.closest('[aria-busy="true"]')) || !formHasChanges(row.querySelector("form"));
+      }
+      const summary = option?.querySelector("[data-item-summary]");
+      if (summary) {
+        summary.textContent = profileSummary(row);
+        summary.hidden = row.dataset.deleted === "true";
+      }
       labels.querySelector("[data-dirty-marker]").hidden =
         row.dataset.deleted !== "true" && !formHasChanges(row.querySelector("form"));
     }
@@ -260,7 +281,12 @@ document.addEventListener("click", (event) => {
   const form = row.querySelector("form");
   const split = optionFor(row) !== null;
   const editor = split ? form : row.querySelector("details");
-  if (target.closest("[data-stage-delete]")) {
+  if (target.closest("[data-revert-item]")) {
+    if (!window.confirm(`Discard the unsaved changes to "${row.dataset.rowName}"?`)) return;
+    form.reset();
+    // The button is disabled now, which would strand the keyboard.
+    form.elements.namedItem("name").focus();
+  } else if (target.closest("[data-stage-delete]")) {
     if (!row.dataset.id) {
       const list = row.closest("[data-management-list]");
       const index = Array.from(list.querySelectorAll("[data-draft-row]")).indexOf(row);
@@ -292,7 +318,7 @@ document.addEventListener("click", (event) => {
     const newForm = destination.querySelector("form");
     for (const control of form.elements) {
       const copy = control.name && newForm.elements.namedItem(control.name);
-      if (copy && !["interaction_method", "url"].includes(control.name)) copy.value = control.value;
+      if (copy && !["interaction_method", "url", "draft_number"].includes(control.name)) copy.value = control.value;
     }
     newForm.elements.namedItem("name").value += " (copy)";
     newForm.elements.namedItem("name").focus();
@@ -453,9 +479,8 @@ function adoptProviders(list, fresh) {
   }
   list.querySelector("[data-new-row]").replaceWith(document.importNode(freshTemplate, true));
   for (const [own, row] of matchingRows(list, fresh)) {
-    for (const selector of [".model-secondary", "[data-provider-name]"]) {
-      own.querySelector(selector).textContent = row.querySelector(selector).textContent;
-    }
+    own.dataset.providerLabel = row.dataset.providerLabel;
+    own.querySelector("[data-provider-name]").textContent = row.querySelector("[data-provider-name]").textContent;
     for (const name of ["interaction_method", "url"]) {
       own.querySelector(`[name="${name}"]`).value = row.querySelector(`[name="${name}"]`).value;
     }

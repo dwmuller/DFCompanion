@@ -2513,6 +2513,10 @@ body:has(.conversation-filter-popover :is(#show-diagnostic, #show-tracing, #show
   container-type: inline-size;
 }
 
+[data-management-error]:not(:empty) {
+  margin-bottom: 0.75rem;
+}
+
 .item-split {
   align-items: start;
   display: grid;
@@ -2594,6 +2598,7 @@ body:has(.conversation-filter-popover :is(#show-diagnostic, #show-tracing, #show
   font-size: 0.8125rem;
 }
 
+.item-option-summary:empty,
 .item-option-summary[hidden] {
   display: none;
 }
@@ -2614,9 +2619,22 @@ body:has(.conversation-filter-popover :is(#show-diagnostic, #show-tracing, #show
   font-weight: 600;
 }
 
-.item-editor > form > label {
-  display: block;
-  margin-bottom: 0.25rem;
+/* An item's actions share the line with its Name label, so that they are in
+   view as soon as it is selected. */
+.item-heading {
+  align-items: end;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.75rem;
+  margin-bottom: 0.35rem;
+}
+
+.item-heading .editor-actions {
+  margin: 0 0 0 auto;
+}
+
+.item-heading button {
+  margin: 0;
 }
 
 .item-editor > form > input,
@@ -2642,6 +2660,12 @@ body:has(.conversation-filter-popover :is(#show-diagnostic, #show-tracing, #show
 
 .item-editor > .management-deleted[hidden] {
   display: none;
+}
+
+/* Fields span the editor, as the other collection pages' do. */
+.item-editor .model-form,
+.item-editor .model-picker-control {
+  max-width: none;
 }
 
 .item-editor [data-stage-delete] {

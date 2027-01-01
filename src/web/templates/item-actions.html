@@ -1,0 +1,5 @@
+<div class="editor-actions">
+  {% if saved %}<button type="button" data-revert-item disabled>Revert<span class="visually-hidden"> {% if kind == "personas" %}persona{% else %}profile{% endif %}</span></button>{% endif %}
+  <button type="button" {% if kind == "personas" %}data-duplicate-persona{% else %}data-duplicate-profile{% endif %}>Duplicate<span class="visually-hidden"> {% if kind == "personas" %}persona{% else %}profile{% endif %}</span></button>
+  <button type="button" data-stage-delete>{% if saved %}Delete{% else %}Discard new{% endif %}<span class="visually-hidden"> {% if kind == "personas" %}persona{% else %}profile{% endif %}</span></button>
+</div>

@@ -1296,6 +1296,43 @@ async fn should_present_management_lists_and_dropdown_lists_alphabetically() {
             .collect()
     }
 
+    // The names in a list beside an editor, after checking that each entry
+    // controls the editor in the same position and only the first is shown.
+    fn split_list_names(html: &str) -> Vec<String> {
+        let document = scraper::Html::parse_fragment(html);
+        let select = |selector: &str| scraper::Selector::parse(selector).unwrap();
+        let options: Vec<_> = document
+            .select(&select("[data-item-list] [data-item-option]"))
+            .collect();
+        let editors: Vec<_> = document
+            .select(&select(".item-editors > [data-draft-row]"))
+            .collect();
+        assert_eq!(options.len(), editors.len());
+        for (index, (option, editor)) in options.iter().zip(&editors).enumerate() {
+            let first = index == 0;
+            assert_eq!(
+                option.value().attr("aria-controls"),
+                editor.value().attr("id")
+            );
+            assert_eq!(editor.value().attr("hidden").is_none(), first);
+            assert_eq!(
+                option.value().attr("aria-selected"),
+                Some(if first { "true" } else { "false" })
+            );
+            assert_eq!(
+                option.value().attr("tabindex"),
+                Some(if first { "0" } else { "-1" })
+            );
+        }
+        options
+            .iter()
+            .map(|option| {
+                let label = select("[data-row-label]");
+                option.select(&label).next().unwrap().text().collect()
+            })
+            .collect()
+    }
+
     fn option_values(html: &str, selector: &str) -> Vec<String> {
         let document = scraper::Html::parse_fragment(html);
         document
@@ -1317,7 +1354,7 @@ async fn should_present_management_lists_and_dropdown_lists_alphabetically() {
 
     let models_html = fetch(&app, "/ai-configurations", true).await;
     assert_eq!(
-        row_names(&models_html),
+        split_list_names(&models_html),
         ["alpha profile", "Beta profile", "Zeta profile"]
     );
     let provider_options = option_values(&models_html, "#new-model-provider option");
@@ -1327,56 +1364,10 @@ async fn should_present_management_lists_and_dropdown_lists_alphabetically() {
     );
 
     let personas_html = fetch(&app, "/ai-personas", true).await;
-    let personas = scraper::Html::parse_fragment(&personas_html);
-    let select = |selector: &str| scraper::Selector::parse(selector).unwrap();
-    let options: Vec<_> = personas
-        .select(&select("[data-item-list] [data-item-option]"))
-        .collect();
     assert_eq!(
-        options
-            .iter()
-            .map(|option| option
-                .select(&select("[data-row-label]"))
-                .next()
-                .unwrap()
-                .text()
-                .collect::<String>())
-            .collect::<Vec<_>>(),
+        split_list_names(&personas_html),
         ["alpha Persona", "Beta Persona", "Zeta Persona"]
     );
-    let editors: Vec<_> = personas
-        .select(&select(".item-editors > [data-draft-row]"))
-        .collect();
-    assert_eq!(
-        options
-            .iter()
-            .map(|option| option.value().attr("aria-controls"))
-            .collect::<Vec<_>>(),
-        editors
-            .iter()
-            .map(|editor| editor.value().attr("id"))
-            .collect::<Vec<_>>()
-    );
-    assert_eq!(
-        editors
-            .iter()
-            .map(|editor| editor.value().attr("hidden").is_none())
-            .collect::<Vec<_>>(),
-        [true, false, false],
-        "only the first editor is shown"
-    );
-    for (attribute, expected) in [
-        ("aria-selected", ["true", "false", "false"]),
-        ("tabindex", ["0", "-1", "-1"]),
-    ] {
-        assert_eq!(
-            options
-                .iter()
-                .map(|option| option.value().attr(attribute).unwrap())
-                .collect::<Vec<_>>(),
-            expected
-        );
-    }
 
     let settings = settings_snapshot(&app).await;
     let choices = |name: &str| {

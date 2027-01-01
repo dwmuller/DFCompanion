@@ -7,6 +7,7 @@ commit that finishes it. Future work and untested items belong in
 
 - UI overhaul, following [DFC_UI_Improvement_Plan.md](./DFC_UI_Improvement_Plan.md):
   Phase 5 is being done one page at a time. Personas
-  (5a) is done; next are Model profiles (5b), Providers (5c) and API keys (5d).
+  (5a) and Model profiles (5b) are done; next are Providers (5c) and API keys
+  (5d).
   Phase 6 follows.
   Remove this entry when Phase 6 is finished.

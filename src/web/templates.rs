@@ -36,6 +36,7 @@ pub(super) fn currency_choices(symbol: &str) -> Vec<(String, String)> {
 }
 
 struct ManagementModelView {
+    summary: String,
     values: FormFieldValues,
     provider_id: String,
     provider_name: String,
@@ -85,6 +86,7 @@ pub(super) fn render_management(
                         RenderError::new("A model profile refers to a missing provider.")
                     })?;
                 models.push(ManagementModelView {
+                    summary: format!("{} · {}", provider.name, row.model_id),
                     values: FormFieldValues::new(ModelOptions {
                         id: &row.id,
                         name: &row.name,
@@ -2595,7 +2597,7 @@ mod test {
             document
                 .select(
                     &scraper::Selector::parse(
-                        ".management-rows > [data-draft-row] > form[data-draft-form] > details"
+                        ".management-rows > [data-draft-row] > form[data-draft-form]"
                     )
                     .unwrap()
                 )

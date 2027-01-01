@@ -2,115 +2,67 @@
   <div id="management-error-{{ kind }}" data-management-error role="alert" tabindex="-1"></div>
   {% if kind == "personas" %}
   {% include "management-personas.html" %}
+  {% elif kind == "models" %}
+  {% include "management-models.html" %}
   {% else %}
   <p>Expand rows with the arrow. Collapsing keeps your edits; * marks unsaved changes.</p>
-  {% if kind == "providers" %}<p>Manage connections here. API keys have their own page. Deleting a provider keeps its key for separate cleanup.</p>{% endif %}
+  <p>Manage connections here. API keys have their own page. Deleting a provider keeps its key for separate cleanup.</p>
   <div class="management-rows">
-    {% if kind == "providers" %}
-      {% for provider in providers %}
-      <article class="management-row" id="provider-{{ provider.id }}" data-draft-row data-id="{{ provider.id }}" data-row-name="{{ provider.name }}" data-provider-profiles="{{ provider.profile_count }}" data-connection-method="{{ provider.interaction_method }}" data-connection-url="{{ provider.url }}" data-discovery-url="{{ provider.discovery_url }}" data-discovery-protocol="{{ provider.discovery_protocol }}">
-        <form data-draft-form>
-        <details>
-          <summary class="row-disclosure">
-            {% let row_id = provider.id %}{% let row_name = provider.name %}
-            <span data-dirty-marker hidden><span aria-hidden="true">* </span><span class="visually-hidden">Unsaved changes: </span></span><span data-row-label>{{ row_name }}</span>
-            <span class="model-secondary">{{ provider.interaction_label }} · {{ provider.profile_count }} {% if provider.profile_count == 1 %}profile{% else %}profiles{% endif %}</span>
-          </summary>
-          {% include "management-row-name.html" %}
-          <div class="model-form persona-editor">
-            {% include "provider-connection.html" %}
-            {% include "provider-discovery.html" %}
-            {% include "provider-notes.html" %}
-            <div class="management-danger"><button type="button" data-stage-delete>Delete provider</button></div>
-            <p id="provider-error-{{ provider.id }}-settings" role="alert"></p>
-          </div>
-        </details>
-        </form>
-        {% include "management-deleted.html" %}
-      </article>
-      {% endfor %}
-      {% let provider = new_provider %}
-      <template data-new-row>
-      <article class="management-row" data-draft-row data-id="" data-row-name="" data-connection-method="" data-connection-url="" data-discovery-url="" data-discovery-protocol="">
-        <form data-draft-form data-configuration-form>
-        <details>
-          <summary class="row-disclosure">
-            {% let row_id = provider.id %}{% let row_name = provider.name %}
-            <span data-dirty-marker hidden><span aria-hidden="true">* </span><span class="visually-hidden">Unsaved changes: </span></span><span data-row-label>{{ row_name }}</span>
-          </summary>
-          {% include "management-row-name.html" %}
-          <div class="model-form persona-editor">
-            <label for="draft-provider-preset">Start from a preset</label>
-            <select id="draft-provider-preset" data-configuration-preset>
-              <option value="custom">Custom</option>
-              {% for preset in presets %}<option value="{{ preset.name }}">{{ preset.name }}</option>{% endfor %}
-            </select>
-            <p>Presets supply editable suggestions; the preset itself is not saved.</p>
-            {% include "provider-connection.html" %}
-            {% include "provider-discovery.html" %}
-            {% include "provider-notes.html" %}
-            <div class="management-danger"><button type="button" data-stage-delete>Discard new provider</button></div>
-            <p id="provider-error-new-settings" role="alert"></p>
-          </div>
-        </details>
-        </form>
-      </article>
-      </template>
-    {% else %}
-      {% for model in models %}
-      {% let values = model.values %}
-      <article class="management-row" data-draft-row data-id="{{ values.id }}" data-row-name="{{ values.name }}">
-        <form data-draft-form data-configuration-form>
-        <details>
-          <summary class="row-disclosure">
-            {% let row_id = values.id %}{% let row_name = values.name %}
-            <span data-dirty-marker hidden><span aria-hidden="true">* </span><span class="visually-hidden">Unsaved changes: </span></span><span data-row-label>{{ row_name }}</span>
-            <span class="model-secondary">{{ model.provider_name }} · {{ values.model_id }}</span>
-          </summary>
-          {% include "management-row-name.html" %}
-          <div class="model-form persona-editor">
-            <input type="hidden" name="provider_id" value="{{ model.provider_id }}">
-            <p data-provider-name>Provider: {{ model.provider_name }}</p>
-            {% include "configuration-form-fields.html" %}
-            <div class="editor-actions"><button type="button" data-duplicate-profile>Duplicate profile</button><button type="button" data-stage-delete>Delete profile</button></div>
-          </div>
-        </details>
-        </form>
-        {% include "management-deleted.html" %}
-      </article>
-      {% endfor %}
-      {% let values = new_model %}
-      <template data-new-row>
-      <article class="management-row" data-draft-row data-id="" data-row-name="">
-        <form data-draft-form data-configuration-form>
-        <details>
-          <summary class="row-disclosure">
-            {% let row_id = values.id %}{% let row_name = values.name %}
-            <span data-dirty-marker hidden><span aria-hidden="true">* </span><span class="visually-hidden">Unsaved changes: </span></span><span data-row-label>{{ row_name }}</span>
-          </summary>
-          {% include "management-row-name.html" %}
-          <div class="model-form persona-editor">
-            <input type="hidden" name="draft_number">
-            <label for="new-model-provider">Provider</label>
-            <select id="new-model-provider" name="provider_id" required>
-              <option value="">Choose a provider</option>
-              {% for provider in providers %}<option value="{{ provider.id }}" data-method="{{ provider.interaction_method }}" data-url="{{ provider.url }}">{{ provider.name }} — {{ provider.interaction_label }}</option>{% endfor %}
-            </select>
-            {% if providers.is_empty() %}<p>Add a provider on the Providers page first.</p>{% endif %}
-            {% include "configuration-form-fields.html" %}
-            <div class="management-danger"><button type="button" data-stage-delete>Discard new profile</button></div>
-          </div>
-        </details>
-        </form>
-      </article>
-      </template>
-    {% endif %}
+    {% for provider in providers %}
+    <article class="management-row" id="provider-{{ provider.id }}" data-draft-row data-id="{{ provider.id }}" data-row-name="{{ provider.name }}" data-provider-profiles="{{ provider.profile_count }}" data-connection-method="{{ provider.interaction_method }}" data-connection-url="{{ provider.url }}" data-discovery-url="{{ provider.discovery_url }}" data-discovery-protocol="{{ provider.discovery_protocol }}">
+      <form data-draft-form>
+      <details>
+        <summary class="row-disclosure">
+          {% let row_id = provider.id %}{% let row_name = provider.name %}
+          <span data-dirty-marker hidden><span aria-hidden="true">* </span><span class="visually-hidden">Unsaved changes: </span></span><span data-row-label>{{ row_name }}</span>
+          <span class="model-secondary">{{ provider.interaction_label }} · {{ provider.profile_count }} {% if provider.profile_count == 1 %}profile{% else %}profiles{% endif %}</span>
+        </summary>
+        {% include "management-row-name.html" %}
+        <div class="model-form persona-editor">
+          {% include "provider-connection.html" %}
+          {% include "provider-discovery.html" %}
+          {% include "provider-notes.html" %}
+          <div class="management-danger"><button type="button" data-stage-delete>Delete provider</button></div>
+          <p id="provider-error-{{ provider.id }}-settings" role="alert"></p>
+        </div>
+      </details>
+      </form>
+      {% include "management-deleted.html" %}
+    </article>
+    {% endfor %}
+    {% let provider = new_provider %}
+    <template data-new-row>
+    <article class="management-row" data-draft-row data-id="" data-row-name="" data-connection-method="" data-connection-url="" data-discovery-url="" data-discovery-protocol="">
+      <form data-draft-form data-configuration-form>
+      <details>
+        <summary class="row-disclosure">
+          {% let row_id = provider.id %}{% let row_name = provider.name %}
+          <span data-dirty-marker hidden><span aria-hidden="true">* </span><span class="visually-hidden">Unsaved changes: </span></span><span data-row-label>{{ row_name }}</span>
+        </summary>
+        {% include "management-row-name.html" %}
+        <div class="model-form persona-editor">
+          <label for="draft-provider-preset">Start from a preset</label>
+          <select id="draft-provider-preset" data-configuration-preset>
+            <option value="custom">Custom</option>
+            {% for preset in presets %}<option value="{{ preset.name }}">{{ preset.name }}</option>{% endfor %}
+          </select>
+          <p>Presets supply editable suggestions; the preset itself is not saved.</p>
+          {% include "provider-connection.html" %}
+          {% include "provider-discovery.html" %}
+          {% include "provider-notes.html" %}
+          <div class="management-danger"><button type="button" data-stage-delete>Discard new provider</button></div>
+          <p id="provider-error-new-settings" role="alert"></p>
+        </div>
+      </details>
+      </form>
+    </article>
+    </template>
   </div>
   {% include "management-add.html" %}
   {% endif %}
   <form data-management-save method="post" action="/management/{{ kind }}" hx-post="/management/{{ kind }}"
     hx-target="#management-{{ kind }}" hx-swap="outerHTML swapEmpty:false" hx-sync="this:drop"
-    hx-disable="#management-{{ kind }} button, #management-{{ kind }} input, #management-{{ kind }} select, #management-{{ kind }} textarea">
+    hx-disable="#management-{{ kind }} button:not([data-revert-item]), #management-{{ kind }} input, #management-{{ kind }} select, #management-{{ kind }} textarea">
     <input type="hidden" name="draft">
   </form>
 </section>

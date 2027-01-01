@@ -1,0 +1,52 @@
+<div class="item-split">
+  <div class="item-nav">
+    <div class="item-list" role="tablist" aria-orientation="vertical" data-item-list aria-label="Model profiles">
+      {% for model in models %}
+      {% let row_id = model.values.id %}{% let row_name = model.values.name %}{% let row_summary = model.summary.as_str() %}{% let selected = loop.first %}
+      {% include "item-option.html" %}
+      {% endfor %}
+    </div>
+    {% let row_id = new_model.id %}{% let row_name = new_model.name %}{% let row_summary = "" %}{% let selected = false %}
+    <template data-new-option>{% include "item-option.html" %}</template>
+    {% include "management-add.html" %}
+  </div>
+  <div class="management-rows item-editors">
+    {% for model in models %}
+    {% let values = model.values %}
+    {% let row_id = values.id %}{% let row_name = values.name %}
+    <section class="item-editor" role="tabpanel" id="models-item-{{ row_id }}" data-draft-row data-id="{{ row_id }}" data-row-name="{{ row_name }}" data-provider-label="{{ model.provider_name }}" aria-labelledby="models-option-{{ row_id }}"{% if !loop.first %} hidden{% endif %}>
+      {% let saved = true %}
+      <form data-draft-form data-configuration-form>
+        {% include "item-name.html" %}
+        <div class="model-form">
+          <input type="hidden" name="provider_id" value="{{ model.provider_id }}">
+          <p data-provider-name>Provider: {{ model.provider_name }}</p>
+          {% include "configuration-form-fields.html" %}
+        </div>
+      </form>
+      {% include "management-deleted.html" %}
+    </section>
+    {% endfor %}
+    <p class="item-empty">No model profiles yet. Add one to choose which AI model the companion uses.</p>
+    {% let values = new_model %}
+    {% let row_id = values.id %}{% let row_name = values.name %}
+    <template data-new-row>
+    <section class="item-editor" role="tabpanel" id="models-item-{{ row_id }}" data-draft-row data-id="" data-row-name="" aria-labelledby="models-option-{{ row_id }}">
+      {% let saved = false %}
+      <form data-draft-form data-configuration-form>
+        {% include "item-name.html" %}
+        <div class="model-form">
+          <input type="hidden" name="draft_number">
+          <label for="new-model-provider">Provider</label>
+          <select id="new-model-provider" name="provider_id" required>
+            <option value="">Choose a provider</option>
+            {% for provider in providers %}<option value="{{ provider.id }}" data-name="{{ provider.name }}" data-method="{{ provider.interaction_method }}" data-url="{{ provider.url }}">{{ provider.name }} — {{ provider.interaction_label }}</option>{% endfor %}
+          </select>
+          {% if providers.is_empty() %}<p>Add a provider on the Providers page first.</p>{% endif %}
+          {% include "configuration-form-fields.html" %}
+        </div>
+      </form>
+    </section>
+    </template>
+  </div>
+</div>

@@ -1,5 +1,5 @@
-<label for="personas-name-{{ persona.id }}">Name</label>
-<input id="personas-name-{{ persona.id }}" name="name" type="text" value="{{ persona.name }}" maxlength="128" aria-describedby="management-error-personas" required>
+{% let row_id = persona.id %}{% let row_name = persona.name %}
+{% include "item-name.html" %}
 <div class="model-field-heading">
   <label for="persona-text-{{ persona.id }}">Instructions</label>
   <span class="model-help">

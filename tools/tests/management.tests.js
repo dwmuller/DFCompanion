@@ -487,6 +487,55 @@ test("choosing another item shows its editor and keeps the edits of the first", 
   assert.equal(options[1].querySelector("[data-dirty-marker]").hidden, true);
 });
 
+test("a profile's line in the list follows its provider and model ID", () => {
+  const current = page();
+  const { rows, options } = current.splitList(["Saved", "New"]);
+  const summaries = options.map((option) => {
+    const summary = new current.context.Element("", {}, option);
+    option.queries["[data-item-summary]"] = summary;
+    return summary;
+  });
+  const fields = rows.map(({ form }) => {
+    const model = new current.context.HTMLInputElement("model_id", "small-model", form);
+    const provider = new current.context.HTMLInputElement("provider_id", "", form);
+    const namedItem = form.elements.namedItem.bind(form.elements);
+    form.elements.namedItem = (name) => ({ model_id: model, provider_id: provider })[name] ?? namedItem(name);
+    return { model, provider };
+  });
+  rows[0].item.dataset.providerLabel = "OpenRouter";
+  fields[1].provider.selectedOptions = [{ value: "", dataset: {}, textContent: "Choose a provider" }];
+  current.emit("input", fields[0].model);
+  assert.deepEqual(summaries.map((summary) => summary.textContent), ["OpenRouter · small-model", "small-model"]);
+  fields[0].model.value = "large-model";
+  fields[1].provider.selectedOptions = [{ value: "p2", dataset: { name: "DeepSeek" }, textContent: "DeepSeek — Chat" }];
+  current.emit("change", fields[1].provider);
+  assert.deepEqual(summaries.map((summary) => summary.textContent),
+    ["OpenRouter · large-model", "DeepSeek · small-model"]);
+  current.emit("click", rows[0].deleteButton);
+  assert.equal(summaries[0].hidden, true);
+  assert.equal(summaries[1].hidden, false);
+});
+
+test("Revert resets one item, after asking, and is enabled only when it has edits", () => {
+  const current = page();
+  const { rows } = current.splitList();
+  const revert = new current.context.Element("", { "data-revert-item": "" }, rows[0].form);
+  rows[0].item.queries["[data-revert-item]"] = revert;
+  rows[0].name.value = "Edited";
+  rows[1].name.value = "Also edited";
+  current.emit("input", rows[0].name);
+  assert.equal(revert.disabled, false);
+  current.context.window.confirm = () => false;
+  current.emit("click", revert);
+  assert.equal(rows[0].name.value, "Edited");
+  current.context.window.confirm = () => true;
+  current.emit("click", revert);
+  assert.equal(rows[0].name.value, "Chronicler");
+  assert.equal(rows[1].name.value, "Also edited");
+  assert.equal(revert.disabled, true);
+  assert.equal(current.document.activeElement, rows[0].name);
+});
+
 test("the list is one Tab stop and its arrow keys choose an item", () => {
   const current = page();
   const { options, shown } = current.splitList(["A", "B", "C"]);

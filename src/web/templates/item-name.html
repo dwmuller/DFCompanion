@@ -1,0 +1,5 @@
+<div class="item-heading">
+  <label for="{{ kind }}-name-{{ row_id }}">Name</label>
+  {% include "item-actions.html" %}
+</div>
+<input id="{{ kind }}-name-{{ row_id }}" name="name" type="text" value="{{ row_name }}" maxlength="128" aria-describedby="management-error-{{ kind }}" required>
