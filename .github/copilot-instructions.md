@@ -132,6 +132,32 @@ UI), and with the game through Lua RPC and plugin scripts.
 - The Git project's origin is a public GitHub project at
   `https://github.com/dwmuller/dfcompanion`.
 
+## Working environment
+
+### Shell
+- The shell is Git Bash on Windows. Use bash/Unix syntax.
+- Run PowerShell scripts with `powershell -NoProfile -File <script>`.
+- Never call `bash` from another shell; on this machine it may launch WSL
+  instead of Git Bash.
+
+### Line endings
+- All text files use LF line endings, enforced by `.gitattributes`. Binary files
+  are marked as binary.
+- Don't convert, detect, or preserve CRLF in edits or scripts; read and write
+  plain `\n`.
+- Keep `.ps1` files ASCII-only (no `…`, `—`, curly quotes); Windows PowerShell
+  5.1 misreads non-ASCII UTF-8 without a BOM.
+
+### Temporary files and scripts
+- Put all temporary files, logs, and helper scripts in `.scratch/` at the repo
+  root (it's gitignored). Never use the system temp folder or any location
+  outside the repo. Create the `.scratch` folder if it doesn't exist.
+- Save helper scripts to a file and run them from the repo root, e.g. `python
+  .scratch/<name>.py` or `node .scratch/<name>.js`. Don't use inline `python
+  -c`, `node -e`, or heredocs.
+- Use paths relative to the repo root in scripts.
+- Delete your scratch files when the task is finished unless asked to keep them.
+
 ## Coding standards
 
 - Provide a brief descriptive comment on functions whose purpose is not
