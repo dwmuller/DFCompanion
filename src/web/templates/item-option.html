@@ -1,7 +1,7 @@
 <button type="button" class="item-option" id="{{ kind }}-option-{{ row_id }}" role="tab" data-item-option aria-controls="{{ kind }}-item-{{ row_id }}" aria-selected="{{ selected }}" tabindex="{% if selected %}0{% else %}-1{% endif %}">
   <span class="item-option-text">
     <span class="item-option-name" data-row-label>{{ row_name }}</span>
-    {% if kind == "models" %}<span class="item-option-summary" data-item-summary>{{ row_summary }}</span>{% endif %}
+    {% if kind != "personas" %}<span class="item-option-summary" data-item-summary>{{ row_summary }}</span>{% endif %}
     <span class="item-option-summary" data-option-deleted hidden>Marked for deletion</span>
   </span>
   <span class="settings-dot" data-dirty-marker hidden><span class="visually-hidden"> (unsaved changes)</span></span>

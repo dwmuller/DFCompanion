@@ -1386,16 +1386,7 @@ details[open] > summary.row-disclosure::before {
   padding: 0.75rem;
 }
 
-/* The first provider section (Connection) follows the editor's own divider and
-   padding, so it must not add a second divider and blank gap above itself. */
-.persona-editor > .provider-section:first-of-type {
-  border-top: 0;
-  margin-top: 0;
-  padding-top: 0;
-}
-
-.provider-section,
-.management-danger {
+.provider-section {
   border-top: 1px solid var(--df-border);
   margin-top: 1rem;
   padding-top: 0.75rem;
@@ -1428,7 +1419,6 @@ details[open] > summary.row-disclosure::before {
   font-weight: 600;
 }
 
-.management-danger > [role="alert"]:empty,
 .provider-section > [role="alert"]:empty {
   display: none;
 }
@@ -2087,58 +2077,8 @@ body:has(.conversation-filter-popover :is(#show-diagnostic, #show-tracing, #show
   overflow-wrap: anywhere;
 }
 
-.management-row > form > details > summary {
-  display: flex;
-  flex-wrap: wrap;
-  list-style: none;
-  padding: 0.5rem 0.75rem;
-}
-
-.management-row > form > details > summary::-webkit-details-marker {
-  display: none;
-}
-
 .management-row [hidden] {
   display: none;
-}
-
-.management-row > form > details {
-  position: relative;
-}
-
-.management-row > form > details[open] > summary {
-  box-sizing: border-box;
-  min-height: 3.5rem;
-}
-
-.management-row-name {
-  font-size: 1rem;
-  font-weight: 650;
-  left: 3rem;
-  position: absolute;
-  right: 0.75rem;
-  top: 0.5rem;
-}
-
-.management-row-name input {
-  font: inherit;
-  height: 2.5rem;
-  margin: 0;
-  max-width: none;
-}
-
-.management-row > form > details:not([open]) > .management-row-name,
-.management-row > form > details[open] > summary > .model-secondary {
-  display: none;
-}
-
-.management-row > form > details[open] > summary > [data-row-label] {
-  clip-path: inset(50%);
-  height: 1px;
-  overflow: hidden;
-  position: absolute;
-  white-space: nowrap;
-  width: 1px;
 }
 
 .management-row .model-secondary {
@@ -2161,7 +2101,6 @@ body:has(.conversation-filter-popover :is(#show-diagnostic, #show-tracing, #show
 }
 
 .management-row .danger-button,
-.management-row [data-stage-delete],
 .unassigned-keys .danger-button {
   border-color: var(--df-danger);
   color: var(--df-danger);
@@ -2619,6 +2558,17 @@ body:has(.conversation-filter-popover :is(#show-diagnostic, #show-tracing, #show
   font-weight: 600;
 }
 
+.item-editor .provider-confirm {
+  font-weight: normal;
+}
+
+/* Connection follows the name, or the preset choice, without a divider. */
+.item-editor .provider-section:first-of-type {
+  border-top: 0;
+  margin-top: 0;
+  padding-top: 0;
+}
+
 /* An item's actions share the line with its Name label, so that they are in
    view as soon as it is selected. */
 .item-heading {
@@ -2658,7 +2608,8 @@ body:has(.conversation-filter-popover :is(#show-diagnostic, #show-tracing, #show
   border-radius: var(--df-radius-panel);
 }
 
-.item-editor > .management-deleted[hidden] {
+/* Some hidden elements are styled with a display of their own. */
+.item-editor [hidden] {
   display: none;
 }
 

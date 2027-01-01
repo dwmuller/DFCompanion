@@ -1128,7 +1128,7 @@ async fn should_keep_the_accessible_add_button_after_saved_provider_drafts() {
         .unwrap();
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let html = String::from_utf8_lossy(&body);
-    let provider = html.find(&format!("id=\"provider-{id}\"")).unwrap();
+    let provider = html.find(&format!("id=\"providers-option-{id}\"")).unwrap();
     let add = html.find("data-management-add").unwrap();
     assert!(provider < add);
     assert!(html.contains("title=\"Add provider\""));
@@ -1284,18 +1284,6 @@ async fn should_present_management_lists_and_dropdown_lists_alphabetically() {
         .unwrap()
     }
 
-    fn row_names(html: &str) -> Vec<String> {
-        let document = scraper::Html::parse_fragment(html);
-        let selector =
-            scraper::Selector::parse(".management-rows > article.management-row").unwrap();
-        let label = scraper::Selector::parse("[data-row-label]").unwrap();
-        document
-            .select(&selector)
-            .filter(|row| !row.value().attr("data-id").unwrap_or("").is_empty())
-            .map(|row| row.select(&label).next().unwrap().text().collect())
-            .collect()
-    }
-
     // The names in a list beside an editor, after checking that each entry
     // controls the editor in the same position and only the first is shown.
     fn split_list_names(html: &str) -> Vec<String> {
@@ -1342,7 +1330,7 @@ async fn should_present_management_lists_and_dropdown_lists_alphabetically() {
     }
 
     let providers_html = fetch(&app, "/ai-providers", true).await;
-    assert_eq!(row_names(&providers_html), ["alpha", "Beta", "Zeta"]);
+    assert_eq!(split_list_names(&providers_html), ["alpha", "Beta", "Zeta"]);
     let preset_values = option_values(&providers_html, "#draft-provider-preset option");
     assert_eq!(preset_values.first().map(String::as_str), Some("custom"));
     let preset_names = crate::ai_providers::built_in_provider_presets()

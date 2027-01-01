@@ -27,20 +27,14 @@ function managementHasChanges(list) {
     row.dataset.deleted === "true" || formHasChanges(row.querySelector("form")));
 }
 
-// On a page with a list and an editor side by side, the button that shows a
-// row's editor. Pages whose rows expand in place have none.
+// The list button that shows a row's editor.
 function optionFor(row) {
-  if (!row.id) return null;
   return row.closest("[data-management-list]")
     .querySelector(`[data-item-option][aria-controls="${row.id}"]`);
 }
 
-// Brings a row's editor into view: selects it in the list, or expands it.
+// Selects a row in its list, which shows its editor.
 function showRow(row) {
-  if (!optionFor(row)) {
-    row.querySelector("details").open = true;
-    return;
-  }
   for (const other of row.closest("[data-management-list]").querySelectorAll("[data-draft-row]")) {
     other.hidden = other !== row;
     optionFor(other).setAttribute("aria-selected", String(other === row));
@@ -121,6 +115,11 @@ function updateProviderConfirmations(list) {
     }
     const discoveryUrl = form.elements.namedItem("discovery_url");
     const protocol = form.elements.namedItem("discovery_protocol");
+    // A model-list URL and its protocol are only usable together.
+    if (discoveryUrl && protocol) {
+      discoveryUrl.required = protocol.value !== "";
+      protocol.required = discoveryUrl.value.trim() !== "";
+    }
     const confirmExternal = form.querySelector('[name="confirm_external"]');
     if (confirmExternal && discoveryUrl && url) {
       const external = discoveryUrl.value.trim() !== "" &&
@@ -138,36 +137,42 @@ function updateProviderConfirmations(list) {
   }
 }
 
-// The line under a model profile's name in the list.
-function profileSummary(row) {
+// The line under a model profile's or provider's name in the list.
+function itemSummary(row) {
   const elements = row.querySelector("form").elements;
+  const model = elements.namedItem("model_id");
+  if (!model) {
+    // A new provider cannot have profiles yet.
+    const count = Number(row.dataset.providerProfiles || 0);
+    return [elements.namedItem("interaction_method").selectedOptions[0]?.textContent,
+      row.dataset.id ? `${count} ${count === 1 ? "profile" : "profiles"}` : ""].filter(Boolean).join(" · ");
+  }
   // A saved profile keeps its provider; a new one has a choice of them.
   let provider = row.dataset.providerLabel;
   if (provider === undefined) {
     const chosen = elements.namedItem("provider_id").selectedOptions[0];
     provider = chosen?.value ? chosen.dataset.name ?? chosen.textContent : "";
   }
-  return [provider, elements.namedItem("model_id").value.trim()].filter(Boolean).join(" · ");
+  return [provider, model.value.trim()].filter(Boolean).join(" · ");
 }
 
 function updateManagementDrafts() {
   for (const list of document.querySelectorAll("[data-management-list]")) {
     for (const row of list.querySelectorAll("[data-draft-row]")) {
       const option = optionFor(row);
-      const labels = option ?? row;
-      labels.querySelector("[data-row-label]").textContent = row.dataset.deleted === "true" ?
+      option.querySelector("[data-row-label]").textContent = row.dataset.deleted === "true" ?
         row.dataset.rowName : row.querySelector("form").elements.namedItem("name").value.trim() || "Unnamed item";
-      if (option) option.querySelector("[data-option-deleted]").hidden = row.dataset.deleted !== "true";
+      option.querySelector("[data-option-deleted]").hidden = row.dataset.deleted !== "true";
       const revert = row.querySelector("[data-revert-item]");
       if (revert) {
         revert.disabled = Boolean(list.closest('[aria-busy="true"]')) || !formHasChanges(row.querySelector("form"));
       }
-      const summary = option?.querySelector("[data-item-summary]");
+      const summary = option.querySelector("[data-item-summary]");
       if (summary) {
-        summary.textContent = profileSummary(row);
+        summary.textContent = itemSummary(row);
         summary.hidden = row.dataset.deleted === "true";
       }
-      labels.querySelector("[data-dirty-marker]").hidden =
+      option.querySelector("[data-dirty-marker]").hidden =
         row.dataset.deleted !== "true" && !formHasChanges(row.querySelector("form"));
     }
     updateProviderConfirmations(list);
@@ -195,8 +200,8 @@ function addManagementRow(list) {
   while (names.has(`new ${number}`)) number++;
   list.dataset.nextDraft = String(number + 1);
   const row = list.querySelector("[data-new-row]").content.firstElementChild.cloneNode(true);
-  const item = list.querySelector("[data-new-option]")?.content.firstElementChild.cloneNode(true);
-  const elements = [row, item].filter(Boolean).flatMap((root) => [root, ...root.querySelectorAll("*")]);
+  const item = list.querySelector("[data-new-option]").content.firstElementChild.cloneNode(true);
+  const elements = [row, item].flatMap((root) => [root, ...root.querySelectorAll("*")]);
   const ids = new Map();
   for (const element of elements) {
     const id = element.id;
@@ -221,7 +226,7 @@ function addManagementRow(list) {
   const draftNumber = form.elements.namedItem("draft_number");
   if (draftNumber) draftNumber.value = String(number);
   list.querySelector(".management-rows").append(row);
-  if (item) list.querySelector("[data-item-list]").append(item);
+  list.querySelector("[data-item-list]").append(item);
   showRow(row);
   htmx.process(row);
   updateManagementDrafts();
@@ -245,6 +250,8 @@ function managementDraft(list) {
     const deleted = row.dataset.deleted === "true";
     if (!deleted && !form.checkValidity()) {
       showRow(row);
+      // A closed section would keep the browser from pointing at the field.
+      for (const control of form.querySelectorAll(":invalid")) control.closest("details")?.setAttribute("open", "");
       form.reportValidity();
       return null;
     }
@@ -279,8 +286,6 @@ document.addEventListener("click", (event) => {
   const row = target.closest("[data-draft-row]");
   if (!row) return;
   const form = row.querySelector("form");
-  const split = optionFor(row) !== null;
-  const editor = split ? form : row.querySelector("details");
   if (target.closest("[data-revert-item]")) {
     if (!window.confirm(`Discard the unsaved changes to "${row.dataset.rowName}"?`)) return;
     form.reset();
@@ -290,18 +295,17 @@ document.addEventListener("click", (event) => {
     if (!row.dataset.id) {
       const list = row.closest("[data-management-list]");
       const index = Array.from(list.querySelectorAll("[data-draft-row]")).indexOf(row);
-      optionFor(row)?.remove();
+      optionFor(row).remove();
       row.remove();
       const rows = list.querySelectorAll("[data-draft-row]");
       const neighbor = rows[index] ?? rows[index - 1];
-      if (split && neighbor) showRow(neighbor);
+      if (neighbor) showRow(neighbor);
       list.querySelector("[data-management-add]").focus();
       updateManagementDrafts();
       return;
     }
     form.reset();
-    if (!split) editor.open = false;
-    editor.hidden = true;
+    form.hidden = true;
     row.dataset.deleted = "true";
     const deleted = row.querySelector("[data-deleted-row]");
     deleted.querySelector("[data-deleted-label]").textContent = row.dataset.rowName;
@@ -311,15 +315,18 @@ document.addEventListener("click", (event) => {
     delete row.dataset.deleted;
     form.reset();
     row.querySelector("[data-deleted-row]").hidden = true;
-    editor.hidden = false;
-    (split ? form.elements.namedItem("name") : editor.querySelector("summary")).focus();
-  } else if (target.closest("[data-duplicate-profile], [data-duplicate-persona]")) {
+    form.hidden = false;
+    form.elements.namedItem("name").focus();
+  } else if (target.closest("[data-duplicate-profile], [data-duplicate-persona], [data-duplicate-provider]")) {
     const destination = addManagementRow(row.closest("[data-management-list]"));
     const newForm = destination.querySelector("form");
     for (const control of form.elements) {
       const copy = control.name && newForm.elements.namedItem(control.name);
-      if (copy && !["interaction_method", "url", "draft_number"].includes(control.name)) copy.value = control.value;
+      // Approvals to send credentials are given again for the new provider.
+      if (copy && copy.type !== "hidden" && !control.name.startsWith("confirm_")) copy.value = control.value;
     }
+    // Custom discovery settings may need approval, which is inside the section.
+    if (newForm.elements.namedItem("discovery_url")?.value) newForm.querySelector("details")?.setAttribute("open", "");
     newForm.elements.namedItem("name").value += " (copy)";
     newForm.elements.namedItem("name").focus();
   }
@@ -460,7 +467,6 @@ function matchingRows(list, fresh) {
 function adoptProfileCounts(list, fresh) {
   for (const [own, row] of matchingRows(list, fresh)) {
     own.dataset.providerProfiles = row.dataset.providerProfiles;
-    own.querySelector(".model-secondary").textContent = row.querySelector(".model-secondary").textContent;
   }
 }
 
@@ -574,7 +580,7 @@ document.addEventListener("htmx:before:swap", (event) => {
     Array.from(target.querySelectorAll("[data-draft-row], [data-credential-id]"));
   savedView = {
     target,
-    selected: rows.findIndex((row) => !row.hidden && row.matches("[data-draft-row]") && optionFor(row)),
+    selected: rows.findIndex((row) => !row.hidden && row.matches("[data-draft-row]")),
     focus: target.contains(document.activeElement) ? document.activeElement.id : "",
     scroll: document.querySelector(".settings-main")?.scrollTop,
     sections: Array.from(target.querySelectorAll("details[id]")).map((details) => ({

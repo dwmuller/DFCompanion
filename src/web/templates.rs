@@ -132,6 +132,7 @@ pub(super) fn render_management(
             interaction_method: "OpenAI".to_owned(),
             interaction_label: String::new(),
             profile_count: 0,
+            summary: String::new(),
             interaction_methods: provider_method_options(),
             discovery_url: String::new(),
             discovery_protocol: String::new(),
@@ -310,6 +311,7 @@ pub struct ProviderListItem {
     interaction_method: String,
     interaction_label: String,
     profile_count: usize,
+    summary: String,
     interaction_methods: Vec<InteractionMethodOption>,
     discovery_url: String,
     discovery_protocol: String,
@@ -323,7 +325,16 @@ impl ProviderListItem {
         let interaction_label =
             crate::ai_config::supported_interaction_method_label(provider.interaction_method)
                 .ok_or_else(|| RenderError::new("Unsupported provider interaction method."))?;
+        let profiles = if provider.profile_count == 1 {
+            "profile"
+        } else {
+            "profiles"
+        };
         Ok(Self {
+            summary: format!(
+                "{interaction_label} · {} {profiles}",
+                provider.profile_count
+            ),
             id: provider.id,
             name: provider.name,
             url: provider.url,

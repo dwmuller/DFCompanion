@@ -1,7 +1,15 @@
 <section id="provider-discovery-{{ provider.id }}" class="provider-section">
   <details>
     <summary>Model discovery settings{% if !provider.discovery_url.is_empty() %} (custom){% endif %}</summary>
-      <p>Leave both fields empty to use the chat connection's default discovery route. Discovery settings apply to all profiles and do not change chat.</p>
+      <p>To use the chat connection's default discovery route, keep Use default and leave the URL empty. Discovery settings apply to all profiles and do not change chat.</p>
+      <div class="model-field">
+        <label for="discovery-protocol-{{ provider.id }}">Model-list protocol</label>
+        <select id="discovery-protocol-{{ provider.id }}" name="discovery_protocol" aria-describedby="provider-error-{{ provider.id }}-settings">
+          <option value="" {% if provider.discovery_protocol == "" %}selected{% endif %}>Use default</option>
+          <option value="OpenAI" {% if provider.discovery_protocol == "OpenAI" %}selected{% endif %}>OpenAI-compatible</option>
+          <option value="Anthropic" {% if provider.discovery_protocol == "Anthropic" %}selected{% endif %}>Anthropic-compatible</option>
+        </select>
+      </div>
       <div class="model-field">
         <div class="model-field-heading">
           <label for="discovery-url-{{ provider.id }}">Full model-list URL</label>
@@ -11,14 +19,6 @@
           </span>
         </div>
         <input id="discovery-url-{{ provider.id }}" name="discovery_url" type="url" maxlength="512" value="{{ provider.discovery_url }}" placeholder="https://api.example.com/v1/models" aria-describedby="provider-error-{{ provider.id }}-settings">
-      </div>
-      <div class="model-field">
-        <label for="discovery-protocol-{{ provider.id }}">Model-list protocol</label>
-        <select id="discovery-protocol-{{ provider.id }}" name="discovery_protocol" aria-describedby="provider-error-{{ provider.id }}-settings">
-          <option value="" {% if provider.discovery_protocol == "" %}selected{% endif %}>Use default</option>
-          <option value="OpenAI" {% if provider.discovery_protocol == "OpenAI" %}selected{% endif %}>OpenAI-compatible</option>
-          <option value="Anthropic" {% if provider.discovery_protocol == "Anthropic" %}selected{% endif %}>Anthropic-compatible</option>
-        </select>
       </div>
       <label class="provider-confirm"><input type="checkbox" name="confirm_external" value="yes" data-ignore-dirty>
         The model-list URL is on a different server than the chat connection. I approve sending this provider's API credentials there.</label>

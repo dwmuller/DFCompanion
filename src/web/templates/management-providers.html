@@ -1,0 +1,54 @@
+{% let noun = "provider" %}
+<p>API keys have their own page. Deleting a provider keeps its key for separate cleanup.</p>
+<div class="item-split">
+  <div class="item-nav">
+    <div class="item-list" role="tablist" aria-orientation="vertical" data-item-list aria-label="Providers">
+      {% for provider in providers %}
+      {% let row_id = provider.id %}{% let row_name = provider.name %}{% let row_summary = provider.summary.as_str() %}{% let selected = loop.first %}
+      {% include "item-option.html" %}
+      {% endfor %}
+    </div>
+    {% let row_id = new_provider.id %}{% let row_name = new_provider.name %}{% let row_summary = "" %}{% let selected = false %}
+    <template data-new-option>{% include "item-option.html" %}</template>
+    {% include "management-add.html" %}
+  </div>
+  <div class="management-rows item-editors">
+    {% for provider in providers %}
+    {% let row_id = provider.id %}{% let row_name = provider.name %}{% let saved = true %}
+    <section class="item-editor" role="tabpanel" id="providers-item-{{ row_id }}" data-draft-row data-id="{{ row_id }}" data-row-name="{{ row_name }}" data-provider-profiles="{{ provider.profile_count }}" data-connection-method="{{ provider.interaction_method }}" data-connection-url="{{ provider.url }}" data-discovery-url="{{ provider.discovery_url }}" data-discovery-protocol="{{ provider.discovery_protocol }}" aria-labelledby="providers-option-{{ row_id }}"{% if !loop.first %} hidden{% endif %}>
+      <form data-draft-form>
+        {% include "item-name.html" %}
+        <div class="model-form">
+          {% include "provider-connection.html" %}
+          {% include "provider-discovery.html" %}
+          {% include "provider-notes.html" %}
+          <p id="provider-error-{{ provider.id }}-settings" role="alert"></p>
+        </div>
+      </form>
+      {% include "management-deleted.html" %}
+    </section>
+    {% endfor %}
+    <p class="item-empty">No providers yet. Add one to connect DFCompanion to an AI service.</p>
+    {% let provider = new_provider %}
+    {% let row_id = provider.id %}{% let row_name = provider.name %}{% let saved = false %}
+    <template data-new-row>
+    <section class="item-editor" role="tabpanel" id="providers-item-{{ row_id }}" data-draft-row data-id="" data-row-name="" data-connection-method="" data-connection-url="" data-discovery-url="" data-discovery-protocol="" aria-labelledby="providers-option-{{ row_id }}">
+      <form data-draft-form data-configuration-form>
+        {% include "item-name.html" %}
+        <div class="model-form">
+          <label for="draft-provider-preset">Start from a preset</label>
+          <select id="draft-provider-preset" data-configuration-preset>
+            <option value="custom">Custom</option>
+            {% for preset in presets %}<option value="{{ preset.name }}">{{ preset.name }}</option>{% endfor %}
+          </select>
+          <p>Presets supply editable suggestions; the preset itself is not saved.</p>
+          {% include "provider-connection.html" %}
+          {% include "provider-discovery.html" %}
+          {% include "provider-notes.html" %}
+          <p id="provider-error-new-settings" role="alert"></p>
+        </div>
+      </form>
+    </section>
+    </template>
+  </div>
+</div>

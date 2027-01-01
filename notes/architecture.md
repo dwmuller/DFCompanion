@@ -838,47 +838,39 @@ different Persona. Runtime AI configuration combines the active model profile
 with the effective Persona instructions.
 
 Personas, providers and model profiles share one way of editing a collection in
-Settings. Personas and Model profiles show their items in a list beside an editor
-for the selected one (`item-split`; below it in a narrow page); Providers still
-expand rows in place, and move to this layout in Phase 5 of the UI plan. A model
-profile's list entry also names its provider and model ID, following unsaved
-edits (`profileSummary`). Each editor's Revert, Duplicate and Delete buttons
+Settings: the items are in a list beside an editor for the selected one
+(`item-split`; below it in a narrow page). A model profile's list entry also
+names its provider and model ID, and a provider's its interaction method and
+number of profiles, both following unsaved edits (`itemSummary`). Each editor's Revert, Duplicate and Delete buttons
 share the line with its Name label; Revert resets that item alone, and stays out
 of the form's `hx-disable` so the script alone decides when it is enabled. In
 the side-by-side layout, every item's editor stays in the page and all but the selected one are
 hidden, so drafts, validation and saving cover the whole list. A list button
-refers to its editor with `aria-controls`; the script uses this link to recognize
-the layout (`optionFor`, `showRow`). The list shows unsaved changes with the same
+refers to its editor with `aria-controls` (`optionFor`, `showRow`). The list shows unsaved changes with the same
 dot as the sidebar, and keeps deleted items, marked, until Apply. After saving or
 reverting, the same item stays selected, or its neighbor if it is gone.
 The list uses the vertical tabs pattern: it is a single Tab stop, and the arrow,
 Home and End keys choose an item. One handler serves every `role="tab"`.
 
-On the pages with expanding rows, native disclosure arrows alone control
-expansion; collapsing retains draft fields, and an asterisk plus accessible text marks unsaved rows. Deletions
-of saved rows are staged as non-expandable, struck-through rows with Undo.
-Never-saved rows instead offer Discard new and are removed immediately. Undo resets the row
-to its last saved values, not the edits abandoned on deletion. Saving keeps the
-expanded rows expanded.
+Deletions of saved items are staged: the list strikes the name through, and the
+editor offers Undo. Never-saved items instead offer Discard new and are removed
+immediately. Undo resets the item to its last saved values, not the edits
+abandoned on deletion.
 
 Each list has an accessibly named add button below it, labeled `+ Add persona`,
-`+ Add model profile`, or `+ Add provider`. An inert HTML template
-supplies new expanded rows with sequential, unused `new N` names; multiple new
-rows can be edited before applying. Cloning namespaces control IDs and their
-label, help and HTMX references. Model-discovery forms pass a numeric draft
-identifier so result fragments and out-of-band suggestions target only that
-draft. Each draft form wraps its native disclosure so its name input can live in
-the header alongside (not inside) the summary, without external form ownership
-or a second name field. Keeping the input out of the summary prevents typing a
-space from also activating the disclosure. Expanded
-summaries show the editable name instead of the read-only name and secondary
-metadata. Collapsed row summaries track edited names; saved names remain the deletion/Undo
-baseline. Batch validation reports the first duplicated name in list order, and
-snapshot rows are presented sorted by name (case-insensitive, ID tiebreak). The
-same name ordering is used by provider, model and Persona selectors and the
-built-in preset list; repository list methods (`list`, `list_personas`,
-`list_providers`, `list_credentials`) return sorted results, with the built-in
-None Persona kept first.
+`+ Add model profile`, or `+ Add provider`. Inert HTML templates supply a new
+editor and list entry with sequential, unused `new N` names; multiple new items
+can be edited before applying. Cloning namespaces control IDs and their label,
+help and HTMX references. Model-discovery forms pass a numeric draft identifier
+so result fragments and out-of-band suggestions target only that draft.
+Duplicating a provider copies neither its API key nor its credential approvals.
+List entries track edited names; saved names remain the deletion/Undo baseline.
+Batch validation reports the first duplicated name in list order, and snapshot
+rows are presented sorted by name (case-insensitive, ID tiebreak). The same name
+ordering is used by provider, model and Persona selectors and the built-in preset
+list; repository list methods (`list`, `list_personas`, `list_providers`,
+`list_credentials`) return sorted results, with the built-in None Persona kept
+first.
 
 The private `ai_config::management` module exposes crate-visible typed snapshots
 and drafts through `ai_config`, with repository methods for snapshotting and
