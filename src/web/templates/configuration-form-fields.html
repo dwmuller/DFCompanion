@@ -103,11 +103,11 @@
       </span>
     </span>
   </legend>
+  <p class="token-price-note">Prices in {{ values.currency_symbol }} per 1M tokens.</p>
   <div class="model-field-grid token-price-grid">
     <div class="model-field">
-      <label for="{{ values.id }}-input-price">Input tokens price</label>
+      <label for="{{ values.id }}-input-price">Input price</label>
       <span class="token-price-input">
-        <span class="token-price-currency" data-currency-symbol>{{ values.currency_symbol }}</span>
         <input
           id="{{ values.id }}-input-price"
           name="input_per_million"
@@ -120,9 +120,8 @@
       </span>
     </div>
     <div class="model-field">
-      <label for="{{ values.id }}-cached-input-price">Cached input tokens price</label>
+      <label for="{{ values.id }}-cached-input-price">Cached input price</label>
       <span class="token-price-input">
-        <span class="token-price-currency" data-currency-symbol>{{ values.currency_symbol }}</span>
         <input
           id="{{ values.id }}-cached-input-price"
           name="cached_input_per_million"
@@ -135,9 +134,8 @@
       </span>
     </div>
     <div class="model-field">
-      <label for="{{ values.id }}-output-price">Output tokens price</label>
+      <label for="{{ values.id }}-output-price">Output price</label>
       <span class="token-price-input">
-        <span class="token-price-currency" data-currency-symbol>{{ values.currency_symbol }}</span>
         <input
           id="{{ values.id }}-output-price"
           name="output_per_million"

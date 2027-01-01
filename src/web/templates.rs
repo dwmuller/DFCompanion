@@ -135,7 +135,7 @@ pub(super) fn render_management(
                     provider_name: provider.name.clone(),
                 });
             }
-            ("models", "AI model profiles", "Add model profile")
+            ("models", "Model profiles", "Add model profile")
         }
     };
     Ok(ManagementListTemplate {
@@ -602,7 +602,7 @@ impl EstimatedCostView {
             if enforcement_enabled {
                 format!(
                     "{expenditure} / {currency_symbol}{}",
-                    format_cost(spending_limit)
+                    format_cost_limit(spending_limit)
                 )
             } else {
                 expenditure
@@ -624,17 +624,21 @@ impl EstimatedCostView {
     }
 }
 
+/// Formats a running estimated total with three decimals, so small amounts stay
+/// readable (e.g. `0.0196` -> `0.020`) without padding large totals.
 fn format_cost(value: f64) -> String {
     if !value.is_finite() {
         return "unavailable".to_owned();
     }
-    let value = value.max(0.0);
-    if value == 0.0 {
-        return "0.0000".to_owned();
+    format!("{:.3}", value.max(0.0))
+}
+
+/// Formats the spending limit with two decimals (e.g. `0.5` -> `0.50`).
+fn format_cost_limit(value: f64) -> String {
+    if !value.is_finite() {
+        return "unavailable".to_owned();
     }
-    let exponent = value.log10().floor() as i32;
-    let decimals = (3 - 1 - exponent).clamp(4, 10) as usize;
-    format!("{value:.decimals$}")
+    format!("{:.2}", value.max(0.0))
 }
 
 #[derive(Template)]
@@ -667,12 +671,17 @@ pub(super) struct BudgetSafeguardView {
     pub spending_limit_id: &'static str,
     pub expenditure_id: &'static str,
     pub help_id: &'static str,
+    /// Which settings surface the card is shown on; the expenditure Reset
+    /// endpoint echoes this back so it can re-render the same variant.
+    pub context: &'static str,
     pub enabled: bool,
     pub pause_game: bool,
     pub spending_limit: String,
     pub expenditure: String,
     pub currency_symbol: String,
     pub error: String,
+    /// The longer explanation behind the "?" beside the section heading.
+    pub more_help: String,
 }
 
 impl BudgetSafeguardView {
@@ -692,16 +701,18 @@ impl BudgetSafeguardView {
             spending_limit_id: "budget-spending-limit",
             expenditure_id: "budget-expenditure",
             help_id: "budget-settings-help",
+            context: "global",
             enabled,
             pause_game,
             spending_limit: format_amount(spending_limit),
             expenditure: format_amount(expenditure),
             currency_symbol: currency_symbol.to_owned(),
             error: error.unwrap_or_default(),
+            more_help: Self::more_help_text(true),
         }
     }
 
-    fn dialog(
+    pub(super) fn dialog(
         enabled: bool,
         spending_limit: String,
         expenditure: String,
@@ -715,14 +726,46 @@ impl BudgetSafeguardView {
             spending_limit_id: "budget-dialog-limit",
             expenditure_id: "budget-dialog-expenditure",
             help_id: "budget-dialog-budget-help",
+            context: "dialog",
             enabled,
             pause_game: false,
             spending_limit,
             expenditure,
             currency_symbol: currency_symbol.to_owned(),
             error: String::new(),
+            more_help: Self::more_help_text(false),
         }
     }
+
+    /// The details behind the "?" on the section heading.
+    fn more_help_text(show_pause_game: bool) -> String {
+        let mut text = "The spending limit is renewable by raising it or resetting the cumulative expenditure. Expenditure is estimated from configured model pricing and provider usage; actual provider charges may differ. This safeguard applies globally across models and fortresses."
+            .to_owned();
+        if show_pause_game {
+            text.push_str(
+                " Pausing the game here applies only when the spending safeguard pauses AI processing and does not change other causes of pausing.",
+            );
+        }
+        text
+    }
+
+    pub(super) fn with_error(mut self, error: String) -> Self {
+        self.error = error;
+        self
+    }
+}
+
+/// Renders just the spending-safeguard card, e.g. after an immediate Reset.
+#[derive(Template)]
+#[template(path = "budget-safeguard-card.html")]
+struct BudgetSafeguardCardTemplate<'a> {
+    budget: &'a BudgetSafeguardView,
+}
+
+pub(super) fn render_budget_safeguard_card(
+    view: &BudgetSafeguardView,
+) -> Result<String, RenderError> {
+    Ok(BudgetSafeguardCardTemplate { budget: view }.render()?)
 }
 
 #[derive(Clone)]
@@ -752,7 +795,7 @@ impl BudgetDialogView {
             BudgetViolation::LimitReached { .. } => (
                 "exhausted",
                 "Spending limit reached",
-                "Estimated spending has reached the configured global limit, so AI processing is paused before the next turn. Edit either value to renew the budget. Actual provider charges may differ from these estimates.".to_owned(),
+                "Estimated spending has reached the configured global limit, so AI processing is paused before the next turn. Raise the spending limit or reset the estimated expenditure to renew the budget. Actual provider charges may differ from these estimates.".to_owned(),
                 Vec::new(),
                 String::new(),
             ),
@@ -766,7 +809,7 @@ impl BudgetDialogView {
             BudgetViolation::Storage(error) => (
                 "storage",
                 "Spending storage unavailable",
-                format!("Cumulative estimated spending could not be read or written reliably, so budget enforcement cannot continue safely. {error} You can repair the saved expenditure below or disable budget enforcement. Processing remains paused until you resume it."),
+                format!("Cumulative estimated spending could not be read or written reliably, so budget enforcement cannot continue safely. {error} You can reset the estimated expenditure below or disable budget enforcement. Processing remains paused until you resume it."),
                 Vec::new(),
                 String::new(),
             ),
@@ -2225,9 +2268,11 @@ mod test {
         assert!(index.contains("id=\"copy-conversation\""));
         assert!(index.contains("Copy visible conversation as Markdown"));
         assert!(index.contains("id=\"copy-conversation-status\" role=\"status\""));
-        assert!(index.contains(
-            "<input type=\"checkbox\" id=\"show-automatic\"><label for=\"show-automatic\">Automatic prompt text</label>"
-        ));
+        assert!(index.contains("id=\"show-diagnostic\""));
+        assert!(index.contains("id=\"show-tracing\""));
+        assert!(index.contains("id=\"show-automatic\""));
+        assert!(index.contains("Automatic prompt text"));
+        assert!(index.contains("id=\"filter-automatic-help\""));
         assert!(index.contains("id=\"chat-state\""));
         assert!(index.contains("id=\"lifecycle-state\""));
         assert!(index.contains("data-lifecycle-state=\"unreachable\""));
@@ -2235,7 +2280,7 @@ mod test {
         assert!(!index.contains("hx-trigger=\"load\"\n           hx-swap"));
         assert!(!index.contains("hx-swap-oob"));
         assert!(index.contains("Est. cost:"));
-        assert!(index.contains("$0.0000"));
+        assert!(index.contains("$0.000"));
         assert!(index.contains("id=\"estimated-cost\""));
         assert!(index.contains("popovertarget=\"estimated-cost-help\""));
         assert!(index.contains("aria-describedby=\"estimated-cost-help\""));
@@ -2273,7 +2318,7 @@ mod test {
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ");
-        assert_eq!(visible_cost, "Est. cost: $0.0000");
+        assert_eq!(visible_cost, "Est. cost: $0.000");
         let help = document
             .select(&scraper::Selector::parse("#estimated-cost-help").unwrap())
             .next()
@@ -2289,11 +2334,13 @@ mod test {
     }
 
     #[test]
-    fn should_format_estimated_costs_with_enough_precision_for_small_amounts() {
-        assert_eq!(format_cost(0.0), "0.0000");
-        assert_eq!(format_cost(0.0234), "0.0234");
-        assert_eq!(format_cost(0.000123), "0.000123");
-        assert_eq!(format_cost(1.23456), "1.2346");
+    fn should_format_estimated_costs_and_limits_compactly() {
+        assert_eq!(format_cost(0.0), "0.000");
+        assert_eq!(format_cost(0.0234), "0.023");
+        assert_eq!(format_cost(0.000123), "0.000");
+        assert_eq!(format_cost(1.23456), "1.235");
+        assert_eq!(format_cost_limit(0.5), "0.50");
+        assert_eq!(format_cost_limit(7.5), "7.50");
     }
 
     #[test]
@@ -2309,7 +2356,7 @@ mod test {
         assert!(html.contains("id=\"estimated-cost\""));
         assert!(html.contains("hx-swap-oob=\"innerHTML\""));
         assert!(html.contains("Est. cost:"));
-        assert!(html.contains("$0.0234 / $2.0000"));
+        assert!(html.contains("$0.023 / $2.00"));
         assert!(html.contains("id=\"estimated-cost-help\""));
         assert!(html.contains("amount after the slash is the configured global spending limit"));
         assert!(html.contains("not provider billing"));
@@ -2327,8 +2374,8 @@ mod test {
         let view = EstimatedCostView::new(&status, false, 2.0, "$");
         let html = render_estimated_cost_update(&view).expect("cost should render");
 
-        assert!(html.contains("$0.0234"));
-        assert!(!html.contains("/ $2.0000"));
+        assert!(html.contains("$0.023"));
+        assert!(!html.contains("/ $2.00"));
         assert!(html.contains("Budget enforcement is disabled, so no spending limit is shown"));
     }
 
@@ -2346,7 +2393,7 @@ mod test {
         assert!(html.contains("unavailable"));
         assert!(html.contains("saved spending could not be read"));
         assert!(html.contains("class=\"estimated-cost-incomplete\""));
-        assert!(!html.contains("Est. cost: $0.0000"));
+        assert!(!html.contains("Est. cost: $0.000"));
     }
 
     #[test]
@@ -2413,6 +2460,9 @@ mod test {
         .unwrap();
         assert!(menu.contains(">None</option>"));
         assert!(menu.contains(">None (custom)</option>"));
+        assert!(menu.contains("id=\"budget-expenditure\""));
+        assert!(menu.contains("data-budget-reset"));
+        assert!(menu.contains(">Reset</button>"));
         let selector = render_persona_selector(
             &personas,
             Some("custom"),
@@ -2804,15 +2854,22 @@ mod test {
             .next()
             .unwrap();
         assert_eq!(
-            row.select(&scraper::Selector::parse("[data-currency-symbol]").unwrap())
+            row.select(&scraper::Selector::parse(".token-price-grid label").unwrap())
                 .map(|element| element.text().collect::<String>())
                 .collect::<Vec<_>>(),
-            vec!["€", "€", "€"]
+            vec!["Input price", "Cached input price", "Output price"],
+            "labels within first pricing row"
         );
         assert!(row
-            .select(&scraper::Selector::parse("[data-draft-form] .model-pricing > p").unwrap())
-            .next()
-            .is_none());
+            .select(&scraper::Selector::parse(".token-price-note").unwrap())
+            .any(|note| note.text().collect::<String>() == "Prices in € per 1M tokens."));
+        assert_eq!(
+            row.select(&scraper::Selector::parse("[data-draft-form] .model-pricing > p").unwrap())
+                .map(|element| element.text().collect::<String>())
+                .collect::<Vec<_>>(),
+            vec!["Prices in € per 1M tokens."],
+            "the pricing note is the only paragraph inside the pricing fieldset"
+        );
         let help_button = row
             .select(
                 &scraper::Selector::parse(

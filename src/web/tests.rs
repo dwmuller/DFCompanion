@@ -184,7 +184,7 @@ async fn should_share_currency_symbol_across_cost_display_and_price_fields() {
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let body = std::str::from_utf8(&body).unwrap();
     assert!(body.contains("data-saved-currency=\"€\""));
-    assert!(body.contains("€0.0000"));
+    assert!(body.contains("€0.000"));
     assert!(body.contains("id=\"estimated-cost\""));
     assert_eq!(app.settings.currency_symbol().unwrap(), "€");
 
@@ -199,7 +199,7 @@ async fn should_share_currency_symbol_across_cost_display_and_price_fields() {
         .await
         .unwrap();
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    assert!(std::str::from_utf8(&body).unwrap().contains("€0.0000"));
+    assert!(std::str::from_utf8(&body).unwrap().contains("€0.000"));
 
     let response = router(app)
         .oneshot(
@@ -250,12 +250,22 @@ async fn should_render_model_price_fields_with_the_saved_currency_symbol() {
     assert_eq!(response.status(), StatusCode::OK);
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let document = scraper::Html::parse_fragment(std::str::from_utf8(&body).unwrap());
-    let symbols = document
-        .select(&scraper::Selector::parse("[data-currency-symbol]").unwrap())
+    let labels = document
+        .select(&scraper::Selector::parse(".token-price-grid label").unwrap())
         .map(|element| element.text().collect::<String>())
         .collect::<Vec<_>>();
-    assert!(!symbols.is_empty());
-    assert!(symbols.iter().all(|symbol| symbol == "£"), "{symbols:?}");
+    let unique: std::collections::BTreeSet<&str> = labels.iter().map(String::as_str).collect();
+    assert_eq!(unique.len(), 3, "{labels:?}");
+    let notes = document
+        .select(&scraper::Selector::parse(".token-price-note").unwrap())
+        .map(|element| element.text().collect::<String>())
+        .collect::<Vec<_>>();
+    assert!(
+        notes
+            .iter()
+            .any(|note| note.contains("Prices in £ per 1M tokens.")),
+        "{notes:?}"
+    );
 }
 
 #[tokio::test]
@@ -1357,7 +1367,7 @@ async fn should_link_the_favicon_on_rendered_pages() {
 async fn should_label_management_lists_without_redundant_saved_headings() {
     let app = crate::app::tests::new_for_test();
     for (path, title) in [
-        ("/ai-configurations", "AI model profiles"),
+        ("/ai-configurations", "Model profiles"),
         ("/ai-providers", "Providers"),
         ("/ai-personas", "Personas"),
     ] {
@@ -1687,8 +1697,9 @@ async fn should_open_global_settings_dialog_with_current_global_selections() {
         )
         .next()
         .is_some());
-    assert!(html.contains("Global active model"));
-    assert!(html.contains("Global default Persona"));
+    assert!(html.contains("<label for=\"global-model\">Model</label>"));
+    assert!(html.contains("<label for=\"global-persona\">Default persona</label>"));
+    assert!(html.contains("<label for=\"currency-symbol\">Currency</label>"));
 }
 
 #[tokio::test]
@@ -1996,7 +2007,7 @@ async fn should_link_settings_menu_directly_to_management_views_and_global_setti
     let settings_html = settings.html();
     for link in [
         "<a href=\"/ai-personas\">Personas…</a>",
-        "<a href=\"/ai-configurations\">Models…</a>",
+        "<a href=\"/ai-configurations\">Model profiles…</a>",
         "<a href=\"/ai-providers\">Providers…</a>",
         "<a href=\"/ai-keys\">API keys…</a>",
     ] {
@@ -2425,7 +2436,7 @@ async fn should_render_spending_limit_dialog_with_shared_card_and_compact_action
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let html = String::from_utf8(body.to_vec()).unwrap();
     assert!(html.contains("class=\"budget-safeguard-card\""));
-    assert!(html.contains("<legend>Global spending safeguard</legend>"));
+    assert!(html.contains("Global spending safeguard"));
     assert!(html.contains("class=\"budget-safeguard-number\""));
     assert!(html.contains("data-saved-expenditure=\"2\""));
     assert!(html.contains("data-saved-spending-limit=\"2\""));
@@ -2450,9 +2461,68 @@ async fn should_render_spending_limit_dialog_with_shared_card_and_compact_action
         .unwrap();
     let global_html = String::from_utf8(global_html.to_vec()).unwrap();
     assert!(global_html.contains("class=\"budget-safeguard-card\""));
-    assert!(global_html.contains("<legend>Global spending safeguard</legend>"));
+    assert!(global_html.contains("Global spending safeguard"));
     assert!(global_html.contains("id=\"budget-enforcement-enabled\""));
     assert!(global_html.contains("id=\"budget-pause-game\""));
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+#[tokio::test]
+async fn should_reset_cumulative_expenditure_immediately_without_resuming() {
+    let (app, path) = exhausted_budget_app();
+    app.record_budget_spend(2.0).await.unwrap();
+    app.enforce_budget_policy();
+    assert!(app.is_paused() && app.is_budget_paused());
+
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/budget/reset")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::ORIGIN, HTTP_ORIGIN)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("budget_context=dialog"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    let html = String::from_utf8(body.to_vec()).unwrap();
+    assert!(html.contains("id=\"budget-dialog-expenditure\""));
+    assert!(html.contains("data-budget-reset"));
+    assert_eq!(app.budget_status().expenditure, 0.0);
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&std::fs::read(&path).unwrap()).unwrap()
+            ["expenditure"],
+        0.0
+    );
+    assert!(
+        app.is_paused() && app.is_budget_paused(),
+        "resetting alone must not resume processing"
+    );
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+#[tokio::test]
+async fn should_reject_budget_reset_without_a_local_origin() {
+    let (app, path) = exhausted_budget_app();
+    app.record_budget_spend(2.0).await.unwrap();
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/budget/reset")
+                .header(header::HOST, HTTP_HOST)
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from("budget_context=dialog"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(app.budget_status().expenditure, 2.0);
     std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
 }
 
@@ -2542,7 +2612,7 @@ async fn should_edit_budget_fields_in_global_settings_and_reject_invalid_limits(
     assert_eq!(response.status(), StatusCode::OK);
     let response_body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let html = String::from_utf8(response_body.to_vec()).unwrap();
-    assert!(html.contains("$0.0000 / $7.5000"));
+    assert!(html.contains("$0.000 / $7.50"));
     assert!(app.settings.budget_enforcement_enabled().unwrap());
     assert_eq!(app.settings.spending_limit().unwrap(), 7.5);
 
@@ -2562,8 +2632,8 @@ async fn should_edit_budget_fields_in_global_settings_and_reject_invalid_limits(
     assert_eq!(response.status(), StatusCode::OK);
     let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
     let html = String::from_utf8(body.to_vec()).unwrap();
-    assert!(html.contains("$0.0000"));
-    assert!(!html.contains("/ $2.0000"));
+    assert!(html.contains("$0.000"));
+    assert!(!html.contains("/ $2.00"));
     assert!(!app.settings.budget_enforcement_enabled().unwrap());
     assert_eq!(app.settings.spending_limit().unwrap(), 2.0);
 }

@@ -32,9 +32,9 @@
               <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8z"></path></svg>
             </button>
             <div id="notification-filters" class="conversation-filter-popover" popover aria-label="Conversation message filters">
-              <p><input type="checkbox" id="show-diagnostic"><label for="show-diagnostic">Diagnostic messages</label></p>
-              <p><input type="checkbox" id="show-tracing"><label for="show-tracing">Tracing messages</label></p>
-              <p><input type="checkbox" id="show-automatic"><label for="show-automatic">Automatic prompt text</label></p>
+              <p><input type="checkbox" id="show-diagnostic" title="Diagnostic messages from the companion" aria-describedby="filter-diagnostic-help"><label for="show-diagnostic">Diagnostic messages</label><span id="filter-diagnostic-help" class="visually-hidden">Technical messages that show what the companion is doing; a debugging aid, not needed for normal play.</span></p>
+              <p><input type="checkbox" id="show-tracing" title="Tracing messages from the companion" aria-describedby="filter-tracing-help"><label for="show-tracing">Tracing messages</label><span id="filter-tracing-help" class="visually-hidden">Low-level technical messages that trace the companion's internal activity; a debugging aid, not needed for normal play.</span></p>
+              <p><input type="checkbox" id="show-automatic" title="Automatic prompt text sent to the AI" aria-describedby="filter-automatic-help"><label for="show-automatic">Automatic prompt text</label><span id="filter-automatic-help" class="visually-hidden">The text the companion adds to its own check-in prompts; useful for debugging what the AI sees.</span></p>
             </div>
           </div>
         </div>

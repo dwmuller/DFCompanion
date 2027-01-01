@@ -1,5 +1,11 @@
 <fieldset class="budget-safeguard-card">
-  <legend>Global spending safeguard</legend>
+  <legend>
+    Global spending safeguard
+    <span class="model-help">
+      <button class="model-help-button" type="button" popovertarget="{{ budget.help_id }}-more" aria-label="Help: global spending safeguard">?</button>
+      <span class="model-help-popover" id="{{ budget.help_id }}-more" popover role="region" aria-label="Global spending safeguard details" tabindex="-1" autofocus>{{ budget.more_help }}</span>
+    </span>
+  </legend>
   {% if budget.show_enforcement %}
   <input type="hidden" name="budget_settings_present" value="1">
   <input type="hidden" name="budget_original_expenditure" value="{{ budget.expenditure }}">
@@ -20,8 +26,15 @@
   </div>
   <div class="budget-safeguard-field">
     <label for="{{ budget.expenditure_id }}">Cumulative estimated expenditure ({{ budget.currency_symbol }})</label>
-    <input id="{{ budget.expenditure_id }}" class="budget-safeguard-number" name="expenditure" type="number" inputmode="decimal" min="0" step="any" value="{{ budget.expenditure }}" required aria-describedby="{{ budget.help_id }}">
+    <div class="budget-expenditure-row">
+      <span id="{{ budget.expenditure_id }}" class="budget-safeguard-amount">{{ budget.currency_symbol }}{{ budget.expenditure }}</span>
+      <button type="button" class="budget-reset" data-budget-reset
+        hx-post="/api/budget/reset" hx-target="closest .budget-safeguard-card" hx-swap="outerHTML"
+        hx-vals='{"budget_context":"{{ budget.context }}"}'
+        hx-confirm="Reset cumulative estimated expenditure to zero? This cannot be undone.">Reset</button>
+    </div>
+    <input type="hidden" name="expenditure" value="{{ budget.expenditure }}">
   </div>
   {% if !budget.error.is_empty() %}<p class="budget-safeguard-error" role="alert" tabindex="-1">{{ budget.error }}</p>{% endif %}
-  <p id="{{ budget.help_id }}" class="budget-safeguard-help">The spending limit is renewable by editing either value. Expenditure is estimated from configured model pricing and provider usage; actual provider charges may differ. This safeguard applies globally across models and fortresses. The limit is checked between turns, so expenditure can exceed it.{% if budget.show_pause_game %} Pausing the game here applies only when the spending safeguard pauses AI processing and does not change other causes of pausing.{% endif %}</p>
+  <p id="{{ budget.help_id }}" class="budget-safeguard-help">Checked between turns, so spending can slightly exceed the limit.</p>
 </fieldset>

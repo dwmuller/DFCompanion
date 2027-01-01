@@ -53,7 +53,7 @@
           <summary class="row-disclosure">
             {% let row_id = provider.id %}{% let row_name = provider.name %}
             <span data-dirty-marker hidden><span aria-hidden="true">* </span><span class="visually-hidden">Unsaved changes: </span></span><span data-row-label>{{ row_name }}</span>
-            <span class="model-secondary">{{ provider.interaction_label }} · {{ provider.profile_count }} profiles</span>
+            <span class="model-secondary">{{ provider.interaction_label }} · {{ provider.profile_count }} {% if provider.profile_count == 1 %}profile{% else %}profiles{% endif %}</span>
           </summary>
           {% include "management-row-name.html" %}
           <div class="model-form persona-editor">

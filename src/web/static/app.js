@@ -11,6 +11,17 @@ const notificationFilters = {
   automatic: document.getElementById("show-automatic"),
 };
 
+const filterTrigger = document.querySelector(".conversation-filter-trigger");
+
+function updateFilterIndicator() {
+  if (!filterTrigger || typeof filterTrigger.setAttribute !== "function") return;
+  const active = Object.values(notificationFilters).filter((checkbox) => checkbox?.checked).length;
+  filterTrigger.setAttribute(
+    "aria-label",
+    active > 0 ? `Filter conversation messages, ${active} active` : "Filter conversation messages"
+  );
+}
+
 function updateNotifications() {
   const entries = notifications.querySelectorAll(".notification");
   for (let i = 0; i < entries.length - notificationLimit; i++) {
@@ -49,8 +60,10 @@ for (const checkbox of Object.values(notificationFilters)) {
     localStorage.setItem(checkbox.id, checkbox.checked);
     updateNotifications();
     notifications.scrollTop = notifications.scrollHeight;
+    updateFilterIndicator();
   });
 }
+updateFilterIndicator();
 
 // The server sends a "beep" event only for live (not replayed) notifications.
 document.addEventListener("beep", beep);
@@ -266,12 +279,12 @@ function updateBudgetDialogActions() {
   if (!form) return;
   const continueButton = form.querySelector("[data-budget-continue]");
   if (!continueButton) return;
-  const expenditure = form.elements.namedItem("expenditure");
   const spendingLimit = form.elements.namedItem("spending_limit");
-  continueButton.disabled =
-    !expenditure || !spendingLimit ||
-    (expenditure.value === form.dataset.savedExpenditure &&
-      spendingLimit.value === form.dataset.savedSpendingLimit);
+  const limitChanged = spendingLimit && spendingLimit.value !== form.dataset.savedSpendingLimit;
+  // The expenditure field is read-only now: Continue becomes available when the
+  // limit was raised or when the saved expenditure was just reset to zero.
+  const resetDone = form.dataset.budgetResetDone === "true";
+  continueButton.disabled = !spendingLimit || (!limitChanged && !resetDone);
 }
 
 function showBudgetDialogContent(html) {
@@ -428,6 +441,23 @@ document.addEventListener("DOMContentLoaded", () => {
 });
 
 document.addEventListener("htmx:after:swap", (event) => {
+  const source = event.detail?.ctx?.sourceElement;
+  if (source?.hasAttribute?.("data-budget-reset")) {
+    // The Reset request swapped the safeguard card in place; record the new
+    // expenditure baseline so Continue can be offered without a limit edit.
+    const dialogForm = document.getElementById("budget-dialog-form");
+    if (dialogForm) {
+      const expenditure = dialogForm.elements.namedItem("expenditure");
+      if (expenditure) dialogForm.dataset.savedExpenditure = expenditure.value;
+      dialogForm.dataset.budgetResetDone = "true";
+    }
+    const globalForm = document.getElementById("global-settings-form");
+    if (globalForm) {
+      const expenditure = globalForm.elements.namedItem("expenditure");
+      if (expenditure) globalForm.dataset.savedExpenditure = expenditure.value;
+    }
+    updateBudgetDialogActions();
+  }
   const rawTarget = event.detail?.ctx?.target;
   const target = typeof rawTarget === "string" ? document.querySelector(rawTarget) : rawTarget;
   const targetId = target?.id || event.target?.id;

@@ -3,15 +3,16 @@
   data-saved-currency="{{ currency.symbol }}" data-saved-persona="{{ persona_id }}" data-saved-model="{% if let Some(id) = active_id %}{{ id }}{% endif %}"
   data-saved-budget-enabled="{% if budget.enabled %}true{% else %}false{% endif %}" data-saved-pause-game="{% if budget.pause_game %}true{% else %}false{% endif %}" data-saved-spending-limit="{{ budget.spending_limit }}" data-saved-expenditure="{{ budget.expenditure }}">
   <div class="global-settings-field">
-    <label for="currency-symbol">Currency symbol</label>
-    <select id="currency-symbol" name="currency_symbol">
+    <label for="currency-symbol">Currency</label>
+    <select id="currency-symbol" name="currency_symbol" title="Changes how amounts are displayed only." aria-describedby="currency-symbol-help">
       {% for option in currency.options %}
       <option value="{{ option.value }}"{% if option.selected %} selected{% endif %}>{{ option.label }}</option>
       {% endfor %}
     </select>
+    <span id="currency-symbol-help" class="visually-hidden">Changes how amounts are displayed only.</span>
   </div>
   <div class="global-settings-field">
-    <label for="global-persona">Global default Persona</label>
+    <label for="global-persona">Default persona</label>
     <select id="global-persona" name="persona_id">
       {% for persona in personas %}
       <option value="{{ persona.id }}"{% if persona.id == persona_id %} selected{% endif %}>{{ persona.display_name() }}</option>
@@ -19,7 +20,7 @@
     </select>
   </div>
   <div class="global-settings-field">
-    <label for="global-model">Global active model</label>
+    <label for="global-model">Model</label>
     <select id="global-model" name="model_id">
       <option value=""{% if active_id.is_none() %} selected{% endif %}>None</option>
       {% for configuration in configurations %}

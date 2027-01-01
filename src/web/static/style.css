@@ -93,6 +93,13 @@ button:disabled {
   outline-offset: 2px;
 }
 
+/* Dialog headings are focused on purpose so screen readers announce which
+   dialog opened, but the focus box on a heading is noise, not an affordance. */
+[role="dialog"] :is(h1, h2, h3):focus,
+dialog :is(h1, h2, h3):focus {
+  outline: none;
+}
+
 [role="alert"] {
   color: var(--df-danger);
 }
@@ -667,6 +674,7 @@ body:has(#show-automatic:not(:checked)) #notifications [data-kind="automatic"] {
   cursor: pointer;
   display: block;
   padding: 0.4rem;
+  text-decoration: none;
 }
 
 .navigation-popup .navigation-dialog-trigger {
@@ -1201,7 +1209,6 @@ textarea {
 }
 
 .estimated-cost .model-help-button {
-  anchor-name: --model-help;
   background: var(--df-surface);
   border: 1px solid var(--df-border);
   border-radius: 0.3rem;
@@ -1456,7 +1463,6 @@ details[open] > summary.row-disclosure::before {
 }
 
 .model-pricing .model-help-button {
-  anchor-name: --model-help;
   background: var(--df-surface);
   border: 1px solid var(--df-border);
   border-radius: 0.3rem;
@@ -1481,6 +1487,12 @@ details[open] > summary.row-disclosure::before {
   line-height: 1.25;
 }
 
+.token-price-note {
+  color: var(--df-text-muted);
+  font-size: 0.875rem;
+  margin: 0.35rem 0 0.6rem;
+}
+
 .token-price-input {
   align-items: center;
   display: inline-flex;
@@ -1488,12 +1500,6 @@ details[open] > summary.row-disclosure::before {
   margin-top: 0.2rem;
   max-width: 100%;
   min-width: 0;
-}
-
-.token-price-currency {
-  color: var(--df-text-muted);
-  flex: none;
-  font-size: 0.85rem;
 }
 
 .token-price-input input {
@@ -1546,10 +1552,15 @@ details[open] > summary.row-disclosure::before {
   display: inline-flex;
 }
 
+/* Every help popover anchors to the "?" that opens it; the anchor scope above
+   keeps each button's name local to its own help group. */
+.model-help-button {
+  anchor-name: --model-help;
+}
+
 .navigation-preference-row .model-help-button,
 .navigation-fortress-settings .model-help-button,
 .fortress-settings-popover .model-help-button {
-  anchor-name: --model-help;
   background: var(--df-surface);
   border: 1px solid var(--df-border);
   border-radius: 0.3rem;
@@ -1731,6 +1742,25 @@ button {
   margin: 0;
   min-height: 2rem;
   min-width: 2rem;
+  position: relative;
+}
+
+.conversation-filter-trigger::after {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  content: "";
+  height: 0.45rem;
+  position: absolute;
+  right: 0.1rem;
+  top: 0.1rem;
+  width: 0.45rem;
+}
+
+body:has(.conversation-filter-popover :is(#show-diagnostic, #show-tracing, #show-automatic):checked)
+  .conversation-filter-trigger::after {
+  background: var(--df-accent);
+  border-color: var(--df-bg);
 }
 
 .conversation-filter-trigger svg {
@@ -1874,6 +1904,17 @@ button {
   min-height: 1.5rem;
   padding: 0.125rem 0.35rem;
   text-align: right;
+}
+
+.budget-expenditure-row {
+  align-items: center;
+  display: flex;
+  gap: 0.5rem;
+}
+
+.budget-safeguard-amount {
+  font-variant-numeric: tabular-nums;
+  min-height: 1.5rem;
 }
 
 .budget-safeguard-number::-webkit-inner-spin-button,

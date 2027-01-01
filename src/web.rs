@@ -94,6 +94,13 @@ struct BudgetDialogForm {
 }
 
 #[derive(Deserialize)]
+struct BudgetResetForm {
+    /// Which settings surface the request came from, so the refreshed card keeps
+    /// its variant (Global settings shows the enforcement options).
+    budget_context: String,
+}
+
+#[derive(Deserialize)]
 struct RollbackForm {
     /// The current contents of the chat editor, from `hx-include`.
     message: String,
@@ -259,6 +266,7 @@ pub fn router(app: Arc<CompanionApp>, port: u16) -> Router {
         .route("/fragments/global-settings", get(global_settings))
         .route("/api/global-settings", post(save_global_settings))
         .route("/api/budget", post(save_budget_dialog))
+        .route("/api/budget/reset", post(reset_budget_expenditure))
         .route(
             "/api/budget/disable-enforcement",
             post(disable_budget_enforcement),
@@ -1020,6 +1028,87 @@ async fn save_budget_dialog(
         &base.with_saved(expenditure, spending_limit),
         StatusCode::OK,
     )
+}
+
+/// The spending-safeguard card for a settings surface, from current state.
+fn budget_safeguard_view(app: &CompanionApp, context: &str) -> templates::BudgetSafeguardView {
+    let status = app.budget_status();
+    let currency_symbol = app
+        .settings
+        .currency_symbol()
+        .unwrap_or_else(|_| crate::settings::DEFAULT_CURRENCY_SYMBOL.to_owned());
+    let spending_limit = app
+        .settings
+        .spending_limit()
+        .unwrap_or(crate::budget::DEFAULT_SPENDING_LIMIT);
+    if context == "global" {
+        templates::BudgetSafeguardView::global(
+            app.settings.budget_enforcement_enabled().unwrap_or(false),
+            app.settings
+                .pause_game_on_budget_violation()
+                .unwrap_or(false),
+            spending_limit,
+            status.expenditure,
+            &currency_symbol,
+            status.error.clone(),
+        )
+    } else {
+        templates::BudgetSafeguardView::dialog(
+            true,
+            crate::budget::format_amount(spending_limit),
+            crate::budget::format_amount(status.expenditure),
+            &currency_symbol,
+        )
+    }
+}
+
+/// Resets the cumulative estimated expenditure to zero immediately (after the
+/// browser's confirmation) and returns the refreshed spending-safeguard card.
+/// It persists `dfcompanion-budget.json` but never resumes AI processing; the
+/// spending-limit dialog still requires an explicit resume or a new prompt.
+async fn reset_budget_expenditure(
+    State(app): State<Arc<CompanionApp>>,
+    headers: HeaderMap,
+    Form(form): Form<BudgetResetForm>,
+) -> Response {
+    if let Err(status) = validate_local_origin(&headers) {
+        return (status, "Request origin not allowed.").into_response();
+    }
+    if app.is_read_only() {
+        let view = budget_safeguard_view(&app, &form.budget_context)
+            .with_error("Budget settings cannot be changed in read-only mode.".to_owned());
+        return render_budget_safeguard_card_response(view, StatusCode::FORBIDDEN);
+    }
+    let _ = app.ensure_budget_loaded().await;
+    if let Err(error) = app.set_budget_expenditure(0.0).await {
+        tracing::error!(%error, "Could not reset estimated expenditure");
+        let view = budget_safeguard_view(&app, &form.budget_context).with_error(format!(
+            "Cumulative estimated expenditure could not be reset: {error}"
+        ));
+        return render_budget_safeguard_card_response(view, StatusCode::INTERNAL_SERVER_ERROR);
+    }
+    app.refresh_budget_status();
+    render_budget_safeguard_card_response(
+        budget_safeguard_view(&app, &form.budget_context),
+        StatusCode::OK,
+    )
+}
+
+fn render_budget_safeguard_card_response(
+    view: templates::BudgetSafeguardView,
+    status: StatusCode,
+) -> Response {
+    match templates::render_budget_safeguard_card(&view) {
+        Ok(html) => (status, Html(html)).into_response(),
+        Err(error) => {
+            tracing::error!(%error, "Could not render the spending safeguard card");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Could not refresh the spending safeguard.",
+            )
+                .into_response()
+        }
+    }
 }
 
 async fn disable_budget_enforcement(

@@ -3563,7 +3563,7 @@ async fn main_page_prevents_caching_and_offers_the_event_toggle() {
     assert!(!html.contains("show-ai-usage"));
     assert!(!html.contains("show-status"));
     assert!(html.contains("show-diagnostic"));
-    assert!(html.contains("id=\"show-tracing\">"));
+    assert!(html.contains("id=\"show-tracing\""));
     assert!(html.contains("hx-sse:connect=\"/ui-events\""));
     assert!(html.contains("/assets/hx-sse.min.js"));
     assert!(!html.contains("marked") && !html.contains("purify"));
