@@ -49,6 +49,65 @@ function managementHasChanges(list) {
     row.dataset.deleted === "true" || formHasChanges(row.querySelector("form"), false, true));
 }
 
+/// The origin of a URL, or "" when it cannot be parsed (so nothing is treated
+/// as cross-origin when values are malformed).
+function providerOrigin(value) {
+  try {
+    return new URL(value).origin;
+  } catch {
+    return "";
+  }
+}
+
+/// Shows or hides a provider confirmation checkbox by hiding its label wrapper
+/// (the control itself in test DOMs that cannot resolve the wrapper).
+function toggleConfirmation(control, visible) {
+  if (!control) return;
+  const label = control.closest?.("label");
+  (label || control).hidden = !visible;
+}
+
+/// Shows each provider confirmation checkbox only when the server would
+/// require it: the connection change confirmation when the interaction method
+/// or base URL differs from the saved value, the different-origin approval when
+/// the model-list URL has a different origin from the chat connection, and the
+/// shared-provider confirmation when discovery changed for a shared provider.
+function updateProviderConfirmations(list) {
+  for (const row of list.querySelectorAll("[data-draft-row]")) {
+    const form = row.querySelector("form");
+    if (!form?.elements?.namedItem) continue;
+    const method = form.elements.namedItem("interaction_method");
+    const url = form.elements.namedItem("url");
+    const confirmConnection = form.querySelector('[name="confirm_connection_change"]');
+    if (confirmConnection) {
+      // Only saved rows can have a changed connection; new providers have no
+      // saved values and the server never requires the confirmation for them.
+      // The saved method/URL come from server-rendered data attributes, which
+      // are exact and survive any re-render, unlike defaultValue guesses.
+      const connectionChanged = Boolean(row.dataset.id && method && url) &&
+        (method.value !== row.dataset.connectionMethod ||
+          url.value !== row.dataset.connectionUrl);
+      toggleConfirmation(confirmConnection, connectionChanged);
+    }
+    const discoveryUrl = form.elements.namedItem("discovery_url");
+    const protocol = form.elements.namedItem("discovery_protocol");
+    const confirmExternal = form.querySelector('[name="confirm_external"]');
+    if (confirmExternal && discoveryUrl && url) {
+      const external = discoveryUrl.value.trim() !== "" &&
+        providerOrigin(discoveryUrl.value) !== providerOrigin(url.value);
+      toggleConfirmation(confirmExternal, external);
+    }
+    const confirmShared = form.querySelector('[name="confirm_shared"]');
+    if (confirmShared && discoveryUrl && protocol) {
+      const discoveryChanged =
+        (discoveryUrl.value ?? "") !== (row.dataset.discoveryUrl ?? "") ||
+        (protocol.value ?? "") !== (row.dataset.discoveryProtocol ?? "");
+      const shared = Number(row.dataset.providerProfiles || 0) > 1;
+      toggleConfirmation(confirmShared, discoveryChanged && shared);
+    }
+  }
+}
+
 function updateManagementDrafts() {
   const list = document.getElementById("management-list");
   if (!list) return;
@@ -63,6 +122,7 @@ function updateManagementDrafts() {
   const apply = list.querySelector("[data-management-apply]");
   if (list.closest('[aria-busy="true"]')) return;
   apply.disabled = !managementHasChanges(list);
+  updateProviderConfirmations(list);
 }
 
 function updateUnassignedKeys(section) {
@@ -183,7 +243,7 @@ document.addEventListener("click", (event) => {
     row.querySelector("[data-deleted-row]").hidden = true;
     details.hidden = false;
     details.querySelector("summary").focus();
-  } else if (target.closest("[data-duplicate-profile]")) {
+  } else if (target.closest("[data-duplicate-profile], [data-duplicate-persona]")) {
     const destination = addManagementRow(row.closest("#management-list"));
     const newForm = destination.querySelector("form");
     for (const control of form.elements) {
@@ -362,7 +422,7 @@ if (managementPopover) {
       Array.from(target.querySelectorAll("[data-draft-row], [data-credential-id]"));
     savedView = {
       target,
-      scroll: managementPopover.scrollTop,
+      scroll: content.scrollTop,
       sections: Array.from(target.querySelectorAll("details[id]")).map((details) => ({
         id: details.id,
         open: details.open,
@@ -433,7 +493,7 @@ if (managementPopover) {
             details.open = previous?.open[index] ?? false;
           });
         }
-        managementPopover.scrollTop = savedView.scroll;
+        content.scrollTop = savedView.scroll;
       }
       savedView = null;
       if (event.detail.ctx.response.status >= 400) {

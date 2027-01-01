@@ -775,6 +775,30 @@ async fn should_render_fortress_settings_outside_the_management_popover() {
     assert_eq!(document.select(&selector).count(), 1);
 }
 
+#[tokio::test]
+async fn should_render_fortress_settings_unavailable_info_without_a_fortress() {
+    let response = router(crate::app::tests::new_for_test())
+        .oneshot(
+            Request::builder()
+                .uri("/fragments/fortress-settings")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("are available when a fortress"));
+    assert!(!html.contains("id=\"fortress-settings-form\""));
+}
+
 fn fortress_settings_test_app() -> Arc<CompanionApp> {
     let app = crate::app::tests::new_for_test();
     crate::app::tests::load_fortress_for_test(
@@ -1389,6 +1413,11 @@ async fn should_label_management_lists_without_redundant_saved_headings() {
         )));
         assert!(html.contains("aria-labelledby=\"management-heading\""));
         assert!(html.contains("data-management-apply"));
+        if path == "/ai-providers" {
+            assert!(html.contains("data-connection-method="));
+            assert!(html.contains("data-connection-url="));
+            assert!(html.contains("data-discovery-url="));
+        }
     }
 }
 
@@ -3311,7 +3340,8 @@ async fn should_list_providers_alphabetically_with_vault_credential_ids() {
             "{id}"
         );
     }
-    assert!(!html.contains("Unassigned API keys"));
+    assert!(html.contains("Unassigned API keys (0)"));
+    assert!(html.contains("class=\"unassigned-keys-empty\">None</p>"));
 }
 
 #[tokio::test]
@@ -4307,4 +4337,29 @@ async fn a_live_input_state_change_is_sent_as_an_out_of_band_swap() {
     assert!(body.contains("notif-state-1"));
     assert!(body.contains("data-input-state=\"processing\""));
     worker.abort();
+}
+
+#[tokio::test]
+async fn should_end_the_event_stream_when_shutdown_is_requested() {
+    let app = crate::app::tests::new_for_test();
+    let response = router(app.clone())
+        .oneshot(
+            Request::builder()
+                .uri("/ui-events")
+                .header(header::HOST, HTTP_HOST)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    app.initiate_shutdown();
+
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        to_bytes(response.into_body(), usize::MAX),
+    )
+    .await
+    .expect("the stream should end")
+    .unwrap();
 }

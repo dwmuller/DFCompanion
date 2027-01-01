@@ -9,11 +9,11 @@
   {% for credential in providers %}
   {% include "api-key-row.html" %}
   {% endfor %}
-  {% if !unassigned.is_empty() %}
   <details id="unassigned-api-keys" class="unassigned-keys" data-unassigned-keys>
     <summary class="row-disclosure">
       <span class="unassigned-keys-title">Unassigned API keys ({{ unassigned.len() }})</span>
     </summary>
+    {% if !unassigned.is_empty() %}
     <form class="unassigned-keys-form" method="post" action="/ai-keys/unassigned/delete"
       hx-post="/ai-keys/unassigned/delete" hx-target="#api-keys" hx-swap="outerHTML"
       hx-sync="#api-keys:drop" hx-disable="#api-keys button, #api-keys input"
@@ -33,7 +33,9 @@
         {% endfor %}
       </ul>
     </form>
+    {% else %}
+    <p class="unassigned-keys-empty">None</p>
+    {% endif %}
   </details>
-  {% endif %}
   <div class="management-actions"><button type="button" data-management-cancel>Close</button></div>
 </section>

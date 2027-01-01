@@ -5,4 +5,4 @@
     <span class="model-help-popover" id="persona-instructions-help-{{ persona.id }}" popover role="region" aria-label="Persona instructions help" tabindex="-1" autofocus>{% include "persona-instructions-help.html" %}</span>
   </span>
 </div>
-<textarea id="persona-text-{{ persona.id }}" name="persona_text" maxlength="16384" aria-describedby="management-error persona-instructions-help-{{ persona.id }}" required>{{ persona.persona_text }}</textarea>
+<textarea id="persona-text-{{ persona.id }}" name="persona_text" rows="12" maxlength="16384" aria-describedby="management-error persona-instructions-help-{{ persona.id }}" required>{{ persona.persona_text }}</textarea>

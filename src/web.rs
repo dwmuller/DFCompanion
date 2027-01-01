@@ -1217,7 +1217,13 @@ async fn fortress_settings(State(app): State<Arc<CompanionApp>>) -> Response {
         lifecycle.state == crate::game_state::LifecycleState::MapLoaded
             && lifecycle.session_id.as_deref() == Some(settings.session_id.as_str())
     }) else {
-        return (StatusCode::CONFLICT, "Fortress settings are unavailable.").into_response();
+        // Render the disabled state instead of a non-2xx body, so the dialog
+        // always gets content and never stays on its "Loading..." text.
+        return fragment_response(
+            StatusCode::OK,
+            templates::render_fortress_settings_unavailable(),
+            "fortress settings",
+        );
     };
     match app.ai.configurations.list_personas() {
         Ok((personas, global_id)) => fragment_response(
@@ -1674,6 +1680,7 @@ async fn ui_events(
     State(app): State<Arc<CompanionApp>>,
     headers: HeaderMap,
 ) -> Sse<impl tokio_stream::Stream<Item = Result<Event, Infallible>>> {
+    let mut shutdown = app.shutdown_requested();
     let streams: Vec<BoxStream<'static, Result<Event, Infallible>>> = vec![
         notification_stream(app.clone(), headers).boxed(),
         chat_state_stream(app.clone()).boxed(),
@@ -1685,7 +1692,12 @@ async fn ui_events(
         install_dialog_stream(app.clone()).boxed(),
         rollback_floor_stream(app).boxed(),
     ];
-    Sse::new(futures_util::stream::select_all(streams)).keep_alive(KeepAlive::default())
+    // Graceful shutdown waits for open responses, so end the stream on shutdown
+    // or a connected browser tab keeps the process alive.
+    let events = futures_util::stream::select_all(streams).take_until(async move {
+        let _ = shutdown.wait_for(|stop| *stop).await;
+    });
+    Sse::new(events).keep_alive(KeepAlive::default())
 }
 
 fn notification_stream(

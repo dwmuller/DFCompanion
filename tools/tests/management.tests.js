@@ -655,6 +655,16 @@ test("duplicating again creates another draft without replacing an earlier copy"
   assert.equal(current.confirms, 0);
 });
 
+test("duplicating a Persona copies its name and instructions into a new draft", () => {
+  const current = page();
+  const { rows } = current.list();
+  const duplicate = new current.context.Element("", { "data-duplicate-persona": "" }, rows[0].form);
+  current.emit("click", duplicate);
+  assert.equal(rows[2].name.value, "Chronicler (copy)");
+  assert.equal(rows[2].form.elements.namedItem("persona_text").value, "Chronicler instructions");
+  assert.equal(rows[2].details.open, true);
+});
+
 test("default names skip existing names without reusing a draft's control IDs", () => {
   const current = page();
   const { rows, add } = current.list(["NEW 1"]);
@@ -701,4 +711,67 @@ test("edited OK submits the whole draft and closes only after a confirmed save",
   assert.equal(!!current.popover.closed, false);
   current.emit("htmx:finally:request", current.document, ctx);
   assert.equal(current.popover.closed, true);
+});
+
+test("provider confirmation checkboxes appear only when their guard changed", () => {
+  const current = page();
+  const Element = current.context.Element;
+  const list = current.list([]);
+  const item = new Element("", { "data-draft-row": "", "data-provider-profiles": "2" }, list.root);
+  item.dataset = {
+    id: "p1", rowName: "Provider", providerProfiles: "2",
+    connectionMethod: "OpenAI", connectionUrl: "https://api.example.com/",
+    discoveryUrl: "https://disc.example.com/models", discoveryProtocol: "",
+  };
+  const form = new Element("", { "data-draft-form": "" }, item);
+  const name = new current.context.HTMLInputElement("name", "Provider", form);
+  const method = new current.context.HTMLInputElement("interaction_method", "OpenAI", form);
+  const url = new current.context.HTMLInputElement("url", "https://api.example.com/", form);
+  const discoveryUrl = new current.context.HTMLInputElement("discovery_url", "https://disc.example.com/models", form);
+  const protocol = new current.context.HTMLInputElement("discovery_protocol", "", form);
+  form.elements = [name, method, url, discoveryUrl, protocol];
+  form.elements.namedItem = (name) => form.elements.find((control) => control.name === name) || null;
+  const connection = new Element("", { name: "confirm_connection_change" }, form);
+  const external = new Element("", { name: "confirm_external" }, form);
+  const shared = new Element("", { name: "confirm_shared" }, form);
+  form.queries = {
+    '[name="confirm_connection_change"]': connection,
+    '[name="confirm_external"]': external,
+    '[name="confirm_shared"]': shared,
+  };
+  item.queries = {
+    form,
+    "[data-row-label]": new Element(),
+    "[data-dirty-marker]": new Element(),
+  };
+  list.root.rows = [item];
+
+  current.context.updateManagementDrafts();
+  // Saved connection unchanged: connection confirmation hidden; different-origin
+  // discovery is visible; discovery unchanged on a shared provider: hidden.
+  assert.equal(connection.hidden, true);
+  assert.equal(external.hidden, false);
+  assert.equal(shared.hidden, true);
+
+  url.value = "https://other.example/";
+  discoveryUrl.value = "https://disc.example.com/models?extra=1";
+  current.emit("input", url);
+  assert.equal(connection.hidden, false);
+  assert.equal(shared.hidden, false);
+
+  discoveryUrl.value = "";
+  current.emit("input", url);
+  assert.equal(external.hidden, true);
+});
+
+test("popovers only set display while open, so closed ones stay hidden", () => {
+  const css = fs.readFileSync(path.join(__dirname, "../../src/web/static/style.css"), "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "");
+  const popover = /\.(management|fortress-settings|global-settings)-popover(?![\w-])(?!:popover-open)[^\s>+~]*$/;
+  for (const [, selectors, body] of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (!/(^|;)\s*display\s*:/.test(body)) continue;
+    for (const selector of selectors.split(",")) {
+      assert.doesNotMatch(selector.trim(), popover);
+    }
+  }
 });

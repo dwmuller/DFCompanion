@@ -20,7 +20,10 @@
           {% include "management-row-name.html" %}
           <div class="model-form persona-editor">
             {% include "management-persona-fields.html" %}
-            <div class="management-danger"><button type="button" data-stage-delete>Delete Persona</button></div>
+            <div class="editor-actions">
+              <button type="button" data-duplicate-persona>Duplicate persona</button>
+              <button type="button" data-stage-delete>Delete Persona</button>
+            </div>
           </div>
         </details>
         </form>
@@ -47,7 +50,7 @@
       </template>
     {% else if kind == "providers" %}
       {% for provider in providers %}
-      <article class="management-row" id="provider-{{ provider.id }}" data-draft-row data-id="{{ provider.id }}" data-row-name="{{ provider.name }}">
+      <article class="management-row" id="provider-{{ provider.id }}" data-draft-row data-id="{{ provider.id }}" data-row-name="{{ provider.name }}" data-provider-profiles="{{ provider.profile_count }}" data-connection-method="{{ provider.interaction_method }}" data-connection-url="{{ provider.url }}" data-discovery-url="{{ provider.discovery_url }}" data-discovery-protocol="{{ provider.discovery_protocol }}">
         <form data-draft-form>
         <details>
           <summary class="row-disclosure">
@@ -70,7 +73,7 @@
       {% endfor %}
       {% let provider = new_provider %}
       <template data-new-row>
-      <article class="management-row" data-draft-row data-id="" data-row-name="">
+      <article class="management-row" data-draft-row data-id="" data-row-name="" data-connection-method="" data-connection-url="" data-discovery-url="" data-discovery-protocol="">
         <form data-draft-form data-configuration-form>
         <details>
           <summary class="row-disclosure">

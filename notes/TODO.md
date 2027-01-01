@@ -365,6 +365,17 @@ fortress-management questions.
   - Translate to/from suffixed numbers
     - SI: k = 1,000, M = 1,000,000
     - IEC: Ki = 2^10, Mi = 2^20
+- Investigate replacing the modal spending-limit dialog with a pause plus an
+  announcement instead of the dialog. The modal dialog may be what makes
+  interaction with the DFCompanion plugin seize up: while it is open, the rest
+  of the page is inert, and a manual popover open alongside it (for example
+  Fortress settings) cannot be dismissed until the modal is closed. Consider:
+  what exactly the announcement is (an in-game DFHack announcement vs. a
+  conversation Status message), how the player still renews the budget and
+  resumes processing (announcement wording, a DFHack command or keybinding, or
+  referring to the companion), how the optional game-pause side effect interacts
+  with the new flow, read-only instances, and dismissal semantics so a renewed
+  budget does not silently resume.
 
 ## Documentation
 

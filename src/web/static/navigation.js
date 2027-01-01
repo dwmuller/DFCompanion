@@ -164,6 +164,15 @@ if (lifecycle && fortressSettings && fortressTrigger) {
         "Could not confirm the save. Reopen settings to check.";
     }
   });
+  document.addEventListener("htmx:error", (event) => {
+    if (event.detail.error?.name === "AbortError") return;
+    const source = event.detail.ctx?.sourceElement || event.target;
+    if (source !== fortressTrigger) return;
+    const loading = document.getElementById("fortress-settings-content");
+    if (loading?.textContent?.includes("Loading fortress settings")) {
+      loading.textContent = "Fortress settings could not be loaded. Close and try again.";
+    }
+  });
 }
 
 if (globalSettings && globalSettingsTrigger) {

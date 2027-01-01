@@ -1160,6 +1160,17 @@ pub(super) fn render_fortress_settings(
     .render()?)
 }
 
+#[derive(Template)]
+#[template(path = "fortress-settings-unavailable.html")]
+struct FortressSettingsUnavailableTemplate {}
+
+/// The Fortress settings panel rendered when it cannot currently be edited
+/// (no fortress or an outdated plugin), so the dialog never sits at
+/// "Loading..." with nothing to display.
+pub(super) fn render_fortress_settings_unavailable() -> Result<String, RenderError> {
+    Ok(FortressSettingsUnavailableTemplate {}.render()?)
+}
+
 pub(super) fn render_checkin_control(
     settings: Option<&crate::app::ActiveCheckinSettings>,
 ) -> Result<String, RenderError> {

@@ -1374,6 +1374,14 @@ details[open] > summary.row-disclosure::before {
   padding: 0.75rem;
 }
 
+/* The first provider section (Connection) follows the editor's own divider and
+   padding, so it must not add a second divider and blank gap above itself. */
+.persona-editor > .provider-section:first-of-type {
+  border-top: 0;
+  margin-top: 0;
+  padding-top: 0;
+}
+
 .provider-section,
 .management-danger {
   border-top: 1px solid var(--df-border);
@@ -1797,20 +1805,40 @@ body:has(.conversation-filter-popover :is(#show-diagnostic, #show-tracing, #show
     0 1rem 2.5rem color-mix(in srgb, var(--df-shadow) 22%, transparent);
   box-sizing: border-box;
   color: var(--df-text);
-  height: min(90vh, 60rem);
-  height: min(90dvh, 60rem);
+  height: fit-content;
   max-height: calc(100vh - 1rem);
   max-height: calc(100dvh - 1rem);
   max-width: calc(100vw - 1rem);
-  overflow: auto;
+  overflow: hidden;
   padding: 1rem;
   width: min(60rem, calc(100vw - 1rem));
+}
+
+/* Never set `display` on a popover outside :popover-open: it would override
+   the browser rule that hides closed popovers. */
+.management-popover:popover-open {
+  display: flex;
+  flex-direction: column;
+}
+
+/* The list is the scroll area, so its scrollbar hugs the content and the
+   action bar sits flush below it instead of floating over the rows. */
+#management-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .fortress-settings-popover,
 .global-settings-popover {
   height: fit-content;
+  overflow-y: auto;
   width: min(32rem, calc(100vw - 1rem));
+}
+
+.fortress-settings-popover:popover-open,
+.global-settings-popover:popover-open {
+  display: block;
 }
 
 .fortress-settings-actions,
@@ -1875,11 +1903,6 @@ body:has(.conversation-filter-popover :is(#show-diagnostic, #show-tracing, #show
   align-items: center;
   display: flex;
   gap: 0.5rem;
-}
-
-.budget-safeguard-enforcement input {
-  min-height: 1.5rem;
-  min-width: 1.5rem;
 }
 
 .budget-safeguard-field {
@@ -2259,6 +2282,18 @@ body:has(.conversation-filter-popover :is(#show-diagnostic, #show-tracing, #show
   padding: 0.75rem;
 }
 
+.unassigned-keys-empty {
+  color: var(--df-text-muted);
+  margin: 0;
+  padding: 0.75rem;
+}
+
+.credential-id {
+  color: var(--df-text-muted);
+  font-size: 0.875rem;
+  margin: 0.25rem 0 0.75rem;
+}
+
 .unassigned-keys-actions {
   align-items: center;
   display: flex;
@@ -2288,10 +2323,16 @@ body:has(.conversation-filter-popover :is(#show-diagnostic, #show-tracing, #show
 .management-actions {
   background: var(--df-bg);
   border-top: 1px solid var(--df-border);
-  bottom: -1rem;
+  bottom: 0;
   justify-content: flex-end;
   margin-top: 0.75rem;
   position: sticky;
+}
+
+/* The save form is not a box; the action bar's sticky constraint then spans
+   the whole list, so Cancel/Apply/OK stay visible like the API keys footer. */
+#management-save {
+  display: contents;
 }
 
 .management-actions button {
