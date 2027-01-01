@@ -14,7 +14,8 @@ function page() {
     getElementById: (id) => ids.get(id) || null,
     querySelector: (selector) => ids.get(selector.slice(1)) || null,
     querySelectorAll: (selector) => selector === "[data-management-list]"
-      ? [...ids.values()].filter((element) => element.hasAttribute("data-management-list")) : [],
+      ? [...ids.values()].filter((element) => element.hasAttribute("data-management-list")) :
+      selector === "[data-key-fact]" ? document.keyFacts ?? [] : [],
     dispatchEvent() {},
     createElement: () => new Element(),
     addEventListener(name, handler, capture = false) {
@@ -40,6 +41,7 @@ function page() {
     getAttribute(name) { return this.attributes[name] ?? null; }
     setAttribute(name, value) { this.attributes[name] = value; }
     removeAttribute(name) { delete this.attributes[name]; }
+    toggleAttribute(name, on) { if (on) this.attributes[name] = ""; else delete this.attributes[name]; }
     matches(selector) {
       if (selector === ":popover-open") return this.closed === false;
       return selector.split(",").some((part) => {
@@ -497,8 +499,22 @@ test("a profile's line in the list follows its provider and model ID", () => {
   current.emit("input", fields[0].model);
   assert.deepEqual(summaries.map((summary) => summary.textContent), ["OpenRouter · small-model", "small-model"]);
   fields[0].model.value = "large-model";
-  fields[1].provider.selectedOptions = [{ value: "p2", dataset: { name: "DeepSeek" }, textContent: "DeepSeek — Chat" }];
+  const facts = new current.context.Element("", {}, rows[1].item);
+  const parts = facts.queries = {
+    "[data-item-link]": new current.context.Element(),
+    "[data-key-fact]": new current.context.Element(),
+  };
+  rows[1].item.queries["[data-provider-facts]"] = facts;
+  rows[1].item.dataset.id = "";
+  current.emit("input", fields[1].model);
+  assert.equal(facts.hidden, true);
+  fields[1].provider.selectedOptions = [
+    { value: "p2", dataset: { name: "DeepSeek", methodLabel: "Chat" }, textContent: "DeepSeek — Chat" }];
   current.emit("change", fields[1].provider);
+  assert.equal(facts.hidden, false);
+  assert.equal(parts["[data-item-link]"].textContent, "View DeepSeek");
+  assert.equal(parts["[data-item-link]"].dataset.itemId, "p2");
+  assert.equal(parts["[data-key-fact]"].dataset.keyFact, "p2");
   assert.deepEqual(summaries.map((summary) => summary.textContent),
     ["OpenRouter · large-model", "DeepSeek · small-model"]);
   current.emit("click", rows[0].deleteButton);
@@ -915,6 +931,65 @@ test("a typed key is marked in the list until it is saved", () => {
   assert.equal(current.summary(0), "Key saved");
   assert.equal(current.dirty(0), false);
   assert.equal(current.document.activeElement, saved.message);
+});
+
+test("key facts follow the API keys page", () => {
+  const current = keyPage();
+  const fact = (id) => Object.assign(new current.context.Element(), { dataset: { keyFact: id } });
+  const facts = current.document.keyFacts = [fact("a"), fact("b")];
+  current.add("a", "No key saved");
+  current.emit("input");
+  assert.deepEqual(facts.map((item) => item.textContent), ["No key saved", "Key status unavailable"]);
+  current.replace(0, "Key saved", 200);
+  assert.equal(facts[0].textContent, "Key saved");
+  assert.equal(facts[0].hasAttribute("data-saved"), true);
+});
+
+test("a quiet refresh of the keys keeps what was typed", () => {
+  const current = keyPage();
+  current.add("a", "Key saved", { typed: "secret" });
+  current.ids.set("settings-keys", current.content);
+  current.content.dataset = { collection: "keys", refresh: "quiet" };
+  assert.deepEqual(current.replaceAll(current.content).map((entry) => entry.key.value), ["secret"]);
+});
+
+test("the key list is not replaced while a save is running, but reloads after it", () => {
+  const current = keyPage();
+  const { element } = current.add("a", "No key saved", { typed: "secret" });
+  const form = element.children[0];
+  current.ids.set("settings-keys", current.content);
+  current.content.dataset = { collection: "keys", refresh: "quiet", url: "/ai-keys" };
+  current.content.queries["[data-revision]"] = current.ids.get("api-keys");
+  const loads = [];
+  current.context.htmx.ajax = (...request) => loads.push(request[1]);
+  current.context.refreshCollections({ keys: "2" });
+  assert.deepEqual(loads, ["/ai-keys"]);
+
+  form.matches = (selector) => selector === "#api-keys form";
+  const save = { sourceElement: form, target: element, response: { status: 200 } };
+  current.emit("htmx:before:request", current.document, save);
+  const reload = { sourceElement: current.content, target: current.ids.get("api-keys"), response: { status: 200 } };
+  assert.equal(current.emit("htmx:before:swap", current.document, reload).prevented, true);
+  assert.equal(loads.length, 1);
+  current.emit("htmx:finally:request", current.document, save);
+  assert.deepEqual(loads, ["/ai-keys", "/ai-keys"]);
+  assert.equal(current.emit("htmx:before:swap", current.document, reload).prevented, false);
+});
+
+test("a failed reload of the key list keeps the typed keys", () => {
+  const current = keyPage();
+  const { key } = current.add("a", "No key saved", { typed: "secret" });
+  current.ids.set("settings-keys", current.content);
+  current.content.dataset = { collection: "keys", refresh: "quiet" };
+  current.content.querySelectorAll = () => [key.parentElement];
+  const reload = {
+    sourceElement: current.content, target: current.ids.get("api-keys"),
+    response: { status: 503 }, text: "<section data-revision></section>",
+  };
+  assert.equal(current.emit("htmx:before:swap", current.document, reload).prevented, true);
+  assert.match(current.status.textContent, /keys you typed are still here/);
+  key.value = "";
+  assert.equal(current.emit("htmx:before:swap", current.document, reload).prevented, false);
 });
 
 test("deleting unassigned keys keeps a key typed for a provider, but a revert drops it", () => {

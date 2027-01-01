@@ -15,13 +15,13 @@
     {% for model in models %}
     {% let values = model.values %}
     {% let row_id = values.id %}{% let row_name = values.name %}
-    <section class="item-editor" role="tabpanel" id="models-item-{{ row_id }}" data-draft-row data-id="{{ row_id }}" data-row-name="{{ row_name }}" data-provider-label="{{ model.provider_name }}" aria-labelledby="models-option-{{ row_id }}"{% if !loop.first %} hidden{% endif %}>
+    <section class="item-editor" role="tabpanel" id="models-item-{{ row_id }}" data-draft-row data-id="{{ row_id }}" data-row-name="{{ row_name }}" data-provider-label="{{ model.provider_name }}" data-provider-method="{{ model.provider_method }}" aria-labelledby="models-option-{{ row_id }}"{% if !loop.first %} hidden{% endif %}>
       {% let saved = true %}
       <form data-draft-form data-configuration-form>
         {% include "item-name.html" %}
         <div class="model-form">
           <input type="hidden" name="provider_id" value="{{ model.provider_id }}">
-          <p data-provider-name>Provider: {{ model.provider_name }}</p>
+          <p class="item-facts" data-provider-facts>Provider: <a href="#providers" data-item-link="providers">{{ model.provider_name }}</a> · <span data-provider-method-fact>{{ model.provider_method }}</span> · <span data-key-fact></span></p>
           {% include "configuration-form-fields.html" %}
         </div>
       </form>
@@ -41,8 +41,9 @@
           <label for="new-model-provider">Provider</label>
           <select id="new-model-provider" name="provider_id" required>
             <option value="">Choose a provider</option>
-            {% for provider in providers %}<option value="{{ provider.id }}" data-name="{{ provider.name }}" data-method="{{ provider.interaction_method }}" data-url="{{ provider.url }}">{{ provider.name }} — {{ provider.interaction_label }}</option>{% endfor %}
+            {% for provider in providers %}<option value="{{ provider.id }}" data-name="{{ provider.name }}" data-method="{{ provider.interaction_method }}" data-method-label="{{ provider.interaction_label }}" data-url="{{ provider.url }}">{{ provider.name }} — {{ provider.interaction_label }}</option>{% endfor %}
           </select>
+          <p class="item-facts" data-provider-facts hidden>API key: <span data-key-fact></span> · <a href="#providers" data-item-link="providers"></a></p>
           {% if providers.is_empty() %}<p>Add a provider on the Providers page first.</p>{% endif %}
           {% include "configuration-form-fields.html" %}
         </div>

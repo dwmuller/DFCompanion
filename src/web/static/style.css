@@ -2233,6 +2233,33 @@ body:has(.conversation-filter-popover :is(#show-diagnostic, #show-tracing, #show
   margin: 0;
 }
 
+.settings-back {
+  background: none;
+  border: 0;
+  color: var(--df-accent);
+  cursor: pointer;
+  font: inherit;
+  margin: 0.5rem 0 0;
+  overflow-wrap: anywhere;
+  padding: 0.25rem 0;
+  text-align: left;
+  text-decoration: underline;
+}
+
+.settings-back[hidden] {
+  display: none;
+}
+
+.item-editor .item-facts {
+  margin: 0.35rem 0 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+/* The words already say it, so the mark is not read out. */
+[data-key-fact][data-saved]::after {
+  content: " ✓" / "";
+}
+
 .setting-revert {
   flex: none;
   margin: 0 0 0 auto;

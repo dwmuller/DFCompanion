@@ -142,8 +142,15 @@ keys that switch pages at once. Focus stays on the chosen entry.
   other four are server-rendered lists (`web::management`, `ai-configurations.js`).
   The state includes a revision for each list: a list without drafts reloads when
   its revision changes, and one with drafts says that it must be reverted first.
-  Profile drafts survive a change to providers or currency alone.
+  Profile drafts survive a change to providers or currency alone, and the API
+  keys page keeps typed keys when it reloads, which waits until no save is running.
 
+- **Links between items.** A model profile's editor links to its provider, and a
+  provider's to its API key (`data-item-link`, `followLink`). `trail` remembers
+  the items passed through, and "Back to ..." returns to the last one; choosing a
+  page in any other way forgets them. The profile and provider editors show
+  whether a key is saved by reading the API keys page in the same document
+  (`updateKeyFacts`), so no credential is looked up for them.
 - **One copy.** In the native window, any new-window request for `/settings`
   opens it once and focuses it afterwards. With `--no-window` it is a browser tab
   named `dfc-settings`, reused without reloading so that edits survive.

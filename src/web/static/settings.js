@@ -43,6 +43,10 @@ let fortressUnavailable = "";
 let currentPage = "general";
 let saving = false;
 let reportedDirty;
+// The items whose links were followed to get to the current page, oldest first.
+let trail = [];
+const mainArea = document.querySelector(".settings-main");
+const backButton = document.getElementById("settings-back");
 
 const isCheckbox = (field) => field.control.type === "checkbox";
 const valueOf = (field) => isCheckbox(field) ? String(field.control.checked) : field.control.value;
@@ -129,6 +133,8 @@ function update() {
     page.link.querySelector(".settings-dot").hidden = !drafts;
     page.revert.disabled = busy || !drafts;
   }
+  backButton.hidden = !trail.length;
+  if (trail.length) backButton.querySelector("[data-back-name]").textContent = trail.at(-1).name;
   const costNote = document.getElementById("setting-persona-cost");
   const cost = isDirty(fields.find((field) => field.name === "persona"))
     ? "Changing the Persona can make the next requests cost more, because cached prompt context may not be reused."
@@ -164,7 +170,10 @@ function show(snapshot) {
 // Pages are addressed by the URL fragment, which the main window also sets.
 function showPage(name, focus = true) {
   if (!pages.some((page) => page.name === name)) return;
-  if (name !== currentPage) statusLine.textContent = "";
+  if (name !== currentPage) {
+    statusLine.textContent = "";
+    trail = [];
+  }
   currentPage = name;
   update();
   if (focus) pages.find((page) => page.name === name).link.focus();
@@ -175,6 +184,41 @@ function goToPage(name) {
   else location.hash = name;
   // The hash change arrives later, but the page has to be visible now.
   showPage(name);
+}
+
+// Opens the item a link in another item's editor refers to.
+function followLink(link) {
+  const source = link.closest("[data-draft-row]");
+  const page = link.dataset.itemLink;
+  const followed = [...trail, {
+    page: currentPage,
+    id: source.id,
+    name: optionFor(source).querySelector("[data-row-label]").textContent,
+    link: page,
+    scroll: mainArea.scrollTop,
+  }];
+  goToPage(page);
+  trail = followed;
+  update();
+  mainArea.scrollTop = 0;
+  const item = document.getElementById(`${page}-item-${link.dataset.itemId}`);
+  if (!item) return;
+  showRow(item);
+  optionFor(item).focus();
+}
+
+function goBack() {
+  const from = trail.at(-1);
+  const earlier = trail.slice(0, -1);
+  goToPage(from.page);
+  trail = earlier;
+  update();
+  // A new item has another ID once it is saved, but it is still selected.
+  let item = document.getElementById(from.id);
+  if (item) showRow(item);
+  else item = document.querySelector(`[data-page="${from.page}"] [data-draft-row]:not([hidden])`);
+  mainArea.scrollTop = from.scroll;
+  item?.querySelector(`[data-item-link="${from.link}"]`)?.focus();
 }
 
 function revertPage(page, closing = false) {
@@ -329,6 +373,13 @@ for (const field of fields) {
 }
 document.addEventListener("settings-drafts", update);
 applyButton.addEventListener("click", saveAll);
+backButton.addEventListener("click", goBack);
+document.addEventListener("click", (event) => {
+  const link = event.target.closest?.("[data-item-link]");
+  if (!link) return;
+  event.preventDefault();
+  followLink(link);
+});
 for (const { name, link, revert } of pages) {
   link.addEventListener("click", () => showPage(name));
   revert.addEventListener("click", () => {

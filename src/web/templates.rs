@@ -40,6 +40,7 @@ struct ManagementModelView {
     values: FormFieldValues,
     provider_id: String,
     provider_name: String,
+    provider_method: String,
 }
 
 #[derive(Template)]
@@ -107,6 +108,7 @@ pub(super) fn render_management(
                     }),
                     provider_id: row.provider_id,
                     provider_name: provider.name.clone(),
+                    provider_method: provider.interaction_label.clone(),
                 });
             }
             ("models", "Add model profile")

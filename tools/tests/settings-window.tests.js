@@ -94,6 +94,9 @@ function page({ native = true, response, hash = "", confirm = true } = {}) {
     location: { hash },
     Option,
     URLSearchParams,
+    shownItems: [],
+    showRow(item) { context.shownItems.push(item.id); },
+    optionFor: (item) => item.option,
     collectionHasDrafts: (name) => collections.drafts.has(name),
     collectionIsSaving: () => collections.saving,
     refreshCollections() {},
@@ -168,6 +171,43 @@ test("choosing a page selects its tab and keeps the focus there", () => {
   assert.deepEqual(tabStops(), ["models"]);
   assert.deepEqual(names.filter((name) => current.link(name).attributes["aria-selected"] === "true"), ["models"]);
   assert.equal(current.focused(), current.link("models"));
+});
+
+test("following links between items offers the way back, one step at a time", () => {
+  const current = page({ hash: "#models" });
+  const item = (id, name) => {
+    const element = Object.assign(current.byId(id), { id, option: new Element() });
+    element.option.querySelector("[data-row-label]").textContent = name;
+    return element;
+  };
+  const link = (from, itemLink, itemId) =>
+    Object.assign(new Element(), { dataset: { itemLink, itemId }, closest: () => from });
+  const back = current.byId("settings-back");
+  const profile = item("models-item-m1", "Fast");
+  const provider = item("providers-item-p1", "OpenRouter");
+  const key = item("keys-item-p1", "OpenRouter");
+  const shown = () => ["models", "providers", "keys"].filter((name) => !current.section(name).hidden);
+  const name = () => back.querySelector("[data-back-name]").textContent;
+  assert.equal(back.hidden, true);
+
+  current.context.followLink(link(profile, "providers", "p1"));
+  assert.deepEqual([shown(), back.hidden, name()], [["providers"], false, "Fast"]);
+  assert.equal(current.focused(), provider.option);
+  current.context.followLink(link(provider, "keys", "p1"));
+  assert.deepEqual([shown(), name()], [["keys"], "OpenRouter"]);
+  assert.equal(current.focused(), key.option);
+
+  back.click();
+  assert.deepEqual([shown(), name()], [["providers"], "Fast"]);
+  back.click();
+  assert.deepEqual([shown(), back.hidden], [["models"], true]);
+  assert.equal(current.focused(), profile.querySelector('[data-item-link="providers"]'));
+  assert.deepEqual([...current.context.shownItems],
+    ["providers-item-p1", "keys-item-p1", "providers-item-p1", "models-item-m1"]);
+
+  current.context.followLink(link(profile, "providers", "p1"));
+  current.link("general").click();
+  assert.equal(back.hidden, true);
 });
 
 test("updates an unedited value silently", () => {

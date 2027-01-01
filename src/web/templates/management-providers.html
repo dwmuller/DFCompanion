@@ -19,6 +19,7 @@
       <form data-draft-form>
         {% include "item-name.html" %}
         <div class="model-form">
+          <p class="item-facts">API key: <span data-key-fact="{{ provider.id }}"></span> · <a href="#keys" data-item-link="keys" data-item-id="{{ provider.id }}">Manage key</a></p>
           {% include "provider-connection.html" %}
           {% include "provider-discovery.html" %}
           {% include "provider-notes.html" %}

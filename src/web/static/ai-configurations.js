@@ -141,6 +141,44 @@ function updateProviderConfirmations(list) {
   }
 }
 
+// A model profile's provider, as last saved on the Providers page. A saved
+// profile keeps its provider; a new one has a choice of them.
+function providerOf(row) {
+  const field = row.querySelector("form").elements.namedItem("provider_id");
+  if (row.dataset.providerLabel !== undefined) {
+    return { id: field.value, name: row.dataset.providerLabel, method: row.dataset.providerMethod };
+  }
+  const chosen = field.selectedOptions[0];
+  if (!chosen?.value) return { id: "", name: "" };
+  return { id: chosen.value, name: chosen.dataset.name ?? chosen.textContent, method: chosen.dataset.methodLabel };
+}
+
+// Shows what matters about a profile's provider, and links to it.
+function updateProviderFacts(row) {
+  const facts = row.querySelector("[data-provider-facts]");
+  if (!facts) return;
+  const provider = providerOf(row);
+  // A provider that has been deleted has no method.
+  facts.hidden = !provider.method;
+  const link = facts.querySelector("[data-item-link]");
+  link.dataset.itemId = provider.id;
+  link.textContent = row.dataset.id ? provider.name : `View ${provider.name}`;
+  // A new profile's provider choices already name the method.
+  const method = facts.querySelector("[data-provider-method-fact]");
+  if (method) method.textContent = provider.method ?? "";
+  facts.querySelector("[data-key-fact]").dataset.keyFact = provider.id;
+}
+
+// The API keys page knows which keys are saved.
+function updateKeyFacts() {
+  const keys = document.getElementById("api-keys");
+  for (const fact of document.querySelectorAll("[data-key-fact]")) {
+    const status = document.getElementById(`keys-item-${fact.dataset.keyFact}`)?.dataset.keyStatus;
+    fact.textContent = status ?? (keys ? "Key status unavailable" : "Checking key…");
+    fact.toggleAttribute("data-saved", status === "Key saved");
+  }
+}
+
 // The line under a model profile's or provider's name in the list.
 function itemSummary(row) {
   const elements = row.querySelector("form").elements;
@@ -151,13 +189,7 @@ function itemSummary(row) {
     return [elements.namedItem("interaction_method").selectedOptions[0]?.textContent,
       row.dataset.id ? `${count} ${count === 1 ? "profile" : "profiles"}` : ""].filter(Boolean).join(" · ");
   }
-  // A saved profile keeps its provider; a new one has a choice of them.
-  let provider = row.dataset.providerLabel;
-  if (provider === undefined) {
-    const chosen = elements.namedItem("provider_id").selectedOptions[0];
-    provider = chosen?.value ? chosen.dataset.name ?? chosen.textContent : "";
-  }
-  return [provider, model.value.trim()].filter(Boolean).join(" · ");
+  return [providerOf(row).name, model.value.trim()].filter(Boolean).join(" · ");
 }
 
 function updateManagementDrafts() {
@@ -171,6 +203,7 @@ function updateManagementDrafts() {
       if (revert) {
         revert.disabled = Boolean(list.closest('[aria-busy="true"]')) || !formHasChanges(row.querySelector("form"));
       }
+      updateProviderFacts(row);
       const summary = option.querySelector("[data-item-summary]");
       if (summary) {
         summary.textContent = itemSummary(row);
@@ -187,6 +220,7 @@ function updateManagementDrafts() {
     option.querySelector("[data-item-summary]").textContent = panel.dataset.keyStatus;
     option.querySelector("[data-dirty-marker]").hidden = typedKeyForms(panel).length === 0;
   }
+  updateKeyFacts();
   const unassigned = document.getElementById("keys-item-unassigned");
   // Not its checkboxes: this also runs before a click on Toggle all is handled.
   if (unassigned) updateUnassignedDelete(unassigned);
@@ -383,6 +417,7 @@ document.addEventListener("change", (event) => {
 const savesInProgress = new Map();
 // Revisions that arrived during a save, to compare once it has finished.
 let postponedRevisions = null;
+let latestRevisions = null;
 
 function collectionElement(page) {
   return document.getElementById(`settings-${page}`);
@@ -424,6 +459,7 @@ function setCollectionStatus(page, text) {
 
 // Brings each list up to date with the revisions the server reports.
 function refreshCollections(revisions) {
+  latestRevisions = revisions;
   if (collectionIsSaving()) {
     postponedRevisions = revisions;
     return;
@@ -432,9 +468,9 @@ function refreshCollections(revisions) {
     const current = collectionElement(page).querySelector("[data-revision]");
     if (current?.dataset.revision === revision) {
       setCollectionStatus(page, "");
-    } else if (!current || !collectionHasDrafts(page)) {
+    } else if (!current || page === "keys" || !collectionHasDrafts(page)) {
       loadCollection(page, true);
-    } else if (page !== "keys") {
+    } else {
       adoptOutsideChanges(page, current, revisions);
     }
   }
@@ -505,7 +541,7 @@ function adoptProviders(list, fresh) {
   list.querySelector("[data-new-row]").replaceWith(document.importNode(freshTemplate, true));
   for (const [own, row] of matchingRows(list, fresh)) {
     own.dataset.providerLabel = row.dataset.providerLabel;
-    own.querySelector("[data-provider-name]").textContent = row.querySelector("[data-provider-name]").textContent;
+    own.dataset.providerMethod = row.dataset.providerMethod;
     for (const name of ["interaction_method", "url"]) {
       own.querySelector(`[name="${name}"]`).value = row.querySelector(`[name="${name}"]`).value;
     }
@@ -585,7 +621,23 @@ document.addEventListener("htmx:before:swap", (event) => {
   const ctx = event.detail.ctx;
   const target = managementRequestTarget(ctx);
   const collection = ctx.sourceElement?.matches?.("[data-collection]") ? ctx.sourceElement : null;
-  if (collection?.dataset.refresh === "quiet" && collectionHasDrafts(collection.dataset.collection)) {
+  const quiet = collection?.dataset.refresh === "quiet";
+  // Typed keys are carried over to the new list instead. But replacing the list
+  // during a save would detach the forms being sent, and an error has no list.
+  if (quiet && collection.dataset.collection === "keys") {
+    if (collectionIsSaving()) {
+      event.preventDefault();
+      postponedRevisions ??= latestRevisions;
+      return;
+    }
+    if (ctx.response.status >= 400 && collectionHasDrafts("keys")) {
+      event.preventDefault();
+      setCollectionStatus("keys", "Could not update this list. The keys you typed are still here.");
+      return;
+    }
+    setCollectionStatus("keys", "");
+  }
+  if (quiet && collection.dataset.collection !== "keys" && collectionHasDrafts(collection.dataset.collection)) {
     event.preventDefault();
     return;
   }
@@ -606,8 +658,8 @@ document.addEventListener("htmx:before:swap", (event) => {
     rows: rows.map((row) => ({
       id: row.dataset.id ?? row.id,
       name: row.querySelector('[name="name"]')?.value.trim(),
-      // Deleting unassigned keys replaces the page; keep keys typed for others.
-      typedKey: target.id === "api-keys" && !collection ? row.querySelector('[name="api_key"]')?.value : "",
+      // Only Revert page drops typed keys when the whole list is replaced.
+      typedKey: target.id === "api-keys" && (!collection || quiet) ? row.querySelector('[name="api_key"]')?.value : "",
       open: Array.from(row.querySelectorAll("details")).map((details) => details.open),
     })),
   };

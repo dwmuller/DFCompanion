@@ -1351,6 +1351,17 @@ async fn should_present_management_lists_and_dropdown_lists_alphabetically() {
         ["", alpha.as_str(), beta.as_str(), zeta.as_str()]
     );
 
+    let models = scraper::Html::parse_fragment(&models_html);
+    let facts = scraper::Selector::parse("[data-draft-row] [data-provider-facts]").unwrap();
+    let facts: String = models.select(&facts).next().unwrap().text().collect();
+    assert!(
+        facts.starts_with("Provider: alpha · OpenAI Chat Completions"),
+        "{facts}"
+    );
+    assert!(providers_html.contains(&format!(
+        "data-item-link=\"keys\" data-item-id=\"{alpha}\">Manage key</a>"
+    )));
+
     let personas_html = fetch(&app, "/ai-personas", true).await;
     assert_eq!(
         split_list_names(&personas_html),
