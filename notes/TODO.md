@@ -401,7 +401,6 @@ fortress-management questions.
 ## Documentation
 
 - Add screenshots to `README.md` and `docs/user-guide.md`.
-- Replace the `TODO-RELEASES-URL` placeholder in both once releases exist.
 - Walk through the user guide on a clean machine, with a new and an existing
   fortress.
 - Add a Help link in the app that opens the user guide in the browser.
@@ -411,23 +410,9 @@ fortress-management questions.
 ## Deployment
 
 - ? Automated builds on GitHub.
-- Build a method of release and distribution for 0.1.0.
-  - A release is the bare MSVC-built executable, with no archive. It embeds the
-    DFHack scripts and installs them itself (see
-    [architecture.md](./architecture.md)).
-  - Link the C runtime statically (`-C target-feature=+crt-static` for
-    `x86_64-pc-windows-msvc` in `.cargo/config.toml`), so that
-    `VCRUNTIME140.dll` is not needed.
-  - Versions: `Cargo.toml` sets the release version and tags are `vX.Y.Z`. The
-    mod has its own version in `lua/info.txt`, independent of the executable's.
-  - Add a release script that fails if:
-    - any file installed into the mod folder changed since the previous release
-      tag without `NUMERIC_VERSION` increasing and `DISPLAYED_VERSION` changing
-      (the test that hard-codes these values needs loosening);
-    - the third-party notices are out of date; or
-    - the executable imports a DLL that players might not have.
-  - Tell users that Windows will probably warn about an unrecognized app; do not
-    hold 0.1.0 for code signing.
+- Release 0.1.0 with [New-Release.ps1](../tools/New-Release.ps1); see
+  [Releasing](../BUILDING.md#releasing).
+  - Do not hold 0.1.0 for code signing.
   - Keep the console window for 0.1.0.
   - ? Steam Workshop integration.
   - ? Via winget -- easy to explain, should work on all current Windows systems.

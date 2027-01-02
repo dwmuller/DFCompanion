@@ -16,6 +16,7 @@ You stay in charge: the only thing the companion can do to your game is pause it
 ## What you need
 
 - Windows (64-bit)
+- Microsoft's WebView2 Runtime, which most Windows 10 and 11 computers already have
 - Dwarf Fortress 53.18 with DFHack 53.18-r1
 - An API key from an AI provider. This is usually a paid service, billed
   separately from any chat subscription you may have. The
@@ -23,10 +24,13 @@ You stay in charge: the only thing the companion can do to your game is pause it
 
 ## Quick start
 
-1. [Download DFCompanion](TODO-RELEASES-URL), then run `dfcompanion.exe`.
+1. [Download DFCompanion](https://github.com/dwmuller/DFCompanion/releases/latest), then run `dfcompanion.exe`.
+   Windows will probably [warn about an unrecognized
+   app](docs/user-guide.md#install).
 2. Start Dwarf Fortress with DFHack. Accept DFCompanion's offer to install its
    scripts, and restart the game when asked.
-3. Under **Settings**, add a provider, its API key and a model.
+3. Under **Settings → Model profiles**, add a model profile, with its provider
+   and API key. Then select it with the **Model:** button below the chat box.
 4. Load your fortress and ask a question.
 
 The [user guide](docs/user-guide.md) walks through each step.

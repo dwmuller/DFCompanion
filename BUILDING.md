@@ -405,6 +405,32 @@ cargo deny check licenses
 A new license needs approval before it is added to both `deny.toml` and
 `about.toml`. Material that is not a Rust crate is listed by hand in `about.hbs`.
 
+## Releasing
+
+A release is the bare MSVC-built `dfcompanion.exe`. `.cargo/config.toml` links the
+C runtime statically, so players do not need the Visual C++ runtime.
+
+You need the MSVC toolchain, Node.js, `cargo-about` and `cargo-deny` (see [Third-party
+notices](#third-party-notices)), and the [GitHub CLI](https://cli.github.com/),
+signed in.
+
+1. Set the version in `Cargo.toml` and build once to update `Cargo.lock`. If
+   anything under `lua/` changed since the last release, also increase
+   `NUMERIC_VERSION` and change `DISPLAYED_VERSION` in `lua/info.txt`. The mod's
+   version is independent of the executable's.
+2. Optionally, check everything from any branch without creating a release:
+   `.\tools\New-Release.ps1 -CheckOnly`
+3. Commit, merge to `main` and push.
+4. Run `.\tools\New-Release.ps1`. It runs the checks and tests, builds the
+   executable and uploads it as a draft GitHub release.
+5. Download the executable from the draft and try it, preferably on another
+   computer. Describe the changes in the draft's notes, then publish it. GitHub
+   creates the `vX.Y.Z` tag at that point.
+
+If the script reports a DLL that players might not have, find out which dependency
+needs it. Add it to the list in `tools\Release.psm1` only if Windows itself
+provides it.
+
 ## Web UI libraries
 
 The web UI renders conversation text as Markdown with [marked](https://github.com/markedjs/marked) and sanitizes it with [DOMPurify](https://github.com/cure53/DOMPurify). Their minified builds are committed in `static/vendor/` and compiled into the binary, so building the service does not need Node or pnpm. To change versions, edit `package.json` and run `pnpm install`, then `scripts\update-vendor.ps1`, which installs from the lockfile and copies the builds into `static/vendor/`. Commit the lockfile and the vendored files.

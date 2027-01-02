@@ -20,9 +20,14 @@ your own account.
 
 ## Install
 
-1. [Download DFCompanion](TODO-RELEASES-URL) and put it in any folder you like.
-2. Run `dfcompanion.exe`. Its window opens, along with a console window. Closing
-   the DFCompanion window quits the program.
+1. [Download `dfcompanion.exe`](https://github.com/dwmuller/DFCompanion/releases/latest)
+   and put it in any folder you like. There is no installer.
+2. Run it. Windows will probably warn about an unrecognized app, because
+   DFCompanion is new and not signed. If you downloaded it from the link above,
+   choose **More info**, then **Run anyway**.
+
+   The DFCompanion window opens, along with a console window. Closing the
+   DFCompanion window quits the program.
 3. Start Dwarf Fortress with DFHack. You can also do this first; the order
    doesn't matter.
 4. DFCompanion offers to install its scripts into your game's `mods` folder.
@@ -75,39 +80,29 @@ there if it offers one, and create an API key.
 
 ## Set up your AI
 
-Work through these in order. Choose **Settings…** in the menu bar; each step is a
-page in the window that opens.
+Choose **Settings…** in the menu bar and open the **Model profiles** page. You
+can do everything from there:
 
-### 1. Add a provider
-
-Open **Providers**, choose **+ Add provider**, and pick your provider under
-**Start from a preset**. The preset fills in the connection details. Choose
-**Apply**.
-
-### 2. Save your API key
-
-Open **API keys**, find your provider, and save the key you created. Enter it
-only here. Never paste it into the chat.
-
-### 3. Add a model
-
-Open **Model profiles** and add a model profile, then choose **Apply**:
-
-- **Provider:** the one you just added.
-- **Model ID:** open the drop-down to see the models your provider offers, or
-  type the exact ID.
-- **Context window tokens** and **Maximum output tokens:** how much the model can
-  read and write at once. The defaults are a reasonable start.
-- **Estimated cost pricing:** copy the three prices per million tokens (input,
-  cached input and output) from your provider's price list.
+1. Choose **+ Add model profile** and give it a name.
+2. Choose **New provider…**, pick yours under **Start from a preset**, and choose
+   **Save provider**. The preset fills in the connection details.
+3. Choose **Add key**, paste the API key you created, and choose **Save key**.
+   Never paste a key into the chat.
+4. Under **Model ID**, open the drop-down to see the models your provider offers,
+   or type the exact ID.
+5. Under **Estimated cost pricing**, copy the three prices per million tokens
+   (input, cached input and output) from your provider's price list.
+6. Choose **Apply**. The other settings have reasonable defaults.
+7. Back in the main window, choose the **Model:** button below the chat box and
+   select your new profile.
 
 > **Enter all three prices.** The spending safeguard is on by default, and it
 > pauses the companion if a price is missing. You can instead turn the safeguard
 > off on the **Spending** page, but then nothing limits your spending.
 
-### 4. Select the model
-
-Use the **Model:** button below the chat box.
+To try another model from the same provider, add another profile and choose that
+provider from the list. Its key is already saved. You can change providers and
+keys later on the **Providers** and **API keys** pages.
 
 ## Using the companion
 
@@ -186,7 +181,7 @@ which most Windows 10 and 11 computers already have. If it is missing, a message
 gives you the download link.
 
 **It doesn't connect to the game.** Make sure Dwarf Fortress is running with
-DFHack, then look at **Help → DFHack connection** and **Tools → Check mod
+DFHack, then look at **Tools → DFHack connection…** and **Tools → Check mod
 health…**.
 
 **The companion says AI processing is paused.** Read the message in the

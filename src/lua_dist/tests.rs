@@ -208,7 +208,11 @@ fn mod_identity() -> ModIdentity {
 fn should_read_mod_identity_from_the_embedded_info_file() {
     let identity = mod_identity();
     assert_eq!(identity.id, "dfcompanion");
-    assert_eq!(identity.numeric_version, "1");
-    assert_eq!(identity.displayed_version, "0.1.0");
+    assert!(identity
+        .numeric_version
+        .parse::<u32>()
+        .is_ok_and(|version| version >= 1));
+    assert_eq!(identity.displayed_version, displayed_version());
+    assert!(!identity.displayed_version.is_empty());
     assert!(!DFC_VERSION.is_empty());
 }

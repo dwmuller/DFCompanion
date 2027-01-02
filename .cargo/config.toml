@@ -1,3 +1,7 @@
 [env]
 # Tracing callsites and subscriber interest are shared across tests.
 RUST_TEST_THREADS = "1"
+
+# Players may not have the Visual C++ runtime (VCRUNTIME140.dll).
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
