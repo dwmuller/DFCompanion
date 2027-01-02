@@ -150,7 +150,10 @@ keys that switch pages at once. Focus stays on the chosen entry.
   the items passed through, and "Back to ..." returns to the last one; choosing a
   page in any other way forgets them. The profile and provider editors show
   whether a key is saved by reading the API keys page in the same document
-  (`updateKeyFacts`), so no credential is looked up for them.
+  (`updateKeyFacts`), so no credential is looked up for them. A missing key can be
+  added there (`data-key-entry`): that field mirrors the one on the API keys page,
+  which holds the draft and is what gets submitted, so there is one typed key per
+  provider wherever it was typed.
 - **One copy.** In the native window, any new-window request for `/settings`
   opens it once and focuses it afterwards. With `--no-window` it is a browser tab
   named `dfc-settings`, reused without reloading so that edits survive.

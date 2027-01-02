@@ -21,7 +21,8 @@
         {% include "item-name.html" %}
         <div class="model-form">
           <input type="hidden" name="provider_id" value="{{ model.provider_id }}">
-          <p class="item-facts" data-provider-facts>Provider: <a href="#providers" data-item-link="providers">{{ model.provider_name }}</a> · <span data-provider-method-fact>{{ model.provider_method }}</span> · <span data-key-fact></span></p>
+          <p class="item-facts" data-provider-facts>Provider: <a href="#providers" data-item-link="providers">{{ model.provider_name }}</a> · <span data-provider-method-fact>{{ model.provider_method }}</span> · <span data-key-fact="{{ model.provider_id }}"></span> <button type="button" data-key-add hidden>Add key</button></p>
+          {% include "key-entry.html" %}
           {% include "configuration-form-fields.html" %}
         </div>
       </form>
@@ -43,7 +44,8 @@
             <option value="">Choose a provider</option>
             {% for provider in providers %}<option value="{{ provider.id }}" data-name="{{ provider.name }}" data-method="{{ provider.interaction_method }}" data-method-label="{{ provider.interaction_label }}" data-url="{{ provider.url }}">{{ provider.name }} — {{ provider.interaction_label }}</option>{% endfor %}
           </select>
-          <p class="item-facts" data-provider-facts hidden>API key: <span data-key-fact></span> · <a href="#providers" data-item-link="providers"></a></p>
+          <p class="item-facts" data-provider-facts hidden>API key: <span data-key-fact></span> · <a href="#providers" data-item-link="providers"></a> <button type="button" data-key-add hidden>Add key</button></p>
+          {% include "key-entry.html" %}
           {% if providers.is_empty() %}<p>Add a provider on the Providers page first.</p>{% endif %}
           {% include "configuration-form-fields.html" %}
         </div>

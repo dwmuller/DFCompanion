@@ -2255,6 +2255,42 @@ body:has(.conversation-filter-popover :is(#show-diagnostic, #show-tracing, #show
   overflow-wrap: anywhere;
 }
 
+.item-facts button {
+  margin: 0 0 0 0.35rem;
+}
+
+.key-entry {
+  margin-bottom: 0.75rem;
+}
+
+.key-entry-controls {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.25rem 0;
+}
+
+.key-entry-controls input {
+  box-sizing: border-box;
+  flex: 1 1 12rem;
+  min-width: 0;
+  padding: 0.4rem;
+}
+
+.key-entry-controls button,
+.key-entry .setting-note {
+  margin: 0;
+}
+
+.item-editor .key-entry-status {
+  margin: 0 0 0.75rem;
+}
+
+.key-entry-status[data-error] {
+  color: var(--df-danger);
+}
+
 /* The words already say it, so the mark is not read out. */
 [data-key-fact][data-saved]::after {
   content: " ✓" / "";

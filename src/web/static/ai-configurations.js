@@ -166,7 +166,12 @@ function updateProviderFacts(row) {
   // A new profile's provider choices already name the method.
   const method = facts.querySelector("[data-provider-method-fact]");
   if (method) method.textContent = provider.method ?? "";
-  facts.querySelector("[data-key-fact]").dataset.keyFact = provider.id;
+  const key = facts.querySelector("[data-key-fact]");
+  if (key.dataset.keyFact !== provider.id && row.querySelector("[data-key-entry]")) {
+    delete row.querySelector("[data-key-entry]").dataset.open;
+    setKeyEntryStatus(row, "");
+  }
+  key.dataset.keyFact = provider.id;
 }
 
 // The API keys page knows which keys are saved.
@@ -176,8 +181,118 @@ function updateKeyFacts() {
     const status = document.getElementById(`keys-item-${fact.dataset.keyFact}`)?.dataset.keyStatus;
     fact.textContent = status ?? (keys ? "Key status unavailable" : "Checking key…");
     fact.toggleAttribute("data-saved", status === "Key saved");
+    updateKeyEntry(fact.closest("[data-draft-row]"), status);
   }
 }
+
+// A missing key can be added in a profile's or provider's editor. The field
+// there is another view of the one on the API keys page, which holds the draft
+// and is what gets sent.
+function keyForm(row) {
+  const id = row.querySelector("[data-key-fact]").dataset.keyFact;
+  return document.getElementById(`keys-item-${id}`)?.querySelector("[data-key-form]");
+}
+
+function updateKeyEntry(row, status) {
+  const entry = row?.querySelector("[data-key-entry]");
+  if (!entry) return;
+  const missing = status === "No key saved";
+  if (status === "Key saved") {
+    delete entry.dataset.open;
+    entry.dataset.hadKey = "true";
+  } else if (missing && entry.dataset.hadKey) {
+    // The key was deleted, so an earlier "API key saved." no longer applies.
+    delete entry.dataset.hadKey;
+    setKeyEntryStatus(row, "");
+  }
+  const open = missing && entry.dataset.open === "true";
+  entry.hidden = !open;
+  row.querySelector("[data-key-add]").hidden = !missing || open;
+  const input = entry.querySelector("[data-key-input]");
+  const typed = keyForm(row)?.elements.namedItem("api_key").value ?? "";
+  if (input.value !== typed) input.value = typed;
+  const saving = collectionIsSaving();
+  for (const control of [input, entry.querySelector("[data-key-save]"), entry.querySelector("[data-key-cancel]")]) {
+    control.disabled = saving;
+  }
+}
+
+function setKeyEntryStatus(row, text, error = false) {
+  const status = row.querySelector("[data-key-entry-status]");
+  status.textContent = text;
+  status.toggleAttribute("data-error", error);
+}
+
+// Where the API keys page reports a failed save of one key.
+function keyErrors(panel) {
+  return [
+    document.getElementById(panel)?.querySelector("[data-key-error]"),
+    document.getElementById("api-keys-status")?.firstElementChild,
+  ].filter(Boolean);
+}
+
+async function saveKeyEntry(row) {
+  if (collectionIsSaving()) return;
+  const input = row.querySelector("[data-key-input]");
+  const provider = row.querySelector("[data-key-fact]").dataset.keyFact;
+  const form = keyForm(row);
+  if (!form || !input.value) {
+    setKeyEntryStatus(row, "Enter an API key.", true);
+    input.focus();
+    return;
+  }
+  const panel = form.closest("[data-key-panel]").id;
+  const earlier = keyErrors(panel);
+  setKeyEntryStatus(row, "Saving...");
+  const saved = await submitAndWait(form);
+  // Meanwhile the list may have reloaded, or another provider been chosen.
+  row = document.getElementById(row.id);
+  if (row?.querySelector("[data-key-fact]").dataset.keyFact !== provider) return;
+  if (saved) {
+    delete row.querySelector("[data-key-entry]").dataset.open;
+    setKeyEntryStatus(row, "API key saved.");
+  } else {
+    // Without a reply, only messages from before are there.
+    const error = keyErrors(panel).find((element) => !earlier.includes(element));
+    setKeyEntryStatus(row, error?.textContent.trim() || "Could not confirm the save. Check the key's status before trying again.", true);
+  }
+  updateManagementDrafts();
+  // The controls were disabled meanwhile, which drops the keyboard focus.
+  if (!row.hidden && document.activeElement === document.body) {
+    row.querySelector(saved ? "[data-item-link]" : "[data-key-input]").focus();
+  }
+}
+
+// Before the drafts are updated, which copies the other way.
+document.addEventListener("input", (event) => {
+  if (!event.target.matches?.("[data-key-input]")) return;
+  const row = event.target.closest("[data-draft-row]");
+  keyForm(row).elements.namedItem("api_key").value = event.target.value;
+  setKeyEntryStatus(row, "");
+}, true);
+
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || !event.target.matches?.("[data-key-input]")) return;
+  event.preventDefault();
+  saveKeyEntry(event.target.closest("[data-draft-row]"));
+});
+
+document.addEventListener("click", (event) => {
+  const button = event.target.closest?.("[data-key-add], [data-key-save], [data-key-cancel]");
+  if (!button) return;
+  const row = button.closest("[data-draft-row]");
+  if (button.matches("[data-key-save]")) {
+    saveKeyEntry(row);
+    return;
+  }
+  const entry = row.querySelector("[data-key-entry]");
+  const adding = button.matches("[data-key-add]");
+  entry.dataset.open = String(adding);
+  if (!adding) keyForm(row).elements.namedItem("api_key").value = "";
+  setKeyEntryStatus(row, "");
+  updateManagementDrafts();
+  row.querySelector(adding ? "[data-key-input]" : "[data-key-add]").focus();
+});
 
 // The line under a model profile's or provider's name in the list.
 function itemSummary(row) {
@@ -661,6 +776,7 @@ document.addEventListener("htmx:before:swap", (event) => {
       // Only Revert page drops typed keys when the whole list is replaced.
       typedKey: target.id === "api-keys" && (!collection || quiet) ? row.querySelector('[name="api_key"]')?.value : "",
       open: Array.from(row.querySelectorAll("details")).map((details) => details.open),
+      addingKey: row.querySelector("[data-key-entry]")?.dataset.open,
     })),
   };
 });
@@ -685,6 +801,7 @@ document.addEventListener("htmx:after:swap", (event) => {
       Array.from(row.querySelectorAll("details")).forEach((details, index) => {
         details.open = previous?.open[index] ?? false;
       });
+      if (previous?.addingKey) row.querySelector("[data-key-entry]").dataset.open = previous.addingKey;
       if (previous?.typedKey) row.querySelector('[name="api_key"]').value = previous.typedKey;
     }
     // Stay on the same item. If it is gone, use the next one that remains, or
@@ -695,6 +812,8 @@ document.addEventListener("htmx:after:swap", (event) => {
         old.id ? (row.dataset.id ?? row.id) === old.id : row.dataset.rowName === old.name);
       showRow(candidates.map(find).find(Boolean) ?? rows[0]);
     }
+    // Shows the key fields again, so that one of them can get the focus back.
+    updateKeyFacts();
     const main = document.querySelector(".settings-main");
     if (main) main.scrollTop = view.scroll;
   }

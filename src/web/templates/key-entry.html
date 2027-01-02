@@ -1,0 +1,10 @@
+<div class="key-entry" data-key-entry hidden>
+  <label for="{{ kind }}-key-{{ row_id }}">API key</label>
+  <div class="key-entry-controls">
+    <input id="{{ kind }}-key-{{ row_id }}" type="password" maxlength="4096" autocomplete="off" data-key-input aria-describedby="{{ kind }}-key-hint-{{ row_id }} {{ kind }}-key-status-{{ row_id }}">
+    <button type="button" data-key-save>Save key</button>
+    <button type="button" data-key-cancel>Cancel<span class="visually-hidden"> adding a key</span></button>
+  </div>
+  <p id="{{ kind }}-key-hint-{{ row_id }}" class="setting-note">Saved immediately, for every model profile using this provider.</p>
+</div>
+<p id="{{ kind }}-key-status-{{ row_id }}" class="key-entry-status" role="status" data-key-entry-status></p>

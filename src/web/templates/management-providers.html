@@ -19,7 +19,8 @@
       <form data-draft-form>
         {% include "item-name.html" %}
         <div class="model-form">
-          <p class="item-facts">API key: <span data-key-fact="{{ provider.id }}"></span> · <a href="#keys" data-item-link="keys" data-item-id="{{ provider.id }}">Manage key</a></p>
+          <p class="item-facts">API key: <span data-key-fact="{{ provider.id }}"></span> · <a href="#keys" data-item-link="keys" data-item-id="{{ provider.id }}">Manage key</a> <button type="button" data-key-add hidden>Add key</button></p>
+          {% include "key-entry.html" %}
           {% include "provider-connection.html" %}
           {% include "provider-discovery.html" %}
           {% include "provider-notes.html" %}
@@ -37,6 +38,7 @@
       <form data-draft-form data-configuration-form>
         {% include "item-name.html" %}
         <div class="model-form">
+          <p class="item-facts">Save this provider to add a key.</p>
           <label for="draft-provider-preset">Start from a preset</label>
           <select id="draft-provider-preset" data-configuration-preset>
             <option value="custom">Custom</option>

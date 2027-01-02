@@ -945,6 +945,115 @@ test("key facts follow the API keys page", () => {
   assert.equal(facts[0].hasAttribute("data-saved"), true);
 });
 
+// A profile's or provider's editor for the first key on the page.
+function keyEntryRow(current, id) {
+  const { Element } = current.context;
+  const row = new Element("", { "data-draft-row": "" });
+  const part = (name) => new Element("", { [name]: "" }, row);
+  const fact = Object.assign(part("data-key-fact"), { dataset: { keyFact: id } });
+  const names = ["data-key-entry", "data-key-add", "data-key-input", "data-key-save", "data-key-cancel",
+    "data-key-entry-status", "data-item-link"];
+  const parts = Object.fromEntries(names.map((name) => [name, part(name)]));
+  row.queries = Object.fromEntries(names.map((name) => [`[${name}]`, parts[name]]));
+  row.queries["[data-key-fact]"] = fact;
+  parts["data-key-entry"].queries = row.queries;
+  parts["data-key-input"].value = "";
+  row.id = `row-${current.document.keyFacts?.length ?? 0}`;
+  current.ids.set(row.id, row);
+  current.document.keyFacts = [...current.document.keyFacts ?? [], fact];
+  return { row, fact, entry: parts["data-key-entry"], add: parts["data-key-add"], input: parts["data-key-input"],
+    save: parts["data-key-save"], cancel: parts["data-key-cancel"], status: parts["data-key-entry-status"],
+    link: parts["data-item-link"] };
+}
+
+test("a key typed in a profile is the draft of the API keys page", () => {
+  const current = keyPage();
+  const { key, element } = current.add("a", "No key saved");
+  element.queries["[data-key-form]"] = element.children[0];
+  const [profile, provider] = [keyEntryRow(current, "a"), keyEntryRow(current, "a")];
+  current.emit("input");
+  assert.deepEqual([profile.add.hidden, profile.entry.hidden], [false, true]);
+  current.emit("click", profile.add);
+  assert.deepEqual([profile.add.hidden, profile.entry.hidden], [true, false]);
+  assert.equal(provider.entry.hidden, true);
+  assert.equal(current.document.activeElement, profile.input);
+
+  profile.input.value = "secret";
+  current.emit("input", profile.input);
+  assert.equal(key.value, "secret");
+  assert.equal(provider.input.value, "secret");
+  assert.equal(current.dirty(0), true);
+
+  current.emit("click", profile.cancel);
+  assert.deepEqual([key.value, profile.input.value, profile.entry.hidden], ["", "", true]);
+  assert.equal(current.dirty(0), false);
+  assert.equal(current.document.activeElement, profile.add);
+
+  current.emit("click", profile.add);
+  current.emit("click", profile.save);
+  assert.match(profile.status.textContent, /Enter an API key/);
+});
+
+for (const ok of [true, false]) {
+  test(`saving a key in a profile ${ok ? "closes the field" : "shows the error there"}`, async () => {
+    const current = keyPage();
+    const { element } = current.add("a", "No key saved");
+    const form = element.queries["[data-key-form]"] = element.children[0];
+    const sent = [];
+    form.requestSubmit = () => sent.push(form.elements.namedItem().value);
+    const profile = keyEntryRow(current, "a");
+    current.emit("input");
+    current.emit("click", profile.add);
+    profile.input.value = "secret";
+    current.emit("input", profile.input);
+    const enter = current.emit("keydown", profile.input, {}, { key: "Enter" });
+    assert.equal(enter.prevented, true);
+    assert.deepEqual(sent, ["secret"]);
+    const ctx = { sourceElement: form, target: element, response: { status: ok ? 200 : 400 } };
+    current.emit("htmx:before:request", current.document, ctx);
+    assert.equal(profile.save.disabled, true);
+    const after = current.replace(0, ok ? "Key saved" : "No key saved", ctx.response.status, { error: ok ? "" : "Refused" });
+    after.element.queries["[data-key-form]"] = after.element.children[0];
+    after.element.queries["[data-key-error]"] = ok ? null : after.failure;
+    current.document.activeElement = current.document.body;
+    current.emit("htmx:finally:request", current.document, ctx);
+    await new Promise(setImmediate);
+    assert.equal(profile.entry.hidden, ok);
+    assert.equal(profile.add.hidden, true);
+    assert.equal(profile.status.textContent, ok ? "API key saved." : "Refused");
+    assert.equal(profile.save.disabled, false);
+    assert.equal(current.document.activeElement, ok ? profile.link : profile.input);
+  });
+}
+
+for (const switched of [true, false]) {
+  test(switched ? "a key save says nothing about a provider chosen meanwhile"
+    : "a key save without a reply does not repeat an earlier message", async () => {
+    const current = keyPage();
+    const { element } = current.add("a", "No key saved");
+    current.add("b", "No key saved");
+    const form = element.queries["[data-key-form]"] = element.children[0];
+    element.queries["[data-key-error]"] = Object.assign(new current.context.Element(), { textContent: "Earlier" });
+    form.requestSubmit = () => {};
+    const profile = keyEntryRow(current, "a");
+    current.emit("input");
+    current.emit("click", profile.add);
+    profile.input.value = "secret";
+    current.emit("input", profile.input);
+    current.emit("click", profile.save);
+    const ctx = { sourceElement: form, target: element };
+    current.emit("htmx:before:request", current.document, ctx);
+    if (switched) {
+      profile.fact.dataset.keyFact = "b";
+      profile.status.textContent = "";
+    }
+    current.emit("htmx:finally:request", current.document, ctx);
+    await new Promise(setImmediate);
+    if (switched) assert.equal(profile.status.textContent, "");
+    else assert.match(profile.status.textContent, /Could not confirm the save/);
+  });
+}
+
 test("a quiet refresh of the keys keeps what was typed", () => {
   const current = keyPage();
   current.add("a", "Key saved", { typed: "secret" });
