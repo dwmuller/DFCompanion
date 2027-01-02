@@ -2407,6 +2407,78 @@ async fn should_apply_a_whole_persona_list_and_return_the_saved_list() {
 }
 
 #[tokio::test]
+async fn should_add_a_provider_without_invalidating_other_providers() {
+    let app = crate::app::tests::new_for_test();
+    let existing = app
+        .ai
+        .configurations
+        .create_provider(
+            "Existing",
+            genai::adapter::AdapterKind::OpenAI,
+            "https://existing.example/v1",
+        )
+        .unwrap();
+    let add = |name: &str, discovery_url: &str, origin: &str| {
+        let draft = serde_json::json!({
+            "id": "", "name": name, "notes": "Note", "interaction_method": "OpenAI",
+            "url": "https://new.example/v1", "discovery_url": discovery_url,
+            "discovery_protocol": if discovery_url.is_empty() { "" } else { "OpenAI" },
+        });
+        let body = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("draft", &draft.to_string())
+            .finish();
+        let request = Request::builder()
+            .method("POST")
+            .uri("/management/providers/new")
+            .header(header::HOST, HTTP_HOST)
+            .header(header::ORIGIN, origin)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(body))
+            .unwrap();
+        let app = app.clone();
+        async move {
+            let response = router(app).oneshot(request).await.unwrap();
+            let status = response.status();
+            let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            let reply = serde_json::from_slice(&body).unwrap_or(serde_json::Value::Null);
+            (status, reply)
+        }
+    };
+    let names = || {
+        let snapshot = app
+            .ai
+            .configurations
+            .management_snapshot(crate::ai_config::ManagementKind::Providers)
+            .unwrap();
+        snapshot
+            .providers
+            .into_iter()
+            .map(|provider| (provider.id, provider.name))
+            .collect::<Vec<_>>()
+    };
+
+    let (status, _) = add("New", "", "https://elsewhere.example").await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, reply) = add("existing", "", HTTP_ORIGIN).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert!(!reply["error"].as_str().unwrap().is_empty());
+    // A model list on another server needs approval, as on the Providers page.
+    let (status, _) = add("New", "https://other.example/models", HTTP_ORIGIN).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(names().len(), 1);
+
+    let (status, reply) = add("New", "", HTTP_ORIGIN).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(
+        names(),
+        [
+            (existing, "Existing".to_owned()),
+            (reply["id"].as_str().unwrap().to_owned(), "New".to_owned()),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn should_return_only_an_error_fragment_when_management_validation_fails() {
     let app = crate::app::tests::new_for_test();
     app.ai

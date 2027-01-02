@@ -94,50 +94,48 @@ function toggleConfirmation(control, visible) {
 /// discovery changed and the model-list URL has a different origin from the chat
 /// connection, and the shared-provider confirmation when discovery changed for a
 /// shared provider.
-function updateProviderConfirmations(list) {
-  for (const row of list.querySelectorAll("[data-draft-row]")) {
-    const form = row.querySelector("form");
-    if (!form?.elements?.namedItem) continue;
-    const method = form.elements.namedItem("interaction_method");
-    const url = form.elements.namedItem("url");
-    const confirmConnection = form.querySelector('[name="confirm_connection_change"]');
-    if (confirmConnection) {
-      // Only saved rows can have a changed connection; new providers have no
-      // saved values and the server never requires the confirmation for them.
-      // The saved method/URL come from server-rendered data attributes, which
-      // are exact and survive any re-render, unlike defaultValue guesses.
-      const connectionChanged = Boolean(row.dataset.id && method && url) &&
-        (method.value !== row.dataset.connectionMethod ||
-          url.value !== row.dataset.connectionUrl);
-      toggleConfirmation(confirmConnection, connectionChanged);
-      const affected = form.querySelector("[data-affected-profiles]");
-      const count = Number(row.dataset.providerProfiles || 0);
-      if (affected) {
-        affected.textContent = count === 0 ? "" :
-          ` This also changes ${count === 1 ? "the model profile" : `all ${count} model profiles`} using this provider.`;
-      }
+function updateProviderConfirmations(row) {
+  const form = row.querySelector("form");
+  if (!form?.elements?.namedItem) return;
+  const method = form.elements.namedItem("interaction_method");
+  const url = form.elements.namedItem("url");
+  const confirmConnection = form.querySelector('[name="confirm_connection_change"]');
+  if (confirmConnection) {
+    // Only saved rows can have a changed connection; new providers have no
+    // saved values and the server never requires the confirmation for them.
+    // The saved method/URL come from server-rendered data attributes, which
+    // are exact and survive any re-render, unlike defaultValue guesses.
+    const connectionChanged = Boolean(row.dataset.id && method && url) &&
+      (method.value !== row.dataset.connectionMethod ||
+        url.value !== row.dataset.connectionUrl);
+    toggleConfirmation(confirmConnection, connectionChanged);
+    const affected = form.querySelector("[data-affected-profiles]");
+    const count = Number(row.dataset.providerProfiles || 0);
+    if (affected) {
+      affected.textContent = count === 0 ? "" :
+        ` This also changes ${count === 1 ? "the model profile" : `all ${count} model profiles`} using this provider.`;
     }
-    const discoveryUrl = form.elements.namedItem("discovery_url");
-    const protocol = form.elements.namedItem("discovery_protocol");
-    // A model-list URL and its protocol are only usable together.
-    if (discoveryUrl && protocol) {
-      discoveryUrl.required = protocol.value !== "";
-      protocol.required = discoveryUrl.value.trim() !== "";
-    }
-    const discoveryChanged =
-      (discoveryUrl?.value ?? "") !== (row.dataset.discoveryUrl ?? "") ||
-      (protocol?.value ?? "") !== (row.dataset.discoveryProtocol ?? "");
-    const confirmExternal = form.querySelector('[name="confirm_external"]');
-    if (confirmExternal && discoveryUrl && url) {
-      const external = discoveryChanged && discoveryUrl.value.trim() !== "" &&
-        providerOrigin(discoveryUrl.value) !== providerOrigin(url.value);
-      toggleConfirmation(confirmExternal, external);
-    }
-    const confirmShared = form.querySelector('[name="confirm_shared"]');
-    if (confirmShared && discoveryUrl && protocol) {
-      const shared = Number(row.dataset.providerProfiles || 0) > 1;
-      toggleConfirmation(confirmShared, discoveryChanged && shared);
-    }
+  }
+  const discoveryUrl = form.elements.namedItem("discovery_url");
+  const protocol = form.elements.namedItem("discovery_protocol");
+  // A model-list URL and its protocol are only usable together.
+  if (discoveryUrl && protocol) {
+    discoveryUrl.required = protocol.value !== "";
+    protocol.required = discoveryUrl.value.trim() !== "";
+  }
+  const discoveryChanged =
+    (discoveryUrl?.value ?? "") !== (row.dataset.discoveryUrl ?? "") ||
+    (protocol?.value ?? "") !== (row.dataset.discoveryProtocol ?? "");
+  const confirmExternal = form.querySelector('[name="confirm_external"]');
+  if (confirmExternal && discoveryUrl && url) {
+    const external = discoveryChanged && discoveryUrl.value.trim() !== "" &&
+      providerOrigin(discoveryUrl.value) !== providerOrigin(url.value);
+    toggleConfirmation(confirmExternal, external);
+  }
+  const confirmShared = form.querySelector('[name="confirm_shared"]');
+  if (confirmShared && discoveryUrl && protocol) {
+    const shared = Number(row.dataset.providerProfiles || 0) > 1;
+    toggleConfirmation(confirmShared, discoveryChanged && shared);
   }
 }
 
@@ -327,8 +325,10 @@ function updateManagementDrafts() {
       option.querySelector("[data-dirty-marker]").hidden =
         row.dataset.deleted !== "true" && !formHasChanges(row.querySelector("form"));
     }
-    updateProviderConfirmations(list);
+    for (const row of list.querySelectorAll("[data-draft-row]")) updateProviderConfirmations(row);
   }
+  const adding = document.getElementById("new-provider-dialog");
+  if (adding) updateProviderConfirmations(adding);
   // Saving or deleting a key replaces only its editor, not its list entry.
   for (const panel of document.getElementById("api-keys")?.querySelectorAll("[data-credential-id]") ?? []) {
     const option = optionFor(panel);
@@ -403,38 +403,47 @@ function addManagementRow(list) {
   return row;
 }
 
+const draftFields = {
+  personas: ["name", "persona_text"],
+  providers: ["name", "notes", "interaction_method", "url", "discovery_url", "discovery_protocol",
+    "confirm_connection_change", "confirm_external", "confirm_shared"],
+  models: ["provider_id", "name", "model_id", "context_window_tokens", "max_output_tokens", "reasoning_mode",
+    "input_per_million", "cached_input_per_million", "output_per_million"],
+};
+
+function draftValues(kind, form) {
+  const data = new FormData(form);
+  const values = {};
+  for (const name of draftFields[kind]) {
+    if (name.startsWith("confirm_")) values[name] = data.has(name);
+    else if (name.endsWith("_tokens")) values[name] = Number(data.get(name));
+    else if (name.endsWith("_per_million")) {
+      const raw = data.get(name);
+      values[name] = raw === null || String(raw).trim() === "" ? null : Number(raw);
+    }
+    else values[name] = data.get(name) ?? "";
+  }
+  return values;
+}
+
+function reportInvalid(form) {
+  // A closed section would keep the browser from pointing at the field.
+  for (const control of form.querySelectorAll(":invalid")) control.closest("details")?.setAttribute("open", "");
+  form.reportValidity();
+}
+
 function managementDraft(list) {
   const kind = list.dataset.managementKind;
-  const fields = {
-    personas: ["name", "persona_text"],
-    providers: ["name", "notes", "interaction_method", "url", "discovery_url", "discovery_protocol",
-      "confirm_connection_change", "confirm_external", "confirm_shared"],
-    models: ["provider_id", "name", "model_id", "context_window_tokens", "max_output_tokens", "reasoning_mode",
-      "input_per_million", "cached_input_per_million", "output_per_million"],
-  };
   const rows = [];
   for (const row of list.querySelectorAll("[data-draft-row]")) {
     const form = row.querySelector("form");
     const deleted = row.dataset.deleted === "true";
     if (!deleted && !form.checkValidity()) {
       showRow(row);
-      // A closed section would keep the browser from pointing at the field.
-      for (const control of form.querySelectorAll(":invalid")) control.closest("details")?.setAttribute("open", "");
-      form.reportValidity();
+      reportInvalid(form);
       return null;
     }
-    const data = new FormData(form);
-    const values = { id: row.dataset.id, deleted };
-    for (const name of fields[kind]) {
-      if (name.startsWith("confirm_")) values[name] = data.has(name);
-      else if (name.endsWith("_tokens")) values[name] = Number(data.get(name));
-      else if (name.endsWith("_per_million")) {
-        const raw = data.get(name);
-        values[name] = raw === null || String(raw).trim() === "" ? null : Number(raw);
-      }
-      else values[name] = data.get(name) ?? "";
-    }
-    rows.push(values);
+    rows.push({ id: row.dataset.id, deleted, ...draftValues(kind, form) });
   }
   return { kind, baseline: list.dataset.baseline, rows };
 }
@@ -593,7 +602,8 @@ function refreshCollections(revisions) {
 
 // Edits stay valid when only something the list shows about another page
 // changed: the providers and currency for profiles, the number of profiles for
-// providers. Take that over instead of making the player start again.
+// providers. The same goes for providers that were only added, as the New
+// provider dialog does. Take that over instead of making the player start again.
 async function adoptOutsideChanges(page, list, revisions) {
   let fresh;
   try {
@@ -612,15 +622,22 @@ async function adoptOutsideChanges(page, list, revisions) {
     postponedRevisions ??= revisions;
     return;
   }
-  // The baseline of the profiles also holds the providers they refer to.
-  const edited = ({ dataset }) =>
-    page === "models" ? JSON.stringify(JSON.parse(dataset.baseline)[0]) : dataset.baseline;
+  const edited = ({ dataset }) => {
+    // The baseline of the profiles also holds the providers they refer to.
+    if (page === "models") return JSON.stringify(JSON.parse(dataset.baseline)[0]);
+    if (page !== "providers") return dataset.baseline;
+    const known = JSON.parse(list.dataset.baseline).map((provider) => provider.id);
+    return JSON.stringify(JSON.parse(dataset.baseline).filter((provider) => known.includes(provider.id)));
+  };
   if (edited(fresh) !== edited(list)) {
     setCollectionStatus(page, "This list was changed elsewhere. Your edits cannot be saved; choose Revert page to load the saved list.");
     return;
   }
   if (page === "models") adoptProviders(list, fresh);
-  if (page === "providers") adoptProfileCounts(list, fresh);
+  if (page === "providers") {
+    adoptAddedProviders(list, fresh);
+    adoptProfileCounts(list, fresh);
+  }
   list.dataset.baseline = fresh.dataset.baseline;
   list.dataset.revision = fresh.dataset.revision;
   setCollectionStatus(page, "");
@@ -632,6 +649,30 @@ function matchingRows(list, fresh) {
   return Array.from(fresh.querySelectorAll("[data-draft-row]"))
     .map((row) => [rows.find((own) => own.dataset.id === row.dataset.id), row])
     .filter(([own]) => own);
+}
+
+function adoptAddedProviders(list, fresh) {
+  const own = new Map(Array.from(list.querySelectorAll("[data-draft-row]"), (row) => [row.dataset.id, row]));
+  let previous = null;
+  for (const row of fresh.querySelectorAll("[data-draft-row]")) {
+    let current = own.get(row.dataset.id);
+    if (!current) {
+      current = document.importNode(row, true);
+      const option = document.importNode(optionFor(row), true);
+      current.hidden = true;
+      option.setAttribute("aria-selected", "false");
+      option.setAttribute("tabindex", "-1");
+      if (previous) {
+        optionFor(previous).after(option);
+        previous.after(current);
+      } else {
+        list.querySelector("[data-item-list]").prepend(option);
+        list.querySelector(".management-rows").prepend(current);
+      }
+      htmx.process(current);
+    }
+    previous = current;
+  }
 }
 
 function adoptProfileCounts(list, fresh) {
@@ -836,7 +877,12 @@ document.addEventListener("htmx:finally:request", (event) => {
   const ctx = event.detail.ctx;
   const resolve = savesInProgress.get(ctx);
   if (!resolve) return;
-  savesInProgress.delete(ctx);
+  endSave(ctx);
+  resolve(ctx.response?.status >= 200 && ctx.response.status < 300);
+});
+
+function endSave(key) {
+  savesInProgress.delete(key);
   for (const element of document.querySelectorAll("[data-collection][aria-busy]")) element.removeAttribute("aria-busy");
   updateManagementDrafts();
   if (postponedRevisions && !collectionIsSaving()) {
@@ -844,8 +890,97 @@ document.addEventListener("htmx:finally:request", (event) => {
     postponedRevisions = null;
     refreshCollections(revisions);
   }
-  resolve(ctx.response?.status >= 200 && ctx.response.status < 300);
+}
+
+// The New provider dialog, opened from a new model profile. It saves at once,
+// because a profile can only refer to a saved provider.
+function openNewProvider(row) {
+  const dialog = document.getElementById("new-provider-dialog");
+  if (dialog.dataset.saving) return;
+  const form = dialog.querySelector("form");
+  form.reset();
+  delete form.dataset.previousPresetName;
+  for (const details of form.querySelectorAll("details")) details.open = false;
+  form.querySelector("[data-new-provider-error]").textContent = "";
+  dialog.dataset.row = row.id;
+  updateProviderConfirmations(dialog);
+  dialog.showModal();
+}
+
+async function saveNewProvider(dialog) {
+  if (dialog.dataset.saving || collectionIsSaving()) return;
+  const form = dialog.querySelector("form");
+  if (!form.checkValidity()) {
+    reportInvalid(form);
+    return;
+  }
+  const error = form.querySelector("[data-new-provider-error]");
+  const buttons = form.querySelectorAll(".settings-dialog-actions button");
+  const values = { id: "", ...draftValues("providers", form) };
+  const label = form.elements.namedItem("interaction_method").selectedOptions[0].textContent;
+  error.textContent = "";
+  for (const button of buttons) button.disabled = true;
+  dialog.dataset.saving = "true";
+  savesInProgress.set(dialog, () => {});
+  updateManagementDrafts();
+  let reply;
+  try {
+    const response = await fetch("/management/providers/new", {
+      method: "POST", body: new URLSearchParams({ draft: JSON.stringify(values) }),
+    });
+    reply = await response.json();
+  } catch {
+    reply = { id: "", error: "Could not confirm the save. Check the Providers page before trying again." };
+  }
+  endSave(dialog);
+  if (reply.id) await chooseNewProvider(dialog.dataset.row, reply.id, values, label);
+  for (const button of buttons) button.disabled = false;
+  delete dialog.dataset.saving;
+  if (reply.id) {
+    dialog.close();
+    document.getElementById(dialog.dataset.row)?.querySelector('select[name="provider_id"]').focus();
+    return;
+  }
+  // A browser can let a second Esc close it anyway.
+  if (!dialog.open) dialog.showModal();
+  error.textContent = reply.error;
+  // The approval it may ask for is inside the section.
+  const approval = form.querySelector('[name="confirm_external"]');
+  if (!approval.closest("label").hidden) approval.closest("details").open = true;
+  error.focus();
+}
+
+async function chooseNewProvider(rowId, id, values, label) {
+  const row = document.getElementById(rowId);
+  if (!row) return;
+  const select = row.querySelector('select[name="provider_id"]');
+  const option = new Option(`${values.name.trim()} — ${label}`, id);
+  Object.assign(option.dataset, {
+    name: values.name.trim(), method: values.interaction_method, methodLabel: label, url: values.url,
+  });
+  select.append(option);
+  select.value = id;
+  // Brings the list up to date with the saved providers, so that it can be applied.
+  await adoptOutsideChanges("models", row.closest("[data-management-list]"), latestRevisions);
+  select.dispatchEvent(new Event("change", { bubbles: true }));
+}
+
+document.addEventListener("click", (event) => {
+  const open = event.target.closest?.("[data-new-provider]");
+  if (open) openNewProvider(open.closest("[data-draft-row]"));
+  else if (event.target.closest?.("[data-new-provider-cancel]")) event.target.closest("dialog").close();
 });
+
+document.addEventListener("submit", (event) => {
+  if (!event.target.matches?.("[data-new-provider-form]")) return;
+  event.preventDefault();
+  saveNewProvider(event.target.closest("dialog"));
+});
+
+// Esc must not hide the result of a save. This event does not bubble.
+document.addEventListener("cancel", (event) => {
+  if (event.target.id === "new-provider-dialog" && event.target.dataset.saving) event.preventDefault();
+}, true);
 document.addEventListener("htmx:error", (event) => {
   if (event.detail.error?.name === "AbortError") return;
   const source = event.detail.ctx?.sourceElement;

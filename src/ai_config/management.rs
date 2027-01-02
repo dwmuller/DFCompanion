@@ -133,7 +133,79 @@ fn validate_names<'a>(names: impl Iterator<Item = &'a str>, item: &str) -> Resul
     Ok(())
 }
 
+/// Adds or updates one provider and returns its ID. Names are checked by the caller.
+fn save_provider_row(next: &mut ConfigurationFile, row: ProviderDraft) -> Result<String, String> {
+    validate_provider_notes(&row.notes)?;
+    let method = supported_interaction_method_from_name(&row.interaction_method)
+        .ok_or("Choose a supported interaction method.")?;
+    let protocol = match row.discovery_protocol.as_str() {
+        "" => None,
+        "OpenAI" => Some(AdapterKind::OpenAI),
+        "Anthropic" => Some(AdapterKind::Anthropic),
+        _ => return Err("Choose a supported model-list protocol.".to_owned()),
+    };
+    let id = if row.id.is_empty() {
+        let id = new_configuration_id()?;
+        validate_provider_fields(&row.name, method, &row.url)?;
+        next.providers.push(Provider {
+            id: id.clone(),
+            name: row.name.trim().to_owned(),
+            interaction_method: method,
+            url: normalize_url(&row.url)?,
+            notes: row.notes.trim().to_owned(),
+            discovery: None,
+        });
+        id
+    } else {
+        row.id
+    };
+    apply_provider_connection(
+        next,
+        &id,
+        &row.name,
+        method,
+        &row.url,
+        row.confirm_connection_change,
+        None,
+    )?;
+    let unchanged =
+        next.providers
+            .iter()
+            .find(|a| a.id == id)
+            .is_some_and(|a| match &a.discovery {
+                Some(d) => d.url == row.discovery_url.trim() && Some(d.protocol) == protocol,
+                None => row.discovery_url.trim().is_empty() && protocol.is_none(),
+            });
+    if !unchanged {
+        apply_provider_discovery(
+            next,
+            &id,
+            &row.discovery_url,
+            protocol,
+            row.confirm_external,
+            row.confirm_shared,
+            None,
+        )?;
+    }
+    Ok(id)
+}
+
 impl ConfigurationRepository {
+    /// Adds one provider without touching the others, so drafts of them stay valid.
+    pub(crate) fn add_provider(&self, draft: ProviderDraft) -> Result<String, String> {
+        if !draft.id.is_empty() || draft.deleted {
+            return Err("Only a new provider can be added here.".to_owned());
+        }
+        let mut current = self.write()?;
+        ensure_unique_provider_name(&current.providers, &draft.name, None)?;
+        let mut next = current.clone();
+        let id = save_provider_row(&mut next, draft)?;
+        validate_file(&next)?;
+        self.persist(&next)?;
+        *current = next;
+        Ok(id)
+    }
+
     pub(crate) fn management_snapshot(
         &self,
         kind: ManagementKind,
@@ -359,58 +431,7 @@ impl ConfigurationRepository {
                     }
                 }
                 for row in rows.into_iter().filter(|r| !r.deleted) {
-                    validate_provider_notes(&row.notes)?;
-                    let method = supported_interaction_method_from_name(&row.interaction_method)
-                        .ok_or("Choose a supported interaction method.")?;
-                    let protocol = match row.discovery_protocol.as_str() {
-                        "" => None,
-                        "OpenAI" => Some(AdapterKind::OpenAI),
-                        "Anthropic" => Some(AdapterKind::Anthropic),
-                        _ => return Err("Choose a supported model-list protocol.".to_owned()),
-                    };
-                    let id = if row.id.is_empty() {
-                        let id = new_configuration_id()?;
-                        validate_provider_fields(&row.name, method, &row.url)?;
-                        next.providers.push(Provider {
-                            id: id.clone(),
-                            name: row.name.trim().to_owned(),
-                            interaction_method: method,
-                            url: normalize_url(&row.url)?,
-                            notes: row.notes.trim().to_owned(),
-                            discovery: None,
-                        });
-                        id
-                    } else {
-                        row.id
-                    };
-                    apply_provider_connection(
-                        &mut next,
-                        &id,
-                        &row.name,
-                        method,
-                        &row.url,
-                        row.confirm_connection_change,
-                        None,
-                    )?;
-                    let unchanged = next.providers.iter().find(|a| a.id == id).is_some_and(|a| {
-                        match &a.discovery {
-                            Some(d) => {
-                                d.url == row.discovery_url.trim() && Some(d.protocol) == protocol
-                            }
-                            None => row.discovery_url.trim().is_empty() && protocol.is_none(),
-                        }
-                    });
-                    if !unchanged {
-                        apply_provider_discovery(
-                            &mut next,
-                            &id,
-                            &row.discovery_url,
-                            protocol,
-                            row.confirm_external,
-                            row.confirm_shared,
-                            None,
-                        )?;
-                    }
+                    save_provider_row(&mut next, row)?;
                 }
             }
         }

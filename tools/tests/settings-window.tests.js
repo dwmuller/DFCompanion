@@ -173,6 +173,18 @@ test("choosing a page selects its tab and keeps the focus there", () => {
   assert.equal(current.focused(), current.link("models"));
 });
 
+test("closing waits while a new provider is being added", () => {
+  const current = page({});
+  const dialog = current.byId("new-provider-dialog");
+  dialog.open = true;
+  current.context.requestClose();
+  assert.match(dialog.querySelector("[data-new-provider-error]").textContent, /Save or cancel this provider/);
+  assert.notEqual(current.messages.at(-1), "close");
+  dialog.open = false;
+  current.context.requestClose();
+  assert.equal(current.messages.at(-1), "close");
+});
+
 test("following links between items offers the way back, one step at a time", () => {
   const current = page({ hash: "#models" });
   const item = (id, name) => {

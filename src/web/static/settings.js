@@ -323,7 +323,12 @@ function finishClose() {
 
 // Also called by the native window when it is asked to close with drafts.
 function requestClose() {
-  if (saving || collectionIsSaving()) {
+  const adding = document.getElementById("new-provider-dialog");
+  if (adding.open) {
+    adding.querySelector("[data-new-provider-error]").textContent =
+      "Save or cancel this provider before closing Settings.";
+    if (native()) native().postMessage("cancel");
+  } else if (saving || collectionIsSaving()) {
     statusLine.textContent = "Wait for the current save to finish before closing.";
     if (native()) native().postMessage("cancel");
   } else if (!pagesWithDrafts().length) {

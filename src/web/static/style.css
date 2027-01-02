@@ -2367,7 +2367,8 @@ body:has(.conversation-filter-popover :is(#show-diagnostic, #show-tracing, #show
   justify-content: flex-end;
 }
 
-#settings-close-dialog {
+#settings-close-dialog,
+#new-provider-dialog {
   background: var(--df-surface);
   border: 1px solid var(--df-border);
   border-radius: var(--df-radius-panel);
@@ -2375,9 +2376,39 @@ body:has(.conversation-filter-popover :is(#show-diagnostic, #show-tracing, #show
   max-width: calc(100vw - 2rem);
 }
 
-#settings-close-dialog h2 {
+#settings-close-dialog h2,
+#new-provider-dialog h2 {
   font-size: 1.125rem;
   margin-top: 0;
+}
+
+#new-provider-dialog {
+  box-sizing: border-box;
+  width: 38rem;
+}
+
+#new-provider-dialog .settings-dialog-actions {
+  margin-top: 1rem;
+}
+
+[data-new-provider-error] {
+  color: var(--df-danger);
+}
+
+.provider-choice {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.provider-choice select {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.provider-choice button {
+  margin: 0;
 }
 
 /* A collection page: its items on the left, the selected one's editor on the

@@ -1,5 +1,6 @@
 use super::*;
-use crate::ai_config::{ManagementDraft, ManagementKind};
+use crate::ai_config::{ManagementDraft, ManagementKind, ProviderDraft};
+use axum::Json;
 
 #[derive(Deserialize)]
 pub(super) struct ApplyForm {
@@ -120,6 +121,55 @@ pub(super) async fn apply(
         Err(error) => {
             tracing::error!(%error, "Management save task failed");
             error_response(kind, StatusCode::INTERNAL_SERVER_ERROR, "Could not confirm the save. Your drafts are still here; choose Revert page to load the saved settings.")
+        }
+    }
+}
+
+#[derive(Default, serde::Serialize)]
+struct AddedProvider {
+    id: String,
+    error: String,
+}
+
+/// Saves a provider from the New provider dialog at once, unlike the Providers page.
+pub(super) async fn add_provider(
+    State(app): State<Arc<CompanionApp>>,
+    headers: HeaderMap,
+    Form(form): Form<ApplyForm>,
+) -> Response {
+    let refuse = |status: StatusCode, error: &str| {
+        let error = error.to_owned();
+        (
+            status,
+            Json(AddedProvider {
+                error,
+                ..Default::default()
+            }),
+        )
+            .into_response()
+    };
+    if let Err(status) = validate_local_origin(&headers) {
+        return refuse(status, "Request origin not allowed.");
+    }
+    let Ok(draft) = serde_json::from_str::<ProviderDraft>(&form.draft) else {
+        return refuse(
+            StatusCode::BAD_REQUEST,
+            "The provider could not be read. Check the fields and try again.",
+        );
+    };
+    match tokio::task::spawn_blocking(move || app.ai.configurations.add_provider(draft)).await {
+        Ok(Ok(id)) => Json(AddedProvider {
+            id,
+            ..Default::default()
+        })
+        .into_response(),
+        Ok(Err(error)) => refuse(StatusCode::CONFLICT, &error),
+        Err(error) => {
+            tracing::error!(%error, "Provider creation task failed");
+            refuse(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Could not confirm the save. Check the Providers page before trying again.",
+            )
         }
     }
 }

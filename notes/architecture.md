@@ -154,6 +154,11 @@ keys that switch pages at once. Focus stays on the chosen entry.
   added there (`data-key-entry`): that field mirrors the one on the API keys page,
   which holds the draft and is what gets submitted, so there is one typed key per
   provider wherever it was typed.
+- **New provider dialog.** A new model profile's "New provider…" button saves a
+  provider at once (`/management/providers/new`), because a profile can only refer
+  to a saved one, and selects it. Providers that were only added join an open list
+  with drafts (`adoptAddedProviders`), so unsaved edits on the Providers page stay
+  valid; a provider changed or deleted elsewhere still means reverting that page.
 - **One copy.** In the native window, any new-window request for `/settings`
   opens it once and focuses it afterwards. With `--no-window` it is a browser tab
   named `dfc-settings`, reused without reloading so that edits survive.

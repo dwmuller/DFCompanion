@@ -219,6 +219,10 @@ pub fn router(app: Arc<CompanionApp>, port: u16) -> Router {
             "/management/:kind",
             post(management::apply).layer(DefaultBodyLimit::max(2 * 1024 * 1024)),
         )
+        .route(
+            "/management/providers/new",
+            post(management::add_provider).layer(DefaultBodyLimit::max(64 * 1024)),
+        )
         .route("/ai-keys", get(management::keys_page))
         .route(
             "/ai-keys/:id",

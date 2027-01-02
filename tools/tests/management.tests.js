@@ -433,6 +433,34 @@ test("a changed list loads again only while it has no edits", async () => {
   assert.match(current.status.textContent, /changed elsewhere/);
 });
 
+for (const [change, saved, added] of [
+  ["added", [{ id: "a" }, { id: "b" }], ["b"]],
+  ["changed", [{ id: "a", name: "Renamed" }, { id: "b" }], null],
+  ["deleted", [{ id: "b" }], null],
+]) {
+  test(`a provider ${change} elsewhere ${added ? "joins an edited list" : "conflicts with an edited list"}`, async () => {
+    const current = page();
+    const { context, status } = current;
+    const root = new context.Element("", { "data-revision": "1" });
+    root.dataset = { baseline: JSON.stringify([{ id: "a" }]), revision: "1" };
+    root.isConnected = true;
+    const element = new context.Element("settings-providers", {}, current.content.parentElement);
+    element.dataset = { url: "/ai-providers" };
+    const fresh = { dataset: { baseline: JSON.stringify(saved), revision: "2" } };
+    context.fetch = async () => ({ ok: true, text: async () => "" });
+    context.DOMParser = class { parseFromString() { return { querySelector: () => fresh }; } };
+    const adopted = [];
+    context.adoptAddedProviders = () => adopted.push("added");
+    context.adoptProfileCounts = () => adopted.push("counts");
+    await context.adoptOutsideChanges("providers", root, {});
+    assert.deepEqual(adopted, added ? ["added", "counts"] : []);
+    assert.equal(root.dataset.revision, added ? "2" : "1");
+    if (added) assert.equal(status.textContent, "");
+    else assert.match(status.textContent, /changed elsewhere/);
+
+  });
+}
+
 test("a refresh that arrives after an edit began is dropped", () => {
   const current = page();
   const { root, rows } = current.list();

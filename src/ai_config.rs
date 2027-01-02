@@ -20,6 +20,7 @@ mod credentials;
 mod management;
 pub(crate) use management::{
     ManagementDraft, ManagementKind, ManagementRows, ManagementSnapshot, PersonaDraft,
+    ProviderDraft,
 };
 
 pub fn project_dir() -> ProjectDirs {

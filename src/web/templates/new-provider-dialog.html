@@ -1,0 +1,23 @@
+<dialog id="new-provider-dialog" aria-labelledby="new-provider-title" aria-describedby="new-provider-note">
+  <form class="item-editor" data-configuration-form data-new-provider-form novalidate>
+    <h2 id="new-provider-title">New provider</h2>
+    <p id="new-provider-note">Saved immediately, and kept even if you discard the model profile. You can add its API key next.</p>
+    <div class="model-form">
+    <label for="new-provider-preset">Start from a preset</label>
+    <select id="new-provider-preset" data-configuration-preset>
+      <option value="custom">Custom</option>
+      {% for preset in presets %}<option value="{{ preset.name }}">{{ preset.name }}</option>{% endfor %}
+    </select>
+    <label for="new-provider-name">Name</label>
+    <input id="new-provider-name" name="name" type="text" maxlength="128" aria-describedby="provider-error-new-settings" required>
+    {% include "provider-connection.html" %}
+    {% include "provider-discovery.html" %}
+    {% include "provider-notes.html" %}
+    <p id="provider-error-new-settings" role="alert" tabindex="-1" data-new-provider-error></p>
+    </div>
+    <div class="settings-dialog-actions">
+      <button type="submit">Save provider</button>
+      <button type="button" data-new-provider-cancel>Cancel</button>
+    </div>
+  </form>
+</dialog>

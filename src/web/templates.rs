@@ -59,6 +59,22 @@ struct ManagementListTemplate {
     revision: String,
 }
 
+fn new_provider() -> ProviderListItem {
+    ProviderListItem {
+        id: "new".to_owned(),
+        name: String::new(),
+        url: String::new(),
+        notes: String::new(),
+        interaction_method: "OpenAI".to_owned(),
+        interaction_label: String::new(),
+        profile_count: 0,
+        summary: String::new(),
+        interaction_methods: provider_method_options(),
+        discovery_url: String::new(),
+        discovery_protocol: String::new(),
+    }
+}
+
 pub(super) fn render_management(
     snapshot: ManagementSnapshot,
     presets: &[ProviderPreset],
@@ -126,19 +142,7 @@ pub(super) fn render_management(
             deleted: false,
         },
         providers,
-        new_provider: ProviderListItem {
-            id: "new".to_owned(),
-            name: String::new(),
-            url: String::new(),
-            notes: String::new(),
-            interaction_method: "OpenAI".to_owned(),
-            interaction_label: String::new(),
-            profile_count: 0,
-            summary: String::new(),
-            interaction_methods: provider_method_options(),
-            discovery_url: String::new(),
-            discovery_protocol: String::new(),
-        },
+        new_provider: new_provider(),
         models,
         new_model: FormFieldValues::new(ModelOptions {
             id: "new",
@@ -1101,6 +1105,9 @@ struct SettingsPageTemplate {
     pages: [(&'static str, &'static str); 7],
     /// Pages whose content is loaded from its own URL.
     collections: [(&'static str, &'static str, &'static str); 4],
+    /// For the New provider dialog.
+    provider: ProviderListItem,
+    presets: Vec<ProviderPresetOption>,
 }
 
 pub(super) fn render_settings_page(theme: Theme) -> Result<String, RenderError> {
@@ -1121,6 +1128,11 @@ pub(super) fn render_settings_page(theme: Theme) -> Result<String, RenderError> 
             ("providers", "Providers", "/ai-providers"),
             ("keys", "API keys", "/ai-keys"),
         ],
+        provider: new_provider(),
+        presets: provider_preset_options(
+            &crate::ai_providers::built_in_provider_presets()
+                .map_err(|error: String| RenderError::new(&error))?,
+        ),
     }
     .render()?)
 }
@@ -2468,7 +2480,7 @@ mod test {
         let rendered = model_management(&[]);
         assert!(rendered.contains("aria-label=\"Add model profile\""));
         assert!(rendered.contains("<template data-new-row>"));
-        assert!(rendered.contains("Add a provider on the Providers page"));
+        assert!(rendered.contains("data-new-provider "));
     }
 
     fn model_management(configurations: &[ConfigurationListItem]) -> String {

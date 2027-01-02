@@ -40,13 +40,15 @@
         <div class="model-form">
           <input type="hidden" name="draft_number">
           <label for="new-model-provider">Provider</label>
+          <div class="provider-choice">
           <select id="new-model-provider" name="provider_id" required>
             <option value="">Choose a provider</option>
             {% for provider in providers %}<option value="{{ provider.id }}" data-name="{{ provider.name }}" data-method="{{ provider.interaction_method }}" data-method-label="{{ provider.interaction_label }}" data-url="{{ provider.url }}">{{ provider.name }} — {{ provider.interaction_label }}</option>{% endfor %}
           </select>
+          <button type="button" data-new-provider aria-haspopup="dialog">New provider…</button>
+          </div>
           <p class="item-facts" data-provider-facts hidden>API key: <span data-key-fact></span> · <a href="#providers" data-item-link="providers"></a> <button type="button" data-key-add hidden>Add key</button></p>
           {% include "key-entry.html" %}
-          {% if providers.is_empty() %}<p>Add a provider on the Providers page first.</p>{% endif %}
           {% include "configuration-form-fields.html" %}
         </div>
       </form>
