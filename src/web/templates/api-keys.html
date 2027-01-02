@@ -36,14 +36,14 @@
             <h3>Unassigned keys</h3>
             <div class="editor-actions"><button type="submit" class="danger-button" data-unassigned-delete disabled>Delete selected</button></div>
           </div>
-          <p>These belong to deleted providers or older configurations.</p>
+          <p>These belong to deleted providers.</p>
           <label class="unassigned-toggle-all"><input type="checkbox" data-unassigned-toggle-all> Toggle all</label>
           <ul class="unassigned-keys-list">
             {% for credential in unassigned %}
             <li>
               <label for="unassigned-key-{{ credential.id }}">
                 <input id="unassigned-key-{{ credential.id }}" type="checkbox" name="id" value="{{ credential.id }}" data-unassigned-key>
-                <code>{{ credential.vault_identifier }}</code>
+                <span>{% if let Some(name) = credential.deleted_provider_name %}{{ name }} {% endif %}<code>{{ credential.vault_identifier }}</code></span>
               </label>
             </li>
             {% endfor %}

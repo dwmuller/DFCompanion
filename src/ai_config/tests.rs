@@ -87,19 +87,34 @@ fn should_allow_an_existing_custom_none_persona_to_be_edited() {
 const PERSONA_TEXT: &str = "Answer carefully.";
 
 #[derive(Default)]
-pub(super) struct TestVault(Mutex<HashMap<String, String>>);
+pub(super) struct TestVault(Mutex<HashMap<String, (String, String)>>);
 
 impl CredentialVault for TestVault {
-    fn list(&self) -> Result<Vec<String>, String> {
-        Ok(self.0.lock().unwrap().keys().cloned().collect())
+    fn list(&self) -> Result<Vec<SavedKey>, String> {
+        let saved = self.0.lock().unwrap();
+        Ok(saved
+            .iter()
+            .map(|(id, (name, _))| SavedKey {
+                id: id.clone(),
+                provider_name: Some(name.clone()),
+            })
+            .collect())
     }
 
     fn get(&self, id: &str) -> Result<Option<String>, String> {
-        Ok(self.0.lock().unwrap().get(id).cloned())
+        Ok(self.0.lock().unwrap().get(id).map(|(_, key)| key.clone()))
     }
 
-    fn save(&self, id: &str, key: &str) -> Result<(), String> {
-        self.0.lock().unwrap().insert(id.to_owned(), key.to_owned());
+    fn save(&self, id: &str, provider_name: &str, key: &str) -> Result<(), String> {
+        let saved = (provider_name.to_owned(), key.to_owned());
+        self.0.lock().unwrap().insert(id.to_owned(), saved);
+        Ok(())
+    }
+
+    fn rename(&self, id: &str, provider_name: &str) -> Result<(), String> {
+        if let Some((name, _)) = self.0.lock().unwrap().get_mut(id) {
+            *name = provider_name.to_owned();
+        }
         Ok(())
     }
 
@@ -138,7 +153,10 @@ fn should_isolate_credentials_between_in_memory_repositories() {
     let first = ConfigurationRepository::in_memory();
     let second = ConfigurationRepository::in_memory();
 
-    first.vault.save("provider", "test-key").unwrap();
+    first
+        .vault
+        .save("provider", "Old provider", "test-key")
+        .unwrap();
     assert_eq!(
         first.vault.get("provider").unwrap().as_deref(),
         Some("test-key")
@@ -157,7 +175,10 @@ fn should_isolate_credentials_between_loaded_repositories() {
     let first = ConfigurationRepository::load(path.clone()).unwrap();
     let second = ConfigurationRepository::load(path).unwrap();
 
-    first.vault.save("provider", "test-key").unwrap();
+    first
+        .vault
+        .save("provider", "Old provider", "test-key")
+        .unwrap();
     assert_eq!(
         first.vault.get("provider").unwrap().as_deref(),
         Some("test-key")
@@ -305,15 +326,18 @@ fn should_trace_provider_listing_timings_without_provider_or_vault_data() {
     #[derive(Default)]
     struct SlowVault(TestVault);
     impl CredentialVault for SlowVault {
-        fn list(&self) -> Result<Vec<String>, String> {
+        fn list(&self) -> Result<Vec<SavedKey>, String> {
             self.0.list()
         }
         fn get(&self, id: &str) -> Result<Option<String>, String> {
             std::thread::sleep(std::time::Duration::from_millis(30));
             self.0.get(id)
         }
-        fn save(&self, id: &str, key: &str) -> Result<(), String> {
-            self.0.save(id, key)
+        fn save(&self, id: &str, provider_name: &str, key: &str) -> Result<(), String> {
+            self.0.save(id, provider_name, key)
+        }
+        fn rename(&self, id: &str, provider_name: &str) -> Result<(), String> {
+            self.0.rename(id, provider_name)
         }
         fn forget(&self, id: &str) -> Result<(), String> {
             self.0.forget(id)
@@ -322,14 +346,17 @@ fn should_trace_provider_listing_timings_without_provider_or_vault_data() {
 
     struct FailingVault;
     impl CredentialVault for FailingVault {
-        fn list(&self) -> Result<Vec<String>, String> {
+        fn list(&self) -> Result<Vec<SavedKey>, String> {
             Err("private vault failure".to_owned())
         }
         fn get(&self, _: &str) -> Result<Option<String>, String> {
             Err("private vault failure".to_owned())
         }
-        fn save(&self, _: &str, _: &str) -> Result<(), String> {
+        fn save(&self, _: &str, _: &str, _: &str) -> Result<(), String> {
             unreachable!()
+        }
+        fn rename(&self, _: &str, _: &str) -> Result<(), String> {
+            Err("private vault failure".to_owned())
         }
         fn forget(&self, _: &str) -> Result<(), String> {
             unreachable!()
@@ -345,7 +372,10 @@ fn should_trace_provider_listing_timings_without_provider_or_vault_data() {
             "https://private.example.com/",
         )
         .unwrap();
-    repository.vault.save(&id, "private credential").unwrap();
+    repository
+        .vault
+        .save(&id, "Old provider", "private credential")
+        .unwrap();
     repository
         .create_provider(
             "another provider",
@@ -1123,7 +1153,7 @@ fn should_list_and_explicitly_delete_an_orphaned_key_after_deleting_its_provider
 }
 
 #[test]
-fn should_list_providers_alphabetically_followed_by_orphaned_keys_in_id_order() {
+fn should_list_providers_alphabetically_followed_by_orphaned_keys_by_name() {
     let repository = test_repository();
     let zeta = repository
         .create_provider("Zeta", AdapterKind::OpenAI, "https://zeta.example/")
@@ -1135,8 +1165,11 @@ fn should_list_providers_alphabetically_followed_by_orphaned_keys_in_id_order() 
         .create_provider("Beta", AdapterKind::OpenAI, "https://beta.example/")
         .unwrap();
     repository.save_provider_api_key(&zeta, "zeta-key").unwrap();
-    repository.vault.save("orphan-b", "b").unwrap();
-    repository.vault.save("orphan-a", "a").unwrap();
+    repository.vault.save("orphan-b", "Earlier", "b").unwrap();
+    repository
+        .vault
+        .save("orphan-a", "Old provider", "a")
+        .unwrap();
 
     let credentials = repository.list_credentials().unwrap();
     let provider_names: Vec<_> = credentials
@@ -1149,7 +1182,7 @@ fn should_list_providers_alphabetically_followed_by_orphaned_keys_in_id_order() 
         .filter(|credential| credential.provider_name.is_none())
         .map(|credential| credential.id.as_str())
         .collect();
-    assert_eq!(unassigned, ["orphan-a", "orphan-b"]);
+    assert_eq!(unassigned, ["orphan-b", "orphan-a"]);
     assert!(
         credentials
             .iter()
@@ -1176,7 +1209,7 @@ fn should_list_providers_alphabetically_followed_by_orphaned_keys_in_id_order() 
         .find(|credential| credential.id == alpha)
         .unwrap()
         .vault_identifier
-        .contains(&alpha));
+        .contains(&alpha[..8]));
 }
 
 #[test]
@@ -1193,7 +1226,10 @@ fn should_forget_only_unassigned_api_keys() {
         .save_provider_api_key(&orphan, "orphan-key")
         .unwrap();
     repository.delete_provider(&orphan).unwrap();
-    repository.vault.save("stray", "stray-key").unwrap();
+    repository
+        .vault
+        .save("stray", "Old provider", "stray-key")
+        .unwrap();
 
     let removed = repository
         .forget_unassigned_api_keys(&[
@@ -1431,6 +1467,32 @@ fn should_retain_credentials_when_a_management_batch_deletes_an_provider() {
     assert_eq!(orphan.id, id);
     assert!(orphan.provider_name.is_none());
     assert!(orphan.saved);
+}
+
+#[test]
+fn should_keep_the_provider_name_with_its_saved_key() {
+    let repository = test_repository();
+    let id = repository
+        .create_provider("Before", AdapterKind::OpenAI, "https://example.com/")
+        .unwrap();
+    repository.save_provider_api_key(&id, "test-key").unwrap();
+    for (name, deleted) in [("After", false), ("After", true)] {
+        let mut draft = management_draft(&repository, ManagementKind::Providers);
+        let ManagementRows::Providers(rows) = &mut draft.rows else {
+            panic!("wrong draft kind")
+        };
+        rows[0].name = name.to_owned();
+        rows[0].deleted = deleted;
+        repository
+            .apply_management(ManagementKind::Providers, draft)
+            .unwrap();
+    }
+    let orphan = repository.list_credentials().unwrap().pop().unwrap();
+    assert_eq!(orphan.deleted_provider_name.as_deref(), Some("After"));
+    assert_eq!(
+        repository.vault.get(&id).unwrap().as_deref(),
+        Some("test-key")
+    );
 }
 
 #[test]

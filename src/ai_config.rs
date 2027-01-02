@@ -10,8 +10,6 @@ use std::{
 
 use directories::ProjectDirs;
 use genai::{adapter::AdapterKind, chat::ReasoningEffort};
-#[cfg(not(test))]
-use keyring::Entry;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use url::Url;
@@ -481,6 +479,8 @@ pub struct ConfigurationRepository {
 pub(crate) struct CredentialSummary {
     pub id: String,
     pub provider_name: Option<String>,
+    /// For an orphaned key, the name of the deleted provider if the vault has it.
+    pub deleted_provider_name: Option<String>,
     /// Identifier shown for the entry in the operating system credential vault.
     pub vault_identifier: String,
     pub saved: bool,
@@ -496,50 +496,25 @@ impl CredentialSummary {
     }
 }
 
+/// What the vault says about a saved key, without the key.
+struct SavedKey {
+    id: String,
+    provider_name: Option<String>,
+}
+
+/// Keys are identified by provider ID; the provider's name is only a label.
 trait CredentialVault: Send + Sync {
-    fn list(&self) -> Result<Vec<String>, String>;
+    fn list(&self) -> Result<Vec<SavedKey>, String>;
     fn get(&self, id: &str) -> Result<Option<String>, String>;
-    fn save(&self, id: &str, key: &str) -> Result<(), String>;
+    fn save(&self, id: &str, provider_name: &str, key: &str) -> Result<(), String>;
+    /// Updates the label of a saved key; does nothing if there is none.
+    fn rename(&self, id: &str, provider_name: &str) -> Result<(), String>;
     fn forget(&self, id: &str) -> Result<(), String>;
 }
 
 #[cfg(not(test))]
-struct OsCredentialVault;
-
-#[cfg(not(test))]
-impl CredentialVault for OsCredentialVault {
-    fn list(&self) -> Result<Vec<String>, String> {
-        credentials::list()
-    }
-
-    fn get(&self, id: &str) -> Result<Option<String>, String> {
-        match credential_entry(id)?.get_password() {
-            Ok(key) => Ok(Some(key)),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(_) => Err("The operating system credential vault is unavailable.".to_owned()),
-        }
-    }
-
-    fn save(&self, id: &str, key: &str) -> Result<(), String> {
-        credential_entry(id)?.set_password(key).map_err(|_| {
-            "Could not save the API key to the operating system credential vault.".to_owned()
-        })
-    }
-
-    fn forget(&self, id: &str) -> Result<(), String> {
-        match credential_entry(id)?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(_) => Err(
-                "Could not remove the API key from the operating system credential vault."
-                    .to_owned(),
-            ),
-        }
-    }
-}
-
-#[cfg(not(test))]
 fn default_vault() -> Box<dyn CredentialVault> {
-    Box::new(OsCredentialVault)
+    Box::new(credentials::OsCredentialVault)
 }
 
 #[cfg(test)]
@@ -851,7 +826,7 @@ impl ConfigurationRepository {
         let mut current = self.write()?;
         ensure_unique_provider_name(&current.providers, name, None)?;
         let mut next = current.clone();
-        let id = new_configuration_id()?;
+        let id = new_provider_id(&current.providers)?;
         next.providers.push(Provider {
             id: id.clone(),
             name: name.trim().to_owned(),
@@ -1071,7 +1046,9 @@ impl ConfigurationRepository {
     pub fn has_api_key(&self, id: &str) -> Result<bool, String> {
         let current = self.read()?;
         let provider_id = current.provider_id_for_profile(id)?;
-        Ok(self.vault.get(provider_id)?.is_some())
+        // Unlike reading the key, this must not fail for an entry that is not ours:
+        // one such entry would take the whole model list with it.
+        Ok(self.vault.list()?.iter().any(|key| key.id == provider_id))
     }
 
     #[cfg(test)]
@@ -1206,22 +1183,30 @@ impl ConfigurationRepository {
         validate_api_key(key)?;
         let current = self.write()?;
         let provider_id = current.provider_id_for_profile(id)?;
-        self.vault.save(provider_id, key.trim())
+        let name = &current
+            .providers
+            .iter()
+            .find(|provider| provider.id == provider_id)
+            .unwrap()
+            .name;
+        self.vault.save(provider_id, name, key.trim())
     }
 
     pub fn save_provider_api_key(&self, id: &str, key: &str) -> Result<(), String> {
         validate_api_key(key)?;
         let current = self.write()?;
-        if !current.providers.iter().any(|provider| provider.id == id) {
-            return Err("Provider was not found.".to_owned());
-        }
-        self.vault.save(id, key.trim())
+        let provider = current
+            .providers
+            .iter()
+            .find(|provider| provider.id == id)
+            .ok_or("Provider was not found.")?;
+        self.vault.save(id, &provider.name, key.trim())
     }
 
     pub fn forget_provider_api_key(&self, id: &str) -> Result<(), String> {
         let current = self.write()?;
         if !current.providers.iter().any(|provider| provider.id == id)
-            && !self.vault.list()?.iter().any(|credential| credential == id)
+            && !self.vault.list()?.iter().any(|saved| saved.id == id)
         {
             return Err("DFCompanion API key was not found.".to_owned());
         }
@@ -1229,7 +1214,7 @@ impl ConfigurationRepository {
     }
 
     /// Lists providers in alphabetical order, with or without saved keys, followed by
-    /// orphaned keys in ID order. Never reads any secret values.
+    /// orphaned keys by the name of their deleted provider. Never reads any secret values.
     pub(crate) fn list_credentials(&self) -> Result<Vec<CredentialSummary>, String> {
         let current = self.read()?;
         let mut saved = self.vault.list()?;
@@ -1238,21 +1223,26 @@ impl ConfigurationRepository {
         let mut entries: Vec<CredentialSummary> = providers
             .into_iter()
             .map(|provider| {
-                let present = saved.iter().any(|id| id == &provider.id);
-                saved.retain(|id| id != &provider.id);
+                let present = saved.iter().any(|key| key.id == provider.id);
+                saved.retain(|key| key.id != provider.id);
                 CredentialSummary {
                     id: provider.id.clone(),
                     provider_name: Some(provider.name.clone()),
+                    deleted_provider_name: None,
                     vault_identifier: credentials::entry_identifier(&provider.id),
                     saved: present,
                 }
             })
             .collect();
-        saved.sort();
-        entries.extend(saved.into_iter().map(|id| CredentialSummary {
-            vault_identifier: credentials::entry_identifier(&id),
-            id,
+        saved.sort_by(|a, b| {
+            let name = |key: &SavedKey| key.provider_name.clone().unwrap_or_default();
+            compare_names(&name(a), &name(b)).then_with(|| a.id.cmp(&b.id))
+        });
+        entries.extend(saved.into_iter().map(|key| CredentialSummary {
+            vault_identifier: credentials::entry_identifier(&key.id),
+            id: key.id,
             provider_name: None,
+            deleted_provider_name: key.provider_name,
             saved: true,
         }));
         Ok(entries)
@@ -1269,7 +1259,7 @@ impl ConfigurationRepository {
         for id in ids {
             if !seen.insert(id.as_str())
                 || current.providers.iter().any(|provider| provider.id == *id)
-                || !listed.iter().any(|existing| existing == id)
+                || !listed.iter().any(|existing| existing.id == *id)
             {
                 continue;
             }
@@ -1721,18 +1711,25 @@ fn ensure_unique_provider_name(
     Ok(())
 }
 
+/// A provider ID also names its vault entry, which holds only the start of it.
+fn new_provider_id(providers: &[Provider]) -> Result<String, String> {
+    loop {
+        let id = new_configuration_id()?;
+        if !providers
+            .iter()
+            .any(|provider| credentials::share_entry(&provider.id, &id))
+        {
+            return Ok(id);
+        }
+    }
+}
+
 fn new_configuration_id() -> Result<String, String> {
     let mut bytes = [0u8; 16];
     rand::rngs::OsRng
         .try_fill_bytes(&mut bytes)
         .map_err(|error| format!("Could not generate an AI configuration ID: {error}"))?;
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
-}
-
-#[cfg(not(test))]
-fn credential_entry(id: &str) -> Result<Entry, String> {
-    Entry::new("DFCompanion", &format!("ai-configuration-{id}"))
-        .map_err(|_| "Could not access the operating system credential vault.".to_owned())
 }
 
 #[cfg(test)]

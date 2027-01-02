@@ -145,7 +145,7 @@ fn save_provider_row(next: &mut ConfigurationFile, row: ProviderDraft) -> Result
         _ => return Err("Choose a supported model-list protocol.".to_owned()),
     };
     let id = if row.id.is_empty() {
-        let id = new_configuration_id()?;
+        let id = new_provider_id(&next.providers)?;
         validate_provider_fields(&row.name, method, &row.url)?;
         next.providers.push(Provider {
             id: id.clone(),
@@ -437,6 +437,16 @@ impl ConfigurationRepository {
         }
         validate_file(&next)?;
         self.persist(&next)?;
+        for provider in &next.providers {
+            let renamed = current
+                .providers
+                .iter()
+                .any(|old| old.id == provider.id && old.name != provider.name);
+            // Only a label, so a failure must not undo or refuse the save.
+            if renamed && self.vault.rename(&provider.id, &provider.name).is_err() {
+                tracing::warn!("Could not update a provider's name in the credential vault");
+            }
+        }
         *current = next;
         Ok(())
     }

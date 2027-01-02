@@ -2523,6 +2523,15 @@ async fn should_return_only_an_error_fragment_when_management_validation_fails()
     assert!(html.contains("Persona instructions must contain"));
 }
 
+/// The name of a provider's entry in the credential vault.
+fn vault_entry_name(id: &str) -> String {
+    if cfg!(windows) {
+        format!("dfcompanion:{}", &id[..8])
+    } else {
+        format!("DFCompanion / ai-configuration-{id}")
+    }
+}
+
 #[tokio::test]
 async fn should_list_orphaned_keys_without_exposing_their_values() {
     let app = crate::app::tests::new_for_test();
@@ -2582,7 +2591,7 @@ async fn should_list_orphaned_keys_without_exposing_their_values() {
             .count(),
         1
     );
-    assert!(html.contains(&format!("ai-configuration-{id}")));
+    assert!(html.contains(&format!("Provider <code>{}</code>", vault_entry_name(&id))));
     assert!(html.contains(&format!("id=\"unassigned-key-{id}\"")));
     assert!(html.contains(&format!("name=\"id\" value=\"{id}\"")));
     assert!(html.contains("data-unassigned-toggle-all"));
@@ -2655,7 +2664,10 @@ async fn should_list_providers_alphabetically_with_vault_credential_ids() {
     assert!(alpha_pos < beta_pos && beta_pos < zeta_pos);
     for id in [&alpha, &beta, &zeta] {
         assert!(
-            html.contains(&format!("Credential ID: <code>ai-configuration-{id}")),
+            html.contains(&format!(
+                "Credential ID: <code>{}</code>",
+                vault_entry_name(id)
+            )),
             "{id}"
         );
     }

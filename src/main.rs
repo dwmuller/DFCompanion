@@ -219,7 +219,10 @@ fn main() -> anyhow::Result<()> {
     }
 
     // Set up tracing before starting the runtime.
-    let filter = EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info"));
+    // At debug level keyring logs the vault's user names, which hold provider names.
+    let filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new("info"))
+        .add_directive("keyring=info".parse().expect("valid filter directive"));
     let trace_file = options
         .trace_file
         .as_deref()

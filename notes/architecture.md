@@ -899,8 +899,8 @@ through `/ui-events`.
 
 The API keys page acts immediately instead of holding drafts. It lists providers
 alphabetically, with or without saved keys, and shows each entry's vault
-identifier (keyring's `user.service` target name on Windows, displayed by
-Credential Manager as the "Internet or network address"). It uses the same list
+identifier (on Windows the entry's name, displayed by Credential Manager as the
+"Internet or network address"). It uses the same list
 beside an editor as the other collections. Orphaned keys share one Unassigned
 keys entry at the end of the list, shown only when there are any. Its editor has
 checkboxes and a Delete selected button that is enabled only with a selection;
@@ -911,9 +911,17 @@ entry from `data-key-status`. A key that could not be saved is selected. Neither
 values. The vault interface adds metadata-only listing; the private
 `ai_config::credentials` module implements Windows discovery with checked
 `windows-sys` Credential Manager calls and Linux discovery with `secret-service`.
-Linux keyring reads/writes use the same desktop Secret Service backend. Existing
-identities remain service `DFCompanion`, user `ai-configuration-{id}`; no key
-migration or constant-user renaming is needed.
+
+On Windows an entry is named `dfcompanion:` plus the first eight characters of the
+provider ID, and its user name is `{provider name}:{provider ID}`. The full ID is
+checked before a key is read, replaced, renamed or deleted, so an entry that
+belongs to something else is refused and left alone. New provider IDs avoid the
+first eight characters of existing ones. The provider name is only a label: it
+tells what an orphaned key was for, and is updated when the provider is renamed. A
+failure there is logged and does not affect the save. Linux keyring reads and
+writes use the same desktop Secret Service backend, which finds entries by user
+name, so the identity there is service `DFCompanion`, user `ai-configuration-{id}`,
+without a provider name.
 Locked Linux item metadata is included; listing failures and ambiguous identities
 are errors, not an empty-key success state. Linux and Proton compatibility remain
 unverified; Linux requires a desktop Secret Service, while Proton's credential
